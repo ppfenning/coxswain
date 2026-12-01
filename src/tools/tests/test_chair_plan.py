@@ -120,15 +120,18 @@ def test_a_hard_stop_returns_lands_and_needs_chair_and_no_launches():
     ]
 
 
-def test_go_degraded_blocks_every_launch_but_keeps_lands_and_needs_chair():
-    facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": True},
-        approved=[_approved("t1")],
-        initiatives=[_initiative("i")],
-        quarantines=[{"task_id": "p", "initiative": "m", "cause": "scope", "harness_failures": 0}],
-        intake=["n1", "n2"],
-    )
-    assert _kinds(plan_tick(facts)) == ["land_phase", "needs_chair"]
+def test_go_degraded_plans_the_same_kinds_as_go():
+    def kinds(go_degraded: bool) -> list[str]:
+        facts = _facts(
+            limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": go_degraded},
+            approved=[_approved("t1")],
+            initiatives=[_initiative("i")],
+            quarantines=[{"task_id": "p", "initiative": "m", "cause": "scope", "harness_failures": 0}],
+            intake=["n1", "n2"],
+        )
+        return _kinds(plan_tick(facts))
+
+    assert kinds(True) == kinds(False)
 
 
 def test_launch_cap_keeps_the_first_relaunches_in_order_and_drops_the_paired_clear_of_the_rest():

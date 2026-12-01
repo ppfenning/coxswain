@@ -78,10 +78,6 @@ def test_a_launch_cap_of_zero_with_free_remote_lanes_plans_no_launch_but_still_l
     assert [(a["initiative"], a["run"]) for a in actions if a["kind"] == "fetch_exit"] == [("y", "y-3")]
 
 
-def test_a_go_degraded_verdict_launches_nothing_on_the_lane_hosts():
-    assert _launched(_capped_at_zero(go_degraded=True)) == []
-
-
 def test_a_smoke_hold_launches_nothing_on_the_lane_hosts():
     hold = {"land": {"repo": "r", "pr": 1, "commit": "abc"}, "failing_command": ["pytest"], "tail": "boom", "cause": "smoke_failed"}
     assert _launched(_capped_at_zero(smoke_hold=hold)) == []

@@ -93,9 +93,7 @@ class HoldRecord(TypedDict):
 
 
 class LimitsFacts(TypedDict):
-    """Filled in by the edge from a pacing.assess result; nothing here is computed. launch_cap is the verdict tier ceiling.
-
-    A launch action carries the ceilings the pacing verdict set when it was go_degraded: tier_ceiling and effort_ceiling are present only then."""
+    """Filled in by the edge from a pacing.assess result; nothing here is computed. launch_cap is the verdict tier ceiling."""
 
     hard_stop: bool
     weekly_fraction: float
@@ -885,8 +883,7 @@ class Action(TypedDict, total=False):
     row takes the reason and moves to blocked. announce_hold carries initiative, task_id, reason and key: one courier
     entry for a held task. hold_initiative carries initiative, cause (`no_progress`), reason (starting `needs you:`) and key
     (`no_progress:<initiative>:<newest run>`): the initiative row and file are held with the reason, and one courier entry goes out.
-    queue_phases carries changes and reason: the `phase_queue` rows the chair writes for ready phases of phase-model initiatives.
-    A launch action carries the ceilings the pacing verdict set when it was go_degraded: tier_ceiling and effort_ceiling."""
+    queue_phases carries changes and reason: the `phase_queue` rows the chair writes for ready phases of phase-model initiatives."""
 
     kind: Required[ActionKind]  # every action names its kind; the other keys depend on it
     tier_ceiling: str  # a launch under a go_degraded verdict: the tier ceiling the verdict set

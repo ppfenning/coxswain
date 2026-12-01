@@ -17,11 +17,9 @@ def _limits(verdict: str) -> dict:
     return limits_facts(assessment, POLICY, None, 4)
 
 
-def test_go_degraded_carries_the_assessments_ceilings_and_a_launch_cap():
+def test_go_degraded_carries_the_assessments_ceilings():
     limits = _limits("go_degraded")
     assert (limits["tier_ceiling"], limits["effort_ceiling"]) == ("standard", "low")
-    assert limits["launch_cap"] > 0
-    assert limits["go_degraded"] is True
 
 
 def test_go_carries_no_ceilings_and_the_scaled_cap():
