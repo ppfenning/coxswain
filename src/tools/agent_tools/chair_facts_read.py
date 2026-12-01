@@ -457,6 +457,9 @@ def limits_facts(
     if month is not None:
         facts["month_fraction"] = month_fraction
         facts["month_verdict"] = month.verdict
+    if assessment.verdict == "go_degraded":
+        facts["tier_ceiling"] = assessment.tier_ceiling
+        facts["effort_ceiling"] = assessment.effort_ceiling
     return facts
 
 
