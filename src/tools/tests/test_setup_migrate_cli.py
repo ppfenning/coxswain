@@ -174,6 +174,27 @@ def test_bare_command_changes_nothing_and_prints_the_closing_line(layout, capsys
     assert tree(layout.installs.parent) == before and not layout.uv_log.exists()
 
 
+def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys):
+    repos = tmp_path / "repos" / "coxswain"
+    (repos / "src" / "graphs").mkdir(parents=True)
+    layout.profile.write_text(
+        "team: demo\n"
+        f"cartridges_dir: {layout.cartridges}\n"
+        f"skills_roots: [{repos}/src/cartridges/skills-plugins]\n"
+        f"harness_dir: {repos}/src/graphs\n"
+        f"umbrella_dir: {repos}\n"
+    )
+    (layout.user / ".config" / "agent-tools" / "home").unlink()
+    assert run(dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert "already final" not in out and "rewrite_setting home_record" in out
+    for key in ("skills_roots", "harness_dir", "umbrella_dir"):
+        assert any(f"rewrite_profile_key {key} " in line and "-> " in line and str(layout.checkout) in line.split(" -> ")[-1]
+                   for line in out.splitlines())
+    assert not [line for line in out.splitlines() if str(repos) in line.split(" -> ")[-1]]
+    assert not [line for line in out.splitlines() if " tool " in line and str(repos) in line]
+
+
 def test_dry_run_behaves_like_the_bare_command(layout, capsys):
     assert run() == 0
     bare = capsys.readouterr().out

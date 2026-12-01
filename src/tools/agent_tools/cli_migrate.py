@@ -91,10 +91,12 @@ def _migrate_target_tag(checkout: Path, url: str, to: str | None) -> str | None:
 
 def _migrate_locations(locs):
     """Edge. The locations the migration works in: the folder of a `cox install --root` install, read from the
-    profile's harness_dir and holding the umbrella checkout, else the home's (`setup_migrate.install_locations`)."""
+    profile's harness_dir and holding the umbrella checkout, else the home's (`setup_migrate.install_locations`).
+    A checkout already under the home's installs folder wins over the profile's folder."""
     folder = setup_migrate.profile_install_folder(_migrate_profile(locs).get("harness_dir"), posixpath.dirname(locs.config))
     present = bool(folder) and Path(folder, setup_migrate.UMBRELLA).is_dir()
-    return setup_migrate.install_locations(locs, folder, present)
+    home_checkout = Path(setup_install.layout(locs.installs).checkout).is_dir()
+    return setup_migrate.install_locations(locs, folder, present, home_checkout)
 
 
 def _migrate_venv_current(checkout: Path) -> bool:
