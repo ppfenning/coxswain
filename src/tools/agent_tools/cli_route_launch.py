@@ -19,7 +19,7 @@ import yaml
 
 from agent_tools.cli_board import _launch_rows_then_export, _merge_initiative_tickets, _merging_into
 from agent_tools.cli_board import initiative_tickets as _initiative_tickets
-from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none, _stored_work_items, workspace_git_on
+from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none, _stored_work_items
 from agent_tools.cli_lake import _lake_provider
 from agent_tools.cli_land import (
     _initiative_target_branch,
@@ -945,13 +945,16 @@ def _routing_profile_or_empty(a: argparse.Namespace) -> dict:
 
 
 def _published_cartridges(runs_dir: Path, profile: Mapping) -> str | None:
-    """Edge. The sha of the chair's cartridges, published to the store, when lanes read them from there: the
-    workspace is out of git, the store is shared, and the workspace holds a cartridges directory. None keeps the copy
-    by rsync (`profile` is the routing profile). A publish that fails also returns None, after saying so: the launch then copies them as before."""
+    """Edge. The sha of the chair's cartridges, published to the store, whether the workspace is in git or out of it:
+    the store is shared and the workspace holds a cartridges directory. None keeps the copy by rsync (`profile` is
+    the routing profile and no longer decides). A publish that fails also returns None, after saying so: the launch then copies them as before."""
     from agent_tools import cartridge_snapshot, courier_bus
 
+    # The fetch step the sha buys writes with --replace into the host's `cartridges` directory. In a workspace in git
+    # that directory is tracked, so a lane host's uncommitted edit there is overwritten by the snapshot. The rsync it
+    # replaces mirrored with --delete and did the same. A caller-side guard, if one is wanted, is its own change.
     folder = _workspace_cartridges(runs_dir)  # the same directory the rsync copies
-    if workspace_git_on(profile) or folder is None or not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
+    if folder is None or not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
         return None
     try:
         return cartridge_snapshot.publish(runs_dir, runs_dir.parent / folder)

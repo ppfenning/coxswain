@@ -127,7 +127,7 @@ def test_the_chair_publishes_only_when_lanes_read_the_store(tmp_path: Path, stor
     monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)
     sha = cli._published_cartridges(runs_dir, _profile(tmp_path, git=False))
     assert sha == cs.sha_of(cs.read_tree(tmp_path / "ws" / "cartridges"))
-    assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=True)) is None, "a workspace in git keeps the copy"
+    assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=True)) == sha, "a workspace in git publishes the same snapshot"
     monkeypatch.setattr(courier_bus, "uses_store", lambda path: False)
     assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=False)) is None, "a store only this machine has cannot serve a lane"
     monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)
