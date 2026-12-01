@@ -14,6 +14,18 @@ def test_a_value_already_set_is_kept():
     assert cli.lane_capacity_env({"COX_LANE_CAPACITY": "7"}, 3) == {"COX_LANE_CAPACITY": "7"}
 
 
+def test_a_capacity_of_zero_states_nothing():
+    assert cli.lane_capacity_env({"PATH": "/bin"}, 0) == {"PATH": "/bin"}
+
+
+def test_a_negative_capacity_states_nothing():
+    assert "COX_LANE_CAPACITY" not in cli.lane_capacity_env({"PATH": "/bin"}, -1)
+
+
+def test_a_value_already_set_survives_a_capacity_of_zero():
+    assert cli.lane_capacity_env({"COX_LANE_CAPACITY": ""}, 0) == {"COX_LANE_CAPACITY": ""}
+
+
 def test_the_input_is_not_mutated():
     env = {"PATH": "/bin"}
     cli.lane_capacity_env(env, 3)
