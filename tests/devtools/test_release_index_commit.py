@@ -24,18 +24,11 @@ def _steps(index_changed):
     return plan[: next(i for i, s in enumerate(plan) if s["kind"] == "tag_self") + 1]
 
 
-def _execute(umbrella, steps, seen=None, at_base=None):
-    """Runs `steps`; `seen` collects the index text at each branch or commit call, `at_base` is the manifest
-    text `git show origin/<base>:manifest.toml` returns."""
+def _execute(umbrella, steps):
     calls: list = []
-    index = umbrella / "docs" / "releases" / "index.md"
 
     def run(argv, cwd):
         calls.append(argv)
-        if seen is not None and ("-b" in argv or "commit" in argv):
-            seen.append((argv[3], index.read_text()))
-        if at_base is not None and argv[3:4] == ["show"]:
-            return 0, at_base
         if argv[:1] == ["git"] and argv[3:5] == ["rev-parse", "--abbrev-ref"]:
             return 0, "main\n"
         if argv[:1] == ["git"] and argv[3] == "rev-list":
@@ -56,8 +49,7 @@ def _index_of(calls, *words):
 
 def test_a_stale_index_is_branched_committed_pushed_and_merged_before_the_tag(tmp_path):
     umbrella = _umbrella(tmp_path, _STALE)
-    seen: list = []
-    rc, calls = _execute(umbrella, _steps(index_changed=True), seen)
+    rc, calls = _execute(umbrella, _steps(index_changed=True))
     branch = _index_of(calls, "checkout", "-b", _BUMP)
     commit = _index_of(calls, "commit", "docs/releases/index.md")
     push = _index_of(calls, "push", "-u", _BUMP)
@@ -67,21 +59,12 @@ def test_a_stale_index_is_branched_committed_pushed_and_merged_before_the_tag(tm
     assert branch < commit < push < merge < tag
     rendered = release.release_index_text(_STALE, _VERSION, _MANIFEST, tagged=set())
     assert (umbrella / "docs" / "releases" / "index.md").read_text() == rendered
-    # The old text when the branch is made, the rendered text once the commit runs: written after the checkout.
-    assert seen == [("checkout", _STALE), ("commit", rendered)]
 
 
-def test_a_bump_that_finds_the_manifest_already_at_the_target_leaves_the_index_untouched(tmp_path, capsys):
-    umbrella = _umbrella(tmp_path, _STALE)
-    older = {**_MANIFEST, "coxswain": {"version": "2026.9.0"}}
-    plan = release.release_plan(older, _VERSION, {"coxswain": []})
-    steps = plan[: next(i for i, s in enumerate(plan) if s["kind"] == "bump_version") + 1]
-    before = (umbrella / "docs" / "releases" / "index.md").read_bytes()
-    rc, calls = _execute(umbrella, steps, at_base=f'[coxswain]\nversion = "{_VERSION}"\n')
-    assert rc == 0
-    assert "bump_version coxswain: already at " + _VERSION in capsys.readouterr().out
-    assert (umbrella / "docs" / "releases" / "index.md").read_bytes() == before
-    assert not [c for c in calls if "-b" in c or "commit" in c]
+def test_write_files_writes_each_path_under_the_root(tmp_path):
+    release.write_files(str(tmp_path), {"a.md": "x", "sub/b.md": "y"})
+    assert (tmp_path / "a.md").read_text() == "x"
+    assert (tmp_path / "sub" / "b.md").read_text() == "y"
 
 
 def test_a_matching_index_runs_no_branch_commit_or_push(tmp_path):

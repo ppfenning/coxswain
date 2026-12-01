@@ -502,6 +502,14 @@ def push_argv(directory: str, version: str) -> list[str]:
     return ["git", "-C", directory, "push", "origin", "v" + version]
 
 
+def write_files(root: str, files: dict[str, str]) -> None:
+    """Writes each `files` text to its path under `root`, creating missing parent directories."""
+    for rel, text in files.items():
+        target = Path(root) / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+
 def bumped_version_line(text: str, to: str) -> str:
     """`text` (a pyproject.toml or manifest.toml) with its first top-level
     `version = "..."` line rewritten to `to`; unchanged if none is found."""

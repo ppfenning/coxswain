@@ -22,6 +22,7 @@ import time
 import tomllib
 import urllib.request
 from collections.abc import Callable, Collection, Mapping
+from functools import partial
 from pathlib import Path
 
 from agent_tools import release_version
@@ -439,8 +440,7 @@ def _release_bump_version(umbrella: str, manifest_file: Path, to: str, branch: s
             pyproject_path.write_text(release.bumped_version_line(pyproject_path.read_text(), to))
         if "uv.lock" in paths:
             lock_path.write_text(release.bumped_uv_lock_text(lock_path.read_text(), package_name, to))
-        for rel, text in (extra_files or {}).items():
-            (Path(umbrella) / rel).write_text(text)
+        release.write_files(umbrella, extra_files or {})
 
     return _release_bump(umbrella, branch, commit_subject, paths, write, run, start_point)
 
@@ -1045,7 +1045,7 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
                 continue
             ok, detail = _release_bump_version(umbrella, manifest_file, step["to"], step["branch"],
                                                 step["commit_subject"], release.rejoined(steps), run,
-                                                {"docs/releases/index.md": pending_index} if pending_index else None,
+                                                {"docs/releases/index.md": pending_index} if pending_index is not None else None,
                                                 _base_start(step))
             if not ok:
                 print(f"FAILED bump_version {step['component']}: {detail}")
@@ -1058,7 +1058,7 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
                 continue
             # The index is written here, after the branch checkout, never by the notes step.
             ok, detail = _release_bump(umbrella, step["branch"], step["commit_subject"], step["paths"],
-                                       lambda p=step["paths"][0], t=pending_index: (Path(umbrella) / p).write_text(t),
+                                       partial(release.write_files, umbrella, {step["paths"][0]: pending_index}),
                                        run, _base_start(step))
             if not ok:
                 print(f"FAILED commit_index {step['component']}: {detail}")

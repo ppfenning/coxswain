@@ -66,8 +66,9 @@ def _notes() -> str:
             f"Cut with `--allow-no-rehearsal`: {_REASON}.\n")
 
 
-def _umbrella_origin(env, tmp_path: Path) -> Path:
-    """`main` at A then C, and `release/<version>` at B: A plus the bump, as an interrupted cut leaves it."""
+def _umbrella_origin(env, tmp_path: Path, index: str | None = None) -> Path:
+    """`main` at A then C, and `release/<version>` at B: A plus the bump, as an interrupted cut leaves it.
+    A carries `index` as its releases index, by default the one that already names `_V`."""
     origin = tmp_path / "origins" / "ppfenning" / "coxswain.git"
     _git(env, "init", "-q", "--bare", str(origin))
     seed = tmp_path / "seed-coxswain"
@@ -76,7 +77,8 @@ def _umbrella_origin(env, tmp_path: Path) -> Path:
     _commit(env, seed, {"manifest.toml": _MANIFEST_AT.format(v="2026.11.0"),
                         "pyproject.toml": _PYPROJECT_AT.format(v="2026.11.0"),
                         f"docs/releases/{_V}.md": _notes(),
-                        "docs/releases/index.md": release.release_index_text("", _V, bumped, tagged=set())},
+                        "docs/releases/index.md": release.release_index_text("", _V, bumped, tagged=set())
+                        if index is None else index},
             "the release notes")
     _git(env, "-C", str(seed), "push", "-q", "origin", "main")
     _git(env, "-C", str(seed), "checkout", "-q", "-b", _BRANCH)
@@ -107,18 +109,22 @@ def _tap_origin(env, tmp_path: Path) -> Path:
     return origin
 
 
-@pytest.fixture
-def world(tmp_path):
+def _world(tmp_path, index: str | None = None):
     if subprocess.run(["git", "--version"], capture_output=True, timeout=_TIMEOUT).returncode != 0:
         pytest.skip("no git on PATH")
     env = _environment(tmp_path)
-    umbrella_origin = _umbrella_origin(env, tmp_path)
+    umbrella_origin = _umbrella_origin(env, tmp_path, index)
     tap_origin = _tap_origin(env, tmp_path)
     work = tmp_path / "work"
     work.mkdir()
     _git(env, "clone", "-q", str(umbrella_origin), str(work / "coxswain"))
     _git(env, "clone", "-q", str(tap_origin), str(work / release.TAP_CHECKOUT))
     return env, work, umbrella_origin
+
+
+@pytest.fixture
+def world(tmp_path):
+    return _world(tmp_path)
 
 
 def _release(env, work: Path) -> subprocess.CompletedProcess:
@@ -174,19 +180,37 @@ def test_a_rerun_after_a_merge_back_that_kept_its_branch_opens_no_pull_request(w
     assert len([call for call in state["calls"] if call[:2] == ["pr", "create"]]) == 1
 
 
-def test_a_rerun_whose_bump_is_landed_leaves_a_stale_index_uncommitted_nowhere_and_reaches_merge_back(world):
+def _stale_index() -> str:
+    """A releases index that names only the previous version."""
+    return release.release_index_text("", "2026.11.0", tomllib.loads(_MANIFEST_AT.format(v="2026.11.0")), tagged=set())
+
+
+def test_a_rerun_whose_release_branch_lacks_the_index_commits_it_there_and_leaves_the_checkout_clean(tmp_path):
+    env, work, origin = _world(tmp_path, _stale_index())
+    umbrella = work / "coxswain"
+    index = "docs/releases/index.md"
+
+    rerun = _release(env, work)
+    assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+    assert f"commit_index coxswain: {index} on {_BRANCH}-bump" in rerun.stdout
+    assert f"merge_back coxswain: {_BRANCH} merged into main" in rerun.stdout
+    landed = _git(env, "--git-dir", str(origin), "show", f"refs/heads/main:{index}")
+    assert f"## `{_V}`" in landed
+    assert _git(env, "-C", str(umbrella), "status", "--porcelain") == ""
+    assert _git(env, "-C", str(umbrella), "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+
+def test_a_rerun_with_a_landed_bump_leaves_the_checkout_clean_and_reaches_merge_back(world):
     env, work, origin = world
     umbrella = work / "coxswain"
     # The checkout's index holds a section for an older version only, so the notes step renders a different one
     # for _V. The plan reads the release branch's index, which is current, so no step lands the rendered text.
-    older = tomllib.loads(_MANIFEST_AT.format(v="2026.11.0"))
-    stale = release.release_index_text("", "2026.11.0", older, tagged=set())
-    _commit(env, umbrella, {"docs/releases/index.md": stale}, "docs: an index without the new version")
+    _commit(env, umbrella, {"docs/releases/index.md": _stale_index()}, "docs: an index without the new version")
     _git(env, "-C", str(umbrella), "push", "-q", "origin", "main")
 
     rerun = _release(env, work)
     assert rerun.returncode == 0, rerun.stdout + rerun.stderr
     assert "commit_index" not in rerun.stdout  # the release branch's own index is current: nothing to land
     assert f"merge_back coxswain: {_BRANCH} merged into main" in rerun.stdout
-    assert _git(env, "-C", str(umbrella), "status", "--porcelain", "--", "docs/releases/index.md") == ""
+    assert _git(env, "-C", str(umbrella), "status", "--porcelain") == ""
     assert _git(env, "-C", str(umbrella), "rev-parse", "--abbrev-ref", "HEAD") == "main"
