@@ -168,6 +168,7 @@ def test_gather_manifest_facts_reads_the_pages_and_notes_named_by_facts_plan(tmp
         "manifest": manifest,
         "manifest_path": str(manifest_path),
         "component_pages": {"cox": "cox is at v0.2.0"},
+        "component_page_files": {"cox": paths["component_docs"]["cox"]},
         "notes_page": "cox landed",
     }
 
@@ -244,6 +245,15 @@ def test_check_manifest_falls_back_to_the_flat_md_page_keyed_by_component_name(t
     facts = _gathered_facts(tmp_path, {"docs/components/cox.md": "cox is at v0.2.0"})
     assert facts["component_pages"] == {"cox": "cox is at v0.2.0"}
     assert check_manifest(facts) == []
+
+
+def test_check_manifest_of_a_stale_flat_page_names_the_flat_file_it_read(tmp_path):
+    facts = _gathered_facts(tmp_path, {"docs/components/cox.md": "cox is at v0.1.0"})
+    flat = str(tmp_path / "docs" / "components" / "cox.md")
+    assert facts["component_page_files"] == {"cox": flat}
+    assert check_manifest(facts) == [
+        Drift("manifest", str(tmp_path / "manifest.toml"), None, flat, 1, f"update {flat} to v0.2.0"),
+    ]
 
 
 def test_check_manifest_with_neither_page_adds_the_index_md_path(tmp_path):
