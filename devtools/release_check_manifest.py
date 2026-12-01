@@ -26,12 +26,13 @@ def check_manifest(facts: Mapping) -> list[Drift]:
     version = manifest.get("coxswain", {}).get("version")
     manifest_file = facts.get("manifest_path", "manifest.toml")
     component_docs = facts.get("component_docs", {})
+    page_files = facts.get("component_page_files", {})
     pages = facts.get("component_pages", {})
     notes_file = facts.get("release_notes") or (f"docs/releases/{version}.md" if version else "docs/releases/<version>.md")
     notes_page = facts.get("notes_page")
 
     def page_drift(name: str, spec: Mapping) -> Drift | None:
-        page_file = component_docs.get(name, f"docs/components/{name}/index.md")
+        page_file = page_files.get(name) or component_docs.get(name, f"docs/components/{name}/index.md")
         page = pages.get(name)
         target_version = str(spec.get("tag") or "").lstrip("v") or version
         if page is None:
@@ -71,5 +72,6 @@ def gather_manifest_facts(
         "manifest": manifest,
         "manifest_path": manifest_path,
         "component_pages": component_pages,
+        "component_page_files": {name: str(p) for name, p in found.items() if p is not None},
         "notes_page": notes_page,
     }
