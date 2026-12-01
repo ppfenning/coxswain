@@ -20,7 +20,6 @@ LIMIT = 2000
 
 # The modules over LIMIT, each at most this many lines. Empty when H9 is done.
 OVER_LIMIT: dict[str, int] = {
-    "src/graphs/graphs/delivery/lifecycle_propose.py": 2680,
     "devtools/cli.py": 2015,
 }
 
