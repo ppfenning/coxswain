@@ -62,7 +62,7 @@ from agent_tools.cli_lazy import (
     unit_env,
 )
 from agent_tools.cli_runs_fetch import _lane_host_candidates, _profile_lane_hosts
-from agent_tools.cli_setup_store import _doctor_profile, _probe_store, _unit_env_loaded
+from agent_tools.cli_setup_store import _doctor_profile, _probe_store, _read_bytes_or_none, _unit_env_loaded
 from agent_tools.cli_views import _dash_dirs
 
 
@@ -685,6 +685,31 @@ def _doctor_steward_rows(profile: dict | None) -> list[dict]:
     return [doctor.steward_row(chair_facts.steward_asked_for(raw))]
 
 
+def _is_lane_host(rows: list[dict], name: str) -> bool:
+    """Pure. A hosts row for `name` that is active and carries a capacity above zero."""
+    return any(r.get("name") == name and r.get("state") == "active" and int(r.get("capacity") or 0) > 0 for r in rows)
+
+
+def _doctor_privacy_names_rows(profile: dict | None) -> list[dict]:
+    """Edge. The privacy check names row: on a lane host, whether the units' env files carry COXSWAIN_CLEAN_DENY.
+    It reads those files, not this process's environment, which `_unit_env_loaded` has already filled from them.
+    Skipped without a profile or a workspace."""
+    workspace = (profile or {}).get("workspace_dir")
+    if not workspace:
+        return [doctor._skip("privacy check names")]
+    from agent_tools import lander_cli
+
+    lane_host = _is_lane_host(run_store.hosts(Path(workspace).expanduser() / "runs"), socket.gethostname())
+    home = Path.home()
+    unit_paths = [chair_service.unit_path(home), chair_service.chair_plist_path(home), lander_cli.unit_path(home)]
+    unit_texts = [unit_env.decode_text(_read_bytes_or_none(path)) for path in unit_paths]
+    files = unit_env.units_environment_files(unit_texts, unit_env.env_file_path(str(home)), str(home))
+    reads = [_read_bytes_or_none(Path(path).expanduser()) for path in files]
+    values, _ = unit_env.read_env_files((unit_env.decode_text(data) for data in reads), sys.platform)
+    return [doctor.privacy_check_names_row(lane_host, any(data is not None for data in reads),
+                                           values.get("COXSWAIN_CLEAN_DENY"), files[0])]
+
+
 def _smoke_postgres_facts(target: smoke_warm.Target) -> tuple[smoke_warm.Inspected | None, bool]:
     """Edge. The container as docker reports it, and whether a docker daemon answered."""
     if shutil.which("docker") is None:
@@ -810,6 +835,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_extras_rows(),
         *_doctor_tmpdir_rows(profile),
         *_doctor_steward_rows(profile),
+        *_doctor_privacy_names_rows(profile),
         *_doctor_lane_rows(profile),
         *_doctor_smoke_postgres_rows(fix=fix, out=out),
         *_doctor_log_rows(profile, fix=fix, out=out),

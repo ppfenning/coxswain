@@ -521,6 +521,27 @@ def steward_row(asked_for: bool) -> dict:
     return {"check": _STEWARD, "ok": True, "detail": "retired; the lander merges phases and lands initiatives (cox lander run)"}
 
 
+_PRIVACY_NAMES = "privacy check names"
+_CLEAN_DENY = "COXSWAIN_CLEAN_DENY"
+
+
+def privacy_check_names_row(lane_host: bool, file_found: bool, value: str | None, path: str) -> dict:
+    """A lane host's units must see COXSWAIN_CLEAN_DENY in their env file, as a regex `check_clean.py` can compile.
+    The detail names `path` and never carries `value`."""
+    if not lane_host:
+        return {"check": _PRIVACY_NAMES, "ok": True, "detail": "not a lane host"}
+    if not value:
+        where = path if file_found else f"{path} (no such file yet)"
+        return {"check": _PRIVACY_NAMES, "ok": False,
+                "detail": f"{_CLEAN_DENY} is not set in {where}; set it there (`cox setup unit-env` writes that file)"}
+    try:
+        re.compile(value)
+    except re.error:
+        return {"check": _PRIVACY_NAMES, "ok": False,
+                "detail": f"{_CLEAN_DENY} in {path} is not a usable regex; check_clean.py exits 2 on it; fix it there"}
+    return {"check": _PRIVACY_NAMES, "ok": True, "detail": f"{_CLEAN_DENY} is set in {path}"}
+
+
 def _marketplace_registered_row(listing: Mapping[str, str] | None) -> dict:
     """`listing` maps marketplace name to source text from `claude plugin marketplace list`; None when claude is absent."""
     if listing is None:
