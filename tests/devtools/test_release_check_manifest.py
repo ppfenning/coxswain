@@ -223,6 +223,45 @@ def test_check_manifest_mirroring_the_umbrella_layout_has_zero_drift(tmp_path):
     assert check_manifest(facts) == []
 
 
+def _gathered_facts(tmp_path, pages: dict[str, str]) -> dict:
+    manifest = {"coxswain": {"version": "0.2.0"}, "components": {"cox": {"tag": "v0.2.0"}}}
+    plan = facts_plan(str(tmp_path), manifest)
+    for rel, text in {**pages, "docs/releases/0.2.0.md": "cox landed"}.items():
+        page = tmp_path / rel
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(text)
+    gathered = gather_manifest_facts(manifest, str(tmp_path / "manifest.toml"), plan["component_docs"], plan["release_notes"])
+    return {**plan, **gathered}
+
+
+def test_check_manifest_reads_a_page_that_exists_only_at_the_index_md_path(tmp_path):
+    facts = _gathered_facts(tmp_path, {"docs/components/cox/index.md": "cox is at v0.2.0"})
+    assert facts["component_pages"] == {"cox": "cox is at v0.2.0"}
+    assert check_manifest(facts) == []
+
+
+def test_check_manifest_falls_back_to_the_flat_md_page_keyed_by_component_name(tmp_path):
+    facts = _gathered_facts(tmp_path, {"docs/components/cox.md": "cox is at v0.2.0"})
+    assert facts["component_pages"] == {"cox": "cox is at v0.2.0"}
+    assert check_manifest(facts) == []
+
+
+def test_check_manifest_with_neither_page_adds_the_index_md_path(tmp_path):
+    facts = _gathered_facts(tmp_path, {})
+    index = str(tmp_path / "docs" / "components" / "cox" / "index.md")
+    assert facts["component_pages"] == {}
+    assert check_manifest(facts) == [
+        Drift("manifest", str(tmp_path / "manifest.toml"), None, index, None, f"add {index} for cox"),
+    ]
+
+
+def test_check_manifest_default_page_path_for_a_component_without_a_planned_path_is_index_md():
+    facts = {"manifest": {"components": {"cox": {}}}, "component_pages": {}, "notes_page": "cox"}
+    assert [d.correction for d in check_manifest(facts)] == [
+        "add docs/components/cox/index.md for cox",
+    ]
+
+
 def test_check_manifest_asks_no_notes_mention_of_a_component_before_its_since_version():
     facts = {
         "manifest": {"coxswain": {"version": "0.2.0"}, "components": {"cox": {"tag": "v0.1.0", "since": "0.3.0"}}},

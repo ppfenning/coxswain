@@ -31,7 +31,7 @@ def check_manifest(facts: Mapping) -> list[Drift]:
     notes_page = facts.get("notes_page")
 
     def page_drift(name: str, spec: Mapping) -> Drift | None:
-        page_file = component_docs.get(name, f"docs/components/{name}.md")
+        page_file = component_docs.get(name, f"docs/components/{name}/index.md")
         page = pages.get(name)
         target_version = str(spec.get("tag") or "").lstrip("v") or version
         if page is None:
@@ -54,10 +54,18 @@ def check_manifest(facts: Mapping) -> list[Drift]:
     return page_drifts + notes_drifts
 
 
+def _page_path(name: str, planned: str) -> Path | None:
+    """The planned <name>/index.md page, else the flat <name>.md beside its directory, else None."""
+    index = Path(planned)
+    flat = index.parent.parent / f"{name}.md"
+    return next((p for p in (index, flat) if p.exists()), None)
+
+
 def gather_manifest_facts(
     manifest: Mapping, manifest_path: str, component_docs: Mapping[str, str], release_notes: str | None
 ) -> dict:
-    component_pages = {name: Path(path).read_text() for name, path in component_docs.items() if Path(path).exists()}
+    found = {name: _page_path(name, path) for name, path in component_docs.items()}
+    component_pages = {name: p.read_text() for name, p in found.items() if p is not None}
     notes_page = Path(release_notes).read_text() if release_notes and Path(release_notes).exists() else None
     return {
         "manifest": manifest,
