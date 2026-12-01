@@ -1,0 +1,7608 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Agents pull the oars. You hold the tiller. Every stroke on the record.">
+      
+      
+      
+      
+        <link rel="prev" href="../design/event-driven-chair/">
+      
+      
+        <link rel="next" href="../methodology/crew-and-seats/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.7">
+    
+    
+      
+        <title>Smoke suite - Coxswain</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.ec1eaa64.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/palette.css">
+    
+      <link rel="stylesheet" href="../assets/sprite.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#smoke-suite" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+        <aside class="md-banner">
+          <div class="md-banner__inner md-grid md-typeset">
+            
+            
+
+<span class="cox-shell-track" aria-hidden="true"><span class="cox-shell"></span></span>
+Coxswain is in beta — versions may change between releases
+
+
+          </div>
+          
+        </aside>
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Coxswain" class="md-header__button md-logo" aria-label="Coxswain" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Coxswain
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Smoke suite
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../start/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Start here
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../install/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Install
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../methodology/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Methodology
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../customize/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Customize
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../components/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Components
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/cli/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../releases/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Releases
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Coxswain" class="md-nav__button md-logo" aria-label="Coxswain" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Coxswain
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../start/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start here
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start here
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../start/loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The loop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../install/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Install
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/machines/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported machines
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../install/providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Providers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../methodology/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Methodology
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Methodology
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hardening/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hardening plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../design/event-driven-chair/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Design: the event-driven chair (proposed)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Smoke suite
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Smoke suite
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-harness-provides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the harness provides
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#harness-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Harness tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#operator-commands-and-the-feed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operator commands and the feed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#contract-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contract tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#forge-and-edge-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forge and edge tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-phase-check-needs-no-forge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The phase check needs no forge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-it-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where it runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-warm-postgres" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The warm Postgres
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adding-a-smoke-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adding a smoke test
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-sandbox-forge-and-what-it-leaves-to-github" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The sandbox forge, and what it leaves to GitHub
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-fakes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known fakes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/crew-and-seats/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew and seats
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/cartridges/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cartridges
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_4_7" id="__nav_4_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graphs
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_4_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Graphs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graphs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/initiative-decompose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    initiative-decompose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/lifecycle-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lifecycle-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/phase-validate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    phase-validate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/review-diff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    review-diff
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/rescue-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    rescue-review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/phase-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    phase-review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/coxswain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    coxswain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/epic-reconcile/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    epic-reconcile
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/retro-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    retro-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/triage-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    triage-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/triage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    triage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/sweep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    sweep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/graphs/epic-driver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The epic driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/budgets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Budgets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/landing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Landing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../methodology/records/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Records
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../customize/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Customize
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Customize
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/team-cartridge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Team cartridge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/fragments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fragments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/providers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Providers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/policy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Policy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP server
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/write-a-skill/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a skill
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/write-a-graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write a graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/dashboards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dashboards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/lake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The lake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/efficiency/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Efficiency
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/merge-queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Merge queue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/several-machines/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Several machines
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/autonomous-chair/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Autonomous chair
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../customize/chair-cutover/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chair cutover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Components
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Components
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/cartridges/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cartridges
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Cartridges
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/cartridges/readme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    README
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/graphs/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graphs
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Graphs
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/readme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    README
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/GRAPH-CONTRACT/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What a graph must satisfy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/RUNBOOK-TRUST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Trust is earned per runbook entry
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/graphs/docs/graphs/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_3_5" id="__nav_6_3_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_3_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_3_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Graph reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/coxswain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    coxswain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/epic-reconcile/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    epic-reconcile
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/initiative-decompose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    initiative-decompose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/lifecycle-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lifecycle-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/phase-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    phase-review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/phase-validate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    phase-validate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/rescue-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    rescue-review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/retro-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    retro-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/review-diff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    review-diff
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/sweep/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    sweep
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/triage-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    triage-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/docs/graphs/triage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    triage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_3_6" id="__nav_6_3_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Specifications
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_3_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_3_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Specifications
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/graphs/delivery/epic-swarm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    epic-swarm
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/graphs/delivery/initiative-decompose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    initiative-decompose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/graphs/delivery/lifecycle-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lifecycle-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/graphs/ops/coxswain/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    coxswain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/graphs/ops/epic-reconcile/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    epic-reconcile
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/graphs/ops/retro-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    retro-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/graphs/graphs/ops/triage-propose/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    triage-propose
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/tools/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tools
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_4" id="__nav_6_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tools
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/tools/readme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    README
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/crew/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crew
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_5" id="__nav_6_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Crew
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/crew/readme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    README
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/dash/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dash
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6_6" id="__nav_6_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Dash
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../components/dash/readme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    README
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/cli/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_7_1" id="__nav_7_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_7_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    CLI reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/chair/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    chair
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/console/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    console
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/courier/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    courier
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/dash/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    dash
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/dev/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    dev
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/epic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    epic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/home/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/host/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    host
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/inbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    inbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/lake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/lander/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lander
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/mcp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    mcp
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/plan/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    plan
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/pr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    pr
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    release
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/route/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    route
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/router/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    router
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/session/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    session
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/settings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    settings
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/stats/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    stats
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/steward/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    steward
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    upgrade
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/usage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    usage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/versions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    versions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/worker/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    worker
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../releases/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Releases
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_8" id="__nav_8_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Releases
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../monorepo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    From 0.47 to the monorepo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.12.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.12.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.9/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.9
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.8/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.8
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.7/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.7
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.6/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.6
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.4/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.4
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.3
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.11.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.11.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.10.5/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.10.5
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.10.4/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.10.4
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.10.3/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.10.3
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.10.2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.10.2
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.10.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.10.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/2026.10.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2026.10.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../release-rehearsal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Release rehearsal
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.47.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.47.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.46.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.46.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.45.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.45.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.44.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.44.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.43.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.43.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.42.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.42.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.41.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.41.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.40.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.40.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.39.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.39.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.39.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.39.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.38.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.38.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.37.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.37.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.36.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.36.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.35.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.35.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.34.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.34.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.33.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.33.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.32.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.32.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.31.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.31.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.30.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.30.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.29.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.29.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.28.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.28.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.27.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.27.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.27.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.27.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.26.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.26.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.25.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.25.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.25.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.25.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.24.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.24.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.23.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.23.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.23.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.23.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.22.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.22.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.21.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.21.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.20.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.20.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.19.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.19.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.18.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.18.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.17.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.17.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.16.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.16.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.15.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.15.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.14.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.14.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.13.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.13.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.12.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.12.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.12.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.12.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.11.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.11.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.10.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.10.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.9.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.9.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.8.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.8.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.7.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.7.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.6.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.6.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.5.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.5.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.4.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.4.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.3.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.3.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.2.0/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.2.0
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../releases/0.1.0-beta.1/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0.1.0-beta.1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-harness-provides" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the harness provides
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#harness-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Harness tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#operator-commands-and-the-feed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Operator commands and the feed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#contract-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contract tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#forge-and-edge-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Forge and edge tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-phase-check-needs-no-forge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The phase check needs no forge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-it-runs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where it runs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-warm-postgres" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The warm Postgres
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#adding-a-smoke-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adding a smoke test
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-sandbox-forge-and-what-it-leaves-to-github" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The sandbox forge, and what it leaves to GitHub
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#known-fakes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known fakes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+<nav class="cox-page-nav" aria-label="Page navigation">
+  
+  <a class="cox-page-nav__prev" href="../design/event-driven-chair/">← Design: the event-driven chair (proposed)</a>
+  
+  
+  <a class="cox-page-nav__next" href="../methodology/crew-and-seats/">Crew and seats →</a>
+  
+</nav>
+
+                  
+
+
+
+<h1 id="smoke-suite">Smoke suite</h1>
+<p>The smoke suite runs real <code>cox</code> commands, the way a person or a unit runs them, against a real git repository, a
+real Postgres and a sandbox forge (a Forgejo container). Nothing in it is mocked, stubbed or faked. It is the second half of
+<a href="../hardening/#h10-functional-core-tests-that-prove-it-runs">H10</a>: unit tests cover the pure core, and the smoke suite
+proves the glue that calls it. It also holds H1's contract tests, one per process boundary that has broken.</p>
+<p>Run it from the repository root:</p>
+<div class="highlight"><pre><span></span><code>pytest<span class="w"> </span>-q<span class="w"> </span>-rs<span class="w"> </span>smoke
+</code></pre></div>
+<p>It needs <code>uv</code> and either <code>docker</code> or a Postgres you point it at. The forge tests (marked <code>forge</code>) also need <code>docker</code>.
+Without them it skips and says why. On the development machine, with a warm uv cache, <code>-m "not forge"</code> took 60 s
+(most of it the install and the Postgres container) and <code>-m forge</code> took 96 s (most of it the two edge upgrades). One
+run of both together took 3 min 13 s while other work loaded the machine.</p>
+<h2 id="what-the-harness-provides">What the harness provides</h2>
+<p>The fixtures live in <code>smoke/conftest.py</code>. Every decision they make (which Postgres to use, the <code>docker</code> argv, the
+sandbox environment, the profile text, whether the install is this tree) is a pure function in <code>smoke/plan.py</code>, tested
+without mocks in <code>tests/test_smoke_plan.py</code>.</p>
+<ul>
+<li><strong><code>install</code></strong> (once per session): <code>cox</code> installed from this checkout, with <code>[postgres,traces,lake]</code>, into a venv of its own with <code>uv pip install</code>.
+  The install is not editable. Before any test runs, the fixture compares every installed module, and every file
+  <code>[tool.setuptools.package-data]</code> lists, with the tree. A stale build or another checkout therefore cannot stand in
+  for this one (#1184, #1185), and the install's python, under the install's environment, must import <code>agent_tools</code>,
+  <code>harness</code> and <code>core</code> from that venv's site-packages. The venv sits at <code>&lt;install&gt;/.venv</code>. A profile whose <code>harness_dir</code> is <code>&lt;install&gt;</code>
+  therefore makes every harness child that <code>cox</code> starts run the same install.</li>
+<li><strong><code>postgres</code></strong> (once per session): the server named by <code>COX_SMOKE_POSTGRES_URL</code>, or else a container started with
+  <code>docker</code> on a random loopback port and removed at the end of the session. The image is <code>postgres:16</code> pinned by
+  digest (<code>plan.POSTGRES_IMAGE</code>). CI's service uses the same digest. The suite takes a URL only when it names one
+  loopback host (<code>localhost</code>, <code>127.0.0.1</code> or <code>::1</code>). It refuses a URL that lists several hosts (<code>a:5432,b:5432</code>), and
+  one whose query sets <code>host</code>, <code>hostaddr</code> or <code>service</code>, since libpq would connect wherever those say. A URL it
+  refuses fails the run, whether or not the run is required. Before using a URL the suite opens a TCP connection to
+  its host and port. If nothing answers, which way it goes depends on the URL:</li>
+<li><strong>The warm server's URL</strong> (<code>plan.WARM_URL</code>, <code>postgresql://postgres:smoke@127.0.0.1:55432/postgres</code>): the suite
+    falls back to a container per session, as if the variable were unset. A worker whose warm container is down still
+    runs its smoke.</li>
+<li><strong>Any other URL</strong>: the run fails. Whoever set it meant that server, and a silent fallback would hide that it is
+    down.</li>
+<li><strong><code>session_databases</code></strong> (once per session): the session's handle on its server's databases. Every smoke database is
+  named <code>smoke_&lt;session&gt;_&lt;created&gt;_...</code>, the session's id and the database's own creation time (epoch seconds) first,
+  so two sessions sharing one server never pick the same name. When a session starts, this fixture reaps every
+  <code>smoke_</code> database created more than 2 hours ago (<code>plan.STALE_AFTER_S</code>), which is how a killed session's databases
+  go, its template among them. The reap drops without <code>FORCE</code>, so Postgres refuses to drop a database someone is still
+  connected to, and the reap leaves it. The age is the database's own, not its session's. A name not shaped
+  <code>smoke_&lt;12 hex&gt;_&lt;epoch&gt;_</code> is left alone. At the end of the session it drops every database still carrying the
+  session's prefix. Roles are server-wide, so the roles a test makes are named the same way: a worker login is
+  <code>cox_w_smoke_&lt;session&gt;_&lt;created&gt;_&lt;hash&gt;</code> (<code>plan.worker_name</code>) and a store owner <code>smoke_&lt;session&gt;_&lt;created&gt;_owner_&lt;hash&gt;</code>
+  (<code>plan.scoped_name</code>). The session's end drops its roles after its databases, and the reap drops a killed session's
+  by age (<code>plan.stale_roles</code>), worker logins before other roles. A role something still depends on is left for the
+  next reap. Every name reaches SQL through <code>psycopg.sql.Identifier</code>.</li>
+<li><strong><code>store_template</code></strong> (once per session, after the reap): a database at the newest schema, named
+  <code>smoke_&lt;session&gt;_&lt;created&gt;_template</code> (<code>plan.template_name</code>). It is created and opened once by <code>harness.store_cli</code>,
+  so the schema migrations apply the way they do on any store, under the install's own sandboxed environment. The
+  caller's <code>PYTHONPATH</code>, <code>PG*</code> variables and HOME do not reach it. It is dropped at the end of the session.</li>
+<li><strong><code>store_url</code></strong> (per test): a fresh database on that server, <code>smoke_&lt;session&gt;_&lt;created&gt;_&lt;stem&gt;_&lt;hash&gt;</code>, a copy of
+  the template (<code>CREATE DATABASE ... TEMPLATE</code>), so the migrations run once per session and not once per test. It is
+  dropped after the test. The backup before a migration is proven on its own path, by <code>test_store_backup_pg_dump.py</code>.</li>
+<li><strong><code>sandbox</code></strong> (per test): a temporary home with a routing profile at <code>~/.config/agent-tools/profile.yaml</code>, a
+  provider profile naming the test's store, a workspace with <code>work/</code> and <code>runs/</code>, and a git config. Every <code>cox</code> runs
+  with HOME, the XDG roots and git's global config inside the sandbox, and with the install's <code>bin</code> first on PATH.
+  Nothing else comes from the caller except the locale. <code>sandbox.cox(...)</code> runs the installed <code>cox</code>.
+  <code>sandbox.harness(module, ...)</code> runs <code>python -m &lt;module&gt;</code> under the install's interpreter, the same interpreter
+  <code>cox</code> starts. <code>sandbox.store_rows()</code> reads the store back through <code>harness.store_queue</code>.</li>
+<li><strong><code>repo</code></strong> (per test): a clone at <code>~/src/app</code> of a bare origin in the test's temporary directory, with one
+  commit on <code>main</code> pushed.</li>
+<li><strong><code>forge</code></strong> (once per session): a Forgejo container (<code>plan.FORGEJO_IMAGE</code>, Forgejo 11 from Forgejo's own registry,
+  data.forgejo.org, pinned by digest; the pull is retried up to three times) published on one loopback port only, with sqlite on tmpfs, no ssh, no sign-up and Actions off. The fixture creates one admin
+  user and a token with <code>forgejo admin</code> inside the container. It is labelled and reaped like the Postgres container.</li>
+<li><strong><code>forge_sandbox</code></strong> (per test): the sandbox with <code>forge: auto</code> in its profile and <code>FORGEJO_BASE_URL</code> and
+  <code>FORGEJO_TOKEN</code> in its environment, so <code>cox</code> lands a repository whose origin is on the forge through
+  <code>forge_forgejo</code>, chosen by <code>forge_auto</code> as on a person's machine.</li>
+<li><strong><code>forge_repo</code></strong> (per test): a new repository on the forge with one commit on <code>main</code>, cloned at <code>~/src/app</code> with
+  the forge as its http origin. <code>forge_repo.report(sha, state)</code> reports a commit status, as a CI job would.
+  <code>forge_repo.pull(n)</code> and <code>forge_repo.branch_tip(branch)</code> read back what the forge holds. A branch answer is read
+  by the forge's own <code>forge_forgejo.parse_branch_tip</code>, imported from this tree: one of two exceptions to the rule below
+  that a smoke test does not import the code under test, so there is one reader of that answer, not two. The other is <code>test_unit_env_doctor.py</code>, which judges the doctor's rows by <code>doctor.failing_required</code>, the rule <code>cox upgrade</code> rolls back on.</li>
+<li><strong><code>edge_machine</code></strong> (per test): an edge machine laid out as <code>cox setup install</code> lays a home out. Its checkout at
+  <code>~/.local/share/coxswain/installs/coxswain</code> is this tree, cloned from the forge (<code>edge_origin</code>, once per module:
+  this tree's tracked files as one commit, so an untracked local file never reaches it, plus one newer commit, both reported green). The checkout sits at the older commit, its
+  venv is synced with <code>uv sync</code>, and <code>cox</code> is a uv tool editable from it, first on PATH. The profile says
+  <code>upgrade_channel: edge</code>. The sandboxed uv uses the caller's uv cache and managed-interpreter folders
+  (<code>plan.uv_env</code>), so a sync links what the caller already has instead of downloading it again. It <strong>reads and
+  writes</strong> both: a sync adds the packages it fetched to the caller's cache, and when no Python 3.14 is there uv may
+  install one into the caller's interpreter folder. Everything else of uv's stays in the sandbox, and a user
+  <code>uv.toml</code> (under the real <code>~/.config/uv</code>) is not read, since HOME and XDG_CONFIG_HOME point into the sandbox.</li>
+<li>
+<p><strong><code>object_store</code></strong> (once per session): a single-node Garage container (<code>plan.GARAGE_IMAGE</code>, pinned by digest)
+  with its S3 port on one loopback port only and its state on tmpfs. The fixture gives the node a layout, imports a
+  key it chose (so no output it reads carries the secret), creates one bucket and grants the key on it. It is
+  labelled and reaped like the Postgres container. The <code>install</code> carries the <code>traces</code> extra, so the doctor's bucket
+  probe has pyarrow.</p>
+</li>
+<li>
+<p><strong><code>launchable</code></strong> (per test): the sandbox set up so <code>cox route launch</code> can start the harness. It holds a team
+  cartridge <code>smoke</code> over the tree's <code>base</code> (<code>plan.team_cartridge_text</code>), with the smoke skills bound to a plugin
+  whose skill bodies are stubs (<code>plan.skill_plugin_files</code>) and a check that passes only once the scripted patch is
+  applied. A copy of the tree's <code>src/graphs/shell.py</code> sits beside the install's venv, where a checkout's
+  <code>src/graphs</code> holds it. The provider profile names the scripted runner and declares tool use, which the gate requires of a runner that edits files.
+  <code>launchable.scripted(answers)</code> writes the answers the scripted runner replays, for a launch and for <code>--scripted</code> alike, and <code>launchable.run(argv, cwd)</code> runs a harness argv.</p>
+</li>
+</ul>
+<p><code>launchable.lifecycle(repo, run_id)</code> makes one scripted lifecycle run, for the tests that read what a run left.</p>
+<h2 id="harness-tests">Harness tests</h2>
+<p>Every node of a graph is a model call. The release rehearsal and the forge tests avoid models by never running a
+graph. These tests run graphs, offline. The provider profile names the harness's own scripted runner
+(<code>runner: scripted</code>, with the answers file under <code>scripted:</code>), which replays canned answers by role through
+<code>runner.scripted.ScriptedRunner</code>. It stands in for the model and nothing else, so <code>cox route launch epic</code> itself runs
+end to end: cox resolves the profile, places the lane, checks the lane's interpreter and toolchain, builds the argv and
+the child environment (<code>route.child_env</code>), and starts the harness detached. The team cartridge and skills resolve for
+real, the patch is applied in a real worktree, and the cartridge's checks run there under the environment cox built.
+The gate, the merge onto the phase branch, the push and the store records are all real.</p>
+<p>The launch tests hold cox to the environment <code>route.child_env</code> builds. The <code>launchable</code> fixture puts a probe executable
+in the target repository's own venv (<code>&lt;repo&gt;/.venv/bin</code>, ignored by git). The <code>lane-probe</code> check (<code>command -v</code> that
+probe) passes only when that folder is on the check's PATH, and the <code>lane-env</code> check writes the trace dir and PATH the
+harness was given, which the epic test reads: <code>&lt;repo&gt;/.venv/bin</code> then the harness bin, first, and
+<code>AGENT_GRAPHS_TRACE_DIR</code> at <code>runs/ship-1-trace</code>. A <code>child_env</code> that drops PATH, or that skips both prefixes and the
+trace dir, fails both launch tests (checked by making each change in the tree and running them). The store's run row
+records <code>runner: scripted</code>, so a run whose approvals were canned answers never reads as a model's.</p>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Entry point</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test_harness_launch.py</code> (epic)</td>
+<td><code>cox route launch epic</code> -&gt; <code>shell.py epic</code> -&gt; <code>harness.cli.main</code> -&gt; <code>_run_graph</code> -&gt; <code>run_epic</code></td>
+<td>The launch returns with its pid file and launch record, and the detached harness completes the one-task epic with nothing quarantined. <code>epic/ship/p1</code> carries the built file, here and on origin. No worktree stays registered, the task is <code>approved</code> by <code>epic-driver:ship-1</code> and the run is <code>ok</code>. The <code>cox runs land ... --gate full --apply</code> that the run names then puts the file on origin's main and marks the task done.</td>
+</tr>
+<tr>
+<td><code>test_harness_launch.py</code> (dead run)</td>
+<td><code>cox route launch epic</code></td>
+<td>With no answers file, the harness takes its lease and then cannot build its runner. The store records the run <code>error</code> with its end time, and the lease is free, so the next launch, with the answers written, runs <code>ship-2</code> to completion.</td>
+</tr>
+<tr>
+<td><code>test_harness_launch.py</code> (lifecycle)</td>
+<td><code>shell.py lifecycle --scripted ... --repo ... --result-out ...</code>, the generic <code>_run_graph</code> branch</td>
+<td>The patch is applied in a worktree of the repository and both checks pass there. The gate records one gated proposal, the result file says so, the worktree is removed, and the store has the run <code>ok</code>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="operator-commands-and-the-feed">Operator commands and the feed</h2>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Entry point</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test_operator_commands.py</code> (stats)</td>
+<td><code>cox stats ingest</code>, <code>cox stats series</code></td>
+<td>A scripted harness run's records load into <code>stats.db</code>, and <code>series</code> reports the run. A second ingest adds no row.</td>
+</tr>
+<tr>
+<td><code>test_operator_commands.py</code> (usage)</td>
+<td><code>cox usage assess</code></td>
+<td>With a <code>spend:</code> weekly ceiling of $10, the verdict is <code>go</code> with no spend. After one $12.50 node call is written through the store's own writer, it is <code>stop</code>, exit 4, at 125% of the ceiling.</td>
+</tr>
+<tr>
+<td><code>test_operator_commands.py</code> (courier)</td>
+<td><code>cox courier send</code>, <code>inbox</code>, <code>ack</code></td>
+<td>A reference that does not resolve is refused. A sent <code>coxswain://task/t1</code> is listed for its label only, lives in the store's bus and not in <code>courier.jsonl</code>, and is gone from the inbox once acked. An unknown id is refused.</td>
+</tr>
+<tr>
+<td><code>test_lake.py</code></td>
+<td><code>cox lake sync</code>, <code>query</code>, <code>doctor</code></td>
+<td>The run in the store syncs into the Iceberg lake, <code>cox lake query</code> reads it back, and <code>cox lake doctor</code> reports the runs table's snapshot.</td>
+</tr>
+<tr>
+<td><code>test_dash_feed.py</code></td>
+<td><code>cox dash --once</code>, <code>cox dash --feed</code></td>
+<td>The snapshot towpath reads is schema 1, with the run, the history, the queued initiative and its ready task, and the board. A second <code>--feed</code> prints what the first one publishes, computes nothing of its own while the first holds the lock, and takes over once the first exits. <code>--feed --once</code> is refused. E3: until <code>cox lake sync</code> runs, the budget block reads the store alone and says so on stderr; after it, an ended run's calls come from the lake (deleted from the store, the month's spend still counts them) and only the running run's from the store.</td>
+</tr>
+<tr>
+<td><code>test_contract_host_cli.py</code></td>
+<td><code>cox host add</code>, <code>capacity</code>, <code>drain</code>, <code>activate</code>, <code>remove</code>, <code>login</code></td>
+<td>Each write reaches <code>harness.store_cli host</code>, and the row read back through the store's own <code>host list</code> matches. A login is merged into the host's versions and leaves its beat alone. A refusal prints the store's reason.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Bugs found while building these tests, each fixed in its own commit.</strong> None showed in the unit tests, which replace
+the store CLI with doubles or install every extra at once.</p>
+<ul>
+<li><code>cox host remove</code> sent <code>host delete</code>, which the store CLI did not have, so every remove failed with "invalid
+  choice". The store CLI now has <code>host delete</code>, which deletes only a draining host and takes no <code>--by</code>, since the
+  hosts table keeps no record of a removed row.</li>
+<li><code>cox host login</code> sent <code>--login-ok</code>, <code>--reason</code>, <code>--failures</code> and <code>--by</code>. The store CLI's <code>host login</code> takes one
+  <code>--login-json</code>, so every login exited 2. Its unit test's <code>FakeStore</code> accepted the wrong argv.</li>
+<li>A store refusal reached the operator as <code>store_cli exit 3: {}</code>. <code>agent_tools.store_cli.runner</code> returned the
+  refusal's bare stdout payload instead of the reason on stderr.</li>
+<li>The <code>lake</code> extra did not install pyarrow, so <code>cox lake sync</code> failed on the install that <code>cox lake</code> itself tells a
+  person to make.</li>
+</ul>
+<h2 id="contract-tests">Contract tests</h2>
+<p>Each contract test fails if its boundary drifts. The first three contract files were checked by putting a drift back
+into a scratch copy of the tree and confirming that they fail.</p>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Boundary</th>
+<th>What it would have caught</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test_contract_store_cli.py</code></td>
+<td><code>cox</code> to <code>harness.store_cli set-state</code></td>
+<td>#1174: <code>--expect quarantined</code> and the target <code>blocked</code> were refused with "invalid choice". Also the target <code>quarantined</code> (below).</td>
+</tr>
+<tr>
+<td><code>test_contract_chair_quarantine.py</code></td>
+<td>the chair's revert of a phase to the store</td>
+<td>A quarantine the store refuses and the chair drops, a task outside the reverted land moved, or a quarantine with no <code>main_red</code> cause on its row.</td>
+</tr>
+<tr>
+<td><code>test_contract_route_edit.py</code></td>
+<td><code>cox route import</code> and <code>cox route edit</code> to the store</td>
+<td>A move the store refuses, or a file and a store row that disagree. Its unit tests replace the store with a double.</td>
+</tr>
+<tr>
+<td><code>test_contract_runs_recover.py</code></td>
+<td><code>cox runs recover</code> to git and the store</td>
+<td>The git argv, the worktree add and remove, and the close. The repo is passed as <code>~/src/app</code>, so recover's own handling of a tilde path is covered. That is the kind of bug #572 fixed in the partial land (<code>cox runs land</code>). That path is not covered here.</td>
+</tr>
+<tr>
+<td><code>test_contract_store_api.py</code></td>
+<td><code>cox runs pause</code> and <code>cox runs resume</code> to the store, in process through <code>harness.store_api</code></td>
+<td>A pause that never reaches the store (<code>cox runs move</code> once called it with no store at all), or an unknown run read as a failure instead of a refusal.</td>
+</tr>
+<tr>
+<td><code>test_doctor_running_install.py</code></td>
+<td><code>cox setup doctor</code> to the interpreter running it</td>
+<td>The <code>running install</code> row missing, or a plain install read as editable.</td>
+</tr>
+<tr>
+<td><code>test_contract_store_bounds.py</code></td>
+<td>an in-process store call to a locked row</td>
+<td>A store call with no time bound: a held row lock must end the write as <code>Failed</code> within the lock bound. Also a storage URL with its own <code>options</code>, which once replaced the lock and statement bounds instead of adding to them.</td>
+</tr>
+<tr>
+<td><code>test_lander_push.py</code></td>
+<td><code>cox lander adopt --apply</code> and <code>cox lander once</code> to a real clone of a bare origin and a Postgres store</td>
+<td>A phase merge recorded before (or without) its push of the initiative branch, a phase rebuilt after its merge that is never merged again, and a second "merge phase" commit in the lander's clone: reset to origin's when its tree is the same, held with both commits named when it is not. All four tests failed on the tree before the fix.</td>
+</tr>
+<tr>
+<td><code>test_lander_empty.py</code></td>
+<td><code>cox lander adopt --apply</code> and <code>cox lander once</code> to a real clone of a bare origin and a Postgres store</td>
+<td>An approved phase whose branch holds only merge commits being merged, queued to land or given a pull request, or the chair told of it more than once; and a phase with a real change no longer landing. The first test failed on the tree before the fix.</td>
+</tr>
+<tr>
+<td><code>test_lander_record_auto.py</code></td>
+<td><code>cox chair run --once</code>, <code>cox worker once</code> and <code>cox lander once</code>, with no <code>cox lander adopt</code>, to a real clone of a bare origin and a Postgres store</td>
+<td>A phase-model initiative with no landing record once the chair queues its phases (E1, 2026-11-21), so its approved phases never reach the initiative branch; a second record, or one not stamped <code>lane_model: phase</code>. It failed on the tree before the fix: the lander said "nothing to do".</td>
+</tr>
+<tr>
+<td><code>test_lander_unreadable_record.py</code></td>
+<td><code>cox lander once</code>, <code>status</code> and <code>adopt</code> to a Postgres store holding one malformed landing record</td>
+<td>One bad row stopping every lander pass in the store, a stall nobody is told of (or told of twice), or any reader writing into the bad row.</td>
+</tr>
+<tr>
+<td><code>test_chair_dry_run_read_only.py</code></td>
+<td><code>cox chair run --once --dry-run</code> to a Postgres store, read-only for every session and then writable</td>
+<td>A dry run that writes: its courier read once migrated the store (a <code>CREATE TABLE</code>, refused on a read-only store) and loaded <code>courier.jsonl</code> into the empty log. <code>schema_version</code> and every table's row count must not change. Both cases failed before the fix.</td>
+</tr>
+<tr>
+<td><code>test_chair_tick_cache.py</code></td>
+<td>the chair's store readers to Postgres's change counters</td>
+<td>A quiet tick that reads the store again, or a write that re-reads readers of other tables (H6).</td>
+</tr>
+<tr>
+<td><code>test_chair_actions_window.py</code></td>
+<td><code>cox chair run --dry-run</code> and the chair's wiring to a Postgres store holding 34,000 <code>chair_actions</code> rows</td>
+<td>A quiet tick that reads the whole <code>chair_actions</code> window again, a row written behind the tail that the kept window misses, or an intake's decompose runs that differ when read from the tick's shared reads (H6).</td>
+</tr>
+<tr>
+<td><code>test_unit_env_doctor.py</code></td>
+<td>a hand-run <code>cox setup doctor</code> to the units' env file</td>
+<td>The object_store keys held only in the file the upgrade unit names (written by <code>cox upgrade --install-timer --environment-file</code>) and missing from the shell: the required rows fail and a good <code>cox upgrade</code> rolls back. Also a file value overriding one the shell already sets (the shell must win). Each test failed with the doctor's loading taken out.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>A drift found while building this suite, now closed.</strong> The chair's revert of a phase quarantines its tasks with
+<code>set-state &lt;initiative&gt; &lt;task&gt; quarantined</code> (<code>cli._quarantine_phase_with</code>). The store CLI refused that target with
+"invalid choice", and the caller ignored the exit, so the store never recorded the quarantine. The store CLI now takes
+its choices from <code>core.workstore.STATES</code>, and a unit test holds the parser's choices equal to it. The chair quarantines
+only the approved and done tasks of the reverted land, each by a compare-and-set on the state it read, and marks each
+row with the <code>main_red</code> cause. A write the store refuses is named in the chair's needs_chair. A new drift goes into
+<code>KNOWN_DRIFT</code> in <code>test_contract_store_cli.py</code> as a strict xfail; whoever fixes it deletes the entry.</p>
+<h2 id="forge-and-edge-tests">Forge and edge tests</h2>
+<p>These are marked <code>forge</code>. Each one fails when what it proves stops being true. I checked the edge tests by putting a
+drift back into the tree and running them: with every doctor row required, the advisory test fails; with the required
+rows dropped from the verdict, the rollback test fails.</p>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Entry point</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test_forge_land.py</code></td>
+<td><code>cox runs land --task t1 --gate full --apply</code></td>
+<td>On green checks, the land pushes <code>pr/t1</code>, opens the pull request, waits for the commit status the test reports, squash-merges and deletes the branch, and the local <code>main</code> follows. On failing checks it stops at <code>wait_checks</code>, names the failing context, and leaves the pull request open and <code>main</code> alone.</td>
+</tr>
+<tr>
+<td><code>test_edge_upgrade.py</code></td>
+<td><code>cox upgrade</code> on an edge machine</td>
+<td>H5: with no token file (an advisory doctor row), the move to the newer green commit stands, prints the advisory warning, and is recorded <code>upgraded</code>. With the store on a closed port (a required row), the move rolls back to the older commit, the record says <code>rolled_back</code>, and the next run holds that commit instead of retrying it. The git, <code>uv sync</code>, tool reinstall and doctor all run for real. With <code>FORGEJO_BASE_URL</code> and <code>FORGEJO_TOKEN</code> only in <code>~/.config/agent-tools/garage.env</code> and not in the shell, a hand-run <code>cox upgrade</code> loads them and upgrades. With the load in <code>cli_install._upgrade</code> taken out, it refuses, because its CI query falls back to <code>gh</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><code>cox upgrade</code> asks the forge which commits passed CI. For an origin on the <code>FORGEJO_BASE_URL</code> host it reads Forgejo's
+commit statuses (<code>forge_forgejo.green_commits</code>). For any other origin it asks <code>gh run list</code> for the <code>ci.yml</code> push
+runs, as before. An edge machine whose checkout comes from Forgejo needs <code>FORGEJO_BASE_URL</code> and <code>FORGEJO_TOKEN</code> in the
+unit environment file.</p>
+<p><strong>Bugs found while building these tests.</strong> Neither showed against the fake server the unit tests use.</p>
+<ul>
+<li>Forgejo records a pushed branch from a queue after <code>git push</code> returns. A pull request opened at once was refused
+  with "The target couldn't be found", so every land through Forgejo stopped at <code>pr_create</code>. <code>forge_forgejo.push</code> now
+  waits, up to 30 s, until the server shows the branch at the pushed commit.</li>
+<li>A commit status row names its state <code>status</code>; only the combined rollup says <code>state</code>. <code>forge_forgejo</code> read the rows
+  by <code>state</code>, so a failed check was reported as "failing checks: combined status" instead of by its context.</li>
+</ul>
+<p>macOS launchd stays an operator check: the suite runs on Linux and starts no launchd agent.</p>
+<h2 id="the-phase-check-needs-no-forge">The phase check needs no forge</h2>
+<p>A phase and an initiative check different amounts of the suite (each is a section of <code>.agent-checks</code>, <code># level: phase</code> and <code># level: initiative</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Level</th>
+<th>Command</th>
+<th>Forgejo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>phase</td>
+<td><code>pytest -q -rs smoke -m "not forge"</code></td>
+<td>never started</td>
+</tr>
+<tr>
+<td>initiative</td>
+<td><code>pytest -q -rs smoke</code></td>
+<td>started once, for the <code>forge</code> tests</td>
+</tr>
+</tbody>
+</table>
+<p>Every test marked <code>forge</code> needs Forgejo's API, not only a git remote: <code>test_forge_land.py</code> opens, polls and merges a
+pull request, and <code>test_edge_upgrade.py</code> reads the commit statuses that <code>forge_forgejo.green_commits</code> picks the
+upgrade from. The git-only behaviours the lander and the phase roll-up rely on run against bare origins and the local
+forge (<code>test_lander_push.py</code>, <code>test_lander_lanes.py</code>'s <code>_repository</code>). <code>test_phase_check_no_forge.py</code> holds both
+facts:</p>
+<ul>
+<li>each behaviour in <code>plan.GIT_ONLY_BEHAVIOURS</code> (push after merge, re-merge, roll-up, resume from task commits) names
+  smoke tests that exist and carry no <code>forge</code> mark;</li>
+<li>only the <code>forge</code> fixture calls <code>plan.forgejo_run_argv</code>, and no test of the run without the <code>forge</code> mark has <code>forge</code>
+  in its fixture closure. A run that deselects the forge tests therefore starts no container of the Forgejo image.
+  It reads every item the run's <code>-m</code> selected, which the conftest keeps before <code>COX_SMOKE_SHARD</code> drops the other
+  shards' files, so the shard that holds the meta-test checks every file, as the unsharded phase command does.</li>
+</ul>
+<h2 id="where-it-runs">Where it runs</h2>
+<ul>
+<li><strong>CI.</strong> The <code>smoke</code> and <code>smoke (forge)</code> jobs each have a Postgres service (the pinned image). <code>smoke</code> runs
+  <code>-m "not forge"</code> and <code>smoke (forge)</code> runs <code>-m forge</code>, which starts the Forgejo container with the runner's docker.
+  Both set <code>COX_SMOKE_POSTGRES_URL</code> to the service and <code>COX_SMOKE_REQUIRED=1</code>, so a missing <code>uv</code>, Postgres or docker
+  fails the job instead of skipping it. Under that flag every skip fails the run (<code>smoke/required.py</code>): a test's
+  skip, a <code>skipif</code> mark, and a module's <code>pytest.importorskip</code> at collection, so a job whose environment lost
+  <code>psycopg</code> cannot pass with its files unrun. Only a reason in <code>plan.ALLOWED_SKIPS</code>, a real platform limit with its
+  why, still stands. <code>smoke</code> is three parallel jobs, <code>smoke (1/3)</code> to <code>smoke (3/3)</code>, each with
+  <code>COX_SMOKE_SHARD=&lt;k&gt;/3</code>. The conftest keeps the files <code>plan.shard_files</code> puts in shard k: whole files, heaviest
+  first onto the lightest shard, so each file lands in exactly one shard and each shard installs <code>cox</code> once. A file
+  weighs its seconds in <code>smoke/timings.json</code>; a file with none recorded weighs its test functions at the recorded mean
+  per test function. The split comes from the folder's files and that committed file, not from one run's collection,
+  so a nested pytest on one file keeps that file in its parent's shard. <code>tests/test_workflows.py</code> checks that the
+  matrix names every shard from 1 to n. Without the variable, the
+  suite runs whole. They run in parallel with the unit suites and the checks job; the required <code>test</code> check passes
+  only when every one of those jobs succeeded.</li>
+<li><strong>The timings.</strong> Regenerate <code>smoke/timings.json</code> after adding or slowing a file, serially, as the shards run:
+  <code>COX_SMOKE_TIMINGS=smoke/timings.json pytest -q -rs -p smoke.timings -m "not forge" smoke</code>. A test's seconds are its
+  setup, call and teardown, less the session fixtures it set up, which every shard pays once whatever it holds. A run
+  on a few files rewrites only theirs; a file whose every test was deselected weighs 0.</li>
+<li><strong>Lane checks.</strong> On the phase model, <code>.agent-checks</code> runs <code>pytest -q -rs smoke -m "not forge"</code> at the phase level
+  (<code># level: phase</code>). It runs once per phase, in the phase worktree, after every task has rolled up, and never in a
+  task's own checks. The whole <code>pytest -q -rs smoke</code> is in its initiative level. An old-model task reads the file as
+  one flat list, as before levels, and so still runs <code>pytest -q -rs smoke</code> in its own checks. A lane host with docker
+  runs it against its own container. A host with no docker on PATH skips it and prints the reason. A host whose
+  <code>docker</code> is on PATH but whose daemon does not answer fails, because that is a host fault a skip would hide. Set
+  <code>COX_SMOKE_SKIP_BROKEN_DOCKER=1</code> on such a host to skip there instead.</li>
+</ul>
+<p>Every container carries the label <code>coxswain-smoke=1</code>. It also carries its session's id (<code>coxswain-smoke.session</code>,
+printed in the pytest header as <code>smoke session: &lt;id&gt;</code>) and its start time (<code>coxswain-smoke.started</code>, epoch
+seconds). A new session first removes smoke containers more than two hours old, which a killed session left behind.
+It never touches a younger container, so it cannot remove one that another live session is using. To remove one
+session's container by hand:</p>
+<div class="highlight"><pre><span></span><code>docker<span class="w"> </span>rm<span class="w"> </span>-f<span class="w"> </span><span class="k">$(</span>docker<span class="w"> </span>ps<span class="w"> </span>-aq<span class="w"> </span>--filter<span class="w"> </span><span class="nv">label</span><span class="o">=</span>coxswain-smoke.session<span class="o">=</span>&lt;id&gt;<span class="k">)</span>
+</code></pre></div>
+<h2 id="the-warm-postgres">The warm Postgres</h2>
+<p>A worker machine can keep one long-lived Postgres for the suite instead of starting a container per session. The
+suite does not change for it: any loopback server named by <code>COX_SMOKE_POSTGRES_URL</code> is used as is, without starting
+docker. With the variable unset, or set to the warm server's URL while nothing answers there, the suite starts a
+container per session, as above. In CI the job's Postgres service
+container plays the warm server.</p>
+<p>The container is <code>coxswain-smoke-warm-postgres</code>, on the pinned image, published on <code>127.0.0.1:55432</code> only. The port
+is fixed so the URL in a worker's unit environment never changes. The doctor does not pick another port when 55432 is
+taken. It checks that it could bind the port before any command that would bind it, and if something else holds the
+port it starts nothing and says so. It is the
+throwaway container's twin (data on tmpfs, fsync off) except that it has no <code>--rm</code>, it has <code>--restart unless-stopped</code>,
+and its label is <code>coxswain-smoke-warm=1</code>, not <code>coxswain-smoke=1</code>, so the per-session reaper never removes it. Its image
+digest is written in <code>src/tools/agent_tools/smoke_warm.py</code> and in <code>smoke/plan.py</code>. Bump both together; a test in
+<code>tests/test_smoke_plan.py</code> fails when they differ.</p>
+<p><code>cox setup doctor</code> keeps it, through the <code>smoke postgres</code> row. The row is advisory: <code>ok</code> is true in every state, so it
+never fails the doctor and never rolls an upgrade back. Its states:</p>
+<ul>
+<li><strong>Up on the pinned image.</strong> The detail gives the URL to set. The doctor gives the URL only for a container it
+  created: one with that name, the <code>coxswain-smoke-warm=1</code> label, and 5432 published on <code>127.0.0.1:55432</code> and nowhere
+  else. Those are the facts that say the server answering on the URL is ours, not merely some Postgres.</li>
+<li><strong>Not ours.</strong> A container with that name but without the label. The doctor gives no URL, and <code>--fix</code> never stops,
+  starts or removes it.</li>
+<li><strong>Ours, published elsewhere.</strong> The detail says <code>--fix</code> replaces it.</li>
+<li><strong>Port held by something else.</strong> The detail says <code>--fix</code> starts nothing until the port is free.</li>
+<li><strong>Present but stopped.</strong> The detail says <code>cox setup doctor --fix</code> starts it.</li>
+<li><strong>Present on a different image.</strong> The detail says <code>--fix</code> replaces it.</li>
+<li><strong>Absent.</strong> The detail says <code>--fix</code> creates it.</li>
+<li><strong>Docker not available.</strong> The detail says the suite will start a container per session.</li>
+</ul>
+<p>The doctor starts nothing without <code>--fix</code>. It also runs on machines that are not workers and in every upgrade, and
+starting a container there unasked would be a side effect. With <code>--fix</code> it starts, creates or replaces the container,
+waits for <code>pg_isready</code>, and reports the resulting row. It stops at the first docker command that fails, prints
+docker's first error line, and does not wait. A failed <code>docker run</code> can leave a container in <code>created</code>; the doctor
+removes it when it is ours, so the next <code>--fix</code> starts from absent. Run twice, <code>--fix</code> runs no docker command the
+second time. A paused container is unpaused and a dead one is replaced. A container that is restarting
+or being removed is left to docker. Set <code>COX_DOCTOR_SKIP_SMOKE_POSTGRES</code> to any value and the row reports <code>skipped</code> with
+no docker command at all; the unit suites set it, so no unit test reaches docker.</p>
+<p><code>smoke/test_doctor_warm_postgres.py</code> runs <code>cox setup doctor</code> against the host's real docker, with and without <code>--fix</code>.
+It never touches the real warm container: that one is on tmpfs, so stopping it would drop every database on it,
+other lanes' included. Instead the test sets <code>COX_SMOKE_WARM_CONTAINER</code> and <code>COX_SMOKE_WARM_PORT</code> to a throwaway name
+and a free port of its own, and removes that container afterwards. Production leaves both unset. The <code>--fix</code> test
+skips where docker does not answer.</p>
+<p>A worker points the suite at the server by setting this in its unit environment:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">COX_SMOKE_POSTGRES_URL</span><span class="o">=</span>postgresql://postgres:smoke@127.0.0.1:55432/postgres
+</code></pre></div>
+<h2 id="adding-a-smoke-test">Adding a smoke test</h2>
+<p>A smoke test drives an entry point (<code>cox &lt;verb&gt;</code>, a unit's command line) and checks what a person would see: the exit
+code, the output, the files, the git refs and the store rows. It does not import the code under test, and it does not
+patch anything. When a test needs a fact from the code, such as an enum, it asks the installed interpreter through
+<code>sandbox.python_json</code>, so the fact comes from the same install the commands run.</p>
+<h2 id="the-sandbox-forge-and-what-it-leaves-to-github">The sandbox forge, and what it leaves to GitHub</h2>
+<p><code>cox</code> has three forges, chosen per repository by its <code>origin</code> (<code>forge_auto</code>): <code>forge_github</code> shells out to <code>gh</code>,
+<code>forge_forgejo</code> calls Forgejo's REST API, and <code>forge_local</code> uses git alone. Three ways to test the forge calls were
+weighed.</p>
+<ul>
+<li><strong>A, a Forgejo container (built).</strong> A real server with real pull request, status and merge behaviour. It runs
+  offline, is hermetic, and starts as cheaply as Postgres does. It drives <code>forge_forgejo</code> end to end. It cannot prove
+  the <code>gh</code> argv or the JSON <code>cox</code> parses from <code>gh</code>: Forgejo serves neither GitHub's REST v3 nor its GraphQL, and its
+  merge and check semantics differ from GitHub's in detail.</li>
+<li><strong>B, recorded GitHub answers replayed to the real <code>gh</code> (built: <code>test_contract_gh.py</code>).</strong> This was first rejected
+  for three reasons. Two of them do not hold. <code>gh</code> needs no certificate for the replay: for its local-development host
+  <code>github.localhost</code> it speaks plain http to <code>api.github.localhost</code>, and Go's client sends that through <code>HTTP_PROXY</code>. <code>HTTPS_PROXY</code> names the replay too, so nothing gh asks of any host reaches the network. gh's own background calls are switched off by its documented variables: <code>GH_TELEMETRY=0</code> and <code>DO_NOT_TRACK=1</code> (its telemetry to cafe.github.com once failed a test on CI as a CONNECT miss), and the update and extension-update checks. A stray request is still a miss; no host is allowed.
+  The recordings carry no token either: the recorder adds its own on the way out and never writes one down, and it
+  replaces every git identity (an object with a <code>name</code> and an <code>email</code>) with the sandbox's own. The third reason holds:
+  a replay returns what GitHub said on the day it was recorded, so it cannot notice GitHub's API changing. What it
+  does notice is a change on either side of the process boundary, which is what H1.4's contract tests are for. <code>cox</code>
+  might build an argv that <code>gh</code> refuses, or ask <code>gh</code> something new. A <code>gh</code> release might rename a <code>--json</code> field,
+  change an exit code, or ask the API something the recording lacks. Any of these fails the test: a request with no
+  recorded answer gets a 599 and is listed. The tests run in every CI run, offline, in about a second each.</li>
+<li><strong>C, a sandbox repository on GitHub (not built).</strong> The only option that proves the API as it is today. It needs
+  the network, a secret and a repository the token may write to, which nobody has provisioned. It is slow and rate
+  limited, and fork pull requests cannot run it. Recording mode covers its read half against the real service on
+  demand: <code>COX_SMOKE_GH_RECORD=1 COX_SMOKE_GH_TOKEN=&lt;token&gt; pytest -q smoke/test_contract_gh.py</code> runs the same tests
+  against api.github.com and rewrites their recordings. Its write half, a merge that really merges, still waits for a
+  sandbox repository.</li>
+</ul>
+<p><strong>What the recordings are.</strong> One JSON file per test under <code>smoke/gh_recordings/</code>, each answer filed by method and
+path (query parameters sorted), or for GraphQL by the operation's kind, name and variables. The recorder forwards
+only reads: GET, and GraphQL queries. It refuses every write with a 599, with one exception: a branch deletion, which
+it forwards only after a GET has shown the branch is already gone, so GitHub answers 422 and nothing changes. The
+subject is this repository, which is public. Pull request #1061 is merged and carries one task, and its head commit
+and the <code>ci.yml</code> push runs on main are recorded too. <code>gh_recordings/*.json</code> names the <code>gh</code> version that recorded it.</p>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Boundary</th>
+<th><code>gh</code> command</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>test_pr_view_reads_every_field_a_land_needs</code></td>
+<td><code>forge_github.read_pr</code>, <code>pr_land.carried_tasks</code></td>
+<td><code>gh pr view --json number,state,url,headRefName,headRefOid,baseRefName,body</code></td>
+</tr>
+<tr>
+<td><code>test_cox_pr_land_of_a_merged_pr_marks_the_task_it_carries_done</code></td>
+<td><code>cox pr land</code></td>
+<td><code>gh pr view</code>, then the store's mark-done</td>
+</tr>
+<tr>
+<td><code>test_check_rows_of_a_commit_read_its_check_runs_and_statuses</code></td>
+<td><code>forge_github.pr_check_rows</code></td>
+<td><code>gh api --paginate .../check-runs</code> and <code>.../status</code></td>
+</tr>
+<tr>
+<td><code>test_required_checks_of_main_are_read</code></td>
+<td><code>forge_github.read_required_for_base</code>: exactly <code>["test"]</code>, the recorded ruleset's one required check</td>
+<td><code>gh api .../rules/branches/main</code></td>
+</tr>
+<tr>
+<td><code>test_run_list_finds_the_green_ci_push_runs_on_main</code></td>
+<td><code>cli_install._edge_run</code>, <code>forge_github.ci_runs_argv</code> and <code>parse_green_shas</code>, as <code>cox upgrade</code> on the edge channel runs them</td>
+<td><code>gh run list --workflow ci.yml --branch main --event push --json headSha,status,conclusion</code></td>
+</tr>
+<tr>
+<td><code>test_pr_checks_watch_of_a_finished_pr_lists_no_failing_check</code></td>
+<td><code>chair_revert_ports.GhForgePort.wait_checks</code>, the chair's revert path</td>
+<td><code>gh pr checks &lt;n&gt; --watch</code></td>
+</tr>
+<tr>
+<td><code>test_pr_merge_of_a_merged_pr_reads_as_merged</code></td>
+<td><code>forge_github.merge_pr</code></td>
+<td><code>gh pr merge &lt;n&gt; --squash --delete-branch</code> on a pull request that is already merged</td>
+</tr>
+</tbody>
+</table>
+<h2 id="known-fakes">Known fakes</h2>
+<p>Each fake below stands in for a boundary that no real test covers yet. Each one names the test that will retire it.</p>
+<ul>
+<li><code>tests/devtools/gh_stub.py</code> is a <code>gh</code> executable put on PATH by <code>tests/devtools/test_release_rerun_e2e.py</code>. The
+  release rerun test runs the real <code>python -m devtools release</code> against real git repositories with bare origins. The
+  stub stores pull requests and releases in a JSON file and merges into the bare origin with real git. It cannot
+  notice a change in <code>gh</code>'s argv or JSON. It is retired by contract tests of those commands, recorded as
+  <code>test_contract_gh.py</code>'s are (option B above), or by option C. Such tests would cover each <code>gh</code> command the release uses: <code>pr create</code>, <code>pr list</code>,
+  <code>pr checks</code>, <code>pr merge</code>, <code>release create</code>, <code>release edit</code>, <code>release view</code>, <code>run list</code>, <code>run view</code>, <code>workflow run</code>,
+  and the <code>api</code> read of the branch protection's required checks.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../design/event-driven-chair/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Design: the event-driven chair (proposed)">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Design: the event-driven chair (proposed)
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../methodology/crew-and-seats/" class="md-footer__link md-footer__link--next" aria-label="Next: Crew and seats">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Crew and seats
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.indexes", "navigation.footer", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.d7400e89.min.js"></script>
+      
+    
+  </body>
+</html>
