@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-
 from agent_tools import tmpdir_check
 from agent_tools.tmpdir_check import UnitTmpdir
 
@@ -116,10 +114,18 @@ def test_a_running_process_started_with_another_tmpdir_warns_until_it_restarts()
     assert "warn" not in same
 
 
-def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one():
-    from pathlib import Path
+def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one(tmp_path):
+    """Read from child processes with a known environment: this process's own `os.environ` can be changed by a test
+    that ran before it in the same xdist worker, while `/proc/self/environ` keeps what the process started with."""
+    import subprocess
+    import sys
 
-    assert tmpdir_check.environ_tmpdir(Path("/proc/self/environ").read_bytes()) == os.environ.get("TMPDIR", "/tmp")
+    def environ_of_child(env: dict[str, str]) -> bytes:
+        read = "import sys; sys.stdout.buffer.write(open('/proc/self/environ', 'rb').read())"
+        return subprocess.run([sys.executable, "-I", "-c", read], env=env, capture_output=True, check=True).stdout
+
+    assert tmpdir_check.environ_tmpdir(environ_of_child({"TMPDIR": str(tmp_path)})) == str(tmp_path)
+    assert tmpdir_check.environ_tmpdir(environ_of_child({})) == "/tmp"
     assert tmpdir_check.environ_tmpdir(b"A=1\0TMPDIR=/var/tmp/x\0B=2\0") == "/var/tmp/x"
     assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
 
