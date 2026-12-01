@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from devtools import cli, release_check, release_check_cli, release_check_manifest, release_check_notes
 from devtools.release_check import Drift, facts_plan, render, run_checks, to_json
@@ -40,7 +41,7 @@ def test_facts_plan_reads_the_checkout_and_finds_dash_beside_it():
     facts = facts_plan("/repos/coxswain", manifest, {"dash": "/repos/dash"})
     assert facts["umbrella"] == "/repos/coxswain"
     assert facts["component_dirs"] == {"dash": "/repos/dash"}
-    assert facts["component_docs"] == {"dash": "/repos/coxswain/docs/components/dash.md"}
+    assert facts["component_docs"] == {"dash": "/repos/coxswain/docs/components/dash/index.md"}
     assert facts["release_notes"] == "/repos/coxswain/docs/releases/2026.10.0.md"
     assert facts["readmes"] == {"tools": "/repos/coxswain/src/tools/README.md",
                                 "graphs": "/repos/coxswain/src/graphs/README.md",
@@ -63,8 +64,18 @@ def test_cli_release_check_with_a_component_missing_its_docs_finds_the_manifest_
     rc = cli.main(["release-check", "--manifest", str(manifest_path)])
     out = capsys.readouterr().out
     assert rc == 0
-    assert f"add {umbrella / 'docs' / 'components' / 'dash.md'} for dash" in out
+    assert f"add {umbrella / 'docs' / 'components' / 'dash' / 'index.md'} for dash" in out
     assert f"add {umbrella / 'docs' / 'releases' / '2026.10.0.md'}" in out
+
+
+def test_cli_release_check_on_the_real_repository_reports_no_drift(capsys):
+    root = Path(__file__).resolve().parents[2]
+    rc = cli.main(["release-check", "--json", "--manifest", str(root / "manifest.toml")])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    # notes_citation reads the dash checkout's git log, which a clone of this repository alone does not have.
+    assert [d["correction"] for d in out["drifts"] if d["check"] != "notes_citation"] == []
+    assert out["checks_run"] == len(release_check.CHECKS)
 
 
 def test_check_versions_is_silent_when_manifest_component_and_umbrella_all_agree():
