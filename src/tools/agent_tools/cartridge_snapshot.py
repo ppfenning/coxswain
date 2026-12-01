@@ -79,6 +79,25 @@ def read_tree(root: Path) -> Files:
     return found
 
 
+def snapshot_record(marker_text: str | None, on_disk: Files | None) -> dict[str, str | None]:
+    """Pure: `fetched` is the sha the last fetch left in its marker, `on_disk` the sha of the files held now. Each is None when unknown."""
+    fetched = (marker_text or "").strip() or None
+    return {"fetched": fetched, "on_disk": sha_of(on_disk) if on_disk else None}
+
+
+def read_snapshot_record(runs_dir: Path, root: Path) -> dict[str, str | None]:
+    """Edge: `snapshot_record` of the marker under `runs_dir` and the tree under `root`. An absent or unreadable one reads as None; never raises."""
+    try:
+        marker: str | None = (Path(runs_dir) / _FETCHED).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        marker = None
+    try:
+        files: Files | None = read_tree(Path(root)) if Path(root).is_dir() else None
+    except OSError:
+        files = None
+    return snapshot_record(marker, files)
+
+
 def _conn(runs_dir: Path) -> Any:
     from agent_tools import courier_bus  # one migrated connection per store for the life of the process
 
