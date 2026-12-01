@@ -3761,6 +3761,8 @@ Coxswain is in beta — versions may change between releases
       
         
       
+        
+      
     
     
     
@@ -4024,6 +4026,34 @@ Coxswain is in beta — versions may change between releases
     
   
     host
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/cli/inbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    inbox
   
 
     
@@ -7038,9 +7068,9 @@ API's enums; a lane check imports only its worktree's code (a test proves it wit
 <p><strong>Status.</strong> <code>harness.store_api</code> is the typed store API: <code>*_on</code> functions over an open connection, which
 <code>harness.store_cli</code> wraps, and url-level functions that <code>agent_tools</code> calls in process (<code>store_cli</code>, <code>run_store</code>).
 Its values are frozen dataclasses and TypedDicts; <code>WorkState</code> is the one enum and <code>core.workstore.STATES</code> must equal
-it. The chair's remedies, which <code>cox inbox</code> accept and deny run, are <code>cox route edit &lt;task&gt; --initiative &lt;initiative&gt; --state &lt;state&gt;</code>, so a task id repeated across initiatives moves the right ticket. What stays a
+it. The chair's drop, retry and re-ground remedies, which <code>cox inbox accept</code> and <code>cox inbox deny</code> run, are <code>cox route edit &lt;task&gt; --initiative &lt;initiative&gt; --state &lt;state&gt;</code>, so a task id repeated across initiatives moves the right ticket; a carry is <code>cox runs land</code>. What stays a
 command line, and why: the <code>cox runs recover --reopen</code> hint prints <code>-m harness.store_cli set-state</code> for a person, and
-<code>store_switch</code> copies a store with <code>-m harness.store_copy</code>, which needs the sqlite double set in its own environment.
+<code>store_switch</code> copies a store with <code>-m harness.store_copy</code>, which needs the sqlite double set in its own environment and takes both URLs there too (<code>COX_STORE_COPY_SRC_URL</code>, <code>COX_STORE_COPY_DST_URL</code>), never in an argv <code>ps</code> shows.
 The chair's trace prune (<code>-m harness.store_backfill_traces prune</code>) still runs as a child of the profile's harness
 python: it is file maintenance, not a store row, and moves when the chair's housekeeping does.</p>
 <p><strong>Bounds.</strong> An in-process store call is bounded by its connection, every value in <code>harness.store_dialect</code>: a statement

@@ -3575,6 +3575,8 @@ Coxswain is in beta — versions may change between releases
       
         
       
+        
+      
     
     
     
@@ -3838,6 +3840,34 @@ Coxswain is in beta — versions may change between releases
     
   
     host
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../inbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    inbox
   
 
     
@@ -6627,8 +6657,9 @@ Coxswain is in beta — versions may change between releases
 <h1 id="release">release</h1>
 <div class="highlight"><pre><span></span><code>usage: cox release [-h] ...
 
-cox release deploy VERSION is not available yet: its host-by-host edge was never built.
-Other release commands: moved: run `uv run --frozen python -m devtools &lt;command&gt; ...` from the coxswain checkout (from 0.15.0)
+moved: run `uv run --frozen python -m devtools &lt;command&gt; ...` from the
+coxswain checkout (from 0.15.0); to put a release on a host, run `cox upgrade`
+on that host
 
 positional arguments:
   rest
