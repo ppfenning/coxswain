@@ -172,3 +172,21 @@ def test_a_rerun_after_a_merge_back_that_kept_its_branch_opens_no_pull_request(w
     state = json.loads(Path(env["GH_STUB_STATE"]).read_text())
     assert len(state["prs"]) == 2
     assert len([call for call in state["calls"] if call[:2] == ["pr", "create"]]) == 1
+
+
+def test_a_rerun_whose_bump_is_landed_leaves_a_stale_index_uncommitted_nowhere_and_reaches_merge_back(world):
+    env, work, origin = world
+    umbrella = work / "coxswain"
+    # The checkout's index holds a section for an older version only, so the notes step renders a different one
+    # for _V. The plan reads the release branch's index, which is current, so no step lands the rendered text.
+    older = tomllib.loads(_MANIFEST_AT.format(v="2026.11.0"))
+    stale = release.release_index_text("", "2026.11.0", older, tagged=set())
+    _commit(env, umbrella, {"docs/releases/index.md": stale}, "docs: an index without the new version")
+    _git(env, "-C", str(umbrella), "push", "-q", "origin", "main")
+
+    rerun = _release(env, work)
+    assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+    assert "commit_index" not in rerun.stdout  # the release branch's own index is current: nothing to land
+    assert f"merge_back coxswain: {_BRANCH} merged into main" in rerun.stdout
+    assert _git(env, "-C", str(umbrella), "status", "--porcelain", "--", "docs/releases/index.md") == ""
+    assert _git(env, "-C", str(umbrella), "rev-parse", "--abbrev-ref", "HEAD") == "main"
