@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, cast
 from core import workstore
 from core.cartridge import test_database_setting
 from core.landing import is_initiative, resolve_land_at
+from graphs.delivery.clean_gate import names_missing
 from harness.artifacts import ArtifactsRoot
 from harness.checks import repo_checks
 from harness.courier_adapter import send as send_to_courier
@@ -155,6 +156,10 @@ def run_epic(
             agent_checks_text = (repo / ".agent-checks").read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError):
             agent_checks_text = ""
+        checks = repo_checks(agent_checks_text)
+        # Before any phase, task or worktree: a lane would build, then fail the privacy check for want of its names.
+        if refusal := names_missing(checks, os.environ):
+            raise ValueError(refusal)
         ctx = Ctx(
             repo=repo,
             cartridge=cartridge,
@@ -170,7 +175,7 @@ def run_epic(
             assume=assume,
             fix_attempts=fix_attempts,
             resume_from=resume_from,
-            repo_checks=repo_checks(agent_checks_text),
+            repo_checks=checks,
             test_database=cast(Mapping[str, str] | None, test_database_setting(cartridge)),
             lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1),
             pool=pool,

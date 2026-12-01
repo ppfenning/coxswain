@@ -55,6 +55,26 @@ def clean_checks(checks: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], .
     )
 
 
+_NAMES_VARIABLE = "COXSWAIN_CLEAN_DENY"
+_NAMES_MISSING = (
+    f"{_NAMES_VARIABLE} is unset, empty or not a usable regular expression, so the lane's checks could not run: "
+    "the privacy check needs it. Set it in the environment file the worker unit reads, then run again."
+)
+
+
+def names_missing(checks: Sequence[Mapping[str, Any]], environ: Mapping[str, str]) -> str | None:
+    """A refusal sentence when a clean entry needs the names pattern and `environ` lacks a usable one; else None.
+
+    The sentence never carries the value, which is the pattern the clean script exists to keep out of the tree."""
+    if not clean_checks(checks):
+        return None
+    try:
+        re.compile(environ.get(_NAMES_VARIABLE, "") or "(")
+    except re.error:
+        return _NAMES_MISSING
+    return None
+
+
 def _advice(rule: str) -> str:
     lead, literals = _PLACEHOLDERS.get(rule, ("a neutral stand-in", ()))
     return f"{lead} {' or '.join(f'`{p}`' for p in literals)}" if literals else lead
