@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from devtools import cli, release_check, release_check_cli, release_check_manifest, release_check_notes
 from devtools.release_check import Drift, facts_plan, render, run_checks, to_json
@@ -67,19 +68,14 @@ def test_cli_release_check_with_a_component_missing_its_docs_finds_the_manifest_
     assert f"add {umbrella / 'docs' / 'releases' / '2026.10.0.md'}" in out
 
 
-def test_cli_release_check_with_a_flat_component_page_and_notes_reports_no_manifest_drift(tmp_path, capsys):
-    # A tmp_path umbrella, not the live repository: the result must not move with manifest.toml or a dash checkout.
-    umbrella = tmp_path / "coxswain"
-    (umbrella / "docs" / "components").mkdir(parents=True)
-    (umbrella / "docs" / "releases").mkdir()
-    manifest_path = umbrella / "manifest.toml"
-    manifest_path.write_text('[coxswain]\nversion = "2026.10.0"\n[components.dash]\ntag = "v0.42.0"\n')
-    (umbrella / "docs" / "components" / "dash.md").write_text("dash is at v0.42.0")
-    (umbrella / "docs" / "releases" / "2026.10.0.md").write_text("dash landed in this release")
-    rc = cli.main(["release-check", "--json", "--manifest", str(manifest_path)])
+def test_cli_release_check_on_the_live_repository_reports_no_drift_outside_notes_citation(capsys):
+    # notes_citation needs a dash checkout, so it is excluded; every other check reads only this repository.
+    repo = Path(__file__).resolve().parents[2]
+    rc = cli.main(["release-check", "--json", "--manifest", str(repo / "manifest.toml")])
     out = json.loads(capsys.readouterr().out)
     assert rc == 0
-    assert [d for d in out["drifts"] if d["check"] == "manifest"] == []
+    assert out["checks_run"] == len(release_check.CHECKS)
+    assert [d for d in out["drifts"] if d["check"] != "notes_citation"] == []
 
 
 def test_check_versions_is_silent_when_manifest_component_and_umbrella_all_agree():
