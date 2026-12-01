@@ -185,10 +185,39 @@ def _stale_index() -> str:
     return release.release_index_text("", "2026.11.0", tomllib.loads(_MANIFEST_AT.format(v="2026.11.0")), tagged=set())
 
 
+_AUDIT_LOG = "checkout-audit.log"
+
+
+def _checkout_audit_hook() -> str:
+    """A `post-checkout` hook that logs `checkout` and then the tree's porcelain status after every switch.
+    A file written before a switch and carried across it, as git does for a file identical at both heads, is listed."""
+    return ("#!/bin/sh\n"
+            f'{{ echo checkout; git status --porcelain; }} >> "$(git rev-parse --git-dir)/{_AUDIT_LOG}"\n')
+
+
+def _audit_checkouts(umbrella: Path) -> None:
+    hook = umbrella / ".git" / "hooks" / "post-checkout"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(_checkout_audit_hook())
+    hook.chmod(0o755)
+
+
+def _checkout_log(umbrella: Path) -> list[str]:
+    log = umbrella / ".git" / _AUDIT_LOG
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def test_the_checkout_audit_hook_logs_the_status_after_each_switch():
+    hook = _checkout_audit_hook()
+    assert hook.startswith("#!/bin/sh\n")
+    assert "git status --porcelain" in hook
+
+
 def test_a_rerun_whose_release_branch_lacks_the_index_commits_it_there_and_leaves_the_checkout_clean(tmp_path):
     env, work, origin = _world(tmp_path, _stale_index())
     umbrella = work / "coxswain"
     index = "docs/releases/index.md"
+    _audit_checkouts(umbrella)
 
     rerun = _release(env, work)
     assert rerun.returncode == 0, rerun.stdout + rerun.stderr
@@ -196,6 +225,10 @@ def test_a_rerun_whose_release_branch_lacks_the_index_commits_it_there_and_leave
     assert f"merge_back coxswain: {_BRANCH} merged into main" in rerun.stdout
     landed = _git(env, "--git-dir", str(origin), "show", f"refs/heads/main:{index}")
     assert f"## `{_V}`" in landed
+    # Main and the release branch hold the same index, so git would carry a write made before `checkout -b` across
+    # the switch. The hook sees that as a dirty tree right after the switch; a clean log means the write came after.
+    switches = _checkout_log(umbrella)
+    assert switches and set(switches) == {"checkout"}, switches
     assert _git(env, "-C", str(umbrella), "status", "--porcelain") == ""
     assert _git(env, "-C", str(umbrella), "rev-parse", "--abbrev-ref", "HEAD") == "main"
 
@@ -207,10 +240,14 @@ def test_a_rerun_with_a_landed_bump_leaves_the_checkout_clean_and_reaches_merge_
     # for _V. The plan reads the release branch's index, which is current, so no step lands the rendered text.
     _commit(env, umbrella, {"docs/releases/index.md": _stale_index()}, "docs: an index without the new version")
     _git(env, "-C", str(umbrella), "push", "-q", "origin", "main")
+    _audit_checkouts(umbrella)
 
     rerun = _release(env, work)
     assert rerun.returncode == 0, rerun.stdout + rerun.stderr
     assert "commit_index" not in rerun.stdout  # the release branch's own index is current: nothing to land
     assert f"merge_back coxswain: {_BRANCH} merged into main" in rerun.stdout
+    # The hook logs the tree's status after each switch, merge_back's among them: no file was left dirty before it.
+    switches = _checkout_log(umbrella)
+    assert switches and set(switches) == {"checkout"}, switches
     assert _git(env, "-C", str(umbrella), "status", "--porcelain") == ""
     assert _git(env, "-C", str(umbrella), "rev-parse", "--abbrev-ref", "HEAD") == "main"
