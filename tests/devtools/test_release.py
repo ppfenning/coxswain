@@ -387,6 +387,21 @@ def test_gate_a_pyproject_behind_the_manifest_with_a_planned_bump_version_passes
     assert release.gate(drifts, None, plan_steps)[0]["kind"] == "note"
 
 
+
+def test_gate_a_resumed_cut_whose_cargo_toml_is_already_bumped_passes_when_the_umbrella_bump_retags_it():
+    drifts = [Drift("versions", "manifest.toml", None, "dash/Cargo.toml", None,
+                     f"dash Cargo.toml is {V1}, manifest wants {V0}")]
+    plan_steps = [{"kind": "tag", "component": "dash", "tag": f"v{V1}"},
+                  {"kind": "bump_version", "component": "coxswain", "from": V0, "to": V1}]
+    assert release.gate(drifts, None, plan_steps)[0]["kind"] == "note"
+    # Without the umbrella bump to that version, or without the component's tag, it still refuses.
+    assert release.gate(drifts, None, plan_steps[:1])[0]["kind"] == "refuse"
+    assert release.gate(drifts, None, plan_steps[1:])[0]["kind"] == "refuse"
+    other = [{"kind": "tag", "component": "dash", "tag": f"v{V1}"},
+             {"kind": "bump_version", "component": "coxswain", "from": V0, "to": "9999.1.0"}]
+    assert release.gate(drifts, None, other)[0]["kind"] == "refuse"
+
+
 # ---- pure helpers ----
 
 
