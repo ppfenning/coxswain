@@ -11,8 +11,6 @@ import subprocess
 import threading
 from dataclasses import replace
 
-import pytest
-
 from smoke import plan
 
 TASK = {"id": "t1", "title": "First task", "phase": "p1", "state": "approved", "repo": "app"}
@@ -95,8 +93,6 @@ def test_runs_clean_deletes_a_landed_runs_branch_and_keeps_an_unlanded_one(sandb
     assert sandbox.git(repo.path, "branch", "--list", "agents/r1/*") == "agents/r1/t2"
 
 
-@pytest.mark.xfail(strict=True, reason="cleanup.plan_cleanup dooms every epic/*--* branch, not only the run's own: "
-                   "a landed t1 in r1 takes another initiative's private merge target for its t1 with it")
 def test_runs_clean_leaves_another_initiatives_merge_target_alone(sandbox, repo):
     sandbox.git(repo.path, "branch", "agents/r1/t1")
     sandbox.git(repo.path, "branch", "epic/dock/p1--t1")
