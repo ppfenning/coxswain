@@ -88,7 +88,26 @@ def _awaits_setup(row: Mapping) -> bool:
     # The install writes the chair's service unit. On a machine that has not put the chair's tools where that unit
     # looks yet, the row names what is missing: that is setup still to do, not an install that went wrong.
     no_unit_tools = row.get("check") == "chair unit PATH" and detail.startswith("not found on the unit PATH:")
-    return (row.get("check") == "profile" and detail.startswith("missing:")) or detail == "skipped: no profile" or no_token or no_unit_tools
+    # The doctor also probes what a lane host's smoke gate needs (lane_prereqs). A fresh machine is not a lane host
+    # yet, so a tool that is simply absent is setup still to do; a tool that is present but broken still fails.
+    no_lane_tools = _lane_tool_absent(str(row.get("check", "")), detail)
+    return (
+        (row.get("check") == "profile" and detail.startswith("missing:"))
+        or detail == "skipped: no profile"
+        or no_token
+        or no_unit_tools
+        or no_lane_tools
+    )
+
+
+def _lane_tool_absent(check: str, detail: str) -> bool:
+    if check == "docker daemon":
+        return detail.startswith("no docker on the lane PATH")
+    if check.startswith("smoke image "):
+        return detail == "not checked: docker did not answer"
+    if check in ("pg_dump", "gh"):
+        return detail.startswith("not on the lane PATH")
+    return False
 
 
 def doctor_problem(text: str) -> str | None:
