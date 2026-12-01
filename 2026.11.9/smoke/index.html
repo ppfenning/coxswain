@@ -7308,7 +7308,10 @@ facts:</p>
 <li><strong>CI.</strong> The <code>smoke</code> and <code>smoke (forge)</code> jobs each have a Postgres service (the pinned image). <code>smoke</code> runs
   <code>-m "not forge"</code> and <code>smoke (forge)</code> runs <code>-m forge</code>, which starts the Forgejo container with the runner's docker.
   Both set <code>COX_SMOKE_POSTGRES_URL</code> to the service and <code>COX_SMOKE_REQUIRED=1</code>, so a missing <code>uv</code>, Postgres or docker
-  fails the job instead of skipping it. <code>smoke</code> is three parallel jobs, <code>smoke (1/3)</code> to <code>smoke (3/3)</code>, each with
+  fails the job instead of skipping it. Under that flag every skip fails the run (<code>smoke/required.py</code>): a test's
+  skip, a <code>skipif</code> mark, and a module's <code>pytest.importorskip</code> at collection, so a job whose environment lost
+  <code>psycopg</code> cannot pass with its files unrun. Only a reason in <code>plan.ALLOWED_SKIPS</code>, a real platform limit with its
+  why, still stands. <code>smoke</code> is three parallel jobs, <code>smoke (1/3)</code> to <code>smoke (3/3)</code>, each with
   <code>COX_SMOKE_SHARD=&lt;k&gt;/3</code>. The conftest keeps the files <code>plan.shard_files</code> puts in shard k: whole files, heaviest
   first onto the lightest shard, so each file lands in exactly one shard and each shard installs <code>cox</code> once. A file
   weighs its seconds in <code>smoke/timings.json</code>; a file with none recorded weighs its test functions at the recorded mean
