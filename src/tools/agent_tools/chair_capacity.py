@@ -74,6 +74,42 @@ def chair_lane_prereqs(profile: Mapping[str, object]) -> bool:
     return found if found is not None else True
 
 
+def pacing_file(runs_dir: Path) -> dict[str, object]:
+    """Edge. `<runs_dir>/policy.pacing.json` as a mapping; {} when absent, unreadable, malformed or not a mapping."""
+    text = _read_text_or_none(Path(runs_dir) / "policy.pacing.json")
+    try:
+        raw: object = json.loads(text) if text is not None else {}
+    except json.JSONDecodeError:
+        return {}
+    return dict(raw) if is_mapping(raw) else {}
+
+
+def _pacing_along_extends(cartridges_dir: Path, team: str) -> list[dict[str, object] | None]:
+    """`policy.pacing` of the team cartridge, then of each `extends` ancestor breadth-first, each name once."""
+    pending, seen, found = [team], set[str](), list[dict[str, object] | None]()
+    while pending:
+        name = pending.pop(0)
+        if name in seen:
+            continue
+        seen.add(name)
+        text = _cartridge_text(cartridges_dir, name)
+        found.append(chair_cap.cartridge_pacing(text))
+        pending.extend(chair_cap.extends_of(text))
+    return found
+
+
+def chair_pacing(runs_dir: Path, profile: Mapping[str, object]) -> tuple[dict[str, object], str]:
+    """Edge. The pacing mapping merged from the team cartridge, its `extends` chain and `<runs_dir>/policy.pacing.json`
+    (cartridge keys win), with the source of the weekly stop. A profile naming no cartridges dir or team is file-only."""
+    cartridges_dir, team = profile.get("cartridges_dir"), profile.get("team")
+    chain = (
+        _pacing_along_extends(Path(cartridges_dir).expanduser(), team)
+        if cartridges_dir and isinstance(cartridges_dir, str | Path) and isinstance(team, str) and team
+        else [None]
+    )
+    return chair_cap.merge_pacing(chain[0], chain[1:], pacing_file(runs_dir))
+
+
 def chair_max_in_flight(runs_dir: Path, profile: Mapping[str, object]) -> int:
     """The lane cap: the team cartridge's `policy.dispatch.max_in_flight`, else its `extends` chain's, else `<runs_dir>/policy.pacing.json`'s, else 3."""
     cartridges_dir, team = profile.get("cartridges_dir"), profile.get("team")

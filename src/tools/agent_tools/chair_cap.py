@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+
 import yaml
 
 from core.jsontypes import is_dict, is_list, is_mapping
@@ -41,6 +43,32 @@ def local_lanes_from_cartridge(text: str | None) -> str | None:
     """`policy.dispatch.local_lanes` when it is one of LOCAL_LANES; None when absent or any other value."""
     value = _dispatch_key(text, "local_lanes")
     return value if isinstance(value, str) and value in LOCAL_LANES else None
+
+
+def cartridge_pacing(text: str | None) -> dict[str, object] | None:
+    """The mapping under `policy.pacing`; None when absent, not a mapping, or the text is malformed."""
+    policy = _load(text).get("policy")
+    pacing = policy.get("pacing") if is_mapping(policy) else None
+    return dict(pacing) if is_mapping(pacing) else None
+
+
+WEEKLY_STOP_KEY = "weekly_hard_stop_fraction"
+
+
+def merge_pacing(
+    team: Mapping[str, object] | None, parents: Sequence[Mapping[str, object] | None], file: Mapping[str, object],
+) -> tuple[dict[str, object], str]:
+    """One pacing mapping and where the weekly stop came from. Cartridge keys win field by field, the team over its
+    parents (earlier parent over later); the file only fills keys no cartridge declares. Source is `cartridge` when any
+    cartridge declares `weekly_hard_stop_fraction`, `file` when only the file does, else `default`."""
+    cartridges = [m for m in (team, *parents) if m is not None]
+    layers = (file, *reversed(cartridges))
+    merged = {key: value for layer in layers for key, value in layer.items()}
+    if any(WEEKLY_STOP_KEY in m for m in cartridges):
+        return merged, "cartridge"
+    if WEEKLY_STOP_KEY in file:
+        return merged, "file"
+    return merged, "default"
 
 
 def extends_of(text: str | None) -> list[str]:
