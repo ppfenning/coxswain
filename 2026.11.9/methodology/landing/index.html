@@ -7610,7 +7610,11 @@ branches a finished run left behind. Without <code>--apply</code> it shows what 
 would delete. It cleans up runs that finished (landed, abandoned or
 superseded), so a workspace doesn't accumulate disposable state that nobody is going to look at
 again. It never touches a run still in flight or a branch a pull request
-still points at.</p>
+still points at. It deletes only the run's own branches: its
+<code>agents/&lt;run&gt;/...</code> namespace and the <code>epic/&lt;initiative&gt;/&lt;phase&gt;--&lt;task&gt;</code>
+merge targets its task records name, the initiative being the record's or
+the run id's without its <code>-&lt;n&gt;</code>. Another initiative's branches are never in
+its plan, and <code>--force</code> only force-deletes the run's own.</p>
 
 
 
