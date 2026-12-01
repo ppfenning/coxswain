@@ -52,6 +52,23 @@ def test_a_capacity_below_one_is_none():
     assert lane_workers_from({LANE_CAPACITY_VAR: "-2"}, 12) is None
 
 
+def test_parallel_tasks_share_the_cores_when_no_capacity_is_stated():
+    assert lane_workers_from({}, 12, 3) == 4
+
+
+def test_a_capacity_of_zero_still_divides_by_the_parallel_tasks():
+    assert lane_workers_from({LANE_CAPACITY_VAR: "0"}, 12, 3) == 4
+
+
+def test_the_larger_of_capacity_and_parallel_tasks_is_the_divisor():
+    assert lane_workers_from({LANE_CAPACITY_VAR: "2"}, 12, 4) == 3
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12, 1) == 4
+
+
+def test_one_task_and_no_capacity_is_none():
+    assert lane_workers_from({}, 12, 1) is None
+
+
 def test_workers_env_sets_the_xdist_variable():
     assert workers_env({}, 4) == {XDIST_VAR: "4"}
 

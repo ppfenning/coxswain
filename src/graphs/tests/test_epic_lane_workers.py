@@ -76,9 +76,26 @@ def test_no_capacity_adds_no_worker_count_but_every_environment_carries_the_lane
 ) -> None:
     cart["landing_areas"]["level_checks"] = [LEVEL]
     calls = _spy_checks(monkeypatch)
-    drive(repo, cart, tmp_path, work=_work())
+    drive(repo, cart, tmp_path, work=_work(), max_parallel=1)
     assert calls and all("pytest-tmp" in env["TMPDIR"] and XDIST_VAR not in env for _, env in calls)
     assert not any("PYTEST_ADDOPTS" in env for _, env in calls)
+
+
+def test_three_parallel_tasks_without_capacity_split_six_cores_two_each(
+    repo, cart, tmp_path, monkeypatch  # noqa: F811
+) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 6)
+    cart["landing_areas"]["checks"] = [{"name": "probe", "cmd": PRINT}]
+    cart["landing_areas"]["level_checks"] = [{"name": "level", "cmd": PRINT}]
+    calls = _spy_checks(monkeypatch)
+    result, _ = drive(repo, cart, tmp_path, work=_work(), max_parallel=3)
+    assert any(level for level, _ in calls) and any(not level for level, _ in calls)
+    assert all(env[XDIST_VAR] == "2" for _, env in calls)
+    for task in result["tasks"]:
+        (check,) = task["change_facts"]["checks"]
+        assert "workers=[2]" in check["output_tail"] and check["workers"] == "2"
+    (level,) = result["phases"][0]["level_checks"]
+    assert "workers=[2]" in level["output_tail"] and level["workers"] == "2"
 
 
 def test_an_operator_set_worker_count_is_kept(repo, cart, tmp_path, monkeypatch) -> None:  # noqa: F811
@@ -101,7 +118,9 @@ def test_workers_and_the_lane_database_travel_together(repo, cart, tmp_path, mon
 # ── end to end: a really spawned command prints what its environment holds ──────────────────────────────────────
 
 BOTH = pytest.mark.parametrize(
-    ("capacity", "workers"), [("5", "4"), (None, "")], ids=["capacity-5-on-20-cores", "no-capacity"]
+    ("capacity", "workers"),
+    [("5", "4"), (None, "6")],
+    ids=["capacity-5-on-20-cores", "no-capacity-3-parallel-on-20-cores"],
 )
 
 
@@ -132,9 +151,9 @@ def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, mo
         assert printed in check["output_tail"]
         _states_workers(check, workers)
     evidence = {row["check"]: row["output"] for t in result["tasks"] for row in t["evidence"]}
-    assert ("workers: 4" in evidence["checks:probe"]) == bool(workers)
+    assert f"workers: {workers}" in evidence["checks:probe"]
     assert printed in evidence["verify:1"]
-    assert ("workers: 4" in evidence["verify:1"]) == bool(workers)
+    assert f"workers: {workers}" in evidence["verify:1"]
 
     (level,) = result["phases"][0]["level_checks"]
     assert printed in level["output_tail"]
@@ -162,8 +181,8 @@ def test_the_rescue_checks_carry_the_cap(repo, cart, tmp_path, monkeypatch, capa
     _twenty_cores(monkeypatch, capacity)
     cart["landing_areas"]["checks"] = [{"name": "probe", "cmd": PRINT}]
     ctx, item, _ = _setup(repo, cart, tmp_path, new_file_patch("t1-probe.txt"))
-    # `rescue_task` is not reached through `drive`; `run_epic` derives this field the same way.
-    ctx = replace(ctx, lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1))
+    # `rescue_task` is not reached through `drive`; `run_epic` derives this field the same way, here for 3 parallel tasks.
+    ctx = replace(ctx, lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1, 3))
 
     assert _rescue(ctx, item, Runner({}))["status"] == "approved"
     (row,) = load_result(ctx.runs_dir, "rescue-1", PHASE, TASK)["evidence"]

@@ -24,10 +24,11 @@ def _positive_int(text: str | None) -> int | None:
     return value if value >= 1 else None
 
 
-def lane_workers_from(environ: Mapping[str, str], cores: int) -> int | None:
-    """None when the lane states no valid capacity, so a lane without one changes nothing."""
+def lane_workers_from(environ: Mapping[str, str], cores: int, max_parallel: int = 1) -> int | None:
+    """Cores divided by the larger of the stated capacity and max_parallel; None for one lone check with no capacity."""
     capacity = _positive_int(environ.get(LANE_CAPACITY_VAR))
-    return None if capacity is None else lane_workers(cores, capacity)
+    divisor = max(capacity or 0, max_parallel)
+    return None if capacity is None and divisor < 2 else lane_workers(cores, divisor)
 
 
 def workers_env(environ: Mapping[str, str], workers: int) -> dict[str, str]:
