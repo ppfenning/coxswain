@@ -264,3 +264,18 @@ def test_a_chair_unit_that_cannot_reach_its_tools_yet_awaits_setup_and_a_malform
     assert rehearsal.doctor_problem(json.dumps({"rows": [ok, waiting]})) is None
     relative = {"check": "chair unit PATH", "ok": False, "detail": "not an absolute entry (systemd does not expand `~`): '~/bin'"}
     assert rehearsal.doctor_problem(json.dumps({"rows": [ok, relative]})).startswith("doctor: chair unit PATH failed")
+
+
+def test_lane_tools_absent_on_a_fresh_machine_await_setup_and_a_broken_one_still_fails():
+    ok = {"check": "uv", "ok": True, "detail": "0.9"}
+    absent = [
+        {"check": "docker daemon", "ok": False, "detail": "no docker on the lane PATH: the smoke gate starts its fixtures with docker"},
+        {"check": "smoke image postgres", "ok": False, "detail": "not checked: docker did not answer"},
+        {"check": "pg_dump", "ok": False, "detail": "not on the lane PATH: the smoke gate's store fixtures run pg_dump"},
+        {"check": "gh", "ok": False, "detail": "not on the lane PATH"},
+    ]
+    assert rehearsal.doctor_problem(json.dumps({"rows": [ok, *absent]})) is None
+    hung = {"check": "docker daemon", "ok": False, "detail": "docker did not answer within 10s; restart it"}
+    assert rehearsal.doctor_problem(json.dumps({"rows": [ok, hung]})).startswith("doctor: docker daemon failed")
+    slow_gh = {"check": "gh", "ok": False, "detail": "/usr/bin/gh did not answer `gh --version` within 5s"}
+    assert rehearsal.doctor_problem(json.dumps({"rows": [ok, slow_gh]})).startswith("doctor: gh failed")
