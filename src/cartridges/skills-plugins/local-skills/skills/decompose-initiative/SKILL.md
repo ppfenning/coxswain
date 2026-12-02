@@ -100,6 +100,11 @@ before what it depends on exists.
   the files done and the surfaces untouched. That list is the seam: the done
   files become one task, the untouched surfaces another, and the second
   `needs` the first when it consumes what the first produced.
+- **Names in an initiative's evidence are for the operator.** Real hostnames
+  and other real names in the evidence are for the operator to read. A task
+  body, and the code and tests it asks for, use placeholders such as host-a
+  and host-b. Never copy a real name into a task body or a surface. The
+  privacy check refuses a real name in code, fixtures and tests.
 
 ## Failure modes
 
