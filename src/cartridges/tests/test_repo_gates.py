@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 COMPONENTS = ["cartridges", "graphs", "tools"]
 CLEAN_LINE = "python .github/check_clean.py . --require-names"
 # The smoke suite (docs/smoke.md): real cox against real git and Postgres, run whole from the root.
-SMOKE_LINE = "pytest -q -rs smoke"
+SMOKE_LINE = "pytest -q -rfEs smoke"
 # H10 item 5: a public symbol the patch adds under src/ with no reference outside tests fails the lane.
 UNWIRED_LINE = "python .github/check_unwired.py"
 # H2: pyright, strict on the typed core and basic elsewhere, configured in pyproject.toml's [tool.pyright].
