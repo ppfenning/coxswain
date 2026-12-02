@@ -109,7 +109,7 @@ from agent_tools.dash_run_end import End, run_end
 from agent_tools.dash_spend_series import spend_series as _spend_series
 from agent_tools.dash_transcript_cursor import CursorState
 from agent_tools.draft_list import read_drafts
-from harness import worker_identity
+from harness.worker_identity import worker_view
 
 
 def _lanes_by_host(
@@ -381,21 +381,19 @@ def _schedule_edge(runs_dir: Path) -> dict | None:
 
 def _workers_v1(rows: Sequence[Mapping], now: str) -> list[dict]:
     """Pure. One standing row per stored worker row at the store's `now`: `beat_age_s` is None for an unreadable beat."""
-    return [_worker_v1(row, *worker_identity.standing(row, now)) for row in rows]
-
-
-def _worker_v1(row: Mapping, state: str, age: int | None) -> dict:
-    """Pure. One worker's feed row from its standing `state` and beat `age`; only an up worker's lanes count."""
-    lanes = int(str(row.get("lanes") or 0))
-    return {
-        "name": str(row.get("name") or ""),
-        "state": state,
-        "lanes": lanes,
-        "counted_lanes": lanes if state == "up" else 0,
-        "beat_at": str(row.get("beat_at") or ""),
-        "beat_age_s": age,
-        "machine_id": str(row.get("machine_id") or ""),
-    }
+    views = [worker_view(row, now) for row in rows]
+    return [
+        {
+            "name": str(row.get("name") or ""),
+            "state": view["state"],
+            "lanes": int(str(row.get("lanes") or 0)),
+            "counted_lanes": view["counted_lanes"],
+            "beat_at": str(row.get("beat_at") or ""),
+            "beat_age_s": view["beat_age_s"],
+            "machine_id": str(row.get("machine_id") or ""),
+        }
+        for row, view in zip(rows, views, strict=True)
+    ]
 
 
 def _workers_edge(runs_dir: Path) -> list[dict] | None:

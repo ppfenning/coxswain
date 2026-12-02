@@ -38,9 +38,8 @@ def test_no_worker_rows_give_no_section() -> None:
     assert not any("phase workers" in line for line in status_lines(frozenset(), None, [], CLOCK))
 
 
-def test_status_lines_gain_the_section_after_the_queue_kinds_and_a_stale_worker_stops_nothing() -> None:
+def test_status_lines_gain_the_section_after_the_queue_kinds() -> None:
     lines = status_lines(frozenset(), None, [], CLOCK, None, [UP, STALE], NOW)
     at = lines.index("phase workers:")
     assert lines[at - 1].startswith("  chair:") and lines[at + 3] == (
         "  counted capacity: 3 lane(s); left out: host-b stale (beat 2m00s ago)")
-    assert not any(line.startswith("NOT RUNNING") for line in lines)

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from agent_tools.chair_kinds import LEASE_PREFIX, QUEUE_KINDS
-from harness import worker_identity
+from harness.worker_identity import worker_view
 
 __all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines", "worker_lines"]
 
@@ -100,19 +100,24 @@ def _beat(age_s: int | None) -> str:
     return f"beat {_span(age_s)} ago" if age_s is not None else "beat unreadable"
 
 
+def _age(view: Mapping[str, object]) -> int | None:
+    age = view["beat_age_s"]
+    return age if isinstance(age, int) else None
+
+
 def worker_lines(workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
     """Pure. The phase workers at the store's `now` (a stamp): one line each with standing, lanes and beat age, then the
-    capacity the chair counts. Only an up worker's lanes count (`worker_identity.counted_lanes`); the others are named.
+    capacity the chair counts. Only an up worker's lanes count (`worker_view`); the others are named.
     No rows give no lines, not a zero."""
     if not workers:
         return []
-    seen = [(row, *worker_identity.standing(row, now)) for row in workers]
-    counted = sum(worker_identity.counted_lanes(row, now) for row in workers)
-    left = [f"{row.get('name')} {state} ({_beat(age)})" for row, state, age in seen if state != "up"]
+    views = [worker_view(row, now) for row in workers]
+    counted = sum(int(str(v["counted_lanes"])) for v in views)
+    left = [f"{v.get('name')} {v['state']} ({_beat(_age(v))})" for v in views if v["state"] != "up"]
     total = f"  counted capacity: {counted} lane(s)" + (f"; left out: {', '.join(left)}" if left else "")
     return [
         "phase workers:",
-        *(f"  {row.get('name')}: {state}, {row.get('lanes')} lane(s), {_beat(age)}" for row, state, age in seen),
+        *(f"  {v.get('name')}: {v['state']}, {v.get('lanes')} lane(s), {_beat(_age(v))}" for v in views),
         total,
     ]
 
