@@ -181,7 +181,7 @@ def test_an_integrate_phase_that_leaves_the_markers_in_place_is_not_merged_and_n
 
     by = {p["phase"]: p for p in result["phases"]}
     merge = by["integrate"].get("initiative_merge") or {}
-    assert merge.get("status") == "checks_failed" or merge.get("cause") == "checks_failed", by["integrate"]
+    assert (merge.get("status"), merge.get("cause")) == ("conflicted", "checks_failed"), by["integrate"]
     assert "t1-probe.txt lines 1-5" in merge["detail"], merge
     assert git("rev-parse", INIT, cwd=repo) == before, "the initiative branch did not move"
     assert not is_ancestor(repo, INTEGRATE, INIT), "the phase stays unmerged on its branch"

@@ -128,14 +128,14 @@ def _move(repo: Path | str, branch: str, new: str, old: str) -> tuple[bool, str]
 
 
 def marked(text: str) -> bool:
-    """Pure. Whether `text` still holds a conflict marker line (`<<<<<<< ` or `>>>>>>> ` at a line's start)."""
+    """Pure. Whether `text` still holds a conflict marker line (`<<<<<<< ` or `>>>>>>> ` at a line's start). Looser than
+    `conflict_hunks` on purpose: a resolver's answer is refused on any marker line, the integrate scan only on a whole block."""
     return any(line.startswith(_MARKERS) or line in ("<<<<<<<", ">>>>>>>") for line in text.splitlines(keepends=True))
 
 
-def conflict_hunks(path: str, text: str) -> list[tuple[int, int]]:
+def conflict_hunks(text: str) -> list[tuple[int, int]]:
     """Pure. The (first, last) 1-based lines of each complete marker block in `text`, in line order. A block is an opening
-    `<<<<<<<` line, a `=======` line, then a closing `>>>>>>>` line; one missing any of the three is not a hunk. `path`
-    names the file for the caller and does not change the answer."""
+    `<<<<<<<` line, a `=======` line, then a closing `>>>>>>>` line; one missing any of the three is not a hunk."""
     lines = text.splitlines()
     opens = [i for i, line in enumerate(lines) if line == "<" * 7 or line.startswith("<" * 7 + " ")]
     bounds = [*opens[1:], len(lines)]
@@ -147,18 +147,19 @@ def conflict_hunks(path: str, text: str) -> list[tuple[int, int]]:
             if close is not None]
 
 
-def marked_hunks(tree: Path | str) -> dict[str, list[tuple[int, int]]]:
-    """Edge. Each tracked text file of `tree` that still holds a marker block -> the line ranges of its hunks, by path."""
+def marked_hunks(tree: Path | str, only: Sequence[str] = ()) -> dict[str, list[tuple[int, int]]]:
+    """Edge. Each tracked text file of `tree` that still holds a marker block -> the line ranges of its hunks, by path.
+    With `only`, just those paths are read, so a tracked file that quotes a marker block elsewhere never holds the land."""
     ok, listing = git(tree, "ls-files", "-z")
     if not ok:
         return {}
     found = {}
-    for name in sorted(p for p in listing.split("\0") if p):
+    for name in sorted(p for p in listing.split("\0") if p and (not only or p in only)):
         try:
             text = (Path(tree) / name).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue  # a binary file, a submodule or a path git lists that is not a regular file
-        if hunks := conflict_hunks(name, text):
+        if hunks := conflict_hunks(text):
             found[name] = hunks
     return found
 

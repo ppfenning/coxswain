@@ -318,6 +318,11 @@ def rectify_task(phase: str, tasks: Sequence[Mapping[str, Any]]) -> tuple[str, b
     return ident, False
 
 
+def rectify_paths(body: str) -> list[str]:
+    """Pure. The conflicted paths a rectify body lists, one per bulleted backticked line, in order; empty for a checks-only body."""
+    return [line[3:-1] for line in body.splitlines() if line.startswith("- `") and line.endswith("`")]
+
+
 def rectify_body(branch: str, phase: str, paths: Sequence[str], check_output: str) -> str:
     """The body of a rectify task. It names what to fix and says, first, that nothing already built is to be redone."""
     keep = (

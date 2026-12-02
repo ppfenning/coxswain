@@ -47,7 +47,6 @@ class Forge:
         self.checks: tuple[str, str] = ("green", "all checks passed")
         self.ci = True  # whether the branch carries any CI workflow the forge could report
         self.origin: Path | None = None  # a bare repo the pushes really go to, when a test needs to clone it
-        self.refuse: set[str] = set()  # branches the forge refuses to take
 
     def has_ci(self, repo, ref):
         self.calls.append(("has_ci", ref))
@@ -55,11 +54,11 @@ class Forge:
 
     def push(self, repo, branch):
         self.calls.append(("push", branch))
-        if branch in self.refuse:
-            return False, "refused: protected branch\nhook declined"
-        if self.origin is not None:
-            run(repo, "push", "-q", "origin", f"refs/heads/{branch}:refs/heads/{branch}")
-        return True, ""
+        if self.origin is None:
+            return True, ""
+        done = subprocess.run(["git", "-C", str(repo), *ID, "push", "-q", "origin", f"refs/heads/{branch}:refs/heads/{branch}"],
+                              capture_output=True, text=True)
+        return done.returncode == 0, done.stderr
 
     def find_open_prs(self, repo, branch):
         pr = self.prs.get(branch)
@@ -402,28 +401,35 @@ def test_the_conflicted_integrate_branch_is_published_before_the_rectify_task_is
     assert "TWO from the initiative" in between and "TWO from main" in between and "=======" in between
 
 
-def test_a_refused_push_of_the_conflicted_branch_files_no_rectify_task_and_tells_the_chair(world: World) -> None:
-    world.forge.refuse = {"epic/i/integrate"}
+def test_a_refused_push_of_the_conflicted_branch_files_no_rectify_task_and_tells_the_chair(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    origin = world.add_origin(tmp_path)
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text('#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = refs/heads/epic/i/integrate ]; then echo "protected branch" >&2; exit 1; fi\ndone\n')
+    hook.chmod(0o755)
     out = _conflicting_land(world)
     assert world.rectified == []
     [(topic, payload)] = world.notes
     assert topic == "needs_chair" and "origin refused epic/i/integrate" in payload["reason"] and "protected branch" in payload["reason"]
     assert any("origin refused" in line for line in out.events), "the outcome names the push failure"
     assert world.record("i")["state"] != "conflicted"
+    heads = run(origin, "for-each-ref", "--format=%(refname)", "refs/heads")
+    assert "refs/heads/init/i" in heads and "epic/i/integrate" not in heads, heads
 
 
 def test_an_integrate_branch_that_already_holds_the_parent_files_no_task_and_tells_the_chair(world: World) -> None:
     world.start("i", [task("a", "p1")])
-    world.build("i", "p1")
-    run(world.repo, "branch", "epic/i/integrate", "init/i")
+    world.build("i", "p1", "shared.txt", "one\nTWO from the initiative\nthree\n")
+    commit(world.repo, "main", "shared.txt", "one\nTWO from main\nthree\n")
+    run(world.repo, "branch", "epic/i/integrate", "epic/i/p1")
     run(world.repo, "checkout", "-q", "epic/i/integrate")
-    run(world.repo, "merge", "-q", "main")
+    run(world.repo, "merge", "-q", "-X", "ours", "main")
     run(world.repo, "checkout", "-q", "main")
-    lines = lander._send_back_initiative(world.ports, world.record("i"), "conflict", "conflict in shared.txt", ("shared.txt",))
+    out = lander.run_once(world.ports)[-1]
     assert world.rectified == [] and ("push", "epic/i/integrate") not in world.forge.calls
     [(topic, payload)] = world.notes
-    assert topic == "needs_chair" and "nothing to resolve on epic/i/integrate" in payload["reason"]
-    assert lines == [f"i: {payload['reason']}"]
+    assert topic == "needs_chair" and "nothing to resolve on epic/i/integrate" in payload["reason"], payload
+    assert any(payload["reason"] in line for line in out.events), out.events
 
 
 def test_a_gate_failure_files_its_task_and_pushes_no_conflict_base(world: World) -> None:

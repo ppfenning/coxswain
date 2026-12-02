@@ -183,21 +183,21 @@ OPEN, MID, CLOSE = "<" * 7 + " ours", "=" * 7, ">" * 7 + " theirs"
 
 def test_conflict_hunks_of_one_block_is_its_first_and_last_line():
     text = "\n".join(["keep", OPEN, "a", MID, "b", CLOSE, "tail"]) + "\n"
-    assert lg.conflict_hunks("f.txt", text) == [(2, 6)]
+    assert lg.conflict_hunks(text) == [(2, 6)]
 
 
 def test_conflict_hunks_of_two_blocks_are_ordered_by_line():
     text = "\n".join([OPEN, "a", MID, "b", CLOSE, "keep", "keep", OPEN, MID, CLOSE])
-    assert lg.conflict_hunks("f.txt", text) == [(1, 5), (8, 10)]
+    assert lg.conflict_hunks(text) == [(1, 5), (8, 10)]
 
 
 def test_conflict_hunks_of_an_unterminated_block_is_empty():
-    assert lg.conflict_hunks("f.txt", "\n".join(["x", OPEN, "a", MID, "b", "y"])) == []
-    assert lg.conflict_hunks("f.txt", "\n".join([OPEN, "a", "b", CLOSE])) == []
+    assert lg.conflict_hunks("\n".join(["x", OPEN, "a", MID, "b", "y"])) == []
+    assert lg.conflict_hunks("\n".join([OPEN, "a", "b", CLOSE])) == []
 
 
 def test_conflict_hunks_of_clean_text_is_empty():
-    assert lg.conflict_hunks("f.txt", "one\n" + "=" * 7 + "\ntwo\n") == []
+    assert lg.conflict_hunks("one\n" + "=" * 7 + "\ntwo\n") == []
 
 
 def test_marker_reason_names_each_file_and_every_range():
@@ -212,3 +212,12 @@ def test_marked_hunks_reads_every_tracked_text_file_of_a_tree(repo):
     (repo / "untracked.txt").write_text("\n".join([OPEN, MID, CLOSE]) + "\n")
     run(repo, "add", "bad.txt", "blob.bin")
     assert lg.marked_hunks(repo) == {"bad.txt": [(1, 5)]}
+
+
+def test_marked_hunks_with_only_reads_the_named_paths_and_skips_a_fixture_quoting_a_block(repo):
+    block = "\n".join([OPEN, "a", MID, "b", CLOSE]) + "\n"
+    (repo / "bad.txt").write_text(block)
+    (repo / "fixture.txt").write_text(block)
+    run(repo, "add", "bad.txt", "fixture.txt")
+    assert lg.marked_hunks(repo, ["bad.txt"]) == {"bad.txt": [(1, 5)]}
+    assert sorted(lg.marked_hunks(repo)) == ["bad.txt", "fixture.txt"]

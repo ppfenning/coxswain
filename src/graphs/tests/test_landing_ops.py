@@ -338,3 +338,9 @@ def test_a_lost_branch_lease_stops_the_merge_before_it_pushes(conn, repo, how): 
     assert run(repo, "rev-parse", "init/i") == before, "the merge this call made is unwound"
     assert (ls.get_record(conn, "i")["phases"] or {}).get("p1", {}).get("state") != "merged"
     assert ls.get_item(conn, "phase_merge:i:p1")["state"] == "failed"
+
+
+def test_rectify_paths_reads_back_the_paths_rectify_body_lists():
+    body = ops.rectify_body("init/x", "integrate", ["a.txt", "d/b.toml"], "")
+    assert ops.rectify_paths(body) == ["a.txt", "d/b.toml"]
+    assert ops.rectify_paths(ops.rectify_body("init/x", "integrate", [], "1 failed")) == []
