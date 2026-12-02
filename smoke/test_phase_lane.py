@@ -525,5 +525,5 @@ def test_a_claimed_phase_whose_checks_need_unset_privacy_names_goes_back_with_no
     assert sandbox.git(repo.origin, "branch", "--list", BRANCH) == ""  # the phase branch was never pushed
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
     row = _row(sandbox)
-    assert (row["state"], row["claimed_by"], row["attempts"]) == (before["state"], None, before["attempts"]), row
+    assert (row["state"], row["attempts"]) == (before["state"], before["attempts"]) and not row["claimed_by"], row  # released: no claimant (the store writes '')
     assert "this machine cannot launch it (machine)" in row["reason"] and NAMES_VARIABLE in row["reason"], row
