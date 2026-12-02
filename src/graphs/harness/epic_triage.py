@@ -21,6 +21,7 @@ from harness.epic_context import Ctx, git_in
 from harness.epic_execute import execute_cleared
 from harness.epic_records import (
     Execution,
+    default_branch_paths,
     epic_log,
     fence_reason,
     frontmatter_key_lines,
@@ -35,7 +36,7 @@ from harness.epic_types import EpicItem, Quarantine, as_list, as_mapping
 from harness.gate import apply_arm_for
 from harness.phase_remote import Kind, fetch_branch
 from harness.resume import write_atomic
-from harness.stale_base import command_phrases, missing_commands, missing_paths, ticket_paths
+from harness.stale_base import command_phrases, missing_commands, missing_paths, split_by_default, ticket_paths
 
 
 def _frontmatter_block(body: str) -> str | None:
@@ -650,13 +651,19 @@ def quarantine_missing_merges(
 
 
 class StaleBaseMissing(NamedTuple):
-    """What an empty build's ticket names that the base lacks: files, and backticked commands."""
+    """What an empty build's ticket names that the base lacks.
+
+    `paths` are files the default branch has, so a rebuild on a fresh base fixes them; `absent_upstream` are files
+    the default branch lacks too, and `commands` are backticked commands the base lacks. Both are the ticket's fault.
+    """
 
     paths: tuple[str, ...] = ()
     commands: tuple[str, ...] = ()
+    absent_upstream: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
-        return bool(self.paths or self.commands)
+        """True for a ticket defect; a path only the base lacks does not count."""
+        return bool(self.absent_upstream or self.commands)
 
 
 # Prose names a command without defining it, so docs, markdown and tests never make a command read as present.
@@ -686,7 +693,11 @@ def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> Stal
         return StaleBaseMissing()
     body = str(item.get("body") or "")
     named = ticket_paths([str(s) for s in as_list(item.get("surfaces"))], body)
-    return StaleBaseMissing(missing_paths(named, listing.splitlines()), _absent_commands(worktree, body))
+    lacking = missing_paths(named, listing.splitlines())
+    upstream = default_branch_paths(ctx) if lacking else None
+    # An unreadable default branch leaves every path with the base, so the free harness retry survives.
+    present, absent = split_by_default(lacking, upstream) if upstream is not None else (lacking, ())
+    return StaleBaseMissing(present, _absent_commands(worktree, body), absent)
 
 
 def invoke_failure_kind(failure: str) -> Literal["infra", "no_work"]:

@@ -49,8 +49,8 @@ _OUTSIDE_SURFACES_WHY = "tests outside surfaces"
 # repository is the ticket's, not the base's.
 _WRONG_REPOSITORY_PREFIX = "wrong repository:"
 
-# Must equal `harness.stale_base.MISSING_TARGET_PREFIX`: a stale base whose ticket names a command the base lacks is
-# the ticket's, not the base's.
+# Must equal `harness.stale_base.MISSING_TARGET_PREFIX`: a stale base whose ticket names a missing file or command is
+# the ticket's, not the base's. A file the default branch has but the base lacks is not missing: it stays `harness`.
 _MISSING_TARGET_PREFIX = "missing target:"
 
 
@@ -60,7 +60,7 @@ def is_auth_failure(reason: str) -> bool:
 
 
 def classify_cause(kind: str, reason: str) -> Cause | None:
-    """An authentication failure first, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository or whose ticket names a missing command as ticket, any other stale base as harness, ticket; None when no rule matches."""
+    """An authentication failure first, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository or whose ticket names a missing file or command as ticket, any other stale base, including a file the default branch has, as harness, ticket; None when no rule matches."""
     if is_auth_failure(reason):
         return "harness"
     if any(marker in reason.lower() for marker in _LIMIT_MARKERS):

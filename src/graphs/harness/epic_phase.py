@@ -905,20 +905,24 @@ def run_phase_tasks(
             # An empty patch from a base that lacks the ticket's own files is the base's fault, not the ticket's.
             empty = is_patch_empty(failure) and failed in by_id
             missing = stale_base_missing(ctx, phase, by_id[failed]) if empty else StaleBaseMissing()
-            # Files that all live in one other repository, or a named command the base lacks, are the ticket's fault:
-            # its cause is `ticket`, no free retry.
-            elsewhere = wrong_repository(missing.paths, repo_key(str(ctx.repo)))
+            # Files that all live in one other repository, a file the default branch lacks too, or a named command the
+            # base lacks are the ticket's fault: cause `ticket`, no free retry. A file only the base lacks is the
+            # base's fault: cause `harness`, and a rebuild on a fresh base fixes it.
+            absent = (*missing.paths, *missing.absent_upstream)
+            elsewhere = wrong_repository(absent, repo_key(str(ctx.repo)))
             if elsewhere:
-                stale_reason = wrong_repository_reason(failed, missing.paths, elsewhere)
-            elif missing:
-                stale_reason = missing_target_reason(failed, missing.paths, missing.commands)
-            else:
+                stale_reason = wrong_repository_reason(failed, absent, elsewhere)
+            elif missing.commands or missing.absent_upstream:
+                stale_reason = missing_target_reason(failed, missing.absent_upstream, missing.commands)
+            elif missing.paths:
                 stale_reason = stale_base_reason(failed, missing.paths)
+            else:
+                stale_reason = None
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
-                    reason=stale_reason if missing else failure,
-                    kind="stale_base" if missing else invoke_failure_kind(failure),
+                    reason=stale_reason or failure,
+                    kind="stale_base" if stale_reason else invoke_failure_kind(failure),
                 )
             )
         # A lapsed login fails every task in every later phase the same way.

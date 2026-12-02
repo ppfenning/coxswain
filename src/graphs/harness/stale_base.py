@@ -40,6 +40,13 @@ def missing_paths(named: Iterable[str], tree: Collection[str]) -> tuple[str, ...
     )
 
 
+def split_by_default(missing: Iterable[str], default_tree: Collection[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The missing paths split, sorted, as (the default branch has them, it lacks them too). A directory counts as held by a path under it."""
+    wanted = tuple(missing)
+    absent = missing_paths(wanted, default_tree)
+    return tuple(sorted(set(wanted) - set(absent))), absent
+
+
 def is_patch_empty(failure: str) -> bool:
     """True for the runner's `patch_empty` failure; `patch_outside_scratch` is a different fault."""
     return "patch_empty" in failure and "patch_outside_scratch" not in failure

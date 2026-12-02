@@ -6,6 +6,7 @@ from harness.stale_base import (
     missing_commands,
     missing_paths,
     missing_target_reason,
+    split_by_default,
     stale_base_reason,
     ticket_paths,
     wrong_repository,
@@ -46,6 +47,18 @@ def test_missing_paths_lists_the_absent_ones_sorted():
 
 def test_a_directory_prefix_of_a_tree_path_is_present():
     assert missing_paths(["src/a", "src/q"], {"src/a/mod.py"}) == ("src/q",)
+
+
+def test_missing_paths_split_by_what_the_default_branch_has():
+    default_tree = {"src/a/mod.py", "src/b/other.py"}
+    assert split_by_default(["src/z.py", "src/b/other.py", "src/a"], default_tree) == (
+        ("src/a", "src/b/other.py"),
+        ("src/z.py",),
+    )
+
+
+def test_nothing_missing_splits_to_nothing():
+    assert split_by_default([], {"src/a/mod.py"}) == ((), ())
 
 
 def test_patch_empty_is_true():

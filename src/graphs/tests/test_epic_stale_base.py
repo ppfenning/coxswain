@@ -66,14 +66,48 @@ def _quarantine_of(repo, cart, tmp_path, message: str, surfaces: list[str]):
 
 def test_a_patch_empty_build_whose_surface_is_absent_is_the_ticket_s(repo, cart, tmp_path) -> None:
     # One surface exists, so the surface preflight passes; the other is missing from the level worktree.
-    surfaces = ["README.md", "src/absent_module.py"]
-    entry, attempt = _quarantine_of(repo, cart, tmp_path, "node 'build' failed: patch_empty", surfaces)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _one_task(["README.md", "src/absent_module.py"])
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-absent")
 
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "stale_base"
     assert entry["reason"].startswith("missing target:")
     assert "src/absent_module.py" in entry["reason"]
     assert "patch_kept" not in entry
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
     assert tuple(attempt) == ("stale_base", "ticket")
+    assert runner.builds == 1
+
+
+class LandingBuild(CountingFailingBuild):
+    """Commits `path` to the default branch of `repo` on the first build, after the phase base was cut, then fails."""
+
+    def __init__(self, message: str, repo, path: str) -> None:
+        super().__init__(message)
+        self.repo, self.path = repo, path
+
+    def run(self, *, role, **kw):
+        if role == "build" and self.builds == 0:
+            (self.repo / self.path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / self.path).write_text("landed\n", encoding="utf-8")
+            git("add", "-A", cwd=self.repo)
+            git("commit", "-qm", "land after the base was cut", cwd=self.repo)
+        return super().run(role=role, **kw)
+
+
+def test_a_patch_empty_build_whose_file_the_default_branch_gained_is_the_base_s(repo, cart, tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = LandingBuild("node 'build' failed: patch_empty", repo, "src/landed_later.py")
+    work = _one_task(["README.md", "src/landed_later.py"])
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-landed-later")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "stale_base"
+    assert entry["reason"] == f"{TASK}: the build base predates files the ticket needs: src/landed_later.py"
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert tuple(attempt) == ("stale_base", "harness")
 
 
 def test_a_patch_empty_build_whose_files_all_exist_stays_no_work(repo, cart, tmp_path) -> None:
