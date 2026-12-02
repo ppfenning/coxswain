@@ -67,24 +67,15 @@ def kind_standing(row: LeaseRow | None, now: datetime) -> Standing:
     return Standing(state, row.holder, row.epoch, beat_age, left)
 
 
-def _span(seconds: float) -> str:
-    whole = int(abs(seconds))
-    if whole < 120:
-        return f"{whole}s"
-    if whole < 7200:
-        return f"{whole // 60}m{whole % 60:02d}s"
-    return f"{whole // 3600}h{(whole % 3600) // 60:02d}m"
-
-
 def lease_line(name: str, standing: Standing) -> str:
     """Pure. One lease as a line: its name, its state, its holder and epoch, and how old its last beat is."""
     if standing.state == "absent":
         return f"{name}: no lease row"
-    beat = f", beat {_span(standing.beat_age_s)} ago" if standing.beat_age_s is not None else ""
+    beat = f", beat {beat_age_text(int(standing.beat_age_s))} ago" if standing.beat_age_s is not None else ""
     if standing.state == "live" and standing.expires_in_s is not None:
-        tail = f", expires in {_span(standing.expires_in_s)}"
+        tail = f", expires in {beat_age_text(int(abs(standing.expires_in_s)))}"
     elif standing.state == "expired" and standing.expires_in_s is not None:
-        tail = f", expired {_span(standing.expires_in_s)} ago"
+        tail = f", expired {beat_age_text(int(abs(standing.expires_in_s)))} ago"
     else:
         tail = ""
     holder = standing.holder or "nobody"
