@@ -470,7 +470,7 @@ def _report(text: str, lines: Sequence[str]) -> str:
 
 
 def _edit_task(
-    runs_dir: Path, ws: Path, row: dict, *, title: str | None, body: str | None, body_file: str | None,
+    runs_dir: Path, ws: Path, row: dict, *, title: str | None, body: str | None,
     surfaces: str | None, state: str | None, dry_run: bool, now: str | None, rebuild: bool = False, force: bool = False,
     pr: str | None = None, user_note: str | None = None, initiative_live: Collection[str] = (),
 ) -> EditResult:
@@ -478,12 +478,8 @@ def _edit_task(
     content fields only, as a partial row `upsert_row_detail` merges (never `state`); then the store's row as it now stands,
     through `export_file(force=True)`. The diff is the file on disk against the text the planned row renders.
     On a requeue (`_requeues`) the file on disk is read first: a body or needs that differ from the row are adopted into the
-    planned row, or refused with a diff when `body` or `body_file` also names a body. `user_note` is appended to the body once."""
-    try:
-        new_body = Path(body_file).read_text(encoding="utf-8").removesuffix("\n") if body_file is not None else body
-    except OSError as exc:
-        return EditResult(f"cannot read: {exc}", FAILED)
-    new_row = plan_task_row(row, title=title, body=new_body, surfaces=surfaces, state=state)
+    planned row, or refused with a diff when `body` also names a body. `user_note` is appended to the body once."""
+    new_row = plan_task_row(row, title=title, body=body, surfaces=surfaces, state=state)
     moves = new_row.get("state") != row.get("state")
     allowed = rebuild_allowed(row.get("state"), row.get("extra"), rebuild=rebuild, force=force)
     if moves:
@@ -500,7 +496,7 @@ def _edit_task(
         except OSError as exc:
             return EditResult(f"cannot read: {exc}", FAILED)
         kept = None if on_disk is None else file_edit(row, rel, on_disk)
-        if kept is not None and new_body is not None:
+        if kept is not None and body is not None:
             return EditResult(kept_refusal(row, rel, kept), REFUSED)
         if kept is not None:
             new_row = {**new_row, **kept}
@@ -610,12 +606,15 @@ def names_gate(deny: str, replace: bool, title: str | None, body: str | None, no
 
     An empty `deny` changes nothing. A hit is the one refusal line, or with `replace` every given text rewritten so the
     same name takes the same placeholder in all three. A pattern that does not compile is refused whatever `replace` says."""
-    given = [text for text in (title, body, note) if text is not None]
+    labelled = [(label, text) for label, text in (("title", title), ("body", body), ("note", note)) if text is not None]
+    given = [text for _, text in labelled]
     if not deny or not given:
         return NamesGate(title, body, note, [], None)
     joined = "\n".join(given)
     if not replace:
-        return NamesGate(title, body, note, [], route_names.gate(deny, joined, "", False)[3])
+        labels = [label for label, _ in labelled]
+        subject = "the " + (f"{', '.join(labels[:-1])} or {labels[-1]}" if len(labels) > 1 else labels[0])
+        return NamesGate(title, body, note, [], route_names.gate(deny, joined, "", False, subject=subject)[3])
     if unusable := route_names.bad_pattern(deny):
         return NamesGate(title, body, note, [], unusable)
     found = [None if text is None else route_names.replace_names(deny, text, joined) for text in (title, body, note)]
@@ -627,6 +626,19 @@ def _with_names(result: EditResult, pairs: Sequence[tuple[str, str]]) -> EditRes
     """Pure: an exit 0 `result` with a `host-a for acme-box` line for each (name, placeholder) pair replaced."""
     lines = [f"{placeholder} for {name}" for name, placeholder in pairs]
     return EditResult(_report(result.text, lines), result.code) if result.code == DONE else result
+
+
+def _read_gate(
+    body: str | None, body_file: str | None, deny: str, replace: bool, title: str | None, note: str | None
+) -> NamesGate | EditResult:
+    """Edge: the `--body-file` text, else `body`, through `names_gate` with `title` and `note`; or the failure to read the
+    file, or the refusal."""
+    try:
+        text = Path(body_file).read_text(encoding="utf-8").removesuffix("\n") if body is None and body_file is not None else body
+    except OSError as exc:
+        return EditResult(f"cannot read: {exc}", FAILED)
+    gated = names_gate(deny, replace, title, text, note)
+    return EditResult(gated.refusal, REFUSED) if gated.refusal else gated
 
 
 def apply_edit(
@@ -659,7 +671,8 @@ def apply_edit(
     reason and writes nothing, whether the options are wrong, the id is unknown, or the guard refuses. With
     `dry_run` the diff is returned and neither the file nor the store is written.
     `deny` is the regex of `.github/check_clean.py` as a string, never read from the environment here. A title, body,
-    `--body-file` text or note that matches it is refused first with nothing written, `dry_run` included. With
+    `--body-file` text or note that matches it is refused before anything is written, `dry_run` included, once the options
+    and the target pass; the file is read there, so an unknown id or a bad option speaks before 'cannot read'. With
     `placeholder_names` the names are replaced instead (`names_gate`), and an exit 0 result says which.
     A move to done also records the task's merged PR on its newest run record: `pr`, else the one `gh` finds.
     `after` sets, or with an empty list clears, the ids a queued intake waits on; it is refused anywhere else.
@@ -669,14 +682,7 @@ def apply_edit(
     refused on an intake and a task ticket. Given alone it skips the initiative guard; see the module docstring.
     `note` is appended once to a task ticket's body, with or without a state move; it is refused on an intake and an initiative.
     `initiative` makes `id` a task ticket of that initiative (`pick_ticket`), never an intake or an initiative."""
-    try:
-        text = Path(body_file).read_text(encoding="utf-8").removesuffix("\n") if body is None and body_file is not None else body
-    except OSError as exc:
-        return EditResult(f"cannot read: {exc}", FAILED)
-    gated = names_gate(deny, placeholder_names, title, text, note)
-    if gated.refusal:
-        return EditResult(gated.refusal, REFUSED)
-    problem = check_options(gated.title, body, body_file, repo, surfaces, state, rebuild, force, pr, after, link, epic, gated.note)
+    problem = check_options(title, body, body_file, repo, surfaces, state, rebuild, force, pr, after, link, epic, note)
     if problem is not None:
         return EditResult(problem, REFUSED)
     rows: Sequence[dict] = run_store.read_queue(runs_dir)
@@ -696,11 +702,14 @@ def apply_edit(
         problem = check_task_options(state, surfaces)
         if problem is not None:
             return EditResult(problem, REFUSED)
+        gated = _read_gate(body, body_file, deny, placeholder_names, title, note)
+        if isinstance(gated, EditResult):
+            return gated
         return _with_names(_edit_task(
-            runs_dir, ws, dict(ticket), title=gated.title, body=gated.body, body_file=None, surfaces=surfaces, state=state,
+            runs_dir, ws, dict(ticket), title=gated.title, body=gated.body, surfaces=surfaces, state=state,
             dry_run=dry_run, now=now, rebuild=rebuild, force=force, pr=pr, user_note=gated.note, initiative_live=initiative_live,
         ), gated.pairs)
-    if gated.note is not None:
+    if note is not None:
         return EditResult("--note applies to a task ticket, not an intake or an initiative", REFUSED)
     if surfaces is not None or state is not None:
         return EditResult("--surfaces and --state apply to a task ticket only", REFUSED)
@@ -716,13 +725,16 @@ def apply_edit(
         path, is_intake = ws / "intake" / f"{target.task_id}.md", True
     else:
         epic_only = epic is not None and all(
-            option is None for option in (gated.title, gated.body, repo, surfaces, state, after, link)
+            option is None for option in (title, body, body_file, repo, surfaces, state, after, link)
         )
         tasks = [row for row in rows if row.get("kind", "task") == "task" and row.get("initiative") == id]
         guard = None if epic_only else route_guard.initiative_guard(tasks, live_runs)
         if isinstance(guard, route_guard.Refusal):
             return EditResult(guard.reason, REFUSED)
         path, is_intake = ws / "work" / id / "initiative.md", False
+    gated = _read_gate(body, body_file, deny, placeholder_names, title, None)
+    if isinstance(gated, EditResult):
+        return gated
     try:
         current = path.read_text(encoding="utf-8")
     except OSError as exc:
