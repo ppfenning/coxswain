@@ -66,6 +66,7 @@
 "smoke/test_unit_env_doctor.py": 3.1,
 "smoke/test_usage_window_ceiling.py": 0.9,
 "smoke/test_worker_caches.py": 4.2,
+"smoke/test_worker_cartridge_snapshot.py": 5.0,
 "smoke/test_worker_claims.py": 243.7,
 "smoke/test_worker_empty_workspace.py": 37.4,
 "smoke/test_worker_robustness.py": 110.3,

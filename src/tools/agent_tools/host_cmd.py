@@ -98,6 +98,20 @@ def cartridge_snapshot_of(row: Row | None) -> dict[str, str | None]:
     return {key: held[key] if isinstance(held.get(key), str) else None for key in ("fetched", "on_disk")}
 
 
+def snapshot_label(row: Row | None) -> str:
+    """The first 12 characters of the snapshot the host holds on disk, `none recorded` when its beat has no record."""
+    held = cartridge_snapshot_of(row)["on_disk"]
+    return held[:12] if held else "none recorded"
+
+
+def snapshot_drift_row(row: Row | None, latest: str | None) -> str | None:
+    """An advisory line when the host's on-disk snapshot differs from the chair's latest; None when they match or either is unknown."""
+    held = cartridge_snapshot_of(row)["on_disk"]
+    if not held or not latest or held == latest:
+        return None
+    return f"cartridge snapshot: stale, on disk {held[:12]}, chair latest {latest[:12]}"
+
+
 def recorded_repos(row: Row | None) -> list[str]:
     """The checkout paths the host's own beat recorded; empty when it never beat with them."""
     repos = _versions(row).get("repos") if row is not None else None
@@ -174,9 +188,10 @@ def host_line(row: Row, now: datetime.datetime, live_by_host: Mapping[str, int] 
     state = _display_state(row, live_by_host or {})
     age = _age(row.get("beat_at"), now)
     # Failed unreachable checks do not stamp beat_at, so it is the last time the host itself was seen.
+    cartridges = f"cartridges {snapshot_label(row)}"
     if state == "unreachable":
-        return f"{row['name']}  unreachable  cap {row['capacity']}  last seen {age}  login {_login(row)}"
-    return f"{row['name']}  {state}  cap {row['capacity']}  beat {age}  login {_login(row)}"
+        return f"{row['name']}  unreachable  cap {row['capacity']}  last seen {age}  login {_login(row)}  {cartridges}"
+    return f"{row['name']}  {state}  cap {row['capacity']}  beat {age}  login {_login(row)}  {cartridges}"
 
 
 def env_rows(row: Row) -> list[str]:
@@ -195,13 +210,15 @@ def env_rows(row: Row) -> list[str]:
     return [one(str(repo)) for repo in record]
 
 
-def doctor_line(row: Row | None, now: datetime.datetime) -> str:
-    """The table's line for `host doctor`: state, beat age, the recorded `login_ok` and workspace_dir, then the env rows."""
+def doctor_line(row: Row | None, now: datetime.datetime, latest: str | None = None) -> str:
+    """The table's line for `host doctor`: state, beat age, the recorded `login_ok` and workspace_dir, the env rows, then
+    a snapshot drift warning against the chair's `latest` sha when there is one. The warning is advisory."""
     if row is None:
         return "not in the hosts table"
     workspace = _workspace(row) or "none recorded"
     table = f"table: {row['state']}  beat {_age(row.get('beat_at'), now)}  login_ok {json.dumps(_versions(row).get('login_ok'))}  workspace {workspace}"
-    return "\n".join([table, *env_rows(row)])
+    drift = snapshot_drift_row(row, latest)
+    return "\n".join([table, *env_rows(row), *([drift] if drift else [])])
 
 
 def format_host_list(rows: Sequence[Row], now: datetime.datetime, live_by_host: Mapping[str, int] | None = None) -> list[str]:
