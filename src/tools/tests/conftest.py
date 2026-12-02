@@ -101,14 +101,8 @@ def _child_interpreters_import_this_tree():
         yield
 
 
-@pytest.fixture(autouse=True)
-def _no_host_profile(monkeypatch, tmp_path_factory):
-    """The default profile is not absent in tests: `~/.config/agent-tools/profile.yaml` is read unless a test names another."""
-    monkeypatch.setenv("AGENT_TOOLS_PROFILE", str(tmp_path_factory.getbasetemp() / "no-profile.yaml"))
-
-
 # Variables that point a tool at a host directory. The worker's own values never reach a test.
-HOST_DIR_VARS = ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "UV_TOOL_DIR", "COXSWAIN_HOME")
+HOST_DIR_VARS = ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "UV_TOOL_DIR", "COXSWAIN_HOME", "AGENT_TOOLS_PROFILE")
 # Captured at import, before any test redirects HOME.
 REAL_HOME = os.path.expanduser("~")
 
@@ -125,11 +119,24 @@ def leak_message(env: Mapping[str, str], names: tuple[str, ...], home: str) -> s
     return f"test left {', '.join(leaked)} pointing under the real home {home}" if leaked else None
 
 
-@pytest.fixture(autouse=True)
-def _isolate_host_dirs(monkeypatch):
-    """No test inherits the host's XDG, uv or coxswain directories, and none may end pointing at the real home."""
+def clear_host_dirs(patch: pytest.MonkeyPatch, no_profile: Path) -> None:
+    """Drop every host-directory variable, then point the profile at a file that does not exist: the default `~/.config/agent-tools/profile.yaml` is read unless a test names another."""
     for name in HOST_DIR_VARS:
-        monkeypatch.delenv(name, raising=False)
+        patch.delenv(name, raising=False)
+    patch.setenv("AGENT_TOOLS_PROFILE", str(no_profile))
+
+
+@pytest.fixture
+def default_profile_path(monkeypatch):
+    """For a test that redirects HOME and writes the profile at its default `~/.config/agent-tools/profile.yaml`."""
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_host_dirs(monkeypatch, tmp_path_factory):
+    """No test inherits the host's XDG, uv or coxswain directories. The clearing is the protection.
+    The end-state check below only catches a test that sets one of them under the real home; it cannot see a read."""
+    clear_host_dirs(monkeypatch, tmp_path_factory.getbasetemp() / "no-profile.yaml")
     yield
     message = leak_message(os.environ, HOST_DIR_VARS, REAL_HOME)
     if message:

@@ -65,7 +65,7 @@ exit 0
 
 
 @pytest.fixture
-def layout(tmp_path, monkeypatch):
+def layout(tmp_path, monkeypatch, default_profile_path):
     """The 0.47 layout: the umbrella checkout at <installs>/coxswain on v0.47.0, three component checkouts beside
     it, relative cartridge links into coxswain-cartridges, and a profile naming them."""
     user = tmp_path / "user"
@@ -103,7 +103,6 @@ def layout(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("HOME", str(user))
     monkeypatch.setenv("COXSWAIN_HOME", str(tmp_path / "coxhome"))
-    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
     monkeypatch.setattr(cli, "_migrate_observe_hosts", lambda locs: [])
     monkeypatch.setattr(cli, "_migrate_tool_dir", lambda: None)  # never let a test reach the real uv tool dir
     calls = []

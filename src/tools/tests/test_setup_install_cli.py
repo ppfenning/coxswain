@@ -188,9 +188,8 @@ def test_a_settings_file_with_invalid_json_fails_gracefully(install_env, capsys)
 
 
 @pytest.fixture
-def home_env(install_env, tmp_path, monkeypatch):
+def home_env(install_env, tmp_path, monkeypatch, default_profile_path):
     coxswain_home = tmp_path / "cox"
-    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
     monkeypatch.setenv("COXSWAIN_HOME", str(coxswain_home))
     record = install_env["home"] / ".config" / "agent-tools" / "home"
     return {**install_env, "cox": coxswain_home, "record": record}
