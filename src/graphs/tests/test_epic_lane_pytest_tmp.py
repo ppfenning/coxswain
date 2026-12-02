@@ -149,7 +149,7 @@ def test_an_operators_pytest_addopts_pass_through_and_the_tmpdir_still_moves_to_
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
     monkeypatch.setenv("PYTEST_ADDOPTS", "--basetemp=/operator")
     ctx = SimpleNamespace(worktree_root=tmp_path / "worktrees", run_id=RUN_ID, lane_workers=None)
-    env = epic.checks_env(ctx, {}, PHASE, "t1-probe")
+    env = epic.checks_env(ctx, {}, PHASE, "t1-probe", environ={"PYTEST_ADDOPTS": "--basetemp=/operator"})
     assert env["PYTEST_ADDOPTS"] == "--basetemp=/operator"
     assert _tmpdir(env).parent == epic.run_scratch(ctx) / "pytest-tmp"
     assert _tmpdir(env).is_relative_to(tmp_path / "temp") and _tmpdir(env).is_dir()
@@ -160,8 +160,8 @@ def test_a_rescue_removes_its_runs_temp_directory(repo, cart, tmp_path, monkeypa
     seen: list[Path] = []
     real = epic.checks_env
 
-    def spy(ctx, lane, phase, task):
-        env = real(ctx, lane, phase, task)
+    def spy(ctx, lane, phase, task, **kwargs):
+        env = real(ctx, lane, phase, task, **kwargs)
         seen.append(_tmpdir(env))
         return env
 

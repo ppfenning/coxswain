@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 import subprocess
 import sys
@@ -382,6 +383,7 @@ def drive(
     runner = runner or Runner(patches if patches is not None else {t: new_file_patch(f"{t}.txt") for t in TASK_IDS})
     if "store" not in extra:
         extra["store"] = Store(open_store("sqlite:///:memory:", STORE_OPENED_AT))
+    extra = {"cores": 1, "environ": os.environ, **extra}
     result = run_epic(
         initiative=work if work is not None else initiative(),
         repo=repo,

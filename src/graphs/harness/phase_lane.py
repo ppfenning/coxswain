@@ -856,7 +856,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             return False
         if checks:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
-            env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH, gate=True)
+            env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH, environ=os.environ, gate=True)
             link_venv(shared.repo, lane.phase_worktree)
             try:
                 with repo_gate_lock(shared.repo):
@@ -1058,7 +1058,7 @@ def _suite(lane: Lane, tip: str, round_: int) -> bool:
     results: list[dict[str, object]] = []
     if checks:
         lane.log(f"lane: the suite runs at {tip[:12]}: {'; '.join(cmds)}")
-        env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SUITE_SCRATCH, gate=True)
+        env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SUITE_SCRATCH, environ=os.environ, gate=True)
         link_venv(shared.repo, lane.phase_worktree)
         try:
             with repo_gate_lock(shared.repo):

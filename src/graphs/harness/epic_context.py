@@ -159,6 +159,8 @@ class Ctx:
     lane_workers: int | None = None
     # Workers the level, smoke and suite checks may use: they run after the tasks, so the lane's whole share, not a task's.
     gate_workers: int | None = None
+    # The environment checks start from, read once at the entry point; empty unless the caller states it.
+    environ: Mapping[str, str] = field(default_factory=dict[str, str], compare=False, repr=False)
     # Run-level and mutable, shared by `replace`: lanes holding a database, and the drop records (the cleanup list).
     lane_names: dict[tuple[str, str], str] = field(default_factory=dict[tuple[str, str], str], compare=False, repr=False)
     lane_drops: list[dict[str, object]] = field(default_factory=list[dict[str, object]], compare=False, repr=False)
