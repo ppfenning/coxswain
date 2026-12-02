@@ -236,6 +236,11 @@ def _is_test_path(path: str) -> bool:
     )
 
 
+# Files a test change carries with it: adding `smoke/test_<name>.py` means adding its key to the timings map, so a
+# task that adds a smoke test always touches it, whatever its surfaces say.
+TEST_ADJACENT = frozenset({"smoke/timings.json"})
+
+
 def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> list[str]:
     """`touched` paths not named in `surfaces`; empty whenever `surfaces` is empty.
 
@@ -256,6 +261,7 @@ def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> 
         if path not in declared
         and not path.startswith(dirs)
         and not _is_test_path(path)
+        and path not in TEST_ADJACENT
         and not is_surface_snapshot(path, declared)
     ]
 
