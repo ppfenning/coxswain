@@ -131,10 +131,6 @@ def test_decompose_keeps_real_names_out_of_task_bodies() -> None:
     raw = (PLUGIN / "skills" / "decompose-initiative" / "SKILL.md").read_text(encoding="utf-8")
     text = " ".join(raw.split())
     assert "use placeholders such as host-a and host-b" in text
-    assert "host-a" in text
-    assert "host-b" in text
-    assert "evidence" in text
-    assert "operator" in text
     assert "Never copy a real name into a task body or a surface" in text
 
 

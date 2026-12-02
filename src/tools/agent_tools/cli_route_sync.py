@@ -178,32 +178,16 @@ def _intake_with_repo(intake_text: str, repo: str) -> str:
 _DENY_ENV = "COXSWAIN_CLEAN_DENY"
 
 
-def _names_filing(a: argparse.Namespace, title: str, body: str) -> tuple[str, str] | None:
+def _names_filing(title: str, body: str, replace: bool = False, flag_offered: bool = True) -> tuple[str, str] | None:
     """Edge. The title and body to file once the names rule of `.github/check_clean.py` has been applied, or None after
-    printing the refusal. With `--placeholder-names` each denied name is replaced and one line per replacement printed."""
-    deny = os.environ.get(_DENY_ENV, "")
-    refusal = route_names.refusal(deny, title, body)
-    if refusal is None:
-        return title, body
-    if not getattr(a, "placeholder_names", False) or route_names.bad_pattern(deny):
+    printing the refusal. With `replace` each denied name is replaced and one line per replacement printed."""
+    new_title, new_body, pairs, refusal = route_names.gate(os.environ.get(_DENY_ENV, ""), title, body, replace, flag_offered)
+    if refusal:
         print(f"routing: {refusal}")
         return None
-    new_title, new_body, pairs = route_names.replace_names(deny, title, body)
     for name, placeholder in pairs:
         print(f"{placeholder} for {name}")
     return new_title, new_body
-
-
-def _names_refused_from_intake(a: argparse.Namespace, title: str, body: str) -> bool:
-    """Edge. Prints the refusal and returns True when an intake file's title or body names a denied word. This path
-    rewrites no file, so the flag that would replace the names is refused too."""
-    if getattr(a, "placeholder_names", False):
-        print("routing: --placeholder-names is not supported with --from-intake; edit the intake file and file it again")
-        return True
-    refusal = route_names.refusal(os.environ.get(_DENY_ENV, ""), title, body)
-    if refusal:
-        print(f"routing: {refusal}")
-    return refusal is not None
 
 
 def _route_file_from_intake(a: argparse.Namespace, ws: Path, profile: dict) -> int:
@@ -217,7 +201,10 @@ def _route_file_from_intake(a: argparse.Namespace, ws: Path, profile: dict) -> i
         return 2
     fields, intake_body = route.parse_frontmatter(intake_text)
     [entry] = route.intake_entries({intake_path.name: intake_text})
-    if _names_refused_from_intake(a, entry["title"], intake_body):
+    if a.placeholder_names:
+        print("routing: --placeholder-names is not supported with --from-intake; edit the intake file and file it again")
+        return 2
+    if _names_filing(entry["title"], intake_body, flag_offered=False) is None:
         return 2
     typed = fields.get("repo", "")
     repo, refusal = _filing_repo_or_refusal(typed, profile)
@@ -367,7 +354,7 @@ def _route_file(a: argparse.Namespace) -> int:
             return 2
     else:
         body = ""
-    named = _names_filing(a, a.title, body)
+    named = _names_filing(a.title, body, a.placeholder_names)
     if named is None:
         return 2
     filed_title, filed_body = named
