@@ -213,15 +213,16 @@ def _asks(output: Mapping[str, object]) -> list[str]:
     return lines
 
 
-def _files(output: Mapping[str, object]) -> list[str]:
-    return sorted({_text(f.get("file")) for f in _findings(output) if _text(f.get("file"))})
 
 
 def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:
     """The one revision task review round `number` asks for, from the `phase-review` graph's result (its `phase`,
     `goal`, `reason`, and the reviewers' answers): a work item the lane builds like any task of the phase, whose
     roll-up is the round's revision commit (`Cox-Kind: revision`, `Cox-Round`). Its body carries what the reviewers
-    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task."""
+    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. It declares no
+    surfaces: the files the reviewers named are where they looked, not a fence, and a revision across the phase that
+    touched another file was stopped at its first build checkpoint ("outside the task's surfaces") with its checks
+    passing. The next review round judges whether it went beyond what was asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
     asks = _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
@@ -233,6 +234,6 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
     ])
     return {
         "id": revision_id(phase, number), "title": f"Revise {phase} after review round {number}", "phase": phase,
-        "state": "ready", "kind": "revision", "round": number, "needs": [], "surfaces": _files(reviewer_output),
+        "state": "ready", "kind": "revision", "round": number, "needs": [], "surfaces": [],
         "body": body,
     }

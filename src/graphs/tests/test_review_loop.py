@@ -131,7 +131,7 @@ def test_the_revision_task_carries_what_the_reviewers_asked_and_the_phase_goal()
     }
     task = review_loop.revision_task(1, output)
     assert {k: task[k] for k in ("id", "phase", "kind", "round", "needs", "surfaces", "state")} == {
-        "id": "p1-rev-1", "phase": "p1", "kind": "revision", "round": 1, "needs": [], "surfaces": ["lib/copy.py"],
+        "id": "p1-rev-1", "phase": "p1", "kind": "revision", "round": 1, "needs": [], "surfaces": [],
         "state": "ready"}
     body = str(task["body"])
     assert "Review round 1 of phase p1" in body and "The phase's goal: Ship three notes." in body
@@ -147,3 +147,13 @@ def test_the_revision_task_leaves_out_the_adversary_the_arbiter_overruled_and_fa
     body = str(review_loop.revision_task(2, output)["body"])
     assert "- trim it" in body and "- c: w" not in body
     assert review_loop.revision_task(2, output)["id"] == review_loop.revision_id("p2", 2) == "p2-rev-2"
+
+
+def test_a_revision_declares_no_surfaces_so_its_checkpoint_never_stops_it_for_another_file():
+    from graphs.delivery.lifecycle_patch import _files_outside_surfaces
+
+    output = {"phase": "p1", "reason": "add the smoke case",
+              "review": {"verdict": "revise", "findings": [{"detail": "no smoke case", "file": "src/app.py"}]}}
+    task = review_loop.revision_task(1, output)
+    assert task["surfaces"] == []
+    assert _files_outside_surfaces(["src/app.py", "src/other.py", "smoke/test_app.py"], task["surfaces"]) == []
