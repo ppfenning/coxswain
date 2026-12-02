@@ -247,7 +247,7 @@ def test_phases_whose_merge_breaks_the_suite_open_no_pull_request_until_a_fix_pa
     assert pr["url"] and _origin_tip(sandbox, clone, INIT) == fixed, pr
 
 
-def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_files_no_intake(review_machine):
+def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_files_the_fat_as_an_intake(review_machine):
     sandbox, name, env, launchable, clone = review_machine
     fat = {"verdict": "revise", "rationale": "the goal is met",
            "findings": [{"charter_principle": "A8", "file": "notes/a.txt", "kind": "fat", "detail": "delete notes/a.txt"}]}
@@ -274,7 +274,10 @@ def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_fil
     (reason,) = _owner(sandbox, "SELECT reason FROM review_rounds WHERE initiative = %s AND phase = '' AND round = 3",
                        args=(INITIATIVE,))[0][0]
     assert reason == "revision budget spent, only fat left: fat A8: delete notes/a.txt (notes/a.txt)", reason
-    assert not sorted((sandbox.workspace / "intake").glob("*cleanup-after-phase*.md")), "the initiative review files no intake"
+    intakes = sorted((sandbox.workspace / "intake").glob("*cleanup-after-phase*.md"))
+    assert len(intakes) == 1, intakes
+    text = intakes[0].read_text(encoding="utf-8")
+    assert f"after: [{INITIATIVE}]" in text and "- fat in notes/a.txt: A8: delete notes/a.txt" in text, text
 
 
 @pytest.fixture

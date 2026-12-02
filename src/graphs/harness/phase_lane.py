@@ -975,12 +975,11 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     lane.log(f"lane: review round {number} at {tip[:12]}: {verdict}" + (f": {' '.join(reason.split())[:300]}" if reason else "")
              + ("" if written else "; not written, the claim is gone"))
     # A cap approval over fat: the fat is filed as an intake, the `left` that built the approval's reason. The
-    # initiative review files none: it reads the fat earlier phases left, and a second filing would repeat it.
+    # initiative review files its own too: `fat_left` reads only earlier phases' rows, so nothing else records it.
     # The round is written before the intake: a lane that dies between the two leaves an approve and no intake,
     # and the reason string, which `initiative_review.fat_left` reads, is then the only record. That is tolerable;
     # a filing that fails never touches the approval.
-    if written and left is not None and c.phase != initiative_review.QUEUE_PHASE and (
-            filed := file_phase_fat_follow_up(ctx, c.phase, left)):
+    if written and left is not None and (filed := file_phase_fat_follow_up(ctx, c.phase, left)):
         lane.log(f"lane: filed the fat the review left at the cap: {filed}")
     return written
 

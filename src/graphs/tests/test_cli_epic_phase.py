@@ -68,3 +68,9 @@ def test_phase_is_refused_on_any_graph_but_epic_and_the_phase_lane(graph, capsys
         cli.main([graph, "--team", "t", "--phase", "a"])
     assert raised.value.code == 2
     assert "--phase applies to the epic and phase-lane graphs only" in capsys.readouterr().err
+
+
+def test_a_phase_lane_without_the_tools_ports_reaches_its_own_argument_check() -> None:
+    args = SimpleNamespace(graph="phase-lane", initiative=None, repo=None, phase=None, lane_worker=None, claim_epoch=None)
+    with pytest.raises(SystemExit, match="phase-lane needs --initiative"):
+        cli._run_graph(specs={}, parser=_Parser(), args=args, cartridge={}, runner=None, run_id="r1")
