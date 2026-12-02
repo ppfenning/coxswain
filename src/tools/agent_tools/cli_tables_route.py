@@ -150,6 +150,7 @@ ROUTE_COMMANDS = [
             commands.Arg(("--priority",), {"default": None, "help": "with --intake: a whole number; higher runs first"}),
             commands.Arg(("--target-release",), {"default": None, "help": "with --intake: the release it ships in, a dotted version such as 2026.11.6"}),
             commands.Arg(("--kind",), {"default": None, "help": "with --intake: what it is, one of idea, feature, bug or hotfix; a hotfix or bug is queued first"}),
+            commands.Arg(("--placeholder-names",), {"action": "store_true", "help": "file with each name the COXSWAIN_CLEAN_DENY pattern refuses replaced by host-a, host-b and so on; not with --from-intake"}),
         ),
         "agent_tools.cli:_route_file", False, (),
     ),

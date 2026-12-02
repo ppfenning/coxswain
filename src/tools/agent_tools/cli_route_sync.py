@@ -11,6 +11,7 @@ import importlib.metadata
 import importlib.util
 import io
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from pathlib import Path
 
 import yaml
 
+from agent_tools import route_names
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_lake import _lake_provider
 from agent_tools.cli_lazy import (
@@ -173,6 +175,37 @@ def _intake_with_repo(intake_text: str, repo: str) -> str:
     return route._frontmatter({**fields, "repo": repo}.items(), body)
 
 
+_DENY_ENV = "COXSWAIN_CLEAN_DENY"
+
+
+def _names_filing(a: argparse.Namespace, title: str, body: str) -> tuple[str, str] | None:
+    """Edge. The title and body to file once the names rule of `.github/check_clean.py` has been applied, or None after
+    printing the refusal. With `--placeholder-names` each denied name is replaced and one line per replacement printed."""
+    deny = os.environ.get(_DENY_ENV, "")
+    refusal = route_names.refusal(deny, title, body)
+    if refusal is None:
+        return title, body
+    if not getattr(a, "placeholder_names", False) or route_names.bad_pattern(deny):
+        print(f"routing: {refusal}")
+        return None
+    new_title, new_body, pairs = route_names.replace_names(deny, title, body)
+    for name, placeholder in pairs:
+        print(f"{placeholder} for {name}")
+    return new_title, new_body
+
+
+def _names_refused_from_intake(a: argparse.Namespace, title: str, body: str) -> bool:
+    """Edge. Prints the refusal and returns True when an intake file's title or body names a denied word. This path
+    rewrites no file, so the flag that would replace the names is refused too."""
+    if getattr(a, "placeholder_names", False):
+        print("routing: --placeholder-names is not supported with --from-intake; edit the intake file and file it again")
+        return True
+    refusal = route_names.refusal(os.environ.get(_DENY_ENV, ""), title, body)
+    if refusal:
+        print(f"routing: {refusal}")
+    return refusal is not None
+
+
 def _route_file_from_intake(a: argparse.Namespace, ws: Path, profile: dict) -> int:
     intake_path = Path(a.from_intake)
     if intake_path.parent.resolve() != (ws / "intake").resolve():
@@ -184,6 +217,8 @@ def _route_file_from_intake(a: argparse.Namespace, ws: Path, profile: dict) -> i
         return 2
     fields, intake_body = route.parse_frontmatter(intake_text)
     [entry] = route.intake_entries({intake_path.name: intake_text})
+    if _names_refused_from_intake(a, entry["title"], intake_body):
+        return 2
     typed = fields.get("repo", "")
     repo, refusal = _filing_repo_or_refusal(typed, profile)
     if refusal:
@@ -332,6 +367,10 @@ def _route_file(a: argparse.Namespace) -> int:
             return 2
     else:
         body = ""
+    named = _names_filing(a, a.title, body)
+    if named is None:
+        return 2
+    filed_title, filed_body = named
     try:
         if a.intake:
             refusals = intake_fields.validate(
@@ -343,20 +382,20 @@ def _route_file(a: argparse.Namespace) -> int:
                 return 2
             fields = intake_fields.normalise(repo, a.epic, a.priority, a.target_release, kind=getattr(a, "kind", None))
             # `route.intake_file` writes the title when there is no body, and the launch reads what was written.
-            heal = route_reach.launch_reach_heal(body or a.title, {})
+            heal = route_reach.launch_reach_heal(filed_body or filed_title, {})
             if _reach_refused(heal.refusal, heal.notes):
                 return 2
-            duplicate = card_keys.find_duplicate(a.title, _open_issues(ws))
+            duplicate = card_keys.find_duplicate(filed_title, _open_issues(ws))
             if duplicate is not None and not a.force:
-                print(f"routing: refusing {a.title}: duplicate of issue {duplicate}; pass --force to file it anyway")
+                print(f"routing: refusing {filed_title}: duplicate of issue {duplicate}; pass --force to file it anyway")
                 return 2
             date = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d")
-            mapping = route.intake_file(a.title, body, repo, date, link=link, ids=profile.get("ids", "slug"), after=after,
+            mapping = route.intake_file(filed_title, filed_body, repo, date, link=link, ids=profile.get("ids", "slug"), after=after,
                                        stage=_filing_stage(a, profile), epic=fields.get("epic", ""),
                                        priority=fields.get("priority", ""), target_release=fields.get("target_release", ""),
                                        kind=str(fields.get("kind", "")))
         else:
-            mapping = route.initiative_files(a.title, body, repo, phase=a.phase)
+            mapping = route.initiative_files(filed_title, filed_body, repo, phase=a.phase)
     except ValueError as exc:
         print(f"routing: {exc}")
         return 2
