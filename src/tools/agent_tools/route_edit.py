@@ -30,6 +30,8 @@ it says so when the store names no run to mark.
 the same key in the stored row's `extra`. The chair reads epic membership each tick and it changes no ticket, so an edit
 that gives `--epic` and no other option skips `route_guard.initiative_guard`: a started initiative, or one with a live
 run, may change epic. `--epic` with any other option goes through the guard as every other edit does.
+`apply_edit` applies the names rule of `route_names` first, to the title, the body (`--body-file` text included) and the
+note, before any target is resolved: a hit is refused with nothing written, or replaced with `--placeholder-names`.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ from agent_tools import (
     repo_path,
     route,
     route_guard,
+    route_names,
     route_reach,
     run_store,
     store_cli,
@@ -594,7 +597,88 @@ def pick_ticket(rows: Sequence[Mapping[str, Any]], id: str, initiative: str | No
     return tickets[0]
 
 
+class NamesGate(NamedTuple):
+    title: str | None
+    body: str | None
+    note: str | None
+    pairs: list[tuple[str, str]]  # (name, placeholder) replaced, in order
+    refusal: str | None
+
+
+def names_gate(deny: str, replace: bool, title: str | None, body: str | None, note: str | None) -> NamesGate:
+    """Pure. The names rule of `route_names` over whichever of `title`, `body` and `note` are given.
+
+    An empty `deny` changes nothing. A hit is the one refusal line, or with `replace` every given text rewritten so the
+    same name takes the same placeholder in all three. A pattern that does not compile is refused whatever `replace` says."""
+    given = [text for text in (title, body, note) if text is not None]
+    if not deny or not given:
+        return NamesGate(title, body, note, [], None)
+    joined = "\n".join(given)
+    refusal = route_names.gate(deny, joined, "", replace)[3]
+    pairs = [] if refusal or not replace else route_names.replace_names(deny, joined, "")[2]
+    if not pairs:
+        return NamesGate(title, body, note, [], refusal)
+
+    def swap(text: str | None) -> str | None:
+        return None if text is None else route_names.replace_names(deny, text, joined)[0]
+
+    return NamesGate(swap(title), swap(body), swap(note), pairs, None)
+
+
 def apply_edit(
+    runs_dir: Path,
+    ws: Path,
+    id: str,
+    *,
+    title: str | None = None,
+    body: str | None = None,
+    body_file: str | None = None,
+    repo: str | None = None,
+    surfaces: str | None = None,
+    state: str | None = None,
+    dry_run: bool = False,
+    live_runs: Collection[str],
+    now: str | None = None,
+    rebuild: bool = False,
+    force: bool = False,
+    pr: str | None = None,
+    after: Sequence[str] | None = None,
+    link: str | None = None,
+    epic: str | None = None,
+    note: str | None = None,
+    initiative_live: Collection[str] = (),
+    initiative: str | None = None,
+    deny: str = "",
+    placeholder_names: bool = False,
+) -> EditResult:
+    """Edge: `_edit_target` behind the names rule. `deny` is the regex of `.github/check_clean.py` as a string, never read
+    from the environment here. A title, body, `--body-file` text or note that matches it is refused with nothing written,
+    `dry_run` included. With `placeholder_names` the names are replaced instead (`names_gate`), and a result of exit 0
+    says which. An empty `deny` is `_edit_target` as it was."""
+    if not deny:
+        return _edit_target(
+            runs_dir, ws, id, title=title, body=body, body_file=body_file, repo=repo, surfaces=surfaces, state=state, dry_run=dry_run,
+            live_runs=live_runs, now=now, rebuild=rebuild, force=force, pr=pr, after=after, link=link, epic=epic, note=note,
+            initiative_live=initiative_live, initiative=initiative,
+        )
+    both = body is not None and body_file is not None  # check_options refuses the pair, so `_edit_target` keeps both
+    try:
+        text = Path(body_file).read_text(encoding="utf-8").removesuffix("\n") if body is None and body_file is not None else body
+    except OSError as exc:
+        return EditResult(f"cannot read: {exc}", FAILED)
+    gated = names_gate(deny, placeholder_names, title, text, note)
+    if gated.refusal:
+        return EditResult(gated.refusal, REFUSED)
+    result = _edit_target(
+        runs_dir, ws, id, title=gated.title, body=gated.body, body_file=body_file if both else None,
+        repo=repo, surfaces=surfaces, state=state, dry_run=dry_run, live_runs=live_runs, now=now, rebuild=rebuild, force=force,
+        pr=pr, after=after, link=link, epic=epic, note=gated.note, initiative_live=initiative_live, initiative=initiative,
+    )
+    lines = [f"{placeholder} for {name}" for name, placeholder in gated.pairs]
+    return EditResult(_report(result.text, lines), result.code) if result.code == DONE else result
+
+
+def _edit_target(
     runs_dir: Path,
     ws: Path,
     id: str,

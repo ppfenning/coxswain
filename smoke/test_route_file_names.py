@@ -51,7 +51,7 @@ def _edit_refused(launchable, repo, tmp_path, *option):
     before = written.read_text(encoding="utf-8")
     done = replace(sandbox, env={**sandbox.env, "COXSWAIN_CLEAN_DENY": DENY}).cox("route", "edit", written.stem, *option)
     assert done.returncode == 2, done.stdout + done.stderr
-    assert "acme-box, globex-node" in done.stdout and "--placeholder-names" not in done.stdout, done.stdout
+    assert "acme-box, globex-node" in done.stdout and "pass --placeholder-names" in done.stdout, done.stdout  # edit offers the flag too
     assert written.read_text(encoding="utf-8") == before
 
 
