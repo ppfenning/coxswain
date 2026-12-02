@@ -115,6 +115,7 @@ from harness.epic_records import (
     write_healed_surfaces,
 )
 from harness.epic_triage import (
+    StaleBaseMissing,
     amend_in_store,
     amended_body,
     apply_amend_directly,
@@ -147,7 +148,13 @@ from harness.gate import apply_arm_for, gate
 from harness.handoff import plan_context
 from harness.invoke import Invocation, invoke_graphs
 from harness.resume import load_result, reusable
-from harness.stale_base import is_patch_empty, stale_base_reason, wrong_repository, wrong_repository_reason
+from harness.stale_base import (
+    is_patch_empty,
+    missing_target_reason,
+    stale_base_reason,
+    wrong_repository,
+    wrong_repository_reason,
+)
 from harness.store_steps import with_checks
 from harness.surface_heal import malformed_surfaces, notes_out_of_surfaces
 from harness.ticket_check import check_ticket, ticket_lookups
@@ -897,12 +904,16 @@ def run_phase_tasks(
             failed = failure.split(":", 1)[0]
             # An empty patch from a base that lacks the ticket's own files is the base's fault, not the ticket's.
             empty = is_patch_empty(failure) and failed in by_id
-            missing = stale_base_missing(ctx, phase, by_id[failed]) if empty else ()
-            # Files that all live in one other repository are the ticket's fault: its cause is `ticket`, no free retry.
-            elsewhere = wrong_repository(missing, repo_key(str(ctx.repo)))
-            stale_reason = (
-                wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
-            )
+            missing = stale_base_missing(ctx, phase, by_id[failed]) if empty else StaleBaseMissing()
+            # Files that all live in one other repository, or a named command the base lacks, are the ticket's fault:
+            # its cause is `ticket`, no free retry.
+            elsewhere = wrong_repository(missing.paths, repo_key(str(ctx.repo)))
+            if elsewhere:
+                stale_reason = wrong_repository_reason(failed, missing.paths, elsewhere)
+            elif missing.commands:
+                stale_reason = missing_target_reason(failed, missing.paths, missing.commands)
+            else:
+                stale_reason = stale_base_reason(failed, missing.paths)
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,

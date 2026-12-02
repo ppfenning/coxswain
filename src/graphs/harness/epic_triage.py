@@ -35,7 +35,7 @@ from harness.epic_types import EpicItem, Quarantine, as_list, as_mapping
 from harness.gate import apply_arm_for
 from harness.phase_remote import Kind, fetch_branch
 from harness.resume import write_atomic
-from harness.stale_base import missing_paths, ticket_paths
+from harness.stale_base import command_phrases, missing_commands, missing_paths, ticket_paths
 
 
 def _frontmatter_block(body: str) -> str | None:
@@ -649,13 +649,38 @@ def quarantine_missing_merges(
     )
 
 
-def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> tuple[str, ...]:
-    """Ticket files absent from the level worktree's head; empty when its tracked paths cannot be read."""
-    ok, listing = git_in("-C", str(ctx.phase_worktree(phase)), "ls-tree", "-r", "--name-only", "HEAD")
-    if not ok:
+class StaleBaseMissing(NamedTuple):
+    """What an empty build's ticket names that the base lacks: files, and backticked commands."""
+
+    paths: tuple[str, ...] = ()
+    commands: tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.paths or self.commands)
+
+
+def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
+    """Edge. The body's command phrases no tracked line of the head holds; empty when the lines cannot be read."""
+    phrases = command_phrases(body)
+    if not phrases:
         return ()
-    named = ticket_paths([str(s) for s in as_list(item.get("surfaces"))], str(item.get("body") or ""))
-    return missing_paths(named, listing.splitlines())
+    words = sorted({p.split()[-1] for p in phrases})
+    ok, found = git_in("-C", worktree, "grep", "-h", "-I", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD")
+    # `git grep` exits 1 with no output when nothing matches; any output on failure is an error, not an absence.
+    if not ok and found:
+        return ()
+    return missing_commands(phrases, found.splitlines())
+
+
+def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> StaleBaseMissing:
+    """Ticket files and commands absent from the level worktree's head; empty when its tracked paths cannot be read."""
+    worktree = str(ctx.phase_worktree(phase))
+    ok, listing = git_in("-C", worktree, "ls-tree", "-r", "--name-only", "HEAD")
+    if not ok:
+        return StaleBaseMissing()
+    body = str(item.get("body") or "")
+    named = ticket_paths([str(s) for s in as_list(item.get("surfaces"))], body)
+    return StaleBaseMissing(missing_paths(named, listing.splitlines()), _absent_commands(worktree, body))
 
 
 def invoke_failure_kind(failure: str) -> Literal["infra", "no_work"]:

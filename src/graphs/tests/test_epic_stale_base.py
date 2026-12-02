@@ -108,6 +108,38 @@ def test_a_patch_empty_build_on_another_repository_s_file_is_the_ticket_s(repo, 
     assert runner.builds == 1
 
 
+def _command_task(body: str) -> dict:
+    return _one_task(["src/new_thing.py (new)"], body=body)
+
+
+def test_a_patch_empty_build_naming_a_command_no_file_holds_is_the_ticket_s(repo, cart, tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Add `cox zzqx frobnicate widgets` to the installer.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-missing-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "stale_base"
+    assert entry["reason"].startswith("missing target:")
+    assert "cox zzqx frobnicate widgets" in entry["reason"]
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert tuple(attempt) == ("stale_base", "ticket")
+    assert runner.builds == 1
+
+
+def test_a_patch_empty_build_naming_a_command_a_tracked_file_holds_stays_no_work(repo, cart, tmp_path) -> None:
+    # check.py holds the line `import pathlib`, so the words after the program name are in a tracked file.
+    work = _command_task("Add `cox import pathlib` to the installer.")
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = FailingBuild("node 'build' failed: patch_empty")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-held-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "no_work"
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert attempt[0] == "no_work"
+
+
 def test_a_surface_marked_new_never_counts_as_missing(repo, cart, tmp_path) -> None:
     surfaces = ["README.md", "src/new_thing.py (new)"]
     entry, attempt = _quarantine_of(repo, cart, tmp_path, "node 'build' failed: patch_empty", surfaces)

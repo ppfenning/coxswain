@@ -66,3 +66,40 @@ def wrong_repository(missing: Iterable[str], own_key: str | None) -> str | None:
 def wrong_repository_reason(task: str, missing: Iterable[str], repo: str) -> str:
     """The quarantine reason for a ticket whose missing files all live in another repository: the ticket's fault."""
     return f"{WRONG_REPOSITORY_PREFIX} {task} names {', '.join(sorted(set(missing)))}, which belong to {repo}, not this repository"
+
+
+# The CLI a ticket's backticked commands start with.
+_PROGRAM = "cox"
+_BACKTICKED = re.compile(r"`([^`\n]+)`")
+_COMMAND_WORD = re.compile(r"[a-z][a-z0-9_-]*")
+
+
+def command_phrases(body: str) -> tuple[str, ...]:
+    """Backticked phrases of three or more lowercase words that start with the program name, sorted and unique."""
+    found = {
+        " ".join(words)
+        for words in (m.group(1).split() for m in _BACKTICKED.finditer(body))
+        if len(words) >= 3 and words[0] == _PROGRAM and all(_COMMAND_WORD.fullmatch(w) for w in words)
+    }
+    return tuple(sorted(found))
+
+
+def _phrase_pattern(phrase: str) -> re.Pattern[str]:
+    words = phrase.split()[1:]
+    return re.compile(".*".join(rf"(?<![\w-]){re.escape(w)}(?![\w-])" for w in words))
+
+
+def missing_commands(phrases: Iterable[str], lines: Iterable[str]) -> tuple[str, ...]:
+    """The phrases no line holds. A line holds one when it has every word after the program name, whole and in order."""
+    source = tuple(lines)
+    return tuple(sorted({p for p in phrases if not any(_phrase_pattern(p).search(line) for line in source)}))
+
+
+# Must equal `harness.cause_rule._MISSING_TARGET_PREFIX`, which imports nothing from here.
+MISSING_TARGET_PREFIX = "missing target:"
+
+
+def missing_target_reason(task: str, paths: Iterable[str], commands: Iterable[str]) -> str:
+    """The quarantine reason for a ticket that names files or commands the base lacks: the ticket's fault."""
+    named = (*sorted(set(paths)), *sorted(set(commands)))
+    return f"{MISSING_TARGET_PREFIX} {task} names {', '.join(named)}, which the build base does not have"

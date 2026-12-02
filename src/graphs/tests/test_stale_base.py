@@ -1,7 +1,11 @@
 from harness.stale_base import (
+    MISSING_TARGET_PREFIX,
     WRONG_REPOSITORY_PREFIX,
+    command_phrases,
     is_patch_empty,
+    missing_commands,
     missing_paths,
+    missing_target_reason,
     stale_base_reason,
     ticket_paths,
     wrong_repository,
@@ -82,3 +86,31 @@ def test_the_wrong_repository_reason_names_the_paths_and_the_repository():
         "wrong repository: t1 names src/ui/a.rs, src/ui/b.rs, which belong to coxswain-dash, not this repository"
     )
     assert reason.startswith(WRONG_REPOSITORY_PREFIX)
+
+
+def test_command_phrases_keeps_backticked_program_phrases_of_three_lowercase_words():
+    body = "Add `cox worker service install` and `cox worker service install`; not `cox route`, `Cox a b`, `git a b c`."
+    assert command_phrases(body) == ("cox worker service install",)
+
+
+def test_command_phrases_drops_a_phrase_with_a_flag_or_a_path():
+    assert command_phrases("run `cox runs --json now` or `cox a src/b.py`") == ()
+
+
+def test_missing_commands_lists_the_phrases_no_line_holds():
+    lines = ['sub.add_parser("worker service install")', "def other(): pass"]
+    assert missing_commands(["cox worker service install", "cox chair queue stop"], lines) == ("cox chair queue stop",)
+
+
+def test_missing_commands_needs_whole_words_in_order():
+    phrase = "cox worker service install"
+    assert missing_commands([phrase], ["service worker install"]) == (phrase,)
+    assert missing_commands([phrase], ["worker service installer"]) == (phrase,)
+    assert missing_commands([phrase], ["worker, then service, then install"]) == ()
+
+
+def test_missing_target_reason_starts_with_the_prefix_and_lists_files_and_commands():
+    reason = missing_target_reason("t1-probe", ["src/b.py", "src/a.py"], ["cox worker service install"])
+    assert reason.startswith(MISSING_TARGET_PREFIX)
+    assert "t1-probe" in reason
+    assert "src/a.py, src/b.py, cox worker service install" in reason
