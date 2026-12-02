@@ -1,11 +1,15 @@
+from harness import lane_plan
 from harness.lane_workers import (
     LANE_CAPACITY_VAR,
     XDIST_VAR,
     check_env,
+    lane_share,
     lane_workers,
     lane_workers_from,
+    stated_capacity,
     workers_env,
 )
+from harness.phase_lane import phase_lane_workers
 
 
 def test_the_variable_names():
@@ -32,12 +36,26 @@ def test_cores_below_one_count_as_one():
 
 
 def test_a_stated_capacity_gives_the_worker_count():
-    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12) == 4
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12, 1) == 4
 
 
 def test_an_unusable_capacity_is_none():
     for stated in ({}, {LANE_CAPACITY_VAR: ""}, {LANE_CAPACITY_VAR: "abc"}, {LANE_CAPACITY_VAR: "0"}):
-        assert lane_workers_from(stated, 12) is None
+        assert stated_capacity(stated) is None
+        assert lane_workers_from(stated, 12, 1) is None
+
+
+def test_a_lane_share_divides_cores_by_capacity_times_the_tasks_at_once():
+    assert lane_share(14, 3, 1) == 4
+    assert lane_share(14, 3, 4) == 1
+    assert lane_share(12, None, 3) == 4
+
+
+def test_the_incident_lane_gives_each_task_one_worker_and_the_gate_four():
+    """2026-12-01: 14 cores, 3 lanes, `hosts.threads` 0, so 4 tasks at once."""
+    threads = lane_plan.threads(0, 14, 3)
+    assert phase_lane_workers(14, threads, {LANE_CAPACITY_VAR: "3"}) == (1, 4)
+    assert phase_lane_workers(14, 1, {}) == (14, 14)
 
 
 def test_parallel_tasks_share_the_cores_when_no_capacity_is_stated():

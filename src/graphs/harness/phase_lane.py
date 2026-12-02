@@ -130,7 +130,7 @@ from harness.epic_build import (
 from harness.epic_context import Ctx, git_in
 from harness.epic_types import as_list
 from harness.handoff import plan_context
-from harness.lane_workers import LANE_CAPACITY_VAR
+from harness.lane_workers import lane_share, stated_capacity
 from harness.store_dialect import Connection, JsonObject, StoreDeadline, open_within
 from harness.store_steps import phase_review_rows, round_row, step_key, step_row, steps_of_result, with_checks
 from harness.store_types import StepRow
@@ -856,7 +856,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             return False
         if checks:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
-            env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
+            env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH, gate=True)
             link_venv(shared.repo, lane.phase_worktree)
             try:
                 with repo_gate_lock(shared.repo):
@@ -1058,7 +1058,7 @@ def _suite(lane: Lane, tip: str, round_: int) -> bool:
     results: list[dict[str, object]] = []
     if checks:
         lane.log(f"lane: the suite runs at {tip[:12]}: {'; '.join(cmds)}")
-        env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SUITE_SCRATCH)
+        env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SUITE_SCRATCH, gate=True)
         link_venv(shared.repo, lane.phase_worktree)
         try:
             with repo_gate_lock(shared.repo):
@@ -1511,8 +1511,15 @@ def terminate_groups(pids: Sequence[int], groups_only: bool = False, sig: int = 
 
 def lanes_of(environ: Mapping[str, str]) -> int:
     """Pure. The lanes this machine runs, as a local launch states them (`COX_LANE_CAPACITY`); 1 when it states none."""
-    text = environ.get(LANE_CAPACITY_VAR, "").strip()
-    return int(text) if text.isdigit() and int(text) > 0 else 1
+    return stated_capacity(environ) or 1
+
+
+def phase_lane_workers(cores: int, threads: int, environ: Mapping[str, str]) -> tuple[int, int]:
+    """Pure. (a task check's workers, a gate check's workers) for a lane building `threads` tasks at once.
+
+    Sibling tasks share the lane's slice of the cores. The level, smoke and suite checks run after them, so each gets the whole slice."""
+    lanes = lanes_of(environ)
+    return lane_share(cores, lanes, threads), lane_share(cores, lanes, 1)
 
 
 def threads_for(conn: Connection, worker: str, environ: Mapping[str, str]) -> int:

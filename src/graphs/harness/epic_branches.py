@@ -762,11 +762,14 @@ def scratch_dir(ctx: Ctx, phase: str, task: str) -> Path:
     return lane_scratch_dir(run_scratch(ctx), phase, task)
 
 
-def checks_env(ctx: Ctx, lane: Mapping[str, str], phase: str, task: str) -> dict[str, str]:
-    """The process environment with the worker count, the lane variable and a made temp directory (TMPDIR) over it."""
+def checks_env(ctx: Ctx, lane: Mapping[str, str], phase: str, task: str, *, gate: bool = False) -> dict[str, str]:
+    """The process environment with the worker count, the lane variable and a made temp directory (TMPDIR) over it.
+
+    A gate check (level, smoke, suite) runs after the tasks and takes `ctx.gate_workers`; any other takes `ctx.lane_workers`."""
     scratch = scratch_dir(ctx, phase, task)
     scratch.mkdir(parents=True, exist_ok=True)
-    workers = {} if ctx.lane_workers is None else workers_env(os.environ, ctx.lane_workers)
+    count = ctx.gate_workers if gate else ctx.lane_workers
+    workers = {} if count is None else workers_env(os.environ, count)
     return {**os.environ, **workers, **lane, **lane_tmp_env(scratch)}
 
 

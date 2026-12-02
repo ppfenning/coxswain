@@ -16,19 +16,26 @@ def lane_workers(cores: int, capacity: int) -> int:
     return max(1, max(cores, 1) // max(capacity, 1))
 
 
-def _positive_int(text: str | None) -> int | None:
+def lane_share(cores: int, capacity: int | None, parallel: int) -> int:
+    """Workers one check gets: cores over capacity times the tasks building at once; no capacity counts as 1."""
+    return lane_workers(cores, (capacity or 1) * max(parallel, 1))
+
+
+def stated_capacity(environ: Mapping[str, str]) -> int | None:
+    """The lane capacity LANE_CAPACITY_VAR states; None when it is absent, empty, non-numeric, 0 or negative."""
     try:
-        value = int((text or "").strip())
+        value = int(environ.get(LANE_CAPACITY_VAR, "").strip())
     except ValueError:
         return None
     return value if value >= 1 else None
 
 
-def lane_workers_from(environ: Mapping[str, str], cores: int, max_parallel: int = 1) -> int | None:
-    """Cores divided by the stated capacity times max_parallel; None for one lone check with no capacity."""
-    capacity = _positive_int(environ.get(LANE_CAPACITY_VAR))
-    divisor = (capacity or 1) * max(max_parallel, 1)
-    return None if capacity is None and divisor < 2 else lane_workers(cores, divisor)
+def lane_workers_from(environ: Mapping[str, str], cores: int, max_parallel: int) -> int | None:
+    """Workers per check: cores over the stated capacity times max_parallel; None for one lone check with no capacity.
+
+    A task check passes the tasks building at once. A gate check (level, smoke, suite) passes 1, as it runs alone."""
+    capacity = stated_capacity(environ)
+    return None if capacity is None and max_parallel < 2 else lane_share(cores, capacity, max_parallel)
 
 
 def workers_env(environ: Mapping[str, str], workers: int) -> dict[str, str]:
@@ -45,4 +52,4 @@ def check_env(environ: Mapping[str, str], cores: int, capacity: int | None) -> d
 
 def stated_check_env(environ: Mapping[str, str], cores: int) -> dict[str, str] | None:
     """`check_env` over the capacity LANE_CAPACITY_VAR states in `environ`; None when it states no valid one."""
-    return check_env(environ, cores, _positive_int(environ.get(LANE_CAPACITY_VAR)))
+    return check_env(environ, cores, stated_capacity(environ))

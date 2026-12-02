@@ -1339,14 +1339,14 @@ def _leader_pid_alive(record: dict | None) -> bool:
 def _check_capacity(runs_dir: Path, profile: dict, hostname: str) -> int | None:
     """Edge. The capacity a check's worker count divides cores by: `COX_LANE_CAPACITY` when set, else `_local_max_in_flight`.
     A set value that is not a whole number of 1 or more is None, so the checks run uncapped, as `lane_workers_from` reads it."""
-    raw = os.environ.get("COX_LANE_CAPACITY")
-    if raw is None:
+    from harness.lane_workers import (  # lazy: harness sits beside agent_tools in one venv
+        LANE_CAPACITY_VAR,
+        stated_capacity,
+    )
+
+    if LANE_CAPACITY_VAR not in os.environ:
         return _local_max_in_flight(runs_dir, profile, hostname)
-    try:
-        value = int(raw.strip())
-    except ValueError:
-        return None
-    return value if value >= 1 else None
+    return stated_capacity(os.environ)
 
 
 def _unusable_branch(text: str, path: Path) -> str | None:

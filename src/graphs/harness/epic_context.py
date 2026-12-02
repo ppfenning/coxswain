@@ -157,6 +157,8 @@ class Ctx:
     test_database: Mapping[str, str] | None = None
     # Workers each lane's checks may use; None when no lane capacity was stated.
     lane_workers: int | None = None
+    # Workers the level, smoke and suite checks may use: they run after the tasks, so the lane's whole share, not a task's.
+    gate_workers: int | None = None
     # Run-level and mutable, shared by `replace`: lanes holding a database, and the drop records (the cleanup list).
     lane_names: dict[tuple[str, str], str] = field(default_factory=dict[tuple[str, str], str], compare=False, repr=False)
     lane_drops: list[dict[str, object]] = field(default_factory=list[dict[str, object]], compare=False, repr=False)

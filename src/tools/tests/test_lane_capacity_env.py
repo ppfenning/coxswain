@@ -14,12 +14,9 @@ def test_a_value_already_set_is_kept():
     assert cli.lane_capacity_env({"COX_LANE_CAPACITY": "7"}, 3) == {"COX_LANE_CAPACITY": "7"}
 
 
-def test_a_capacity_of_zero_states_nothing():
-    assert cli.lane_capacity_env({"PATH": "/bin"}, 0) == {"PATH": "/bin"}
-
-
-def test_a_negative_capacity_states_nothing():
-    assert "COX_LANE_CAPACITY" not in cli.lane_capacity_env({"PATH": "/bin"}, -1)
+@pytest.mark.parametrize("capacity", [0, -1])
+def test_a_capacity_below_one_states_nothing(capacity):
+    assert cli.lane_capacity_env({"PATH": "/bin"}, capacity) == {"PATH": "/bin"}
 
 
 def test_a_value_already_set_survives_a_capacity_of_zero():
