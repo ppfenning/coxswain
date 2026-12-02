@@ -176,3 +176,39 @@ def test_a_branch_holding_the_only_copy_of_a_recorded_commit_is_not_safe_to_dele
     assert lg.safe_to_delete(repo, "epic/i/p1", run(repo, "rev-parse", "init/i"), [p1_tip]) == [p1_tip]
     merged = lg.merge_into(repo, branch="init/i", source="epic/i/p1", message="merge p1")
     assert lg.safe_to_delete(repo, "epic/i/p1", merged.tip, [p1_tip]) == []
+
+
+OPEN, MID, CLOSE = "<" * 7 + " ours", "=" * 7, ">" * 7 + " theirs"
+
+
+def test_conflict_hunks_of_one_block_is_its_first_and_last_line():
+    text = "\n".join(["keep", OPEN, "a", MID, "b", CLOSE, "tail"]) + "\n"
+    assert lg.conflict_hunks("f.txt", text) == [(2, 6)]
+
+
+def test_conflict_hunks_of_two_blocks_are_ordered_by_line():
+    text = "\n".join([OPEN, "a", MID, "b", CLOSE, "keep", "keep", OPEN, MID, CLOSE])
+    assert lg.conflict_hunks("f.txt", text) == [(1, 5), (8, 10)]
+
+
+def test_conflict_hunks_of_an_unterminated_block_is_empty():
+    assert lg.conflict_hunks("f.txt", "\n".join(["x", OPEN, "a", MID, "b", "y"])) == []
+    assert lg.conflict_hunks("f.txt", "\n".join([OPEN, "a", "b", CLOSE])) == []
+
+
+def test_conflict_hunks_of_clean_text_is_empty():
+    assert lg.conflict_hunks("f.txt", "one\n" + "=" * 7 + "\ntwo\n") == []
+
+
+def test_marker_reason_names_each_file_and_every_range():
+    assert lg.marker_reason({"a.txt": [(1, 5), (8, 10)], "b/c.txt": [(3, 7)]}) == (
+        "conflict markers remain in a.txt lines 1-5, 8-10; b/c.txt lines 3-7; the integrate phase is not merged until they are resolved"
+    )
+
+
+def test_marked_hunks_reads_every_tracked_text_file_of_a_tree(repo):
+    (repo / "bad.txt").write_text("\n".join([OPEN, "a", MID, "b", CLOSE]) + "\n")
+    (repo / "blob.bin").write_bytes(b"\xff\xfe\x00" + OPEN.encode())
+    (repo / "untracked.txt").write_text("\n".join([OPEN, MID, CLOSE]) + "\n")
+    run(repo, "add", "bad.txt", "blob.bin")
+    assert lg.marked_hunks(repo) == {"bad.txt": [(1, 5)]}

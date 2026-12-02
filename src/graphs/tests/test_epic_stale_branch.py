@@ -11,6 +11,7 @@ Every run here is a real `run_epic` on a real repository and one throwaway sqlit
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -55,11 +56,14 @@ def _first_then(t2_state: str = "ready") -> tuple[dict, dict]:
 
 class Resolves(Runner):
     """Scripted as `Runner`, and the integrate task's builder resolves the conflict: it reads the conflicted file from
-    the integrate branch, as a builder reads its tree, and replaces it, markers and all, with `ok`."""
+    the integrate branch, as a builder reads its tree, and replaces it, markers and all, with `ok`. `rewrite` says what
+    the file's new lines are, given the conflicted ones."""
 
-    def __init__(self, repo: Path, patches: dict[str, str]) -> None:  # noqa: F811
+    def __init__(self, repo: Path, patches: dict[str, str], rewrite: Callable[[list[str]], list[str]] = lambda _: ["ok"]) -> None:  # noqa: F811
         super().__init__(patches)
         self.repo = repo
+        self.rewrite = rewrite
+        self.resolution = ""
 
     def run(self, *, role, tier=None, hints=None, schema, prompt, context=(), thread=None, budget_usd=None, task=None,
             wait_if_paused=None):
@@ -67,10 +71,13 @@ class Resolves(Runner):
             with self.lock:
                 self.calls.append({"role": role, "prompt": prompt, "task": task})
             lines = git("show", f"{INTEGRATE}:t1-probe.txt", cwd=self.repo).splitlines()
+            new = self.rewrite(lines)
             patch = (
                 "diff --git a/t1-probe.txt b/t1-probe.txt\n--- a/t1-probe.txt\n+++ b/t1-probe.txt\n"
-                f"@@ -1,{len(lines)} +1 @@\n" + "".join(f"-{line}\n" for line in lines) + "+ok\n"
+                f"@@ -1,{len(lines)} +1,{len(new)} @@\n" + "".join(f"-{line}\n" for line in lines)
+                + "".join(f"+{line}\n" for line in new)
             )
+            self.resolution = patch
             return {"patch": patch, "summary": "resolved", "files_touched": ["t1-probe.txt"], "commands_run": []}
         return super().run(role=role, tier=tier, schema=schema, prompt=prompt, context=context, thread=thread,
                            budget_usd=budget_usd, task=task)
@@ -130,6 +137,54 @@ def test_a_parent_that_conflicts_files_an_integrate_task_and_no_other_phase_buil
     (phase,) = result["phases"]
     assert phase["status"] == "complete" and [c["prompt"] for c in _builds(runner) if "t2-bench" in c["prompt"]]
     assert is_ancestor(repo, "main", P1)
+
+
+def _keeps_both_sides(lines: list[str]) -> list[str]:
+    return [line for line in lines if not line.startswith(("<<<<<<<", "=======", ">>>>>>>"))]
+
+
+def _accept_any_text(repo: Path) -> None:  # noqa: F811
+    """The fixture's check wants every `.txt` to read `ok`, which a resolution keeping both sides cannot. Replace it with
+    one that always passes, so the only thing between the integrate phase and the initiative branch is the marker scan."""
+    (repo / "check.py").write_text('print("1 passed")\n', encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "the check accepts any text", cwd=repo)
+
+
+def test_an_integrate_phase_that_keeps_both_sides_of_a_two_sided_conflict_merges(repo, cart, tmp_path) -> None:  # noqa: F811
+    store = _store()
+    first, second = _first_then()
+    _accept_any_text(repo)
+    drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
+    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+
+    runner = Resolves(repo, {"t2-bench": new_file_patch("t2-bench.txt")}, rewrite=_keeps_both_sides)
+    result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second, runner=runner)
+
+    by = {p["phase"]: p for p in result["phases"]}
+    assert "+main wrote this too\n" in runner.resolution and "+ok\n" in runner.resolution, "the resolution patch keeps both sides"
+    assert by["integrate"]["status"] == "complete" and by["integrate"]["initiative_merge"]["status"] == "merged", repr(by["integrate"])
+    assert is_ancestor(repo, "main", INIT)
+    assert sorted(git("show", f"{INIT}:t1-probe.txt", cwd=repo).splitlines()) == ["main wrote this too", "ok"]
+
+
+def test_an_integrate_phase_that_leaves_the_markers_in_place_is_not_merged_and_names_the_lines(repo, cart, tmp_path) -> None:  # noqa: F811
+    store = _store()
+    first, second = _first_then()
+    _accept_any_text(repo)
+    drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
+    before = git("rev-parse", INIT, cwd=repo)
+    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+
+    runner = Resolves(repo, {"t2-bench": new_file_patch("t2-bench.txt")}, rewrite=lambda lines: [*lines, "a line after the markers"])
+    result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second, runner=runner)
+
+    by = {p["phase"]: p for p in result["phases"]}
+    merge = by["integrate"].get("initiative_merge") or {}
+    assert merge.get("status") == "checks_failed" or merge.get("cause") == "checks_failed", by["integrate"]
+    assert "t1-probe.txt lines 1-5" in merge["detail"], merge
+    assert git("rev-parse", INIT, cwd=repo) == before, "the initiative branch did not move"
+    assert not is_ancestor(repo, INTEGRATE, INIT), "the phase stays unmerged on its branch"
 
 
 def test_a_conflict_while_its_integrate_task_is_still_open_files_no_second_one(repo, cart, tmp_path) -> None:  # noqa: F811

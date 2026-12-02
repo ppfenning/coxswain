@@ -132,6 +132,43 @@ def marked(text: str) -> bool:
     return any(line.startswith(_MARKERS) or line in ("<<<<<<<", ">>>>>>>") for line in text.splitlines(keepends=True))
 
 
+def conflict_hunks(path: str, text: str) -> list[tuple[int, int]]:
+    """Pure. The (first, last) 1-based lines of each complete marker block in `text`, in line order. A block is an opening
+    `<<<<<<<` line, a `=======` line, then a closing `>>>>>>>` line; one missing any of the three is not a hunk. `path`
+    names the file for the caller and does not change the answer."""
+    lines = text.splitlines()
+    opens = [i for i, line in enumerate(lines) if line == "<" * 7 or line.startswith("<" * 7 + " ")]
+    bounds = [*opens[1:], len(lines)]
+    spans = [(start, next((i for i in range(start + 1, stop) if lines[i] == "=" * 7), None), stop)
+             for start, stop in zip(opens, bounds)]
+    return [(start + 1, close + 1)
+            for start, sep, stop in spans if sep is not None
+            for close in [next((i for i in range(sep + 1, stop) if lines[i] == ">" * 7 or lines[i].startswith(">" * 7 + " ")), None)]
+            if close is not None]
+
+
+def marked_hunks(tree: Path | str) -> dict[str, list[tuple[int, int]]]:
+    """Edge. Each tracked text file of `tree` that still holds a marker block -> the line ranges of its hunks, by path."""
+    ok, listing = git(tree, "ls-files", "-z")
+    if not ok:
+        return {}
+    found = {}
+    for name in sorted(p for p in listing.split("\0") if p):
+        try:
+            text = (Path(tree) / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # a binary file, a submodule or a path git lists that is not a regular file
+        if hunks := conflict_hunks(name, text):
+            found[name] = hunks
+    return found
+
+
+def marker_reason(found: Mapping[str, Sequence[tuple[int, int]]]) -> str:
+    """Pure. The check failure that names each file with markers left and its line ranges."""
+    where = "; ".join(f"{name} lines {', '.join(f'{a}-{b}' for a, b in spans)}" for name, spans in found.items())
+    return f"conflict markers remain in {where}; the integrate phase is not merged until they are resolved"
+
+
 def answer_problem(files: Mapping[str, str], conflicted: Sequence[str]) -> str | None:
     """Pure. Why a resolver's files do not settle the conflict (a conflicted file left out, one named that did not
     conflict, a marker left in), or None when they do."""
