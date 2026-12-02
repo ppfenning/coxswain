@@ -75,11 +75,11 @@ _COMMAND_WORD = re.compile(r"[a-z][a-z0-9_-]*")
 
 
 def command_phrases(body: str) -> tuple[str, ...]:
-    """Backticked phrases of three or more lowercase words that start with the program name, sorted and unique."""
+    """Backticked phrases of two or more lowercase words that start with the program name, sorted and unique."""
     found = {
         " ".join(words)
         for words in (m.group(1).split() for m in _BACKTICKED.finditer(body))
-        if len(words) >= 3 and words[0] == _PROGRAM and all(_COMMAND_WORD.fullmatch(w) for w in words)
+        if len(words) >= 2 and words[0] == _PROGRAM and all(_COMMAND_WORD.fullmatch(w) for w in words)
     }
     return tuple(sorted(found))
 

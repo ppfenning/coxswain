@@ -13,6 +13,7 @@ from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
     Runner,
     cart,
     drive,
+    git,
     initiative,
     repo,
 )
@@ -63,15 +64,16 @@ def _quarantine_of(repo, cart, tmp_path, message: str, surfaces: list[str]):
     return entry, attempt
 
 
-def test_a_patch_empty_build_whose_surface_is_absent_is_stale_base(repo, cart, tmp_path) -> None:
+def test_a_patch_empty_build_whose_surface_is_absent_is_the_ticket_s(repo, cart, tmp_path) -> None:
     # One surface exists, so the surface preflight passes; the other is missing from the level worktree.
     surfaces = ["README.md", "src/absent_module.py"]
     entry, attempt = _quarantine_of(repo, cart, tmp_path, "node 'build' failed: patch_empty", surfaces)
 
     assert entry["kind"] == "stale_base"
+    assert entry["reason"].startswith("missing target:")
     assert "src/absent_module.py" in entry["reason"]
     assert "patch_kept" not in entry
-    assert tuple(attempt) == ("stale_base", "harness")
+    assert tuple(attempt) == ("stale_base", "ticket")
 
 
 def test_a_patch_empty_build_whose_files_all_exist_stays_no_work(repo, cart, tmp_path) -> None:
@@ -138,6 +140,23 @@ def test_a_patch_empty_build_naming_a_command_a_tracked_file_holds_stays_no_work
     assert entry["kind"] == "no_work"
     attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
     assert attempt[0] == "no_work"
+
+
+def test_a_command_named_only_in_docs_is_still_missing_from_the_base(repo, cart, tmp_path) -> None:
+    (repo / "docs").mkdir()
+    (repo / "docs" / "plan.md").write_text("Later: cox zzqx frobnicate widgets.\n", encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "docs only", cwd=repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Add `cox zzqx frobnicate widgets` to the installer.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-docs-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["reason"].startswith("missing target:")
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert tuple(attempt) == ("stale_base", "ticket")
+    assert runner.builds == 1
 
 
 def test_a_surface_marked_new_never_counts_as_missing(repo, cart, tmp_path) -> None:

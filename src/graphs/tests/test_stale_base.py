@@ -88,9 +88,14 @@ def test_the_wrong_repository_reason_names_the_paths_and_the_repository():
     assert reason.startswith(WRONG_REPOSITORY_PREFIX)
 
 
-def test_command_phrases_keeps_backticked_program_phrases_of_three_lowercase_words():
-    body = "Add `cox worker service install` and `cox worker service install`; not `cox route`, `Cox a b`, `git a b c`."
+def test_command_phrases_keeps_backticked_program_phrases_of_two_or_more_lowercase_words():
+    body = "Add `cox worker service install` and `cox worker service install`; not `cox`, `Cox a b`, `git a b c`."
     assert command_phrases(body) == ("cox worker service install",)
+
+
+def test_command_phrases_finds_the_commands_the_evidence_ticket_names():
+    body = "Adds `cox worker service` so `cox doctor` can check the units; run `cox runs --json` for detail."
+    assert command_phrases(body) == ("cox doctor", "cox worker service")
 
 
 def test_command_phrases_drops_a_phrase_with_a_flag_or_a_path():

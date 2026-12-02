@@ -910,7 +910,7 @@ def run_phase_tasks(
             elsewhere = wrong_repository(missing.paths, repo_key(str(ctx.repo)))
             if elsewhere:
                 stale_reason = wrong_repository_reason(failed, missing.paths, elsewhere)
-            elif missing.commands:
+            elif missing:
                 stale_reason = missing_target_reason(failed, missing.paths, missing.commands)
             else:
                 stale_reason = stale_base_reason(failed, missing.paths)

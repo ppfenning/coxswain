@@ -659,13 +659,19 @@ class StaleBaseMissing(NamedTuple):
         return bool(self.paths or self.commands)
 
 
+# Prose names a command without defining it, so docs, markdown and tests never make a command read as present.
+_NOT_CODE = (":(exclude)docs", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/*.md")
+
+
 def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
-    """Edge. The body's command phrases no tracked line of the head holds; empty when the lines cannot be read."""
+    """Edge. The body's command phrases no tracked code line of the head holds; empty when the lines cannot be read."""
     phrases = command_phrases(body)
     if not phrases:
         return ()
     words = sorted({p.split()[-1] for p in phrases})
-    ok, found = git_in("-C", worktree, "grep", "-h", "-I", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD")
+    ok, found = git_in(
+        "-C", worktree, "grep", "-h", "-I", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD", "--", ".", *_NOT_CODE
+    )
     # `git grep` exits 1 with no output when nothing matches; any output on failure is an error, not an absence.
     if not ok and found:
         return ()
