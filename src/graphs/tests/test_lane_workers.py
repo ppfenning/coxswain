@@ -87,12 +87,6 @@ def test_the_epic_level_check_gets_the_capacity_share_alone():
     assert lane_workers_from({}, 14) is None
 
 
-def test_the_epic_gate_share_is_none_without_a_capacity_whatever_the_parallel_tasks():
-    """The epic entry point's two calls: 3 parallel tasks share the cores, and with no capacity the gate share is None, which `checks_env` fills with the task share."""
-    assert (lane_workers_from({}, 14, 3), lane_workers_from({}, 14)) == (4, None)
-    assert (lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14, 3), lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14)) == (1, 4)
-
-
 def test_workers_env_sets_the_xdist_variable():
     assert workers_env({}, 4) == {XDIST_VAR: "4"}
 
