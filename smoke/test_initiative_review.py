@@ -247,6 +247,36 @@ def test_phases_whose_merge_breaks_the_suite_open_no_pull_request_until_a_fix_pa
     assert pr["url"] and _origin_tip(sandbox, clone, INIT) == fixed, pr
 
 
+def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_files_no_intake(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    fat = {"verdict": "revise", "rationale": "the goal is met",
+           "findings": [{"charter_principle": "A8", "file": "notes/a.txt", "kind": "fat", "detail": "delete notes/a.txt"}]}
+    open_ask = {**REVISE, "findings": [{**REVISE["findings"][0], "kind": "correctness"}]}
+    launchable.scripted({**_plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=open_ask,
+                                         initiative_review_2=open_ask, initiative_review_3=fat,
+                                         revise_1_review_1=APPROVE, revise_2_review_1=APPROVE),
+                         "build@revise-1": _build("fix", "notes/fix.txt"), "build@revise-2": _build("more", "notes/more.txt")})
+    _phases_built_and_merged(sandbox, env, name, clone)
+    _queued_review(sandbox)
+    for n in (1, 2):  # rounds 1 and 2 each ask for a revision, which is built and merged, and the review queues again
+        out = _claim_once(sandbox, env, name)
+        assert f"finished revised: the initiative review's round {n} asked for revise-{n}" in out, out
+        _tick(sandbox)
+        out = _claim_once(sandbox, env, name)
+        assert _phase_row(sandbox, f"revise-{n}")["outcome"] == "approved", out
+        _tick(sandbox)
+        out = _lander(sandbox)
+        assert f"phase revise-{n} of {INITIATIVE} merged into {INIT}" in out, out
+        _tick(sandbox)
+
+    out = _claim_once(sandbox, env, name)
+    assert "finished approved: the initiative review approved it in round 3" in out, out
+    (reason,) = _owner(sandbox, "SELECT reason FROM review_rounds WHERE initiative = %s AND phase = '' AND round = 3",
+                       args=(INITIATIVE,))[0][0]
+    assert reason == "revision budget spent, only fat left: fat A8: delete notes/a.txt (notes/a.txt)", reason
+    assert not sorted((sandbox.workspace / "intake").glob("*cleanup-after-phase*.md")), "the initiative review files no intake"
+
+
 @pytest.fixture
 def forge_review_machine(forge_sandbox, forge_repo, tmp_path) -> Iterator[tuple]:
     launchable = make_launchable(forge_sandbox, forge_repo.path, tmp_path, {"forge": "auto"})

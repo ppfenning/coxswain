@@ -163,6 +163,8 @@ class Ctx:
     pool: PoolSetting | None = None
     # The provider profile's `artifacts_url`, resolved once; None leaves every step's artifacts in the run folder only.
     artifacts: ArtifactsRoot | None = None
+    # The tools' `file_follow_up`, passed in because the harness never imports `agent_tools` (`DecomposePorts`).
+    file_follow_up: Callable[..., str | None] | None = None
     # Run-level and mutable: the lease each pooled task build holds, with the lock digest read when it was acquired.
     pool_leases: dict[tuple[str, str], tuple[pool_edge.Lease, str]] = field(
         default_factory=dict[tuple[str, str], tuple[pool_edge.Lease, str]], compare=False, repr=False
