@@ -15,6 +15,8 @@ import threading
 import time
 from contextlib import contextmanager
 
+import pytest
+
 from smoke import plan
 
 LINE_TIMEOUT_S = 60
@@ -156,3 +158,22 @@ def test_the_budget_reads_ended_runs_from_the_lake_once_it_is_synced_and_the_sto
     _spend(sandbox, "delete")
     spent, stderr = _budget(sandbox)
     assert (spent, "live store" in stderr) == (2.0, False), stderr
+
+
+_BEAT_BEFORE_NOW = "to_char(now() AT TIME ZONE 'UTC' - make_interval(secs => %s), 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+
+
+def test_the_feed_reads_a_worker_whose_heartbeat_stopped_as_stale_with_its_beat_age(sandbox):
+    psycopg = pytest.importorskip("psycopg")
+    assert sandbox.cox("worker", "status", cwd=sandbox.workspace).returncode == 0  # the store, migrated
+    with psycopg.connect(sandbox.store_url, connect_timeout=10) as conn:
+        conn.execute(
+            "INSERT INTO workers (name, capabilities_json, lanes, threads, state, version, doctor_json, doctor_at, "
+            f"started_at, beat_at, machine_id) VALUES ('worker-a', '[]', 2, 0, 'up', '', '{{}}', '', '', {_BEAT_BEFORE_NOW}, 'host-a')",
+            (120,),
+        )
+    done = sandbox.cox("dash", "--once")
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    [row] = [w for w in json.loads(done.stdout)["workers"] if w["name"] == "worker-a"]
+    assert (row["state"], row["lanes"], row["counted_lanes"], row["machine_id"]) == ("stale", 2, 0, "host-a"), row
+    assert 120 <= row["beat_age_s"] < 180, row
