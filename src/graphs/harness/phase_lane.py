@@ -939,10 +939,9 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     ok, diff = review_diff(lane.phase_worktree, lane.base_sha, tip)
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
-    fat = []
-    if c.phase == initiative_review.QUEUE_PHASE:
-        with lane.store_lock:
-            fat = initiative_review.fat_left(store_phases.phase_rounds(lane.conn, c.initiative))
+    with lane.store_lock:
+        fat = (initiative_review.fat_left(store_phases.phase_rounds(lane.conn, c.initiative))
+               if c.phase == initiative_review.QUEUE_PHASE else [])
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff + "\n" if ok and diff else "",
                        _smoke_at(lane, tip, number), held, fat)
     try:
