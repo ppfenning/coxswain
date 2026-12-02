@@ -25,9 +25,9 @@ def _positive_int(text: str | None) -> int | None:
 
 
 def lane_workers_from(environ: Mapping[str, str], cores: int, max_parallel: int = 1) -> int | None:
-    """Cores divided by the larger of the stated capacity and max_parallel; None for one lone check with no capacity."""
+    """Cores divided by the stated capacity times max_parallel; None for one lone check with no capacity."""
     capacity = _positive_int(environ.get(LANE_CAPACITY_VAR))
-    divisor = max(capacity or 0, max_parallel)
+    divisor = (capacity or 1) * max(max_parallel, 1)
     return None if capacity is None and divisor < 2 else lane_workers(cores, divisor)
 
 

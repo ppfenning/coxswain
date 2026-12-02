@@ -106,7 +106,7 @@ def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machin
         units.append("coxswain-upgrade.service")
     for name in units:
         assert (unit_dir / name).read_text().splitlines().count(line) == 1, name
-        assert stat.S_IMODE((unit_dir / name).stat().st_mode) in (0o600, 0o644, 0o664), name  # 0o664 under umask 002
+        assert stat.S_IMODE((unit_dir / name).stat().st_mode) in (0o600, 0o644), name
     if sys.platform == "darwin":
         assert not (unit_dir / "coxswain-upgrade.service").exists()
         plist = home / "Library" / "LaunchAgents" / "coxswain-upgrade.plist"
@@ -115,7 +115,7 @@ def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machin
         arguments = plistlib.loads(text.encode())["ProgramArguments"]
         assert arguments[:2] == ["/bin/sh", "-c"] and arguments[4] == str(env_file), arguments
         assert arguments[6:8] == ["upgrade", "--scheduled"], arguments  # then the same command the systemd unit runs
-        assert stat.S_IMODE(plist.stat().st_mode) in (0o600, 0o644, 0o664)
+        assert stat.S_IMODE(plist.stat().st_mode) in (0o600, 0o644)
 
 
 def test_the_launchd_agents_carry_no_secret_and_read_the_env_file_at_launch(machine: dict) -> None:

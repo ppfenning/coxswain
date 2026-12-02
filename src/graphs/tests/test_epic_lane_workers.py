@@ -59,13 +59,14 @@ def _spy_checks(monkeypatch) -> list[tuple[bool, dict | None]]:
     return calls
 
 
-def test_capacity_3_on_12_cores_gives_4_workers_to_every_task_call_and_the_phase_check(
+def test_capacity_3_with_3_parallel_tasks_on_36_cores_gives_4_workers_to_every_task_call_and_the_phase_check(
     repo, cart, tmp_path, monkeypatch  # noqa: F811
 ) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 36)
     monkeypatch.setenv(LANE_CAPACITY_VAR, "3")
     cart["landing_areas"]["level_checks"] = [LEVEL]
     calls = _spy_checks(monkeypatch)
-    result, _ = drive(repo, cart, tmp_path, work=_work())
+    result, _ = drive(repo, cart, tmp_path, work=_work(), max_parallel=3)
     assert any(level for level, _ in calls) and any(not level for level, _ in calls)
     assert all(env[XDIST_VAR] == "4" for _, env in calls)
     assert not any("test_database" in t for t in result["tasks"])
@@ -102,7 +103,7 @@ def test_an_operator_set_worker_count_is_kept(repo, cart, tmp_path, monkeypatch)
     monkeypatch.setenv(LANE_CAPACITY_VAR, "3")
     monkeypatch.setenv(XDIST_VAR, "7")
     calls = _spy_checks(monkeypatch)
-    drive(repo, cart, tmp_path, work=_work())
+    drive(repo, cart, tmp_path, work=_work(), max_parallel=1)
     assert calls and all(env[XDIST_VAR] == "7" for _, env in calls)
 
 
@@ -110,7 +111,7 @@ def test_workers_and_the_lane_database_travel_together(repo, cart, tmp_path, mon
     monkeypatch.setenv(LANE_CAPACITY_VAR, "3")
     cart["landing_areas"]["test_database"] = {"env": LANE_DB, "template": "postgresql://localhost/{lane}_test"}
     calls = _spy_checks(monkeypatch)
-    result, _ = drive(repo, cart, tmp_path, work=_work())
+    result, _ = drive(repo, cart, tmp_path, work=_work(), max_parallel=1)
     assert calls and all(env[XDIST_VAR] == "4" and env[LANE_DB].endswith("_test") for _, env in calls)
     assert all(t["test_database"].endswith("_test") for t in result["tasks"])
 
@@ -119,8 +120,8 @@ def test_workers_and_the_lane_database_travel_together(repo, cart, tmp_path, mon
 
 BOTH = pytest.mark.parametrize(
     ("capacity", "workers"),
-    [("5", "4"), (None, "6")],
-    ids=["capacity-5-on-20-cores", "no-capacity-3-parallel-on-20-cores"],
+    [("2", "3"), (None, "6")],
+    ids=["capacity-2-with-3-parallel-on-20-cores", "no-capacity-3-parallel-on-20-cores"],
 )
 
 
@@ -181,7 +182,7 @@ def test_the_rescue_checks_carry_the_cap(repo, cart, tmp_path, monkeypatch, capa
     _twenty_cores(monkeypatch, capacity)
     cart["landing_areas"]["checks"] = [{"name": "probe", "cmd": PRINT}]
     ctx, item, _ = _setup(repo, cart, tmp_path, new_file_patch("t1-probe.txt"))
-    # `rescue_task` is not reached through `drive`; `run_epic` derives this field the same way, here for 3 parallel tasks.
+    # `rescue_task` skips `drive`, so derive the field as `run_epic` does, for 3 parallel tasks.
     ctx = replace(ctx, lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1, 3))
 
     assert _rescue(ctx, item, Runner({}))["status"] == "approved"

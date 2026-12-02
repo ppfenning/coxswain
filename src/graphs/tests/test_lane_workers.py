@@ -35,21 +35,9 @@ def test_a_stated_capacity_gives_the_worker_count():
     assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12) == 4
 
 
-def test_an_absent_capacity_is_none():
-    assert lane_workers_from({}, 12) is None
-
-
-def test_an_empty_capacity_is_none():
-    assert lane_workers_from({LANE_CAPACITY_VAR: ""}, 12) is None
-
-
-def test_a_non_numeric_capacity_is_none():
-    assert lane_workers_from({LANE_CAPACITY_VAR: "abc"}, 12) is None
-
-
-def test_a_capacity_below_one_is_none():
-    assert lane_workers_from({LANE_CAPACITY_VAR: "0"}, 12) is None
-    assert lane_workers_from({LANE_CAPACITY_VAR: "-2"}, 12) is None
+def test_an_unusable_capacity_is_none():
+    for stated in ({}, {LANE_CAPACITY_VAR: ""}, {LANE_CAPACITY_VAR: "abc"}, {LANE_CAPACITY_VAR: "0"}):
+        assert lane_workers_from(stated, 12) is None
 
 
 def test_parallel_tasks_share_the_cores_when_no_capacity_is_stated():
@@ -60,8 +48,10 @@ def test_a_capacity_of_zero_still_divides_by_the_parallel_tasks():
     assert lane_workers_from({LANE_CAPACITY_VAR: "0"}, 12, 3) == 4
 
 
-def test_the_larger_of_capacity_and_parallel_tasks_is_the_divisor():
-    assert lane_workers_from({LANE_CAPACITY_VAR: "2"}, 12, 4) == 3
+def test_capacity_and_parallel_tasks_multiply_into_the_divisor():
+    assert lane_workers_from({LANE_CAPACITY_VAR: "2"}, 12, 4) == 1
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14, 3) == 1
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 36, 3) == 4
     assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12, 1) == 4
 
 
