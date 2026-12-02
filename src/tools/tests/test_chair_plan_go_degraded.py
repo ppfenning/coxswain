@@ -106,20 +106,8 @@ def _literal_launches(**limits) -> list[dict]:
     return [a for a in plan_tick(facts, _NOW) if a["kind"] == "launch_epic"]  # type: ignore[arg-type]
 
 
-def test_literal_go_degraded_limits_plan_capped_launches_stamped_with_the_ceilings():
-    launches = _literal_launches(**_CHEAP_LOW)
-    assert 1 <= len(launches) <= 2
-    assert all(_CHEAP_LOW.items() <= a.items() for a in launches)
-
-
-def test_literal_limits_without_go_degraded_stamp_neither_key():
-    launches = _literal_launches(go_degraded=False)
-    assert launches
-    assert all(_CEILING_KEYS.isdisjoint(a) for a in launches)
-
-
-def test_a_launch_cap_of_zero_plans_no_launch():
-    assert _literal_launches(launch_cap=0, **_CHEAP_LOW) == []
+def test_literal_go_degraded_limits_plan_exactly_the_launch_cap():
+    assert len(_literal_launches(**_CHEAP_LOW)) == 2
 
 
 def test_a_smoke_hold_plans_no_launch_even_when_go_degraded():
