@@ -46,7 +46,7 @@ from harness.epic_branches import (
     resume_body,
     scratch_dir,
 )
-from harness.epic_context import Ctx, git_in
+from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_phase_branch import trace_evidence
 from harness.epic_records import epic_log, record_steps, save_task_result, wait_if_paused_here
 from harness.epic_types import BuildRecord, PhaseRecord, as_list, as_mapping
@@ -449,12 +449,19 @@ def _build_task_checked(
             ok, detail = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
             if ok:
                 record["lint_fixed"] = True
+<<<<<<< HEAD
                 _fold_patch(ctx, worktree, phase, result)
 
     # Model-free as well: a new smoke file needs a line in smoke/timings.json, and the next smoke run corrects it.
     record["smoke_timings_added"] = _fold_smoke_timings(worktree, record)
     if record["smoke_timings_added"]:
         _fold_patch(ctx, worktree, phase, result)
+=======
+                build_field = result.get("build")
+                _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
+                if is_dict(build_field) and folded:
+                    build_field["patch"] = folded + "\n"
+>>>>>>> f6a70db86e337c67cb27613a87cd1943f9a2f1d6
 
     if ctx.checks:
         scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
@@ -614,7 +621,7 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
     staged, _ = git_in(*IDENTITY, "-C", str(worktree), "add", "-A", "--", *paths)
     if not staged or not git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "-m", "style pass")[0]:
         return False
-    _, folded = git_in("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
+    _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
     build_field = result.get("build")
     if is_dict(build_field) and folded:
         build_field["patch"] = folded + "\n"
