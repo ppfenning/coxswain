@@ -1067,13 +1067,28 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
     if tip is None:
         ports.notify("needs_chair", {"initiative": initiative, "reason": why})
         return [f"{initiative}: could not cut {integrate}: {why}"]
-    lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
+    brought = lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
+    if not brought.ok:
+        reason = f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
+        ports.notify("needs_chair", {"initiative": initiative, "reason": reason})
+        return [f"{initiative}: {reason}"]
     if cause == "conflict":
         marked = lg.conflict_commit(repo, branch=integrate, source=parent_ref_of(repo, parent),
                                     message=f"{initiative}: merge {parent} into {integrate} (conflicted, to rectify)")
         if marked.status == "error":
             ports.notify("needs_chair", {"initiative": initiative, "reason": marked.detail})
             return [f"{initiative}: could not prepare the integrate base: {marked.detail}"]
+        if not marked.paths:
+            reason = f"nothing to resolve on {integrate}: it already holds {parent}"
+            ports.notify("needs_chair", {"initiative": initiative, "reason": reason})
+            return [f"{initiative}: {reason}"]
+        # The host that builds the rectify task fetches this branch from origin; unpublished, it cuts a clean one.
+        pushed, why = ports.forge.push(repo, integrate)
+        if not pushed:
+            failure = why.splitlines()[0] if why else "push failed"
+            reason = f"origin refused {integrate}, the conflicted base of the rectify task: {failure}"
+            ports.notify("needs_chair", {"initiative": initiative, "reason": reason})
+            return [f"{initiative}: {reason}"]
         title, body = f"Integrate with {parent}: resolve the conflicts", ops.rectify_body(parent, phase, paths or marked.paths, "")
     else:
         title, body = f"Integrate with {parent}: the gate checks fail", ops.rectify_body(parent, phase, (), detail)
