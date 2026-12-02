@@ -14,6 +14,8 @@ COMPONENTS = ["cartridges", "graphs", "tools"]
 CLEAN_LINE = "python .github/check_clean.py . --require-names"
 # The smoke suite (docs/smoke.md): real cox against real git and Postgres, run whole from the root.
 SMOKE_LINE = "pytest -q -rs smoke"
+# The phase's smoke adds `fE`: -rs alone drops the FAILED ids that the check runner reads.
+PHASE_SMOKE_LINE = "pytest -q -rfEs smoke"
 # H10 item 5: a public symbol the patch adds under src/ with no reference outside tests fails the lane.
 UNWIRED_LINE = "python .github/check_unwired.py"
 # H2: pyright, strict on the typed core and basic elsewhere, configured in pyproject.toml's [tool.pyright].
@@ -61,7 +63,7 @@ def test_the_phase_level_is_the_smoke_without_the_forge_and_the_initiative_level
     sections = _sections()
     # E1 (2026-11-21): serially the non-forge smoke outran the runner's 600 s default, so it runs under a
     # timeout of its own, and every initiative line carries one too.
-    assert sections["phase"] == [f'{SMOKE_LINE} -m "not forge"  # timeout: 2400']
+    assert sections["phase"] == [f'{PHASE_SMOKE_LINE} -m "not forge"  # timeout: 2400']
     pytest_lines = [f"cd src/{name} && pytest -q -n auto  # timeout: 1800" for name in ("tools", "graphs", "cartridges")]
     # D2: and the umbrella's own tests/, which the new model's suite runs before the pull request; the old model's
     # flat list leaves the marked line out (`test_old_model_checks`). Its smoke line's command is main's, unchanged.
