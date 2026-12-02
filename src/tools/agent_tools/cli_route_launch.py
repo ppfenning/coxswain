@@ -935,24 +935,15 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
     return "cartridges" if (runs_dir.parent / "cartridges").is_dir() else None
 
 
-def _routing_profile_or_empty(a: argparse.Namespace) -> dict:
-    """Edge. The parsed routing profile; {} when it is missing or unreadable, which reads as every default."""
-    text = _read_text_or_none(_profile_path(a))
-    try:
-        return route.parse_profile(text) if text else {}
-    except route.ProfileError:
-        return {}
-
-
-def _published_cartridges(runs_dir: Path, profile: Mapping) -> str | None:
+def _published_cartridges(runs_dir: Path) -> str | None:
     """Edge. The sha of the chair's cartridges, published to the store, whether the workspace is in git or out of it:
-    the store is shared and the workspace holds a cartridges directory. None keeps the copy by rsync (`profile` is
-    the routing profile and no longer decides). A publish that fails also returns None, after saying so: the launch then copies them as before."""
+    the store is shared and the workspace holds a cartridges directory. None keeps the copy by rsync.
+    A publish that fails also returns None, after saying so: the launch then copies them as before."""
     from agent_tools import cartridge_snapshot, courier_bus
 
-    # The fetch step the sha buys writes with --replace into the host's `cartridges` directory. In a workspace in git
-    # that directory is tracked, so a lane host's uncommitted edit there is overwritten by the snapshot. The rsync it
-    # replaces mirrored with --delete and did the same. A caller-side guard, if one is wanted, is its own change.
+    # Known gap, not a safeguard: the fetch step the sha buys writes with --replace into the host's `cartridges`
+    # directory, so a lane host's uncommitted edit in a tracked workspace is overwritten by the snapshot. The rsync it
+    # replaces mirrored with --delete and did the same. A guard that refuses instead is a separate work item.
     folder = _workspace_cartridges(runs_dir)  # the same directory the rsync copies
     if folder is None or not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
         return None
@@ -1008,7 +999,7 @@ def _route_launch_on_host(
         host, initiative, run_id, _holder_label(a), launched_at, run, locate, repo, harness_dir,
         preflight=preflight, home=home, host_checkouts=_host_checkouts(run_store.hosts(runs_dir), host.name), tools=tools,
         graph=graph, intake=intake, cartridges=_workspace_cartridges(runs_dir), probe=_workspace_probe(runs_dir.parent),
-        profile=provider, phase=phase, cartridge_sha=_published_cartridges(runs_dir, _routing_profile_or_empty(a)),
+        profile=provider, phase=phase, cartridge_sha=_published_cartridges(runs_dir),
         stub=_decompose_stub(runs_dir.parent, initiative) if graph == "decompose" else None,
     )
     if isinstance(result, remote_launch.LaunchError):

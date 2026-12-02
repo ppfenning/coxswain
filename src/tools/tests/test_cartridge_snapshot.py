@@ -114,10 +114,6 @@ def test_a_link_is_kept_as_a_link(tmp_path: Path, store: Path) -> None:
     assert (lane / "base").is_symlink() and str((lane / "base").readlink()) == "../shared/base"
 
 
-def _profile(tmp_path: Path, git: bool) -> dict:
-    return {"workspace_dir": str(tmp_path / "ws"), "chair": {"workspace_git": git}}
-
-
 def test_the_chair_publishes_only_when_lanes_read_the_store(tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     from agent_tools import cli, courier_bus
 
@@ -125,12 +121,11 @@ def test_the_chair_publishes_only_when_lanes_read_the_store(tmp_path: Path, stor
     tree(tmp_path / "ws" / "cartridges", **{"team/cartridge.yaml": b"k: v\n"})
     runs_dir.mkdir(parents=True)
     monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)
-    sha = cli._published_cartridges(runs_dir, _profile(tmp_path, git=False))
+    sha = cli._published_cartridges(runs_dir)
     assert sha == cs.sha_of(cs.read_tree(tmp_path / "ws" / "cartridges"))
-    assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=True)) == sha, "a workspace in git publishes the same snapshot"
     monkeypatch.setattr(courier_bus, "uses_store", lambda path: False)
-    assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=False)) is None, "a store only this machine has cannot serve a lane"
+    assert cli._published_cartridges(runs_dir) is None, "a store only this machine has cannot serve a lane"
     monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)
     monkeypatch.setattr(cs, "publish", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
-    assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=False)) is None
+    assert cli._published_cartridges(runs_dir) is None
     assert "copying them instead" in capsys.readouterr().out

@@ -91,6 +91,13 @@ def shadowed(profile_hosts: Sequence[LaneHost], table_names: Sequence[str]) -> l
     return [h.name for h in profile_hosts if h.name not in set(table_names)]
 
 
+def cartridge_snapshot_of(row: Row | None) -> dict[str, str | None]:
+    """The `{fetched, on_disk}` snapshot shas a host's own beat recorded; both None when it never beat with them."""
+    held = _versions(row).get("cartridge_snapshot") if row is not None else None
+    held = held if isinstance(held, Mapping) else {}
+    return {key: held[key] if isinstance(held.get(key), str) else None for key in ("fetched", "on_disk")}
+
+
 def recorded_repos(row: Row | None) -> list[str]:
     """The checkout paths the host's own beat recorded; empty when it never beat with them."""
     repos = _versions(row).get("repos") if row is not None else None

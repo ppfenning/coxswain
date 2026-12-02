@@ -1137,6 +1137,25 @@ def test_lane_host_paths_warns_when_the_profile_workspace_dir_differs():
     )
 
 
+def test_lane_host_cartridges_warns_on_a_host_that_differs_or_fetched_nothing():
+    latest = "a" * 40
+    row = doctor.cartridge_snapshot_row(
+        {
+            "h1": {"fetched": latest, "on_disk": latest},
+            "h2": {"fetched": latest, "on_disk": "b" * 40},
+            "h3": {"fetched": None, "on_disk": latest},
+        },
+        latest,
+    )
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == "h2 holds cartridges bbbbbbbbbbbb, the chair's are aaaaaaaaaaaa; h3 has fetched no snapshot"
+
+
+def test_lane_host_cartridges_is_quiet_when_every_host_holds_the_chairs_sha():
+    row = doctor.cartridge_snapshot_row({"h1": {"fetched": "c" * 40, "on_disk": "c" * 40}}, "c" * 40)
+    assert row == {"check": "lane host cartridges", "ok": True, "detail": "1 hosts hold the chair's cartridges"}
+
+
 _DASH_WARN = {
     "check": "dash build",
     "ok": True,

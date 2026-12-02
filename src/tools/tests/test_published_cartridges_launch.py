@@ -1,4 +1,4 @@
-"""A launch on a host publishes the chair's cartridges and plans a fetch of that sha, in git or out of it."""
+"""A launch on a host publishes the chair's cartridges and plans a fetch of that sha."""
 
 from __future__ import annotations
 
@@ -43,9 +43,9 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     conn.close()
 
 
-def _args(tmp_path: Path, ws: Path, git: bool) -> argparse.Namespace:
+def _args(tmp_path: Path, ws: Path) -> argparse.Namespace:
     profile = tmp_path / "profile.yaml"
-    profile.write_text(f"chair:\n  workspace_git: {'true' if git else 'false'}\n", encoding="utf-8")
+    profile.write_text("chair: {}\n", encoding="utf-8")
     return argparse.Namespace(initiative=str(ws / "work" / "init"), profile=str(profile), label="test")
 
 
@@ -80,16 +80,14 @@ def _cartridge_rsyncs(plan: list[list[str]]) -> list[list[str]]:
     return [s for s in plan if s[0] == "rsync" and any(arg.startswith("cartridges/") for arg in s)]
 
 
-@pytest.mark.parametrize("git", [True, False])
-def test_a_launch_passes_the_published_sha_with_the_workspace_in_git_or_out(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch, git: bool) -> None:
-    seen = _launch(_args(tmp_path, workspace, git), workspace, monkeypatch)
+def test_a_launch_passes_the_published_sha(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _launch(_args(tmp_path, workspace), workspace, monkeypatch)
     assert seen["cartridge_sha"] == cs.sha_of(cs.read_tree(workspace / "cartridges"))
     assert seen["cartridges"] == "cartridges"
 
 
-@pytest.mark.parametrize("git", [True, False])
-def test_an_edited_cartridge_reaches_the_fetch_step_as_a_new_sha(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch, git: bool) -> None:
-    a = _args(tmp_path, workspace, git)
+def test_an_edited_cartridge_reaches_the_fetch_step_as_a_new_sha(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    a = _args(tmp_path, workspace)
     first = _launch(a, workspace, monkeypatch)
     _write(workspace / "cartridges", "team/cartridge.yaml", b"k: w\n")
     second = _launch(a, workspace, monkeypatch)
@@ -102,7 +100,7 @@ def test_an_edited_cartridge_reaches_the_fetch_step_as_a_new_sha(tmp_path: Path,
 
 def test_a_publish_that_raises_keeps_the_copy_plan(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
     monkeypatch.setattr(cs, "publish", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
-    seen = _launch(_args(tmp_path, workspace, True), workspace, monkeypatch)
+    seen = _launch(_args(tmp_path, workspace), workspace, monkeypatch)
     assert seen["cartridge_sha"] is None
     assert "copying them instead" in capsys.readouterr().out
     plan = _plan(seen)
@@ -110,8 +108,9 @@ def test_a_publish_that_raises_keeps_the_copy_plan(tmp_path: Path, workspace: Pa
     assert len(_cartridge_rsyncs(plan)) == 2, "the push and its check are back"
 
 
-def test_a_stale_worker_with_a_local_edit_ends_equal_to_the_snapshot(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen = _launch(_args(tmp_path, workspace, True), workspace, monkeypatch)
+def test_a_replace_fetch_overwrites_a_local_edit_on_the_worker_until_a_guard_exists(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Records today's behaviour, not a goal: --replace discards a worker's uncommitted edit, as the rsync did."""
+    seen = _launch(_args(tmp_path, workspace), workspace, monkeypatch)
     (step,) = _fetch_steps(_plan(seen))
     sha = step[step.index("--sha") + 1]
     worker = tmp_path / "worker"
