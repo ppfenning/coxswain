@@ -427,17 +427,18 @@ def _draft_store(a: argparse.Namespace, runs_dir: Path) -> draft_apply.Store:
     """Edge. The Store `route approve`, `decline` and `remove` write through: the work items, and the initiative's phase queue."""
     def queue_plan(initiative: str) -> tuple[list[str], list[tuple[str, str]]]:
         from agent_tools import lander_ports
-        from harness import landing_store
+        from harness import store_phases
 
         with contextlib.closing(lander_ports.connect(runs_dir)) as conn:
-            return landing_store.plan_removal(conn, initiative, lander_ports.now_stamp())
+            free, live = store_phases.plan_removal(conn, initiative)
+        return [f"{i}/{p}" for i, p in free], [(f"{i}/{p}", worker) for (i, p), worker in live]
 
     def finish_queue(initiative: str, reason: str, by: str) -> int:
         from agent_tools import lander_ports
-        from harness import landing_store
+        from harness import store_phases
 
         with contextlib.closing(lander_ports.connect(runs_dir)) as conn:
-            return landing_store.apply_removal(conn, initiative, by, reason, lander_ports.now_stamp())
+            return store_phases.finish_removed(conn, initiative, by, reason)
 
     return draft_apply.Store(
         work_state.work_state_mode(_lake_provider(a)[0]),

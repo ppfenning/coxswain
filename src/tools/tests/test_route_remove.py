@@ -91,17 +91,17 @@ def queue_store(live: list[tuple[str, str]], calls: list, mode: str = "store") -
 
     return draft_apply.Store(
         mode, lambda initiative: [{"initiative": initiative, "task_id": t, "state": "todo"} for t in "ab"],
-        lambda i, t, to, by, expected: StateSet({}), lambda initiative: (["q1", "q2"], live), finish,
+        lambda i, t, to, by, expected: StateSet({}), lambda initiative: (["demo/p1", "demo/p2"], live), finish,
     )
 
 
 def test_a_live_phase_queue_claim_refuses_the_removal_and_names_the_worker(tmp_path, capsys):
     ws, calls = make_ws(tmp_path), []
     before = snapshot(ws)
-    store = queue_store([("phase_merge:demo:p1", "host-a")], calls)
+    store = queue_store([("demo/p1", "host-a")], calls)
     assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store) == 2
     assert snapshot(ws) == before and calls == []
-    assert "host-a holds phase_merge:demo:p1" in capsys.readouterr().out
+    assert "host-a holds demo/p1" in capsys.readouterr().out
 
 
 def test_removal_finishes_the_unclaimed_queue_rows_after_the_files_and_the_mirror(tmp_path, capsys):
@@ -115,7 +115,7 @@ def test_a_dry_run_names_the_queue_rows_and_finishes_none(tmp_path, capsys):
     ws, calls = make_ws(tmp_path), []
     assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), queue_store([], calls), dry_run=True) == 0
     assert calls == []
-    assert "would finish 2 phase-queue row(s) as removed: q1, q2" in capsys.readouterr().out
+    assert "would finish 2 phase-queue row(s) as removed: demo/p1, demo/p2" in capsys.readouterr().out
 
 
 def test_files_mode_never_reads_or_finishes_the_queue(tmp_path):
