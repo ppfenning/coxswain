@@ -223,8 +223,10 @@ def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]])
     result = row.get("result_json")
     reason = str(result.get("reason") or "") if isinstance(result, Mapping) else ""
     faults = sum(1 for r in smokes if _fault(r) and r.get("subject_sha") == row.get("subject_sha")) if _fault(row) else 0
+    reviewable = isinstance(result, Mapping) and result.get("reviewable") is True
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
-                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults)
+                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults,
+                                reviewable)
 
 
 @dataclass(frozen=True)

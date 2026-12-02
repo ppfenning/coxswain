@@ -255,3 +255,26 @@ def test_the_gave_up_alarm_is_a_ready_row_whose_refunds_are_spent_and_not_yet_to
     # A refused launch carrying a spent count is not the lane's loss: the alarm waits for one.
     carried = phase_pick.carry_refunds(spent, "the launch was refused: budget")
     assert not phase_pick.gave_up_alarm({"state": "ready", "reason": carried})
+
+
+def _smoke_verdict(smoke: phase_pick.SmokeSeen, attempts: int, last_round: tuple[int, str] | None = None) -> Verdict:
+    return phase_pick.lane_verdict(["t1"], ["t1"], last_round, attempts, smoke=smoke)
+
+
+def test_a_reviewable_failure_with_no_round_retries_and_is_failed_at_the_cap():
+    seen = phase_pick.SmokeSeen(False, "the phase smoke failed: wiring", reviewable=True)
+    assert _smoke_verdict(seen, 1) == Verdict("retry", "", "the phase smoke failed: wiring", phase_pick.backoff_s(1))
+    cap = phase_pick.MAX_ATTEMPTS
+    assert _smoke_verdict(seen, cap) == Verdict(
+        "quarantine", "failed", f"{cap} attempt(s), the last: the phase smoke failed: wiring")
+
+
+def test_a_failure_that_is_not_reviewable_is_failed_at_once():
+    seen = phase_pick.SmokeSeen(False, "the phase smoke failed: wiring")
+    assert _smoke_verdict(seen, 1) == Verdict("quarantine", "failed", "the phase smoke failed: wiring")
+
+
+def test_a_decided_round_wins_over_a_reviewable_failure():
+    seen = phase_pick.SmokeSeen(False, "the phase smoke failed: wiring", reviewable=True)
+    assert _smoke_verdict(seen, 1, (2, "approve")).kind == "ack"
+    assert _smoke_verdict(seen, 1, (2, "quarantine")).outcome == "quarantined"

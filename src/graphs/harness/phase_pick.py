@@ -418,11 +418,13 @@ def verdict(task_states: Sequence[str], attempts: int, launch_error: str = "", m
 @dataclass(frozen=True)
 class SmokeSeen:
     """The phase smoke an ended lane wrote last, as the worker reads it: whether it passed, why not, and how many of
-    the phase's smokes at that tip were harness faults, this one included (0 when it is not one)."""
+    the phase's smokes at that tip were harness faults, this one included (0 when it is not one). A reviewable failure
+    is one the phase review can judge."""
 
     ok: bool
     reason: str
     faults: int = 0
+    reviewable: bool = False
 
 
 _WHY_KEYS = ("error", "reason", "quarantine", "why")  # where a failed step row's `result_json` says why
@@ -454,7 +456,10 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     The review round decides, as the lane's review loop wrote it (`review_loop`): approve is the ack, quarantine the
     permanent nack, with the round's reason, which the chair hands the phase's tasks for triage. A round of an
     episode that is over (the chair's `reopened` row) decides nothing. A failed smoke means no review:
-    - a real failure finishes the phase `failed` at once: a retry would run the same commands on the same tip;
+    - a real failure that is not reviewable finishes the phase `failed` at once: a retry would run the same commands
+      on the same tip;
+    - a reviewable failure whose round never decided goes back to the queue with backoff, so the review can judge it,
+      and is `failed` at `max_attempts`;
     - a harness fault (a check that could not run) goes back to the queue once, and a second at that tip is `failed`.
     Every other end is retryable with backoff, and after `max_attempts` claims the phase has failed: a phase with
     tasks left, a lane that ended before its smoke ran, and one whose smoke passed but whose review loop did not finish
@@ -479,7 +484,7 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
         why = "every task rolled up and the smoke passed, but the lane ended before its review finished the phase"
         return Verdict("quarantine", "failed", f"{attempts} attempt(s), the last: {why}") if attempts >= max_attempts \
             else Verdict("retry", "", why, backoff_s(attempts))
-    if tasks and not missing and smoke is not None and not smoke.faults:
+    if tasks and not missing and smoke is not None and not smoke.faults and not smoke.reviewable:
         return Verdict("quarantine", "failed", smoke.reason)
     if tasks and not missing and smoke is not None and smoke.faults > 1:
         return Verdict("quarantine", "failed", f"the phase smoke could not run {smoke.faults} times at this tip, "

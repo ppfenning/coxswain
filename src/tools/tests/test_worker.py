@@ -312,6 +312,15 @@ def test_a_lanes_smoke_is_the_last_smoke_row_its_own_run_wrote_with_its_reason()
         phase_pick.SmokeSeen(False, "the phase smoke was not recorded", 0))
 
 
+def test_a_smoke_row_that_says_it_is_reviewable_gives_a_smoke_that_is_and_a_row_without_the_key_does_not():
+    row = _smoke("r1", 0, reason="the phase smoke failed: wiring")
+    assert worker.lane_facts([], [], "p1", None, [row], "r1").smoke == phase_pick.SmokeSeen(
+        False, "the phase smoke failed: wiring", 0, False)
+    reviewable = {**row, "result_json": {**row["result_json"], "reviewable": True}}
+    assert worker.lane_facts([], [], "p1", None, [reviewable], "r1").smoke == phase_pick.SmokeSeen(
+        False, "the phase smoke failed: wiring", 0, True)
+
+
 def test_a_harness_fault_counts_every_harness_fault_of_the_phase_at_that_tip():
     why = "the phase smoke failed: harness fault: check 'smoke' could not run"
     rows = [_smoke("r1", 0, "a1", why, fault=True), _smoke("r1", 0, "a0", why, fault=True),
