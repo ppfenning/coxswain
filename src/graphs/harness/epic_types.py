@@ -140,6 +140,8 @@ class TaskEntry(TypedDict, total=False):
     test_database: str
     lint_fixed: bool
     lint_fix_checks: list[str]
+    smoke_timings_added: bool
+    smoke_timings_note: str
     build_budget_source: object
     refix: object
     state: str
