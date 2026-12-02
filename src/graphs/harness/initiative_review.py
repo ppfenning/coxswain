@@ -77,7 +77,7 @@ def fat_left(rows: Sequence[Mapping[str, object]]) -> list[str]:
     return [
         f"{phase}: {str(row['reason'])[len(review_loop.FAT_LEFT):]}"
         for phase, row in sorted(last.items())
-        if phase != ROUNDS_PHASE and row.get("verdict") == "approve" and str(row.get("reason") or "").startswith(review_loop.FAT_LEFT)
+        if row.get("verdict") == "approve" and str(row.get("reason") or "").startswith(review_loop.FAT_LEFT)
     ]
 
 
