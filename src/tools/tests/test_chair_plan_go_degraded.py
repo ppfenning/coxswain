@@ -70,24 +70,18 @@ _CEILINGS = {"tier_ceiling": "standard", "effort_ceiling": "low"}
 _FLAGS = ["--tier-ceiling", "standard", "--effort-ceiling", "low"]
 
 
-def test_an_epic_launch_on_a_lane_host_carries_the_ceilings_after_on():
-    argv = argv_for({"kind": "launch_epic", "initiative": "x", "host": "host-a", **_CEILINGS})  # type: ignore[arg-type]
-    assert argv[argv.index("--on") :] == ["--on", "host-a", *_FLAGS]
+_ARGV_ACTIONS = [
+    ({"kind": "launch_epic", "initiative": "x"}, ""),
+    ({"kind": "relaunch", "initiative": "x"}, ""),
+    ({"kind": "retry", "initiative": "x"}, ""),
+    ({"kind": "rescue", "initiative": "x", "task_id": "t"}, ""),
+    ({"kind": "launch_decompose", "intake_ids": ["idea"]}, "init-x"),
+]
 
 
-@pytest.mark.parametrize("kind", ["launch_epic", "relaunch", "retry"])
-def test_a_launch_argv_ends_in_the_actions_ceilings(kind):
-    assert argv_for({"kind": kind, "initiative": "x", **_CEILINGS})[-4:] == _FLAGS  # type: ignore[arg-type]
-
-
-def test_a_rescue_argv_ends_in_the_actions_ceilings():
-    action = {"kind": "rescue", "initiative": "x", "task_id": "t", **_CEILINGS}
-    assert argv_for(action)[-4:] == _FLAGS  # type: ignore[arg-type]
-
-
-def test_a_decompose_argv_ends_in_the_actions_ceilings():
-    action = {"kind": "launch_decompose", "intake_ids": ["idea"], **_CEILINGS}
-    assert argv_for(action, "init-x")[-4:] == _FLAGS  # type: ignore[arg-type]
+@pytest.mark.parametrize(("action", "initiative_id"), _ARGV_ACTIONS, ids=[a["kind"] for a, _ in _ARGV_ACTIONS])
+def test_a_launch_argv_ends_in_the_actions_ceilings(action, initiative_id):
+    assert argv_for({**action, **_CEILINGS}, initiative_id)[-4:] == _FLAGS  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("action", [{"kind": "launch_epic", "initiative": "x"}, {"kind": "rescue", "initiative": "x", "task_id": "t"}])

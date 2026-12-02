@@ -1,78 +1,87 @@
-"""A go_degraded verdict plans launches and the launch argv carries the verdict's ceilings; a hold plans none.
+"""`cox chair run --once` under a go_degraded verdict launches the epic at the verdict's ceilings; under a stop it launches none.
 
-Runs the installed packages' own planner and argv builder, which `cox chair run` calls between the pacing verdict
-and the launch, then runs the installed `cox route launch epic --dry-run` on that argv, alone and with `--on host-a`.
-It does not run `cox chair run`. Nothing is stubbed.
+The pacing verdict is the real one: a cached ccusage block and the profile's `window_ceiling_usd` are read by the tick
+as `cox usage assess` reads them. The tick plans the launch, runs the installed `cox route launch` on it, and that
+command records the ceilings it was given in the run's `<run>.ceiling.json`. Nothing is stubbed.
 """
+
+import datetime
+import json
+import os
+import time
 
 from smoke import plan
 
-CODE = """import json
-from datetime import UTC, datetime
-from agent_tools import pacing
-from agent_tools.chair_exec_land import argv_for
-from agent_tools.chair_facts import limits_facts
-from agent_tools.chair_plan import plan_tick
-
-policy = pacing.Policy(pace_thresholds=(1.2, 1.5, 2.0), tier_ladder=("deep", "standard", "cheap"),
-                       effort_ladder=("high", "low"), min_headroom_usd=1.0)
-assessment = pacing.Assessment(0.2, 0.5, 20.0, 10.0, {verdict!r}, "standard", "low", None, "literal")
-initiative = {{"id": "a", "repo": "repo-a", "started": False, "ready_tasks": [{{"id": "a-t", "needs": []}}], "landed": set()}}
-facts = {{
-    "lease": {{"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False}},
-    "limits": limits_facts(assessment, policy, None, 2),
-    "dispatch": {{"max_in_flight": 5, "live_runs": 0, "hosts": []}},
-    "approved": [], "initiatives": [initiative], "quarantines": [], "intake": [], "work_store_ready": True,
-    "sources_configured": True, "remote_unfetched": {{}}, "run_exited": {{}}, "schema_deaths": {{}}, "lost_runs": {{}},
-    "last_housekeeping_at": None, "housekeeping_hours": 24.0, "stale_days": 7, "stale_candidates": [],
-    "stall_candidates": [], "home": {{}},
-}}
-plan = plan_tick(facts, datetime(2026, 10, 12, 12, 0, tzinfo=UTC))
-print(json.dumps([argv_for(a) for a in plan if a["kind"] == "launch_epic"]))
-"""
+PROFILE = ".config/agent-tools/profile.yaml"
+PROVIDER = ".config/agent-tools/provider.yaml"
+CCUSAGE_CACHE = ".ccusage-block.json"  # usage_window._CCUSAGE_CACHE_FILE
 
 
-def test_a_go_degraded_plan_launches_with_the_ceilings_on_the_argv(sandbox):
-    argvs = sandbox.python_json(CODE.format(verdict="go_degraded"))
-    assert len(argvs) == 1, argvs
-    argv = argvs[0]
-    assert argv[argv.index("--tier-ceiling") + 1] == "standard", argv
-    assert argv[argv.index("--effort-ceiling") + 1] == "low", argv
-
-
-def test_a_hold_plan_launches_nothing(sandbox):
-    assert sandbox.python_json(CODE.format(verdict="hold")) == []
-
-
-def _launch_dry_run(sandbox, repo, argv_from_plan: list[str]):
-    """The argv the plan built for a launch, run as `cox route launch ... --dry-run` against an initiative in the workspace.
-
-    The plan's argv names no repo, so the sandbox clone is given with `--repo`, as the initiative's own repo would be."""
-    argv_from_plan = [*argv_from_plan, "--repo", str(repo.path)]
-    initiative = sandbox.write("work/a/initiative.md", "---\nid: a\ntitle: A\n---\n\nBody\n")
-    config = sandbox.home / ".config" / "agent-tools"
-    # A ceiling tightens a profile that offers tiers; the scripted one offers none, and a dry run runs no harness.
+def _spend(sandbox, cost_usd: float) -> None:
+    """A window two hours into five that has spent `cost_usd` of a $250 ceiling: $140 is go_degraded, $240 is stop."""
+    now = datetime.datetime.now(datetime.UTC)
+    block = {
+        "isActive": True,
+        "startTime": (now - datetime.timedelta(hours=2)).isoformat(),
+        "endTime": (now + datetime.timedelta(hours=3)).isoformat(),
+        "costUSD": cost_usd,
+    }
+    (sandbox.workspace / "runs" / CCUSAGE_CACHE).write_text(json.dumps({"at": now.isoformat(), "blocks": {"blocks": [block]}}), encoding="utf-8")
+    profile = sandbox.home / PROFILE
+    profile.write_text(profile.read_text(encoding="utf-8") + "spend:\n  window_ceiling_usd: 250\n", encoding="utf-8")
+    # A ceiling tightens a profile that offers tiers and efforts, so the launch can apply it.
+    provider = sandbox.home / PROVIDER
     tiers = "".join(f"  {name}: {model}\n" for name, model in (("cheap", "haiku"), ("standard", "sonnet"), ("deep", "opus")))
-    efforts = "".join(f"  {name}: high\n" for name in ("cheap", "standard", "deep"))
-    (config / "provider.yaml").write_text(
-        f"{plan.provider_profile_text(sandbox.store_url)}command: claude\ntiers:\n{tiers}effort:\n{efforts}", encoding="utf-8"
-    )
-    profile = config / "profile.yaml"
-    host_dir = sandbox.home / "host-a-ws"
-    profile.write_text(
-        profile.read_text() + f"lane_hosts:\n  - {{name: host-a, ssh: me@host-a, workspace_dir: {host_dir}}}\n", encoding="utf-8"
-    )
-    assert argv_from_plan[:4] == ["cox", "route", "launch", "epic"]
-    return sandbox.cox(*argv_from_plan[1:], "--dry-run", cwd=initiative.parents[2])
+    efforts = "".join(f"  {name}: {effort}\n" for name, effort in (("cheap", "low"), ("standard", "high"), ("deep", "high")))
+    provider.write_text(provider.read_text(encoding="utf-8") + f"tiers:\n{tiers}effort:\n{efforts}", encoding="utf-8")
 
 
-def test_the_launch_command_accepts_the_plans_ceilings_locally_and_on_a_lane_host(launchable, repo):
-    """`cox route launch` parses the flags `argv_for` appends, and `--on host-a` does not refuse them."""
+def _ready_initiative(launchable) -> None:
+    """One initiative with one ready task, launchable by the tick, and the scripted answers of the run it starts."""
     sandbox = launchable.sandbox
-    local = sandbox.python_json(CODE.format(verdict="go_degraded"))[0]
-    done = _launch_dry_run(sandbox, repo, local)
-    assert done.returncode == 0, done.stdout + done.stderr
-    cut = local.index("--tier-ceiling")
-    on_host = _launch_dry_run(sandbox, repo, [*local[:cut], "--on", "host-a", *local[cut:]])
-    assert on_host.returncode == 0, on_host.stdout + on_host.stderr
-    assert "--tier-ceiling standard --effort-ceiling low" in on_host.stdout, on_host.stdout
+    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
+    sandbox.write("work/ship/initiative.md", plan.work_item_text({"id": "ship", "title": "Ship", "repo": "~/src/app"}, "Ship it."))
+    fields = {"state": "ready", "title": "Task t1", "id": "t1", "phase": "p1", "repo": "app"}
+    sandbox.write("work/ship/p1/t1.md", plan.work_item_text(fields, "Task t1 body"))
+    imported = sandbox.cox("route", "import")
+    assert imported.returncode == 0, imported.stdout + imported.stderr
+
+
+def _wait_for_runs_to_end(runs, seconds: float = 300) -> None:
+    """The launched run's process gone, so the sandbox is not removed from under it."""
+    deadline = time.monotonic() + seconds
+    for pid_file in runs.glob("ship-*.pid"):
+        pid = int(pid_file.read_text(encoding="utf-8"))
+        while time.monotonic() < deadline:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.2)
+
+
+def test_a_go_degraded_tick_launches_the_epic_at_the_verdicts_ceilings(launchable, repo):
+    sandbox = launchable.sandbox
+    _ready_initiative(launchable)
+    _spend(sandbox, 140.0)
+    assessed = json.loads(sandbox.cox("usage", "assess", "--json", "--runs-dir", str(sandbox.workspace / "runs")).stdout)
+    assert (assessed["verdict"], assessed["tier_ceiling"], assessed["effort_ceiling"]) == ("go_degraded", "standard", "high"), assessed
+    tick = sandbox.cox("chair", "run", "--once", timeout=300)
+    runs = sandbox.workspace / "runs"
+    ceilings = sorted(runs.glob("ship-*.ceiling.json"))
+    why = tick.stdout + tick.stderr + "\n" + json.dumps([p.name for p in runs.iterdir()])
+    _wait_for_runs_to_end(runs)
+    assert tick.returncode == 0, why
+    assert [p.name for p in ceilings] == ["ship-1.ceiling.json"], why
+    applied = json.loads(ceilings[0].read_text(encoding="utf-8"))["applied"]
+    assert applied == {"tier": assessed["tier_ceiling"], "effort": assessed["effort_ceiling"]}, why
+
+
+def test_a_stop_tick_launches_nothing(launchable, repo):
+    sandbox = launchable.sandbox
+    _ready_initiative(launchable)
+    _spend(sandbox, 240.0)
+    tick = sandbox.cox("chair", "run", "--once", timeout=300)
+    runs = sandbox.workspace / "runs"
+    assert tick.returncode == 0, tick.stdout + tick.stderr
+    assert list(runs.glob("ship-*.launched.json")) == [], tick.stdout

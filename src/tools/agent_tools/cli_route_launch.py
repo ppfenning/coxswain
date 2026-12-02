@@ -346,7 +346,7 @@ def _route_launch(a: argparse.Namespace) -> int:
             needs["lane_worker"], needs["claim_epoch"] = lane_worker, claim_epoch
         if host is None:
             # A remote lane runs the host's own `cox route launch` on the synced repo, which resolves the repo's `base:`
-            # setting itself through this same branch; only an explicit `--base` is lost there, so `_dropped_ceilings` refuses it.
+            # setting itself through this same branch; only an explicit `--base` is lost there, so `_dropped_options` refuses it.
             base_flag = getattr(a, "base", None)
             if not base_flag:
                 base_flag, refusal = _initiative_target_branch(
@@ -681,8 +681,8 @@ def _shadowed_note(profile_text: str, table_names: Sequence[str]) -> str | None:
     return f"profile lane_hosts not in the hosts table are not lane hosts while it has rows: {', '.join(names)}; add them with `cox host add`" if names else None
 
 
-def _dropped_ceilings(a: argparse.Namespace) -> list[str]:
-    """The flags the remote command does not carry; a base dropped would cut from another branch. The ceilings it does carry."""
+def _dropped_options(a: argparse.Namespace) -> list[str]:
+    """The flags the remote command does not carry; a dropped --base would cut from another branch."""
     return [flag for flag, value in (
         ("--base", getattr(a, "base", None)),
         ("--fix-attempts", getattr(a, "fix_attempts", None)),
@@ -827,7 +827,7 @@ def _place_or_refuse(
     print(f"placed on {placed.host} ({placed.in_use}/{placed.capacity})")
     if placed.host == local:
         return None, None
-    dropped = _dropped_ceilings(a)
+    dropped = _dropped_options(a)
     if dropped:
         print(f"routing: placed on {placed.host}, which does not carry {', '.join(dropped)}; launch without them or pass --local")
         return None, 2
@@ -850,7 +850,7 @@ def _lane_host_or_refuse(a: argparse.Namespace, profile: Mapping) -> tuple[lane_
         return _place_or_refuse(a, profile, forced_local=True)
     if name is None:
         return _place_or_refuse(a, profile, forced_local=False)
-    dropped = _dropped_ceilings(a)
+    dropped = _dropped_options(a)
     if dropped:
         print(f"routing: --on does not carry {', '.join(dropped)} to the host; launch without them")
         return None, 2

@@ -995,8 +995,8 @@ def test_launch_epic_passes_a_chosen_base_for_a_repo_with_no_origin_and_nothing_
 def test_a_remote_launch_refuses_an_explicit_base_the_host_command_would_drop():
     import argparse
 
-    assert cli._dropped_ceilings(argparse.Namespace(base="develop")) == ["--base"]
-    assert cli._dropped_ceilings(argparse.Namespace(base=None)) == []
+    assert cli._dropped_options(argparse.Namespace(base="develop")) == ["--base"]
+    assert cli._dropped_options(argparse.Namespace(base=None)) == []
 
 
 @pytest.mark.usefixtures("board_store")

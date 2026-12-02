@@ -99,7 +99,7 @@ class LimitsFacts(TypedDict):
     weekly_fraction: float
     hard_stop_fraction: float
     launch_cap: int
-    go_degraded: bool
+    go_degraded: bool  # reports the verdict only; the planner keys off the presence of tier_ceiling and effort_ceiling
     five_hour_fraction: float | None
     window_start_day: str | None  # the weekly window's start in EASTERN, as `Sun 04:00 EDT`; None when there is no weekly window
     window_source: str  # "meter" when the five-hour figure came from a fresh status-line meter entry, else "est"
