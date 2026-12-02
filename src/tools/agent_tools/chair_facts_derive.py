@@ -613,8 +613,11 @@ def initiative_facts(
     rows: Mapping[str, Sequence[Row]] | None = None,
     claimed: Collection[tuple[str, str]] = (),
     live_phases: Collection[tuple[str, str]] = (),
+    task_states: Mapping[str, str] | None = None,
 ) -> list[InitiativeFacts]:
     """The docket's initiatives with no live run, so a live run is never relaunched.
+
+    `task_states` maps every task id of the store to its state: a phase waits on a need in another initiative until it is done.
 
     `repo`, `ready_surfaces`, `land_at` and `phases` ride along only when their source was read, `lane_model` only when
     the docket entry holds one; `rows` is each initiative's ticket rows. `phases` leaves out a phase in `live_phases` and a task in `claimed` (initiative, task id), and is absent
@@ -626,7 +629,7 @@ def initiative_facts(
             return []
         held = {t for i, t in claimed if i == initiative}
         live_here = {p for i, p in live_phases if i == initiative}
-        listed = phase_facts(rows[initiative], (land_at or {}).get(initiative, DEFAULT_LAND_AT), held)
+        listed = phase_facts(rows[initiative], (land_at or {}).get(initiative, DEFAULT_LAND_AT), held, task_states)
         return [p for p in listed if p["phase"] not in live_here]
 
     def entry(i: DocketInitiative) -> InitiativeFacts:
@@ -1216,6 +1219,7 @@ def gather_facts(
             {i["id"]: [t for t in items if t["initiative"] == i["id"]] for i in ready} if deps.tickets is not None else None,
             leased,
             live_phase_pairs,
+            {str(t["id"]): str(t["state"]) for t in items},
         )
     ]
     newest_run_host = dict(deps.newest_run_host()) if deps.newest_run_host is not None else {}

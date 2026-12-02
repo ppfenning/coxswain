@@ -708,13 +708,19 @@ def ticket_surfaces(items: Sequence[Row], ready_ids: Mapping[str, Collection[str
     }
 
 
-def phase_facts(rows: Sequence[Row], land_at: str, claimed: Collection[str] = frozenset()) -> list[PhaseFacts]:
+def phase_facts(
+    rows: Sequence[Row],
+    land_at: str,
+    claimed: Collection[str] = frozenset(),
+    foreign_states: Mapping[str, str] | None = None,
+) -> list[PhaseFacts]:
     """The phases of one initiative that can start a lane under `land_at`, each with its ready tasks and their surfaces.
 
     A task id in `claimed` (a live lease holds it) is not ready, so a phase left with none is not listed.
+    A need on a task of another initiative holds the phase until `foreign_states` shows that task done or dropped.
     `requires` is read as the docket reads it: a scalar `requires: gpu` is `["gpu"]`."""
     by_id = {str(r["id"]): r for r in rows}
-    free = {phase: [i for i in ids if i not in claimed] for phase, ids in launchable_phases(rows, land_at).items()}
+    free = {phase: [i for i in ids if i not in claimed] for phase, ids in launchable_phases(rows, land_at, foreign_states).items()}
     return [
         {
             "phase": phase,

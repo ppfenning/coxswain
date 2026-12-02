@@ -12,6 +12,7 @@ from graphs.delivery.open_initiatives import (
 from runner import ScriptedRunner
 
 INSTALLER = "deploy/worker-installer.sh"
+TREE = [{"repo": "r", "path": "src/app.py"}, {"repo": "r", "path": "deploy/README.md"}]
 
 
 def row(initiative: str, tasks: list[dict]) -> dict:
@@ -94,13 +95,12 @@ def cart(cartridge) -> dict:
     return cartridge
 
 
-def decompose(cart: dict, tasks: list[dict], monkeypatch, *, rows=None, challenge=None, **extra) -> dict:
-    monkeypatch.setattr(initiative_decompose, "repo_listing", lambda repo: [{"repo": "r", "path": "src/app.py"}])
+def decompose(cart: dict, tasks: list[dict], *, rows=None, challenge=None, **extra) -> dict:
     responses: dict = {"decompose": {"phases": [{"id": "p1", "goal": "g"}], "tasks": tasks}}
     if challenge is not None:
         cart["skills"]["review_adversary"] = "acme-skills:review-adversary"
         responses["review_adversary"] = challenge
-    args = {"run_id": "r", "date": "d", "idea": "x", "cartridge": cart, **extra}
+    args = {"run_id": "r", "date": "d", "idea": "x", "cartridge": cart, "tree": TREE, **extra}
     if rows is not None:
         args["open_initiatives"] = rows
     return initiative_decompose.run(args, ScriptedRunner(responses))
@@ -110,35 +110,35 @@ def by_id(result: dict, id_: str) -> dict:
     return next(t for t in result["tasks"] if t["id"] == id_)
 
 
-def test_the_run_records_a_need_on_the_task_that_adds_the_file_it_edits(cart, monkeypatch) -> None:
+def test_the_run_records_a_need_on_the_task_that_adds_the_file_it_edits(cart) -> None:
     tasks = [plan_task("a", ["src/app.py"]), plan_task("b", [INSTALLER])]
-    result = decompose(cart, tasks, monkeypatch, rows=ROWS, initiative_id="beta")
+    result = decompose(cart, tasks, rows=ROWS, initiative_id="beta")
     assert by_id(result, "beta-b")["needs"] == ["alpha-t1"]
     assert by_id(result, "beta-b")["needs_dropped"] == []
     assert by_id(result, "beta-a")["needs"] == []
 
 
-def test_a_run_without_open_initiatives_yields_the_same_plan(cart, monkeypatch) -> None:
+def test_a_run_without_open_initiatives_yields_the_same_plan(cart) -> None:
     tasks = [plan_task("a", ["src/app.py"]), plan_task("b", [INSTALLER], ["a"])]
-    bare = decompose(cart, tasks, monkeypatch)
-    assert decompose(cart, tasks, monkeypatch, rows=[]) == bare
+    bare = decompose(cart, tasks)
+    assert decompose(cart, tasks, rows=[]) == bare
     assert by_id(bare, "b")["needs"] == ["a"]
 
 
-def test_a_closed_task_of_another_initiative_adds_no_need_in_the_run(cart, monkeypatch) -> None:
+def test_a_closed_task_of_another_initiative_adds_no_need_in_the_run(cart) -> None:
     tasks = [plan_task("b", ["src/done.py", "src/dropped.py"])]
-    result = decompose(cart, tasks, monkeypatch, rows=ROWS, initiative_id="beta")
+    result = decompose(cart, tasks, rows=ROWS, initiative_id="beta")
     assert by_id(result, "beta-b")["needs"] == []
 
 
-def test_a_foreign_need_the_model_wrote_is_kept_and_an_unknown_one_is_dropped(cart, monkeypatch) -> None:
+def test_a_foreign_need_the_model_wrote_is_kept_and_an_unknown_one_is_dropped(cart) -> None:
     tasks = [plan_task("b", ["src/app.py"], ["alpha-t1", "alpha-t2", "ghost-t1"])]
-    result = decompose(cart, tasks, monkeypatch, rows=ROWS, initiative_id="beta")
+    result = decompose(cart, tasks, rows=ROWS, initiative_id="beta")
     assert by_id(result, "beta-b")["needs"] == ["alpha-t1"]
     assert by_id(result, "beta-b")["needs_dropped"] == ["beta-alpha-t2", "beta-ghost-t1"]
 
 
-def test_the_adversary_cannot_strip_a_kept_foreign_need(cart, monkeypatch) -> None:
+def test_the_adversary_cannot_strip_a_kept_foreign_need(cart) -> None:
     challenge = {
         "spurious_edges": [{"task": "b", "needs": "alpha-t1", "why_not_real": "x"}],
         "missing_edges": [],
@@ -146,11 +146,11 @@ def test_the_adversary_cannot_strip_a_kept_foreign_need(cart, monkeypatch) -> No
         "summary": "s",
     }
     tasks = [plan_task("b", [INSTALLER], ["alpha-t1"])]
-    result = decompose(cart, tasks, monkeypatch, rows=ROWS, challenge=challenge)
+    result = decompose(cart, tasks, rows=ROWS, challenge=challenge)
     assert by_id(result, "b")["needs"] == ["alpha-t1"]
 
 
-def test_an_ordinal_run_keeps_a_foreign_id_unprefixed(cart, monkeypatch) -> None:
+def test_an_ordinal_run_keeps_a_foreign_id_unprefixed(cart) -> None:
     tasks = [plan_task("t1", ["src/app.py"], ["alpha-t1"])]
-    result = decompose(cart, tasks, monkeypatch, rows=ROWS, initiative_id="beta", task_ids="ordinal")
+    result = decompose(cart, tasks, rows=ROWS, initiative_id="beta", task_ids="ordinal")
     assert by_id(result, "beta-t1")["needs"] == ["alpha-t1"]
