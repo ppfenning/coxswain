@@ -68,7 +68,7 @@ def test_capacity_3_with_3_parallel_tasks_on_36_cores_gives_4_workers_to_every_t
     calls = _spy_checks(monkeypatch)
     result, _ = drive(repo, cart, tmp_path, work=_work(), max_parallel=3)
     assert any(level for level, _ in calls) and any(not level for level, _ in calls)
-    assert all(env[XDIST_VAR] == ("12" if level else "4") for level, env in calls)
+    assert all(env[XDIST_VAR] == "4" for _, env in calls)
     assert not any("test_database" in t for t in result["tasks"])
 
 
@@ -82,7 +82,7 @@ def test_no_capacity_adds_no_worker_count_but_every_environment_carries_the_lane
     assert not any("PYTEST_ADDOPTS" in env for _, env in calls)
 
 
-def test_three_parallel_tasks_without_capacity_split_six_cores_two_each_and_the_level_check_runs_uncapped(
+def test_three_parallel_tasks_without_capacity_split_six_cores_two_each(
     repo, cart, tmp_path, monkeypatch  # noqa: F811
 ) -> None:
     monkeypatch.setattr(os, "cpu_count", lambda: 6)
@@ -91,25 +91,12 @@ def test_three_parallel_tasks_without_capacity_split_six_cores_two_each_and_the_
     calls = _spy_checks(monkeypatch)
     result, _ = drive(repo, cart, tmp_path, work=_work(), max_parallel=3)
     assert any(level for level, _ in calls) and any(not level for level, _ in calls)
-    assert all(env[XDIST_VAR] == "2" for level, env in calls if not level)
-    assert all(XDIST_VAR not in env for level, env in calls if level)
+    assert all(env[XDIST_VAR] == "2" for _, env in calls)
     for task in result["tasks"]:
         (check,) = task["change_facts"]["checks"]
         assert "workers=[2]" in check["output_tail"] and check["workers"] == "2"
     (level,) = result["phases"][0]["level_checks"]
-    assert "workers=[]" in level["output_tail"] and "workers" not in level
-
-
-def test_capacity_3_with_3_parallel_tasks_on_14_cores_gives_a_task_one_worker_and_the_level_check_four(
-    repo, cart, tmp_path, monkeypatch  # noqa: F811
-) -> None:
-    monkeypatch.setattr(os, "cpu_count", lambda: 14)
-    monkeypatch.setenv(LANE_CAPACITY_VAR, "3")
-    cart["landing_areas"]["level_checks"] = [LEVEL]
-    calls = _spy_checks(monkeypatch)
-    drive(repo, cart, tmp_path, work=_work(), max_parallel=3)
-    assert any(level for level, _ in calls) and any(not level for level, _ in calls)
-    assert all(env[XDIST_VAR] == ("4" if level else "1") for level, env in calls)
+    assert "workers=[2]" in level["output_tail"] and level["workers"] == "2"
 
 
 def test_an_operator_set_worker_count_is_kept(repo, cart, tmp_path, monkeypatch) -> None:  # noqa: F811
@@ -132,8 +119,8 @@ def test_workers_and_the_lane_database_travel_together(repo, cart, tmp_path, mon
 # ── end to end: a really spawned command prints what its environment holds ──────────────────────────────────────
 
 BOTH = pytest.mark.parametrize(
-    ("capacity", "workers", "gate"),  # the level check runs alone, so it gets the lane's whole share
-    [("2", "3", "10"), (None, "6", "")],
+    ("capacity", "workers"),
+    [("2", "3"), (None, "6")],
     ids=["capacity-2-with-3-parallel-on-20-cores", "no-capacity-3-parallel-on-20-cores"],
 )
 
@@ -150,7 +137,7 @@ def _states_workers(result: dict, workers: str) -> None:
 
 
 @BOTH
-def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, monkeypatch, capacity, workers, gate) -> None:  # noqa: F811
+def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, monkeypatch, capacity, workers) -> None:  # noqa: F811
     _twenty_cores(monkeypatch, capacity)
     fixed = tmp_path / "lint-fix.out"
     cart["landing_areas"]["checks"] = [{"name": "probe", "cmd": PRINT, "fix": f'echo "[${XDIST_VAR}]" > {fixed}'}]
@@ -170,13 +157,13 @@ def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, mo
     assert f"workers: {workers}" in evidence["verify:1"]
 
     (level,) = result["phases"][0]["level_checks"]
-    assert f"workers=[{gate}]" in level["output_tail"]
-    _states_workers(level, gate)
+    assert printed in level["output_tail"]
+    _states_workers(level, workers)
     assert fixed.read_text().strip() == f"[{workers}]"
 
 
 @BOTH
-def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, monkeypatch, capacity, workers, gate) -> None:  # noqa: F811
+def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, monkeypatch, capacity, workers) -> None:  # noqa: F811
     """The floor's checks run in a scratch worktree named `after`, and nothing captures their output but a file."""
     _twenty_cores(monkeypatch, capacity)
     seen = tmp_path / "seen.log"
@@ -191,7 +178,7 @@ def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, monkeypatch, c
 
 
 @BOTH
-def test_the_rescue_checks_carry_the_cap(repo, cart, tmp_path, monkeypatch, capacity, workers, gate) -> None:  # noqa: F811
+def test_the_rescue_checks_carry_the_cap(repo, cart, tmp_path, monkeypatch, capacity, workers) -> None:  # noqa: F811
     _twenty_cores(monkeypatch, capacity)
     cart["landing_areas"]["checks"] = [{"name": "probe", "cmd": PRINT}]
     ctx, item, _ = _setup(repo, cart, tmp_path, new_file_patch("t1-probe.txt"))

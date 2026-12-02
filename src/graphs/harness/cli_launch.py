@@ -780,7 +780,7 @@ def _run_rescue(
         assume=args.assume,
         fix_attempts=args.fix_attempts,
         repo_checks=repo_checks(agent_checks),
-        lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1, 1),
+        lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1),
         store=store,
         epoch=epoch,
         lease_name=lease_name,

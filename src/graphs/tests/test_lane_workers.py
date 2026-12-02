@@ -3,10 +3,8 @@ from harness.lane_workers import (
     LANE_CAPACITY_VAR,
     XDIST_VAR,
     check_env,
-    lane_share,
     lane_workers,
     lane_workers_from,
-    stated_capacity,
     workers_env,
 )
 from harness.phase_lane import phase_lane_workers
@@ -36,19 +34,12 @@ def test_cores_below_one_count_as_one():
 
 
 def test_a_stated_capacity_gives_the_worker_count():
-    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12, 1) == 4
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12) == 4
 
 
 def test_an_unusable_capacity_is_none():
     for stated in ({}, {LANE_CAPACITY_VAR: ""}, {LANE_CAPACITY_VAR: "abc"}, {LANE_CAPACITY_VAR: "0"}):
-        assert stated_capacity(stated) is None
-        assert lane_workers_from(stated, 12, 1) is None
-
-
-def test_a_lane_share_divides_cores_by_capacity_times_the_tasks_at_once():
-    assert lane_share(14, 3, 1) == 4
-    assert lane_share(14, 3, 4) == 1
-    assert lane_share(12, None, 3) == 4
+        assert lane_workers_from(stated, 12) is None
 
 
 def test_the_incident_lane_gives_each_task_one_worker_and_the_gate_four():
