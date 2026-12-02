@@ -241,9 +241,7 @@ def _host_doctor(a: argparse.Namespace) -> int:
     if rc is not None:
         return rc
     row = next((r for r in run_store.hosts(runs_dir) if r["name"] == a.name), None)
-    from agent_tools import cartridge_snapshot
-
-    print(host_cmd.doctor_line(row, datetime.datetime.now(datetime.UTC), cartridge_snapshot.latest_sha(runs_dir)))
+    print(host_cmd.doctor_line(row, datetime.datetime.now(datetime.UTC)))
     host = _host_ssh(a, profile, runs_dir)
     if host is None:
         print(f"unknown host: {a.name}")
