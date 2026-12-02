@@ -100,10 +100,12 @@ def chair_courier_env(courier_ssh: str | None) -> list[str]:
 
 
 def ceiling_flags(tier_ceiling: str | None, effort_ceiling: str | None) -> list[str]:
-    """`--tier-ceiling` and `--effort-ceiling` for each ceiling that is set; the host applies them to its own provider profile."""
+    """`--tier-ceiling` and `--effort-ceiling` for each ceiling that is set, then `--fit-ceilings`; the host applies them
+    to its own provider profile, and a ceiling that profile cannot apply is lowered or dropped, never a refused launch."""
     return [
         *(["--tier-ceiling", tier_ceiling] if tier_ceiling else []),
         *(["--effort-ceiling", effort_ceiling] if effort_ceiling else []),
+        *(["--fit-ceilings"] if tier_ceiling or effort_ceiling else []),
     ]
 
 

@@ -276,6 +276,7 @@ def _route_launch(a: argparse.Namespace) -> int:
     if usage_code is not None:
         return usage_code
     overlaid_provider_profile = None
+    applied_tier, applied_effort = a.tier_ceiling, a.effort_ceiling
     if a.tier_ceiling is not None or a.effort_ceiling is not None:
         provider_path = Path(profile["provider_profile"]).expanduser()
         provider_text = _read_text_or_none(provider_path)
@@ -287,7 +288,12 @@ def _route_launch(a: argparse.Namespace) -> int:
         if not isinstance(parsed, dict):
             print(f"routing: no provider profile to apply a ceiling to at {provider_path}")
             return 2
-        overlaid_provider_profile = route.overlay(parsed, a.tier_ceiling, a.effort_ceiling)
+        # --fit-ceilings is the chair's go_degraded launch: a ceiling the profile cannot apply is lowered or dropped, not refused.
+        applied_tier, applied_effort = (
+            route.fit_ceilings(parsed, a.tier_ceiling, a.effort_ceiling) if getattr(a, "fit_ceilings", False)
+            else (a.tier_ceiling, a.effort_ceiling)
+        )
+        overlaid_provider_profile = route.overlay(parsed, applied_tier, applied_effort)
         if isinstance(overlaid_provider_profile, str):
             print(overlaid_provider_profile)
             return 2
@@ -530,7 +536,7 @@ def _route_launch(a: argparse.Namespace) -> int:
         (runs_dir / f"{run_id}.ceiling.json").write_text(
             json.dumps({
                 "requested": {"tier": a.tier_ceiling, "effort": a.effort_ceiling},
-                "applied": {"tier": a.tier_ceiling, "effort": a.effort_ceiling},
+                "applied": {"tier": applied_tier, "effort": applied_effort},
                 "profile": str(overlaid_path),
             }, indent=2),
             encoding="utf-8",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 from agent_tools import chair, decompose_empty, intake_queue, open_queue_priority, queue_rows, run_store
 from agent_tools.jsonl_log import parse_log
@@ -49,6 +50,26 @@ def _tighten(kind: str, top: str | None, requested: str | None, ladder: tuple) -
     if ladder.index(requested) > ladder.index(top):
         return None, _ceiling_error(kind, requested, top)
     return requested, None
+
+
+def _declared(profile: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = profile.get(key)
+    return cast("Mapping[str, object]", value) if isinstance(value, dict) else {}
+
+
+def _fit(top: str | None, requested: str | None, ladder: tuple[str, ...]) -> str | None:
+    """Pure: `requested` lowered to `top` when it is above it; None when nothing is requested or the axis has no top."""
+    if requested is None or top is None:
+        return None
+    return requested if ladder.index(requested) <= ladder.index(top) else top
+
+
+def fit_ceilings(profile: Mapping[str, object], tier_ceiling: str | None, effort_ceiling: str | None) -> tuple[str | None, str | None]:
+    """Pure: the `(tier, effort)` ceilings a launch can apply to `profile`. A ceiling above the profile's own top
+    runs at the top, and an axis the profile does not declare gets none, where `overlay` refuses both."""
+    tier_top = _profile_top(list(_declared(profile, "tiers")), _TIER_LADDER)
+    effort_top = _profile_top(list(_declared(profile, "effort").values()), _EFFORT_LADDER)
+    return _fit(tier_top, tier_ceiling, _TIER_LADDER), _fit(effort_top, effort_ceiling, _EFFORT_LADDER)
 
 
 def overlay(profile: dict, tier_ceiling: str | None, effort_ceiling: str | None):
