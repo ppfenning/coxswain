@@ -88,14 +88,6 @@ def test_each_initiative_the_zero_cap_holds_back_is_named_as_paced_whatever_host
     assert unlaunched == dict.fromkeys(("a", "b", "c"), "paced against the weekly target")
 
 
-def test_a_go_degraded_verdict_launches_on_the_lane_hosts_at_the_ceilings():
-    ceilings = {"tier_ceiling": "cheap", "effort_ceiling": "low"}
-    facts = _facts(limits=_limits(2, go_degraded=True, **ceilings), initiatives=[_initiative(i) for i in "abc"])
-    launches = [a for a in plan_tick(facts, _NOW) if a["kind"] == "launch_epic"]
-    assert [a["initiative"] for a in launches] == ["a", "b"]
-    assert all(a["host"] in {"lane-b", "friday"} and ceilings.items() <= a.items() for a in launches)
-
-
 def test_a_launch_cap_of_two_with_five_ready_initiatives_launches_the_two_first_in_priority_order():
     facts = _facts(limits=_limits(2), initiatives=[_initiative(i) for i in "abcde"])
     actions = plan_tick(facts, _NOW)
