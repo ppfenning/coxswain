@@ -45,7 +45,7 @@ from graphs.delivery.decompose_size import (
 from graphs.delivery.decompose_split import split_foreign
 from graphs.delivery.phase_split import split_same_phase_needs
 from graphs.delivery.repo_layout import repo_key
-from graphs.delivery.ticket_lint import Problem, heal_idea_reach, lint_tickets
+from graphs.delivery.ticket_lint import Problem, forge_marked, heal_idea_reach, lint_tickets
 from graphs.delivery.ticket_lint import lint_refusal_text as _lint_refusal_text
 from harness.surface_heal import heal_bare_filenames, heal_new_markers, notes_out_of_surfaces
 from runner.decision_log import RouterDecision
@@ -539,7 +539,24 @@ def _contract_fixture_rule(
 
 # ticket_lint reports these as advisory. Here they are refusals: a ticket naming a command the build
 # was not granted, or a file in another repository, must not be stored ready.
-_REWRITE_RULES = frozenset({"grant", "cross_repo"})
+_REWRITE_RULES = frozenset({"grant", "cross_repo", "how_proven"})
+
+
+def _smoke_kwargs(tree: Sequence[Mapping[str, Any]], repo: str) -> dict[str, frozenset[str]]:
+    """The smoke files of the checkout and the forge-marked ones among them; empty when the tree holds no smoke case.
+
+    The edge: it reads each smoke module of `repo` once. A file it cannot read is not forge-marked.
+    """
+    smoke = frozenset(str(row["path"]) for row in tree if str(row.get("path", "")).startswith("smoke/test_"))
+    root = Path(repo).expanduser() if repo else None
+
+    def marked(path: str) -> bool:
+        try:
+            return root is not None and forge_marked((root / path).read_text(encoding="utf-8"))
+        except OSError:
+            return False
+
+    return {"smoke_files": smoke, "forge_files": frozenset(p for p in smoke if marked(p))} if smoke else {}
 
 
 def _is_refusal(problem: Problem) -> bool:
@@ -1098,7 +1115,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     idea_frontmatter, idea_body = split_frontmatter(str(idea))
     reach_allow = _reach_allow(args, idea_frontmatter)
     # An empty allow-list is lint_tickets' own default, so it is left unpassed.
-    allow_kwargs = {"reach_allow": reach_allow} if reach_allow else {}
+    allow_kwargs: dict[str, Any] = {**({"reach_allow": reach_allow} if reach_allow else {}), **_smoke_kwargs(tree, repo_name)}
     heal = heal_idea_reach(idea_body, tree, repo_name, reach_allow)
     if heal.refusal is not None:
         raise LintRefusal(heal.refusal)

@@ -1,7 +1,9 @@
 from graphs.delivery.ticket_lint import (
     IdeaHeal,
     Problem,
+    forge_marked,
     heal_idea_reach,
+    how_proven_problems,
     idea_reach_problems,
     idea_reach_refusal,
     lint_refusal_text,
@@ -548,3 +550,43 @@ def test_heal_refuses_a_body_that_is_only_a_path():
 
 def test_heal_gives_no_refusal_for_a_whitespace_only_body():
     assert heal_idea_reach("  \n ", _TREE, "graphs") == IdeaHeal("  \n ", (), None)
+
+
+SMOKE = frozenset({"smoke/test_a.py", "smoke/test_forge_b.py"})
+FORGE = frozenset({"smoke/test_forge_b.py"})
+
+
+def _proven(line: str):
+    return how_proven_problems([_task(body=f"Do it.\n{line}")], SMOKE, FORGE)
+
+
+def test_a_body_without_a_how_proven_line_is_a_how_proven_problem():
+    (problem,) = how_proven_problems([_task(body="Do it.")], SMOKE, FORGE)
+    assert (problem.task, problem.rule) == ("t1", "how_proven")
+    assert "no line starting How this is proven" in problem.detail
+
+
+def test_a_line_naming_an_existing_unforged_smoke_case_or_a_new_one_passes():
+    assert _proven("How this is proven: `smoke/test_a.py` runs the real command.") == []
+    assert _proven("How this is proven: smoke/test_new.py (new) runs the real command.") == []
+
+
+def test_a_line_naming_a_missing_or_forge_marked_smoke_case_is_a_problem():
+    assert "does not exist" in _proven("How this is proven: smoke/test_gone.py runs it.")[0].detail
+    assert "forge mark" in _proven("How this is proven: smoke/test_forge_b.py runs it.")[0].detail
+
+
+def test_a_line_naming_a_unit_test_file_passes_and_one_naming_no_file_does_not():
+    assert _proven("How this is proven: src/graphs/tests/test_x.py, literal inputs.") == []
+    assert "names no smoke case or test file" in _proven("How this is proven: by hand.")[0].detail
+
+
+def test_forge_marked_reads_only_a_module_level_pytestmark():
+    assert forge_marked("import pytest\n\npytestmark = pytest.mark.forge\n")
+    assert not forge_marked("import pytest\n\n\ndef test_x():\n    pytestmark = 1\n    # forge\n")
+
+
+def test_lint_tickets_checks_how_proven_only_when_given_the_smoke_files():
+    tasks = [_task(body="Do it.")]
+    assert lint_tickets(tasks, [], [], "graphs") == []
+    assert [p.rule for p in lint_tickets(tasks, [], [], "graphs", smoke_files=SMOKE)] == ["how_proven"]

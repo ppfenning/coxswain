@@ -991,6 +991,18 @@ def test_a_cross_repo_refusal_is_rewritten_by_decompose_and_the_clean_rewrite_is
     assert not any("cross_repo" in entry for entry in task.get("lint") or [])
 
 
+def test_a_task_without_a_how_proven_line_is_rewritten_when_the_tree_has_smoke_cases(cart) -> None:
+    tree = [{"repo": "", "path": "smoke/test_a.py"}]
+    proven = "b\nHow this is proven: smoke/test_a.py runs the real command."
+    runner = ScriptedRunner({"decompose": [_one_ticket("b"), _one_ticket(proven)]})
+    result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart, "tree": tree}, runner)
+    assert [c["role"] for c in runner.calls] == ["decompose", "decompose"]
+    assert "t1: how_proven" in runner.calls[-1]["prompt"]
+    task = next(t for t in result["tasks"] if t["id"] == "t1")
+    assert task["body"] == proven
+    assert not any(n.startswith("how_proven") for n in task.get("lint") or [])
+
+
 def test_a_grant_problem_that_survives_the_rewrite_rides_on_its_ticket(cart) -> None:
     runner = ScriptedRunner({"decompose": [_one_ticket(RUFF_BODY), _one_ticket(RUFF_BODY)]})
     result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart}, runner)

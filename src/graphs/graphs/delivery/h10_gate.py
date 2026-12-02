@@ -8,10 +8,11 @@ check's, so the round is a revise with the label `clean check`.
 from __future__ import annotations
 
 import re
+from itertools import dropwhile
 
 from graphs.delivery.lifecycle_patch import _patch_sections
 
-_NEEDLE = "monkeypatch." + "setattr"
+_SEAM_CALL = re.compile(r"""^[^"'`#]*\bmonkeypatch\.setattr\s*\(""")
 # The most hits a refusal quotes; the rest are counted, as `clean_gate` does.
 _MAX_HITS = 20
 _TEST_DIRS = frozenset({"tests", "test", "smoke", "fixtures"})
@@ -33,31 +34,25 @@ def _is_test_path(path: str) -> bool:
     )
 
 
-def _added_hits(section: str) -> tuple[tuple[int, str], ...]:
-    """`(new-file line, added text)` for each added line of one file's diff that holds the needle.
+def _is_seam_call(line: str) -> bool:
+    """True when `line` calls the patch: the name then `(`, with no quote, backtick or `#` before it."""
+    return _SEAM_CALL.match(line) is not None
 
-    A section with a hunk header is read from its first `@@` on, so `+++` and `---` header lines never count. A
-    section with none, as a hand-built patch may be, is numbered from 1 and skips blank lines and lines opening
-    `+++ ` or `--- `.
+
+def _added_hits(section: str) -> tuple[tuple[int, str], ...]:
+    """`(new-file line, added text)` for each added line of one file's diff that calls the patch.
+
+    Reading starts at the first `@@` header, so `+++` and `---` header lines never count.
     """
-    lines = section.splitlines()
-    first_hunk = next((i for i, line in enumerate(lines) if _HUNK_START.match(line)), None)
-    body = lines if first_hunk is None else lines[first_hunk:]
     hits: list[tuple[int, str]] = []
-    number = 1 if first_hunk is None else 0
-    for line in body:
+    number = 0
+    for line in dropwhile(lambda text: not _HUNK_START.match(text), section.splitlines()):
         start = _HUNK_START.match(line)
         if start:
             number = int(start.group(1))
-        elif first_hunk is None and (not line or line.startswith(("+++ ", "--- "))):
-            continue
-        elif line.startswith("+"):
-            if _NEEDLE in line:
+        elif not line.startswith(("-", "\\")):
+            if line.startswith("+") and _is_seam_call(line[1:]):
                 hits.append((number, line[1:].strip()))
-            number += 1
-        elif line.startswith("-") or line.startswith("\\"):
-            continue
-        else:
             number += 1
     return tuple(hits)
 

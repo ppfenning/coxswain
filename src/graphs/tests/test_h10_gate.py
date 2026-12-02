@@ -55,9 +55,20 @@ def test_hits_across_two_files_are_both_quoted() -> None:
     assert "tests/test_a.py:1:" in finding and "smoke/test_b.py:2:" in finding
 
 
-def test_a_patch_without_hunk_headers_is_numbered_from_one() -> None:
-    patch = f"--- a/tests/test_a.py\n+++ b/tests/test_a.py\n-old\n+first\n+{HIT}\n"
-    assert "tests/test_a.py:2:" in (h10_finding(patch) or "")
+def test_the_needle_in_a_string_a_backticked_sentence_or_a_comment_is_not_flagged() -> None:
+    body = (
+        '+    assert "A unit test adds no `monkeypatch.setattr`, mock, stub or fake on the code\'s own seams." in text',
+        '+    assert "The harness flags an added `monkeypatch.setattr` in a test before review" in text',
+        f'+    text = "{SETATTR}(mod, x, 1)"',
+        f"+    # {SETATTR}(mod, x, 1) is what H10 refuses",
+    )
+    assert h10_finding(_diff("tests/test_a.py", body)) is None
+
+
+def test_a_call_after_code_or_split_over_lines_is_flagged() -> None:
+    body = (f"+    with ctx: {SETATTR}(mod, 'x', 1)", f"+    {SETATTR} (", '+        mod, "x", 1)')
+    finding = h10_finding(_diff("tests/test_a.py", body)) or ""
+    assert "tests/test_a.py:1:" in finding and "tests/test_a.py:2:" in finding
 
 
 def test_more_than_twenty_hits_are_capped_and_counted() -> None:
