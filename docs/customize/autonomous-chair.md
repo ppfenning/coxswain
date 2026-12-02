@@ -387,21 +387,31 @@ machine that was behind never puts the row back. A store that cannot be
 reached leaves the files as they are and the command still runs.
 
 **Cartridges stay yours.** They are written and versioned where you keep
-them; the store never becomes the place they are authored. With git off and
-a shared store, a launch to a lane host publishes the exact files of the
+them; the store never becomes the place they are authored. With a shared
+store, every remote launch to a lane host publishes the exact files of the
 chair's `cartridges/` directory to the store under the digest of those
-files, and the lane host writes that snapshot itself before the run. Nothing
-is copied from machine to machine, and a host that cannot produce the same
-digest stops the launch. A publish that fails falls back to the copy.
+files. This holds with git on or off. The lane host overwrites its own
+cartridges directory with the published files before the run, so a local
+edit there is replaced. Nothing is copied from machine to machine, and a
+host that cannot produce the same digest stops the launch. A publish that
+fails falls back to the copy.
 
 ```sh
 cox route cartridges publish             # prints the sha
 cox route cartridges fetch --sha <sha>   # writes it into cartridges_dir
 ```
 
-A fetch refuses to write over cartridges a person put there or edited. Only
-a directory that is empty, or still exactly what the last fetch left, is
-replaced without `--replace`.
+A fetch you run by hand refuses to write over cartridges a person put there
+or edited. Only a directory that is empty, or still exactly what the last
+fetch left, is replaced without `--replace`.
+
+A builder reads the published snapshot, not the cartridges in a worker's own
+workspace checkout. It is easy to believe an edit committed to that checkout
+reaches the builder, and it does not. An operator sees the snapshot a host
+last used at the end of its line in `cox host list`, which reads `cartridges`
+and the short sha. When a host holds a snapshot other than the one most
+recently published, the `lane host cartridges` row of `cox setup doctor`
+warns and names the host.
 
 With a shared store the courier bus is the store's `courier_log` table, one
 bus for every machine, with git on or off. The first write loads what
