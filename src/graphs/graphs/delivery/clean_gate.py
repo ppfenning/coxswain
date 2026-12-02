@@ -16,6 +16,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from core.bounded_proc import GIT_TIMEOUT_SECONDS, completed_in_group
+from core.privacy_names import NAMES_VARIABLE, names_usable
 
 _CLEAN_SCRIPT = ".github/check_clean.py"
 _REQUIRE_NAMES = "--require-names"
@@ -55,9 +56,8 @@ def clean_checks(checks: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], .
     )
 
 
-_NAMES_VARIABLE = "COXSWAIN_CLEAN_DENY"
 _NAMES_MISSING = (
-    f"{_NAMES_VARIABLE} is unset, empty or not a usable regular expression, so the lane's checks could not run: "
+    f"{NAMES_VARIABLE} is unset, empty or not a usable regular expression, so the lane's checks could not run: "
     "the privacy check needs it. Set it in the environment file the worker unit reads, then run again."
 )
 
@@ -68,14 +68,7 @@ def names_missing(checks: Sequence[Mapping[str, Any]], environ: Mapping[str, str
     The sentence never carries the value, which is the pattern the clean script exists to keep out of the tree."""
     if not clean_checks(checks):
         return None
-    value = environ.get(_NAMES_VARIABLE, "")
-    if not value:
-        return _NAMES_MISSING
-    try:
-        re.compile(value)
-    except re.error:
-        return _NAMES_MISSING
-    return None
+    return None if names_usable(environ.get(NAMES_VARIABLE)) else _NAMES_MISSING
 
 
 def _advice(rule: str) -> str:
