@@ -86,12 +86,8 @@ def run_epic(
     only_phases: Collection[str] | None = None,
     pool: PoolSetting | None = None,
     artifacts: ArtifactsRoot | None = None,
-    file_follow_up: Callable[..., str | None] | None = None,
 ) -> dict[str, object]:
     """Drive a whole initiative: every phase, in dependency order, landing nothing.
-
-    With `file_follow_up`, a task approved at the revision cap on fat alone has that fat filed as an intake
-    waiting on the initiative (`harness.epic_fat_followup`). Without it the fat stays in the run record.
 
     With a `pool`, each task build leases its worktree from the host's warm pool instead of creating one,
     and the pool is trimmed to `pool.keep` idle entries at the end. Without it nothing changes.
@@ -179,7 +175,6 @@ def run_epic(
             lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1),
             pool=pool,
             artifacts=artifacts,
-            file_follow_up=file_follow_up,
             store=store,
             epoch=epoch,
             lease_name=lease_name,

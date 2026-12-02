@@ -216,6 +216,10 @@ def test_a_cap_round_that_asks_only_for_fat_approves_the_phase_and_records_the_f
     assert [r[:2] for r in rounds] == [(1, "revise"), (2, "revise"), (3, "approve")]
     assert rounds[2][2] == "revision budget spent, only fat left: fat A8: delete lib/copy.py (lib/copy.py)", rounds
     assert not [s for s in _steps(sandbox, row["run_id"]) if s["task_id"] == f"{PHASE}-rev-3"]  # no third revision
+    intakes = sorted((sandbox.workspace / "intake").glob("*cleanup-after-phase*.md"))
+    assert len(intakes) == 1, intakes
+    text = intakes[0].read_text(encoding="utf-8")
+    assert f"after: [{INITIATIVE}]" in text and "- fat in lib/copy.py: A8: delete lib/copy.py" in text, text
 
 
 def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_budget_spent(lane_machine):
@@ -231,6 +235,7 @@ def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_b
     assert f"finished quarantined: {reason}" in out, out
     assert (row["state"], row["outcome"], row["attempts"], row["reason"]) == ("finished", "quarantined", 1, reason), row
     assert [r[:2] for r in _rounds(sandbox)] == [(1, "revise"), (2, "revise"), (3, "quarantine")]
+    assert not list((sandbox.workspace / "intake").glob("*cleanup-after-phase*"))  # a correctness finding files no fat
     commits = _commits(sandbox, repo.origin)
     assert [(c["task"], c["kind"]) for c in commits[3:]] == [(f"{PHASE}-rev-1", "revision"), (f"{PHASE}-rev-2", "revision")]
     assert _phase_steps(sandbox, row["run_id"]) == [f"phase/{k}/{n}" for n in (1, 2, 3) for k in ("smoke", "review")]

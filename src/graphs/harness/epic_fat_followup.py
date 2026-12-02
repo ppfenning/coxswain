@@ -1,9 +1,9 @@
-"""File the fat a cap round approved over as a follow-up intake that waits on the current initiative.
+"""File the fat a phase review approved over at the revision cap as a follow-up intake that waits on the initiative.
 
-A task the review approved at the revision cap, on fat or style findings alone, carries them as
-`fix_loop.deferred_fat`. The pure core makes the follow-up mapping `agent_tools.follow_up_intake.file_follow_up`
-reads; the edge hands it to that function. The harness never imports the tools package, so the function arrives
-on `Ctx.file_follow_up`, passed in by the composition root as `DecomposePorts.file_follow_up` is.
+`review_loop.recorded` approves a cap round whose findings are all fat or style, with a reason that starts with
+`FAT_LEFT`. The lane then hands those findings (`review_fat.deferred_fat`) to the edge here. The pure core makes the
+follow-up mapping `agent_tools.follow_up_intake.file_follow_up` reads. The harness never imports the tools package, so
+the function arrives on `Ctx.file_follow_up`, passed in by the composition root as `DecomposePorts.file_follow_up` is.
 """
 
 from __future__ import annotations
@@ -24,45 +24,29 @@ def _finding_line(finding: Mapping[str, object]) -> str:
     return f"- {kind}" + (f" in {file}" if file else "") + (f": {text}" if text else "")
 
 
-def fat_follow_up(
-    task_id: str, title: str, initiative_id: str, repo: str, deferred_fat: object
-) -> dict[str, str] | None:
+def fat_follow_up(phase: str, initiative_id: str, repo: str, deferred_fat: object) -> dict[str, str] | None:
     """The follow-up for the findings a cap round deferred, or None when the list is empty or absent."""
     findings = [found for found in map(as_mapping, as_list(deferred_fat)) if found]
     if not findings:
         return None
     lines = "\n".join(_finding_line(found) for found in findings)
     return {
-        "title": f"Cleanup after {task_id}: {title}",
+        "title": f"Cleanup after phase {phase}",
         "repo": repo,
-        "lint": f"Fix the fat and style findings the review of {task_id} left standing at the revision cap.",
+        "lint": f"Fix the fat and style findings the review of phase {phase} left standing at the revision cap.",
         "body": (
-            f"Task {task_id} ({title}) of initiative {initiative_id} was approved at the round cap on these "
+            f"Phase {phase} of initiative {initiative_id} was approved at the round cap on these "
             f"findings alone:\n\n{lines}\n"
         ),
     }
 
 
-def fat_follow_up_of(
-    result: Mapping[str, object], item: Mapping[str, object], initiative_id: str
-) -> dict[str, str] | None:
-    """`fat_follow_up` for a task's lifecycle `result`, with the task's id, title and repo read from its work `item`."""
-    task_id = str(item.get("id") or result.get("ticket") or "")
-    return fat_follow_up(
-        task_id,
-        str(item.get("title") or task_id),
-        initiative_id,
-        str(item.get("repo") or ""),
-        as_mapping(result.get("fix_loop")).get("deferred_fat"),
-    )
+def file_phase_fat_follow_up(ctx: Ctx, phase: str, deferred_fat: object) -> str | None:
+    """Edge. File a cap approval's `deferred_fat` as an intake waiting on the initiative; its relative path, or None.
 
-
-def file_fat_follow_up(ctx: Ctx, result: Mapping[str, object], item: Mapping[str, object]) -> str | None:
-    """Edge. File `result`'s deferred fat as an intake waiting on the initiative; its relative path, or None.
-
-    None after one printed line when the filing failed or the run was given no filing function, and None with
-    no line when nothing was deferred. The task's approval is never read or changed here."""
-    follow_up = fat_follow_up_of(result, item, ctx.initiative_id)
+    None after one printed line when the filing failed or the run was given no filing function. The phase's
+    approval is never read or changed here."""
+    follow_up = fat_follow_up(phase, ctx.initiative_id, str(ctx.repo), deferred_fat)
     if follow_up is None:
         return None
     if ctx.file_follow_up is None:

@@ -100,6 +100,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from graphs._contract import ContractViolation
+from graphs.delivery.review_fat import deferred_fat
 from harness import (
     initiative_review,
     lane_feedback,
@@ -128,6 +129,7 @@ from harness.epic_build import (
     verify_of,
 )
 from harness.epic_context import Ctx, git_in
+from harness.epic_fat_followup import file_phase_fat_follow_up
 from harness.epic_types import as_list
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
@@ -972,6 +974,11 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     written = lane.put(rows, result, rounds=[decided])
     lane.log(f"lane: review round {number} at {tip[:12]}: {verdict}" + (f": {' '.join(reason.split())[:300]}" if reason else "")
              + ("" if written else "; not written, the claim is gone"))
+    if written and verdict == "approve" and reason.startswith(review_loop.FAT_LEFT):
+        # A cap approval over fat: the fat is filed as an intake; a filing that fails never touches the approval.
+        left = deferred_fat(cast("Mapping[str, Any] | None", result.get("review")), cast("Mapping[str, Any] | None", result.get("adversary")))
+        if filed := file_phase_fat_follow_up(ctx, c.phase, left):
+            lane.log(f"lane: filed the fat the review left at the cap: {filed}")
     return written
 
 
