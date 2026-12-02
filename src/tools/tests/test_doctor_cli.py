@@ -16,8 +16,6 @@ from agent_tools.cli import _run_core_probe, main
 def _home(tmp_path, monkeypatch):
     """A chair unit installed on the test machine must not reach the doctor's `chair unit PATH` row."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.delenv("COXSWAIN_HOME", raising=False)
-    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.delenv(claude_token.TOKEN_ENV, raising=False)
     claude_token.write_token(claude_token.token_path(str(tmp_path / "home")), "sk-ant-oat01-test")
 
