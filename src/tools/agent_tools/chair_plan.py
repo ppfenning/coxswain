@@ -418,10 +418,11 @@ def _with_carry(action: Action, approved: Sequence[ApprovedTask]) -> Action:
 
 
 def _with_ceilings(action: Action, limits: LimitsFacts) -> Action:
-    """A launch gains the tier and effort ceilings the facts carry, which only a go_degraded verdict sets."""
-    if action["kind"] not in _CAPPED or "tier_ceiling" not in limits or "effort_ceiling" not in limits:
+    """A launch gains the tier and effort ceilings of a go_degraded verdict; under any other verdict it gains none."""
+    tier, effort = limits.get("tier_ceiling"), limits.get("effort_ceiling")
+    if action["kind"] not in _CAPPED or not limits["go_degraded"] or tier is None or effort is None:
         return action
-    return {**action, "tier_ceiling": limits["tier_ceiling"], "effort_ceiling": limits["effort_ceiling"]}
+    return {**action, "tier_ceiling": tier, "effort_ceiling": effort}
 
 
 def _dispatch_room(dispatch: DispatchFacts) -> int:

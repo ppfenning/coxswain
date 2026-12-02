@@ -18,7 +18,7 @@ CCUSAGE_CACHE = ".ccusage-block.json"  # usage_window._CCUSAGE_CACHE_FILE
 
 
 def _spend(sandbox, cost_usd: float) -> None:
-    """A window two hours into five that has spent `cost_usd` of a $250 ceiling: $140 is go_degraded, $240 is stop."""
+    """A window two hours into five that has spent `cost_usd` of a $250 ceiling: $140 is go_degraded, $240 is hold, $249 is stop (0.99 of the ceiling)."""
     now = datetime.datetime.now(datetime.UTC)
     block = {
         "isActive": True,
@@ -80,8 +80,11 @@ def test_a_go_degraded_tick_launches_the_epic_at_the_verdicts_ceilings(launchabl
 def test_a_stop_tick_launches_nothing(launchable, repo):
     sandbox = launchable.sandbox
     _ready_initiative(launchable)
-    _spend(sandbox, 240.0)
-    tick = sandbox.cox("chair", "run", "--once", timeout=300)
+    _spend(sandbox, 249.0)
     runs = sandbox.workspace / "runs"
+    assessed = json.loads(sandbox.cox("usage", "assess", "--json", "--runs-dir", str(runs)).stdout)
+    assert assessed["verdict"] == "stop", assessed
+    tick = sandbox.cox("chair", "run", "--once", timeout=300)
     assert tick.returncode == 0, tick.stdout + tick.stderr
     assert list(runs.glob("ship-*.launched.json")) == [], tick.stdout
+    assert "not launched ship: paced against the weekly target" in tick.stdout, tick.stdout  # the planner withheld the launch, not a failed tick
