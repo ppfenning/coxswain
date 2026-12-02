@@ -411,15 +411,21 @@ cox route cartridges fetch --sha <sha>   # writes it into cartridges_dir
 
 A fetch you run by hand refuses to write over cartridges a person put there
 or edited. Only a directory that is empty, or still exactly what the last
-fetch left, is replaced without `--replace`.
+fetch left, is replaced without `--replace`. The worker's own fetch before a
+phase build always passes `--replace`, which is why it overwrites an edit.
 
 A builder reads the published snapshot, not the cartridges in a worker's own
 workspace checkout. It is easy to believe an edit committed to that checkout
-reaches the builder, and it does not. An operator sees the snapshot a host
-last used at the end of its line in `cox host list`, which reads `cartridges`
-and the first 12 characters of the sha. When a host holds a snapshot other
-than the one most recently published, the `lane host cartridges` row of
-`cox setup doctor` warns and names the host.
+reaches the builder, and it does not. `cox worker status` shows the snapshot
+a worker last used. Each worker line ends with `cartridges` and the sha its
+last fetch left, or `none`. A local edit to the worker's cartridges does not
+change that value. `cox host list` shows something else. It ends each host
+line with `cartridges` and the first 12 characters of the sha of the
+cartridges the host holds on disk now. The `lane host cartridges` row of
+`cox setup doctor` compares that on-disk sha with the latest published sha.
+It warns and names the host when they differ. A worker whose edited
+directory has diverged from its last fetch therefore warns in the doctor
+while `cox worker status` still shows the latest fetched sha.
 
 With a shared store the courier bus is the store's `courier_log` table, one
 bus for every machine, with git on or off. The first write loads what
