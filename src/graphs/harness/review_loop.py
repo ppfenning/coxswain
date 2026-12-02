@@ -33,7 +33,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
-from graphs.delivery.review_fat import deferred_fat, deferred_fat_row
+from graphs.delivery.review_fat import deferred_fat, deferred_fat_text
 
 __all__ = [
     "BUDGET_SPENT",
@@ -171,17 +171,18 @@ def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, pr
              ) -> tuple[str, str, list[dict[str, str]] | None]:
     """The (verdict, reason, left) the lane writes for round `number`, whose review (`output`, the `phase-review`
     result) said `verdict`: as it said, except a revise the budget cannot buy (`next` would finish it). That is
-    written as the quarantine it comes to, unless every finding and objection of the review is fat or style
-    (`deferred_fat`): then the phase is approved and the reason lists the fat left, which the next review reads as a
-    previous round's. `left` is that fat, the one source of the reason and of the follow-up; None for any other round."""
+    written as the quarantine it comes to, unless every ask the round would revise is fat or style (`deferred_fat`:
+    the findings that say something, and the objections the arbiter upheld): then the phase is approved and the reason
+    lists the fat left, which the next review reads as a previous round's. `left` is that fat, the one source of the
+    reason and of the follow-up; None for any other round."""
     if verdict != "revise":
         return verdict, reason, None
     step = next([*rounds, Round(number, "revise", reason)], progress, cap, spent, budget)
     if step.action != "finish":
         return verdict, reason, None
-    left = deferred_fat(_part(output or {}, "review"), _part(output or {}, "adversary"))
+    left = deferred_fat(_findings(output or {}), _upheld_objections(output or {}))
     if left is not None:
-        return "approve", f"{FAT_LEFT}{deferred_fat_row(left)['output']}", left
+        return "approve", f"{FAT_LEFT}{deferred_fat_text(left)}", left
     return "quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT, None
 
 
@@ -216,18 +217,22 @@ def _findings(output: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [f for f in _items(_part(output, "review").get("findings")) if _text(f.get("detail"))]
 
 
-def _asks(output: Mapping[str, object]) -> list[str]:
-    """What the reviewers asked to change, one line each: the reviewer's findings, then, when the arbiter sided with
-    the adversary or no arbiter ran, the adversary's objections."""
+def _upheld_objections(output: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The adversary's objections that stand: none unless it asked for a change, and none when the arbiter sided with
+    the reviewer. Both the revision's asks and the cap's fat are read from this list."""
     adversary = _part(output, "adversary")
     sided = _text(_part(output, "arbitration").get("sided_with"))
-    lines = [f"{_text(f.get('file')) or '(no file)'}: {_text(f.get('detail'))}"
-             + (f" [{_text(f.get('charter_principle'))}]" if _text(f.get("charter_principle")) else "")
-             for f in _findings(output)]
-    if adversary.get("verdict") not in (None, "approve") and sided in ("", "adversary"):
-        lines += [f"{_text(o.get('claim'))}: {_text(o.get('why_wrong'))}"
-                  for o in _items(adversary.get("objections")) if _text(o.get("why_wrong"))]
-    return lines
+    if adversary.get("verdict") in (None, "approve") or sided not in ("", "adversary"):
+        return []
+    return [o for o in _items(adversary.get("objections")) if _text(o.get("why_wrong"))]
+
+
+def _asks(output: Mapping[str, object]) -> list[str]:
+    """What the reviewers asked to change, one line each: the reviewer's findings, then the upheld objections."""
+    return [f"{_text(f.get('file')) or '(no file)'}: {_text(f.get('detail'))}"
+            + (f" [{_text(f.get('charter_principle'))}]" if _text(f.get("charter_principle")) else "")
+            for f in _findings(output)] + [f"{_text(o.get('claim'))}: {_text(o.get('why_wrong'))}"
+                                           for o in _upheld_objections(output)]
 
 
 def _files(output: Mapping[str, object]) -> list[str]:

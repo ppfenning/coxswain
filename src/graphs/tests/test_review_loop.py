@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from harness import review_loop
-from harness.review_loop import BUDGET_SPENT, REOPENED, Progress, Round, Step
+from harness.review_loop import BUDGET_SPENT, FAT_LEFT, REOPENED, Progress, Round, Step
 
 
 def _rounds(*verdicts: str) -> list[Round]:
@@ -136,6 +136,34 @@ def test_recorded_quarantines_a_cap_round_with_any_other_ask():
     assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("fat", objection="correctness")) == quarantine
     assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output()) == quarantine
     assert review_loop.recorded(rounds, 3, "revise", "dup", progress) == quarantine
+
+
+def _arbitrated(sided_with: str, review_verdict: str = "revise", *kinds: str, objection: str) -> dict:
+    out = _output(*kinds, objection=objection)
+    return {**out, "review": {**out["review"], "verdict": review_verdict},
+            "arbitration": {"verdict": "revise", "sided_with": sided_with, "reasoning": "r"}}
+
+
+def test_recorded_approves_a_cap_round_whose_correctness_objection_the_arbiter_dismissed():
+    rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
+    verdict, reason, left = review_loop.recorded(
+        rounds, 3, "revise", "dup", progress, output=_arbitrated("reviewer", "revise", "fat", objection="correctness"))
+    assert (verdict, reason) == ("approve", f"{FAT_LEFT}fat A8: a fat ask (t.py)")
+    assert [item["kind"] for item in left] == ["fat"]
+
+
+def test_recorded_quarantines_a_cap_round_whose_correctness_objection_the_arbiter_upheld():
+    rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
+    assert review_loop.recorded(
+        rounds, 3, "revise", "dup", progress, output=_arbitrated("adversary", "revise", "fat", objection="correctness")
+    ) == ("quarantine", f"{BUDGET_SPENT}: dup", None)
+
+
+def test_recorded_approves_a_cap_round_whose_revise_comes_from_an_upheld_fat_objection_alone():
+    rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
+    assert review_loop.recorded(
+        rounds, 3, "revise", "dup", progress, output=_arbitrated("adversary", "approve", objection="fat")
+    ) == ("approve", f"{FAT_LEFT}fat c: w", [{"kind": "fat", "claim": "c", "detail": "w", "file": ""}])
 
 
 def test_recorded_leaves_a_fat_only_round_below_the_cap_a_revise():

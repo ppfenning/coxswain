@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 DEFERRABLE_KINDS = ("fat", "style")
@@ -19,31 +19,27 @@ def _deferred_item(item: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def deferred_fat(review: Mapping[str, Any] | None, adversary: Mapping[str, Any] | None) -> list[dict[str, str]] | None:
-    """The fat findings a cap round defers, or None when anything else is left.
+def deferred_fat(findings: Sequence[Mapping[str, Any]], objections: Sequence[Mapping[str, Any]]) -> list[dict[str, str]] | None:
+    """The fat a cap round defers, or None when anything else is left.
 
-    Only a revise defers, and only when at least one finding or objection exists
-    and every one is fat or style. A missing kind is not fat.
+    The caller passes the asks the round would send to a revision: the findings that say something and the
+    objections the arbiter upheld. Defers only when there is at least one and every one is fat or style.
+    A missing kind is not fat.
     """
-    items = [
-        *((review or {}).get("findings") or []),
-        *((adversary or {}).get("objections") or []),
-    ]
-    deferrable = (
-        (review or {}).get("verdict") == "revise"
-        and bool(items)
-        and all(isinstance(item, Mapping) and item.get("kind") in DEFERRABLE_KINDS for item in items)
-    )
+    items = [*findings, *objections]
+    deferrable = bool(items) and all(item.get("kind") in DEFERRABLE_KINDS for item in items)
     return [_deferred_item(item) for item in items] if deferrable else None
 
 
-def deferred_fat_row(deferred: list[dict[str, str]]) -> dict[str, str]:
-    """The evidence row listing what a cap round deferred."""
-    return {
-        "check": "fat deferred at cap",
-        "output": "; ".join(
-            f"{item['kind']} {item.get('charter_principle') or item.get('claim')}: {item['detail']}"
-            + (f" ({item['file']})" if item["file"] else "")
-            for item in deferred
-        ),
-    }
+def not_carried(deferred: Sequence[Mapping[str, str]], carried: Sequence[str]) -> list[Mapping[str, str]]:
+    """The deferred findings no `carried` line (the fat earlier phases left) already lists, so each is filed once."""
+    return [item for item in deferred if not any(deferred_fat_text([item]) in line for line in carried)]
+
+
+def deferred_fat_text(deferred: Sequence[Mapping[str, str]]) -> str:
+    """One line listing what a cap round deferred."""
+    return "; ".join(
+        f"{item['kind']} {item.get('charter_principle') or item.get('claim')}: {item['detail']}"
+        + (f" ({item['file']})" if item["file"] else "")
+        for item in deferred
+    )
