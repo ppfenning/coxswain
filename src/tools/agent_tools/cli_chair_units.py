@@ -242,15 +242,11 @@ def _qu_worker_rows(runs_dir: Path) -> tuple[list[dict[str, object]], str]:
     (`store_phases.list_workers`) on a store that is checked, never migrated. Empty when the store cannot say: the
     status is a read, and a worker section it cannot fill is left out, not an error."""
     from agent_tools import worker_ports
-    from harness import store_phases
 
-    store = worker_ports.Store(runs_dir, migrate=False)
     try:
-        return store.call(lambda conn: (store_phases.list_workers(conn), store_phases.store_now(conn)))
+        return worker_ports.read_workers(runs_dir)
     except Exception:  # the queue kinds' answer stands without the worker section
         return [], ""
-    finally:
-        store.close()
 
 
 def _qu_unit_states(platform: str, home: Path, run: Runner) -> dict[str, str] | None:

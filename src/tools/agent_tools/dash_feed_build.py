@@ -109,6 +109,7 @@ from agent_tools.dash_run_end import End, run_end
 from agent_tools.dash_spend_series import spend_series as _spend_series
 from agent_tools.dash_transcript_cursor import CursorState
 from agent_tools.draft_list import read_drafts
+from harness import worker_identity
 
 
 def _lanes_by_host(
@@ -380,20 +381,21 @@ def _schedule_edge(runs_dir: Path) -> dict | None:
 
 def _workers_v1(rows: Sequence[Mapping], now: str) -> list[dict]:
     """Pure. One standing row per stored worker row at the store's `now`: `beat_age_s` is None for an unreadable beat."""
-    from harness import worker_identity
+    return [_worker_v1(row, *worker_identity.standing(row, now)) for row in rows]
 
-    return [
-        {
-            "name": str(row.get("name") or ""),
-            "state": worker_identity.standing(row, now)[0],
-            "lanes": int(str(row.get("lanes") or 0)),
-            "counted_lanes": worker_identity.counted_lanes(row, now),
-            "beat_at": str(row.get("beat_at") or ""),
-            "beat_age_s": worker_identity.standing(row, now)[1],
-            "machine_id": str(row.get("machine_id") or ""),
-        }
-        for row in rows
-    ]
+
+def _worker_v1(row: Mapping, state: str, age: int | None) -> dict:
+    """Pure. One worker's feed row from its standing `state` and beat `age`; only an up worker's lanes count."""
+    lanes = int(str(row.get("lanes") or 0))
+    return {
+        "name": str(row.get("name") or ""),
+        "state": state,
+        "lanes": lanes,
+        "counted_lanes": lanes if state == "up" else 0,
+        "beat_at": str(row.get("beat_at") or ""),
+        "beat_age_s": age,
+        "machine_id": str(row.get("machine_id") or ""),
+    }
 
 
 def _workers_edge(runs_dir: Path) -> list[dict] | None:
@@ -401,16 +403,11 @@ def _workers_edge(runs_dir: Path) -> list[dict] | None:
     store that is checked, never migrated. None when the store cannot be read: the key is then absent, so a dash never
     shows no workers for a store it could not read."""
     from agent_tools import worker_ports
-    from harness import store_phases
 
-    store = worker_ports.Store(runs_dir, migrate=False)
     try:
-        rows, now = store.call(lambda conn: (store_phases.list_workers(conn), store_phases.store_now(conn)))
-        return _workers_v1(rows, now)
+        return _workers_v1(*worker_ports.read_workers(runs_dir))
     except Exception:  # the workers are garnish: an unread store leaves the key out and must not take the feed down
         return None
-    finally:
-        store.close()
 
 
 def _chair_record(runs_dir: Path) -> dict:

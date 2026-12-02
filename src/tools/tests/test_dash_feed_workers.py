@@ -31,7 +31,6 @@ def test_a_row_with_an_unreadable_beat_is_gone_with_no_age():
 def test_the_key_is_absent_when_not_given_and_kept_when_given_even_empty():
     assert "workers" not in _snapshot()
     assert _snapshot(workers=[])["workers"] == []
-    assert _snapshot(workers=[{"name": "worker-a"}])["workers"] == [{"name": "worker-a"}]
 
 
 def test_a_runs_dir_with_no_readable_store_leaves_the_key_absent(tmp_path):

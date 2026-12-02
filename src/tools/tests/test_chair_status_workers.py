@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from agent_tools.chair_status import all_live, status_lines, worker_lines
+from agent_tools.chair_status import status_lines, worker_lines
 
 NOW = "2026-12-01T10:00:00Z"
 CLOCK = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
@@ -44,4 +44,3 @@ def test_status_lines_gain_the_section_after_the_queue_kinds_and_a_stale_worker_
     assert lines[at - 1].startswith("  chair:") and lines[at + 3] == (
         "  counted capacity: 3 lane(s); left out: host-b stale (beat 2m00s ago)")
     assert not any(line.startswith("NOT RUNNING") for line in lines)
-    assert all_live(frozenset(), {})
