@@ -20,12 +20,12 @@ from datetime import UTC, datetime
 
 import pytest
 
+from agent_tools.upgrade_drain import POLL_S as DRAIN_POLL_S
 from smoke import plan
 
 pytestmark = pytest.mark.forge
 
 UPGRADE_TIMEOUT_S = 900
-DRAIN_POLL_S = 5  # agent_tools.upgrade_drain.POLL_S
 LANDER_UNIT = "[Service]\nExecStart=/bin/true\n\n[Install]\nWantedBy=default.target\n"
 
 # `systemctl --user <verb> ...` for one lander unit that is running: it records the hosts row's state at `try-restart`.

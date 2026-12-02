@@ -34,6 +34,9 @@ python .github/check_types.py
 # 600 s default (E1, 2026-11-21: a harness fault on a worker, which a retry of the same command repeats). It stays
 # serial: one session, one build of this tree, and no worker count the lane's own cap does not set.
 pytest -q -rs smoke -m "not forge"  # timeout: 2400
+# The edge upgrade's drain smoke case (smoke/test_edge_upgrade.py) is forge-marked, so the row above deselects it; its
+# unit tests and the real-seam drain tests run here, from src/tools (their tests import sibling test modules by name).
+cd src/tools && pytest -q tests/test_upgrade_drain.py tests/test_upgrade_edge_cli.py tests/test_upgrade_edge.py  # timeout: 600
 
 # level: initiative
 # The full suite, which gates the new model's one pull request (D2: the initiative review's `suite` step, run on the

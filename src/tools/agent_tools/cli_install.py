@@ -695,7 +695,18 @@ def _edge_drain_io(a: argparse.Namespace) -> DrainIO | None:
         row = next((r for r in run_store.hosts(runs_dir) if r.get("name") == host), None)
         return True, None if row is None else str(row["state"])
 
-    def live_runs(host: str) -> int:
+    def live_runs(host: str) -> int | None:
+        # `live_lanes` reads an unreadable store as no lanes; probe the leases first so that never passes for a drained host.
+        try:
+            opened = run_store.open_store(runs_dir)
+            if opened is None:
+                return None
+            try:
+                opened[0].execute("SELECT 1 FROM leases LIMIT 1").fetchall()
+            finally:
+                opened[0].close()
+        except (*run_store.db_error_types(), RuntimeError):
+            return None
         lanes = [(lane.run, lane.host) for lane in run_store.live_lanes(runs_dir, _now_iso())]
         return upgrade_drain.live_run_count(lanes, host, local)
 
@@ -724,17 +735,17 @@ def _edge_drain_begin(a: argparse.Namespace, units: list[str]) -> tuple[_EdgeDra
         print(upgrade_drain.line_would_drain(host, state))
         return held, None
     verdict, output = upgrade_drain.drain(io, host, state, _EDGE_DRAIN_BY)
-    if verdict == upgrade_drain.DRAINED:
+    code, back = upgrade_drain.begin_outcome(verdict, state)
+    if code is None:
         return held, None
     if verdict == upgrade_drain.FAILED:
-        print(upgrade_drain.line_write_refused(host, "draining", output))
-        return None, 2
-    back = upgrade_drain.should_activate(state)
+        print(upgrade_drain.line_write_refused(host, output))
+        return None, code
     failed = back and upgrade_drain.activate(io, host, _EDGE_DRAIN_BY) != 0
     print(upgrade_drain.line_timed_out(host, upgrade_drain.DRAIN_TIMEOUT_S, back and not failed))
     if failed:
-        print(upgrade_drain.line_activate_failed(host))
-    return None, 2
+        print(upgrade_drain.line_activation(host, False))
+    return None, code
 
 
 def _edge_drain_end(a: argparse.Namespace, held: _EdgeDrain | None) -> None:
@@ -747,12 +758,9 @@ def _edge_drain_end(a: argparse.Namespace, held: _EdgeDrain | None) -> None:
     if a.dry_run:
         print(upgrade_drain.line_would_activate(held.host, held.state_before))
         return
-    if not upgrade_drain.should_activate(held.state_before):
+    if not upgrade_drain.was_active(held.state_before):
         return
-    if upgrade_drain.activate(held.io, held.host, _EDGE_DRAIN_BY) == 0:
-        print(upgrade_drain.line_activated(held.host))
-    else:
-        print(upgrade_drain.line_activate_failed(held.host))
+    print(upgrade_drain.line_activation(held.host, upgrade_drain.activate(held.io, held.host, _EDGE_DRAIN_BY) == 0))
 
 
 def _edge_leave_draining(held: _EdgeDrain | None) -> None:
@@ -760,7 +768,7 @@ def _edge_leave_draining(held: _EdgeDrain | None) -> None:
     stays draining, and this prints the line that reactivates it. A row the upgrade did not drain says nothing."""
     from agent_tools import upgrade_drain
 
-    if held is not None and upgrade_drain.should_activate(held.state_before):
+    if held is not None and upgrade_drain.was_active(held.state_before):
         print(upgrade_drain.line_left_draining(held.host))
 
 

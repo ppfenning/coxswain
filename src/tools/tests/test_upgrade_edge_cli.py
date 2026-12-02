@@ -3,15 +3,18 @@ the units the machine has, run the doctor, roll back on a failure, record the ou
 
 from __future__ import annotations
 
+import argparse
+import dataclasses
 import getpass
 import json
 import socket
+import sqlite3
 import sys
 from pathlib import Path
 
 import pytest
 
-from agent_tools import cli, doctor, forge_github, unit_tmpdir, upgrade_drain, upgrade_edge
+from agent_tools import cli, cli_install, doctor, forge_github, unit_tmpdir, upgrade_drain, upgrade_edge
 
 A, B, C = ("a" * 40, "b" * 40, "c" * 40)  # newest first on main: A is the tip, B the newest green, C installed
 SLUG = "example-org/example-repo"
@@ -465,6 +468,33 @@ def test_a_profile_with_no_store_refuses_before_the_move_when_units_are_present(
     assert _upgrade(tmp_path) == 2
     assert world.moves == []
     assert "workspace_dir not set" in capsys.readouterr().out
+
+
+def test_a_store_that_goes_unreadable_mid_wait_is_not_taken_for_no_live_run(tmp_path: Path, monkeypatch):
+    """The real `_edge_drain_io` on a SQLite store whose leases table vanishes after the first poll: `live_lanes` reads
+    that as no lanes, and the drain must still time out rather than call the host drained."""
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    runs = tmp_path / "ws" / "runs"
+    runs.mkdir(parents=True)
+    (tmp_path / "profile.yaml").write_text(f"workspace_dir: {tmp_path / 'ws'}\n")
+    db = sqlite3.connect(runs / "cox.db")
+    db.execute("CREATE TABLE hosts (name TEXT, state TEXT)")
+    db.execute("INSERT INTO hosts VALUES (?, 'active')", (HOST,))
+    db.execute("CREATE TABLE leases (name TEXT, holder TEXT, epoch INTEGER, expires_at TEXT, heartbeat_at TEXT)")
+    db.commit()
+    io = cli_install._edge_drain_io(argparse.Namespace(profile=str(tmp_path / "profile.yaml")))
+    assert io is not None
+    clock = [0.0]
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+        db.execute("UPDATE hosts SET state = 'draining'")
+        db.execute("DROP TABLE IF EXISTS leases")
+        db.commit()
+
+    seams = dataclasses.replace(io, now=lambda: clock[0], sleep=sleep)
+    assert upgrade_drain.drain(seams, HOST, "draining", "tester", timeout_s=10.0, poll_s=5.0) == (upgrade_drain.TIMED_OUT, "")
+    assert clock[0] == 10.0
 
 
 def test_a_refused_drain_write_refuses_before_the_move(world: World, tmp_path: Path, capsys):

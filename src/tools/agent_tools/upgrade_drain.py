@@ -1,6 +1,6 @@
 """The edge upgrade drains this machine's hosts row before the checkout moves and activates it after the restart.
 
-A pure core (the verdict, whether to activate, the printed lines) and a thin edge that writes the row through the store
+A pure core (the verdict, the exit code, whether to activate, the printed lines) and a thin edge that writes the row through the store
 CLI as `cox host drain` does and polls the live lanes as `cox host remove` reads them. The clock and the sleep are
 passed in through `DrainIO`; the core never reads either.
 """
@@ -23,21 +23,25 @@ POLL_S = 5.0
 _NOT_CLAIMING = ("draining", "deploy_only")  # states in which the chair places no new lane on the host
 
 
-def drain_verdict(state: str | None, live_runs: int, elapsed_s: float, timeout_s: float) -> str:
-    """Drained once the row takes no new lane and no run is live on it; timed out when still not drained at the timeout."""
+def drain_verdict(state: str | None, live_runs: int | None, elapsed_s: float, timeout_s: float) -> str:
+    """Drained once the row takes no new lane and no run is live on it; timed out when still not drained at the timeout.
+    A row or a live count that could not be read (None) is never drained."""
     if state in _NOT_CLAIMING and live_runs == 0:
         return DRAINED
     return TIMED_OUT if elapsed_s >= timeout_s else WAIT
 
 
-def should_activate(state_before: str | None) -> bool:
-    """Only a row that was active before is activated afterwards; a host an operator drained or set deploy_only stays."""
+def was_active(state_before: str | None) -> bool:
+    """Only a row that was active is written draining and activated afterwards; a host an operator drained or set deploy_only stays."""
     return state_before == "active"
 
 
-def needs_drain_write(state_before: str | None) -> bool:
-    """Only an active row is written draining; a row already not taking lanes is left exactly as it is."""
-    return state_before == "active"
+def begin_outcome(verdict: str, state_before: str | None) -> tuple[int | None, bool]:
+    """(exit code, whether the row is made active again) for a drain's verdict. The code is None when the upgrade goes on
+    and 2 when it stops; only a timed-out drain of a row that was active gives the row back."""
+    if verdict == DRAINED:
+        return None, False
+    return 2, verdict == TIMED_OUT and was_active(state_before)
 
 
 def live_run_count(lanes: Iterable[tuple[str, str | None]], host: str, local: str) -> int:
@@ -45,18 +49,14 @@ def live_run_count(lanes: Iterable[tuple[str, str | None]], host: str, local: st
     return sum(1 for _run, lane_host in lanes if (local if lane_host in (None, local) else lane_host) == host)
 
 
-def reactivate_line(host: str) -> str:
-    return f"cox host activate {host}"
-
-
 def line_would_drain(host: str, state_before: str | None) -> str:
-    if needs_drain_write(state_before):
+    if was_active(state_before):
         return f"would drain host {host} and wait for its live runs to end"
     return f"host {host} is {state_before}; would write no state and wait for its live runs to end"
 
 
 def line_would_activate(host: str, state_before: str | None) -> str:
-    return f"would activate host {host}" if should_activate(state_before) else f"would leave host {host} {state_before}"
+    return f"would activate host {host}" if was_active(state_before) else f"would leave host {host} {state_before}"
 
 
 def line_no_row(host: str) -> str:
@@ -72,20 +72,18 @@ def line_timed_out(host: str, timeout_s: float, reactivated: bool) -> str:
     return f"refusing: host {host} still has live runs after {int(timeout_s)}s; nothing moved; {tail}"
 
 
-def line_write_refused(host: str, state: str, output: str) -> str:
-    return f"refusing: setting host {host} {state} failed ({output.strip() or 'no output'}); nothing moved"
+def line_write_refused(host: str, output: str) -> str:
+    return f"refusing: setting host {host} draining failed ({output.strip() or 'no output'}); nothing moved"
 
 
-def line_activated(host: str) -> str:
-    return f"edge: host {host} is active again"
-
-
-def line_activate_failed(host: str) -> str:
-    return f"edge: warning: host {host} could not be set active; run `{reactivate_line(host)}`"
+def line_activation(host: str, ok: bool) -> str:
+    if ok:
+        return f"edge: host {host} is active again"
+    return f"edge: warning: host {host} could not be set active; run `cox host activate {host}`"
 
 
 def line_left_draining(host: str) -> str:
-    return f"edge: host {host} is left draining; once it is safe to take lanes, run `{reactivate_line(host)}`"
+    return f"edge: host {host} is left draining; once it is safe to take lanes, run `cox host activate {host}`"
 
 
 @dataclass(frozen=True)
@@ -93,7 +91,7 @@ class DrainIO:
     """The edge's four seams, so the loop below runs on literals."""
 
     read_state: Callable[[str], tuple[bool, str | None]]  # (store reachable, the row's state, None with no row)
-    live_runs: Callable[[str], int]
+    live_runs: Callable[[str], int | None]  # None when the lanes could not be read: never counted as no live run
     write: Callable[[list[str]], tuple[int, str]]  # the store CLI runner
     now: Callable[[], float]
     sleep: Callable[[float], None]
@@ -108,14 +106,14 @@ def drain(io: DrainIO, host: str, state_before: str | None, by: str,
           timeout_s: float = DRAIN_TIMEOUT_S, poll_s: float = POLL_S) -> tuple[str, str]:
     """Edge. Writes the draining state when the row was active, then polls until `drain_verdict` is not wait.
     Returns the verdict (or FAILED) and the store's answer to a refused write."""
-    if needs_drain_write(state_before):
+    if was_active(state_before):
         code, output = set_state(io, host, "draining", by)
         if code != 0:
             return FAILED, output
     start = io.now()
     while True:
-        _reachable, state = io.read_state(host)
-        verdict = drain_verdict(state, io.live_runs(host), io.now() - start, timeout_s)
+        reachable, state = io.read_state(host)
+        verdict = drain_verdict(state if reachable else None, io.live_runs(host), io.now() - start, timeout_s)
         if verdict != WAIT:
             return verdict, ""
         io.sleep(poll_s)
