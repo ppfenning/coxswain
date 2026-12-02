@@ -169,29 +169,25 @@ REPOS = "/u/repos/coxswain"
 
 def test_foreign_pairs_pair_each_foreign_checkout_subdirectory_with_the_install_checkout():
     settings = {
-        "skills_roots": [f"{REPOS}/src/cartridges/skills-plugins", "/opt/team/crew/seats", f"{CO}/src/tools"],
+        "skills_roots": [
+            f"{REPOS}/src/cartridges/skills-plugins",
+            "/u/team/crewed/seats",
+            "/opt/team/crew/seats",
+            f"{CO}/src/tools",
+        ],
         "harness_dir": f"{REPOS}/src/graphs",
-        "provider_profile": "/u/team/claude-code.yaml",
         "umbrella_dir": REPOS,
     }
     assert setup_migrate._foreign_pairs(settings, "/u", CO) == (
         (f"{REPOS}/src/cartridges", f"{CO}/src/cartridges"),
         (f"{REPOS}/src/graphs", f"{CO}/src/graphs"),
     )
-
-
-def test_foreign_pairs_leave_a_provider_profile_outside_the_component_subdirectories():
-    assert setup_migrate._foreign_pairs({"provider_profile": "/u/team/crewed/claude.yaml", "umbrella_dir": REPOS}, "/u", CO) == ()
-
-
-def test_foreign_pairs_need_the_profiles_umbrella_dir_to_be_the_prefix():
-    assert setup_migrate._foreign_pairs({"provider_profile": "/opt/team/crew/claude.yaml"}, "/u", CO) == ()
+    assert setup_migrate._foreign_pairs({"skills_roots": ["/opt/team/crew/seats"]}, "/u", CO) == ()
 
 
 def test_a_profile_naming_a_repos_checkout_is_rewritten_into_the_install_checkout():
     settings = {
         "skills_roots": [f"{REPOS}/src/cartridges/skills-plugins"],
-        "provider_profile": "/u/team/claude-code.yaml",
         "harness_dir": f"{REPOS}/src/graphs",
         "umbrella_dir": REPOS,
     }

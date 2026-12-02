@@ -284,7 +284,7 @@ def _key_steps(
 
 
 _COMPONENT_DIR = re.compile("/(" + "|".join(re.escape(sub) for sub in SUBDIRS.values()) + r")(?=/|\Z)")
-_FOREIGN_KEYS = ("skills_roots", "harness_dir", "provider_profile")
+_FOREIGN_KEYS = ("skills_roots", "harness_dir")
 
 
 def _foreign_pairs(settings: Mapping[str, Any], user_home: str, checkout: str) -> tuple[tuple[str, str], ...]:

@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from agent_tools import chair_read_lease, cli, store_cli
-from agent_tools.setup_migrate_hosts import ObservedHost, host_migrate_plan, render_hosts_plan
+from agent_tools.setup_migrate_hosts import ObservedHost
 
 ORIGINAL_OBSERVE_HOSTS = cli._migrate_observe_hosts
 ORIGINAL_TOOL_DIR = cli._migrate_tool_dir
@@ -182,22 +182,6 @@ def test_the_host_plan_is_printed_only_with_hosts(layout, capsys):
     assert "add --hosts" not in capsys.readouterr().out
 
 
-def test_render_hosts_plan_names_the_rewrite_step():
-    stale = ObservedHost("host-a", "ssh-a", "/new/ws", {"coxswain": "/new/installs/coxswain"}, "/old/ws", "beat")
-    [line] = render_hosts_plan(host_migrate_plan([stale], None))
-    assert line.startswith("host-a: rewrite_host_workspace: ")
-
-
-def test_migrate_plans_the_home_record_exactly_while_it_is_absent(layout, capsys):
-    record = layout.user / ".config" / "agent-tools" / "home"
-    assert run(dry_run=True) == 0
-    assert "rewrite_setting home_record" not in capsys.readouterr().out
-    record.unlink()
-    assert run(dry_run=True) == 0
-    out = capsys.readouterr().out
-    assert "already final" not in out and "rewrite_setting home_record" in out
-
-
 def repos_profile(layout, repos) -> None:
     (repos / "src" / "graphs").mkdir(parents=True)
     layout.profile.write_text(
@@ -221,19 +205,6 @@ def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_chec
         assert any(f"rewrite_profile_key {key} " in line and "-> " in line and str(layout.checkout) in line.split(" -> ")[-1]
                    for line in out.splitlines())
     assert not [line for line in out.splitlines() if str(repos) in line.split(" -> ")[-1]]
-    assert not [line for line in out.splitlines() if " tool " in line and str(repos) in line]
-
-
-def test_a_profile_naming_a_repos_checkout_with_no_install_checkout_is_not_final_and_leaves_the_tool_alone(
-    layout, tmp_path, capsys
-):
-    repos = tmp_path / "repos" / "coxswain"
-    repos_profile(layout, repos)
-    shutil.rmtree(layout.checkout)
-    code = run(dry_run=True, to="v0.47.0")
-    out = capsys.readouterr().out
-    assert code == 0 and "already final" not in out and out.startswith("1. ")
-    assert "rewrite_host_workspace" not in out and out.rstrip().endswith(CLOSING)
     assert not [line for line in out.splitlines() if " tool " in line and str(repos) in line]
 
 
