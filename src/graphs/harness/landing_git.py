@@ -96,11 +96,15 @@ def missing_from(repo: Path | str, tip: str, shas: Sequence[str]) -> list[str]:
 def ensure_branch(repo: Path | str, branch: str, parent_ref: str) -> tuple[str | None, bool, str]:
     """Cut `branch` at `parent_ref` when it does not exist. (its tip, whether this call created it, why not).
 
-    A branch that exists only on origin is brought local at that tip. An existing branch is never moved."""
+    A branch that exists only on origin is brought local at that tip, fetched first when this clone has never seen it.
+    An existing branch is never moved."""
     local = rev(repo, f"refs/heads/{branch}")
     if local:
         return local, False, ""
     remote = rev(repo, f"refs/remotes/origin/{branch}")
+    if remote is None:  # a failed fetch (no origin, or no such branch there) leaves the branch to be cut from the parent
+        git(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+        remote = rev(repo, f"refs/remotes/origin/{branch}")
     start = remote or rev(repo, parent_ref)
     if start is None:
         return None, False, f"cannot cut {branch}: {parent_ref} is not a commit"

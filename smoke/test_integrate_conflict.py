@@ -28,6 +28,11 @@ def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_an
     assert "ship sent back to build: integrate task integrate-rectify" in done.stdout, done.stdout + done.stderr
     text = _git(sandbox, repo, "show", "epic/ship/integrate:ship.txt")
     assert "<<<<<<<" in text and "=======" in text and ">>>>>>>" in text, text
-    sides = text.split("=======", 1)
-    assert "main wrote this" in text and "ship" in sides[0] + sides[1].replace("main wrote this", ""), text
+    lines = text.splitlines()
+    opening = next(n for n, line in enumerate(lines) if line.startswith("<<<<<<<"))
+    middle = next(n for n, line in enumerate(lines) if line.startswith("======="))
+    closing = next(n for n, line in enumerate(lines) if line.startswith(">>>>>>>"))
+    assert opening < middle < closing, text
+    assert lines[opening + 1 : middle] == ["ship"], text  # what the initiative wrote to ship.txt in `_in_flight`
+    assert lines[middle + 1 : closing] == ["main wrote this"], text
     assert _record(sandbox, "ship")["state"] == "conflicted"

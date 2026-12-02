@@ -169,6 +169,32 @@ def test_a_conflict_commit_puts_the_markers_on_the_phase_branch_so_a_rectify_tas
     assert run(repo, "show", "init/i:shared.txt") == "one\nTWO from both\nthree"
 
 
+def test_a_branch_only_on_origin_is_fetched_and_cut_with_its_markers(repo, tmp_path):
+    origin = tmp_path / "origin.git"
+    run(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    lg.ensure_branch(repo, "epic/i/integrate", "main")
+    commit(repo, "epic/i/integrate", "shared.txt", "one\nTWO from the initiative\nthree\n")
+    commit(repo, "main", "shared.txt", "one\nTWO from the parent\nthree\n")
+    marked = lg.conflict_commit(repo, branch="epic/i/integrate", source="main", message="merge main (conflicted)")
+    assert (marked.status, marked.paths) == ("conflict", ("shared.txt",))
+    run(repo, "remote", "add", "origin", str(origin))
+    run(repo, "push", "origin", "main", "epic/i/integrate")
+    pushed = run(repo, "rev-parse", "epic/i/integrate")
+    assert run(origin, "rev-parse", "refs/heads/epic/i/integrate") == pushed
+
+    worker = tmp_path / "worker"
+    worker.mkdir()
+    run(worker, "init", "-b", "main")
+    run(worker, "remote", "add", "origin", str(origin))
+    run(worker, "fetch", "origin", "main")  # the worker has never fetched the integrate branch
+    assert lg.rev(worker, "refs/remotes/origin/epic/i/integrate") is None
+
+    assert lg.ensure_branch(worker, "epic/i/integrate", "origin/main") == (pushed, False, "")
+    text = run(worker, "show", "epic/i/integrate:shared.txt")
+    assert "<<<<<<<" in text and "=======" in text and ">>>>>>>" in text, text
+    assert "TWO from the initiative" in text and "TWO from the parent" in text, text
+
+
 def test_a_branch_holding_the_only_copy_of_a_recorded_commit_is_not_safe_to_delete(repo):
     lg.ensure_branch(repo, "init/i", "main")
     cut(repo, "epic/i/p1", "init/i")
