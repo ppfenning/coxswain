@@ -2,26 +2,24 @@
 
 `cox route launch epic` starts the harness, which calls `run_epic` on a repository whose `.agent-checks` runs the clean
 script with `--require-names`. With COXSWAIN_CLEAN_DENY unset the run ends in error, names the variable, and has started
-no phase or task and made no worktree. With a usable value it gets past that check and builds.
+no phase or task and made no worktree. A usable value passing the check is `test_clean_gate_preflight.py`'s.
 """
 
 from dataclasses import replace
 
 import pytest
 
+from smoke.conftest import commit_names_check
 from smoke.test_harness_launch import INITIATIVE, TASK, _filed, _launched, _responses, _run_row, _steps
 
 psycopg = pytest.importorskip("psycopg")
 
 VARIABLE = "COXSWAIN_CLEAN_DENY"
-NAMES = "acme|globex"
 RUN = f"{INITIATIVE}-1"
 
 
 def _needing_names(sandbox, repo) -> None:
-    (repo.path / ".agent-checks").write_text("python .github/check_clean.py . --require-names\n", encoding="utf-8")
-    sandbox.git(repo.path, "add", ".agent-checks")
-    sandbox.git(repo.path, "commit", "--quiet", "-m", "check the privacy names")
+    commit_names_check(sandbox, repo)
     sandbox.git(repo.path, "push", "--quiet", "origin", "main")
 
 
@@ -43,15 +41,3 @@ def test_the_run_refuses_at_the_start_when_the_names_are_unset(launchable, repo)
     assert [line for line in listing.splitlines() if line.startswith("worktree ")] == [f"worktree {repo.path}"]
     assert sandbox.git(repo.path, "branch", "--list", f"epic/{INITIATIVE}/*") == ""
     assert sandbox.store_row(INITIATIVE, TASK)["state"] == "ready"
-
-
-def test_a_usable_value_gets_the_run_past_the_check(launchable, repo):
-    sandbox = launchable.sandbox
-    _filed(sandbox)
-    _responses(launchable)
-    _needing_names(sandbox, repo)
-    shell = replace(sandbox, env={**sandbox.env, VARIABLE: NAMES})
-    log = _launched(shell, RUN)
-
-    assert "the lane's checks could not run" not in log, log[-3000:]
-    assert _steps(sandbox, RUN), log[-3000:]

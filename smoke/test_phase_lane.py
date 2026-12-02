@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from smoke import plan
-from smoke.conftest import TEAM
+from smoke.conftest import TEAM, commit_names_check
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -506,17 +506,13 @@ def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smo
 NAMES_VARIABLE = "COXSWAIN_CLEAN_DENY"
 
 
-def _needing_names(sandbox, repo) -> None:
-    (repo.path / ".agent-checks").write_text("python .github/check_clean.py . --require-names\n", encoding="utf-8")
-    sandbox.git(repo.path, "add", ".agent-checks")
-    sandbox.git(repo.path, "commit", "--quiet", "-m", "check the privacy names")
-
-
-def test_a_claimed_phase_whose_checks_need_unset_privacy_names_refuses_before_any_task_builds(lane_machine):
-    """The worker claims the phase, and its lane refuses at the start: `COXSWAIN_CLEAN_DENY` is unset in the worker's
-    environment, as under a systemd unit, so the privacy check could not run. No task is built and no worktree made."""
+def test_a_claimed_phase_whose_checks_need_unset_privacy_names_goes_back_with_no_attempt_spent(lane_machine):
+    """The worker claims the phase, and its launch refuses as this machine's own refusal: `COXSWAIN_CLEAN_DENY` is unset
+    in the worker's environment, as under a systemd unit, so the privacy check could not run. No task is built and no
+    worktree made, and the claim is given back with its attempt refunded, for another machine to take."""
     sandbox, repo, name, env, init_sha, launchable = lane_machine
-    _needing_names(sandbox, repo)
+    commit_names_check(sandbox, repo)
+    before = _row(sandbox)
     unset = {k: v for k, v in env.items() if k != NAMES_VARIABLE}
     launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
     worker = Worker(sandbox, unset, "once", "--name", name)
@@ -528,14 +524,6 @@ def test_a_claimed_phase_whose_checks_need_unset_privacy_names_refuses_before_an
     assert not launchable.worktrees.exists() or not any(launchable.worktrees.iterdir())
     assert sandbox.git(repo.origin, "branch", "--list", BRANCH) == ""  # the phase branch was never pushed
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
-
-
-def test_a_claimed_phase_with_usable_privacy_names_gets_past_the_check_and_builds(lane_machine):
-    sandbox, repo, name, env, _, launchable = lane_machine
-    _needing_names(sandbox, repo)
-    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
-    worker = Worker(sandbox, {**env, NAMES_VARIABLE: "acme|globex"}, "once", "--name", name)
-    worker.proc.wait(timeout=300)
-
-    assert "the lane's checks could not run" not in worker.said(), worker.said()[-3000:]
-    assert _steps(sandbox), worker.said()[-3000:]
+    row = _row(sandbox)
+    assert (row["state"], row["claimed_by"], row["attempts"]) == (before["state"], None, before["attempts"]), row
+    assert "this machine cannot launch it (machine)" in row["reason"] and NAMES_VARIABLE in row["reason"], row

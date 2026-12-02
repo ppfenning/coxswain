@@ -520,6 +520,12 @@ def _route_launch(a: argparse.Namespace) -> int:
         _print_held_claim_hint(a, runs_dir, lock_before)
         _machine_refused(lane_worker, "machine", local_refusal)
         return 2
+    names_refusal = _names_refusal(env_repo, os.environ) if lane_worker is not None and env_repo else None
+    if names_refusal is not None:  # this machine's environment lacks the privacy names: another machine may build it
+        print(f"routing: {names_refusal}")
+        _print_held_claim_hint(a, runs_dir, lock_before)
+        _machine_refused(lane_worker, "machine", names_refusal)
+        return 2
     # `lane.path` puts the lane interpreter's folder first, so child_env's prefixes (spec §4: the repository venv
     # bin, then the harness bin) land ahead of it and the interpreter's folder precedes the caller's own entries.
     env = route.child_env({**os.environ, "PATH": lane.path}, **child_env_args)
@@ -694,6 +700,15 @@ def _repo_check_tools(repo: str) -> lane_toolchain.CheckTools:
     """Edge. The tools the repo's `.agent-checks` run; `repo` is read here, as recorded, so a tilde or another machine's home is mapped."""
     text = _read_text_or_none(Path(repo_path.expand(repo, os.path.expanduser("~"))) / ".agent-checks")
     return lane_toolchain.parse_check_tools(lane_toolchain.check_lines(text or ""))
+
+
+def _names_refusal(repo: str, environ: Mapping[str, str]) -> str | None:
+    """Edge. Why the repo's checks could not run under `environ`: the privacy check needs names it lacks."""
+    from graphs.delivery.clean_gate import names_missing
+    from harness.checks import repo_checks
+
+    text = _read_text_or_none(Path(repo_path.expand(repo, os.path.expanduser("~"))) / ".agent-checks")
+    return names_missing(repo_checks(text or ""), environ)
 
 
 def _running_python() -> Path:

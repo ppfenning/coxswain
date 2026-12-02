@@ -460,6 +460,13 @@ def repo(sandbox: Sandbox, tmp_path: Path) -> Repo:
     return Repo(path=path, origin=origin)
 
 
+def commit_names_check(sandbox: Sandbox, repo: Repo) -> None:
+    """Commit a `.agent-checks` whose one check is the privacy check with `--require-names`, so a run needs the names."""
+    (repo.path / ".agent-checks").write_text("python .github/check_clean.py . --require-names\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "check the privacy names")
+
+
 # --- the harness, launched -----------------------------------------------------------------------------------------
 
 TEAM = "smoke"

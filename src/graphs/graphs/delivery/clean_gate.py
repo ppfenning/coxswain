@@ -68,8 +68,11 @@ def names_missing(checks: Sequence[Mapping[str, Any]], environ: Mapping[str, str
     The sentence never carries the value, which is the pattern the clean script exists to keep out of the tree."""
     if not clean_checks(checks):
         return None
+    value = environ.get(_NAMES_VARIABLE, "")
+    if not value:
+        return _NAMES_MISSING
     try:
-        re.compile(environ.get(_NAMES_VARIABLE, "") or "(")
+        re.compile(value)
     except re.error:
         return _NAMES_MISSING
     return None
