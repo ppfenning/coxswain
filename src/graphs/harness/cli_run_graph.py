@@ -42,7 +42,7 @@ from harness.decompose_ports import DecomposePorts
 from harness.escalate import escalate_self_modification
 from harness.gate import apply_decisions, auto_apply, gate
 from harness.lane_pytest_tmp import lane_scratch_dir, lane_tmp_env, run_scratch_root
-from harness.lane_workers import stated_check_env
+from harness.lane_workers import stated_check_env, task_gate_workers
 from harness.lanes import resolve_max_parallel
 from harness.phase import run_phase
 from harness.registry import GraphSpec
@@ -762,7 +762,7 @@ def _run_phase_lane(
     repo = Path(args.repo)
     claim = phase_lane.LaneClaim(str(initiative.get("id")), phase, args.lane_worker, args.claim_epoch)
     threads = phase_lane.threads_for(store.conn, claim.worker, os.environ)
-    task_workers, gate_workers = phase_lane.phase_lane_workers(os.cpu_count() or 1, threads, os.environ)
+    task_workers, gate_workers = task_gate_workers(os.cpu_count() or 1, phase_lane.lanes_of(os.environ), threads)
     try:
         checks_text = (repo / ".agent-checks").read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):

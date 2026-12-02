@@ -5,9 +5,9 @@ from harness.lane_workers import (
     check_env,
     lane_workers,
     lane_workers_from,
+    task_gate_workers,
     workers_env,
 )
-from harness.phase_lane import phase_lane_workers
 
 
 def test_the_variable_names():
@@ -45,19 +45,16 @@ def test_an_unusable_capacity_is_none():
 def test_the_incident_lane_gives_each_task_one_worker_and_the_gate_four():
     """2026-12-01: 14 cores, 3 lanes, `hosts.threads` 0, so 4 tasks at once."""
     threads = lane_plan.threads(0, 14, 3)
-    assert phase_lane_workers(14, threads, {LANE_CAPACITY_VAR: "3"}) == (1, 4)
-    assert phase_lane_workers(14, 3, {LANE_CAPACITY_VAR: "3"}) == (1, 4)
-    assert phase_lane_workers(14, 1, {LANE_CAPACITY_VAR: "3"}) == (4, 4)
+    assert task_gate_workers(14, 3, threads) == (1, 4)
+    assert task_gate_workers(14, 3, 3) == (1, 4)
+    assert task_gate_workers(14, 3, 1) == (4, 4)
 
 
 def test_the_lanes_of_a_machine_never_ask_for_more_workers_than_it_has_cores():
-    # A task's share is the inline `lane_workers(cores, threads * lanes)` the lane used before the gate split.
-    for cores, threads, lanes in ((14, 4, 3), (14, 1, 3), (6, 2, 3), (8, 2, 2), (36, 3, 3)):
-        task, gate = phase_lane_workers(cores, threads, {LANE_CAPACITY_VAR: str(lanes)})
-        assert task == lane_workers(cores, threads * lanes)
-        assert lanes * threads * task <= cores
-        assert lanes * gate <= cores
-    assert phase_lane_workers(4, 2, {LANE_CAPACITY_VAR: "3"}) == (1, 1)  # one worker is the floor, even past the cores
+    assert task_gate_workers(14, 3, 4) == (1, 4)
+    assert task_gate_workers(6, 3, 2) == (1, 2)
+    assert task_gate_workers(36, 3, 3) == (4, 12)
+    assert task_gate_workers(4, 3, 2) == (1, 1)  # one worker is the floor, even past the cores
 
 
 def test_parallel_tasks_share_the_cores_when_no_capacity_is_stated():
@@ -77,6 +74,13 @@ def test_capacity_and_parallel_tasks_multiply_into_the_divisor():
 
 def test_one_task_and_no_capacity_is_none():
     assert lane_workers_from({}, 12, 1) is None
+
+
+def test_the_epic_level_check_gets_the_capacity_share_alone():
+    """14 cores, capacity 3, 3 parallel tasks: a task check gets 1 worker, the level check that runs alone gets 4."""
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14, 3) == 1
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14) == 4
+    assert lane_workers_from({}, 14) is None
 
 
 def test_workers_env_sets_the_xdist_variable():

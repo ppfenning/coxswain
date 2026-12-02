@@ -24,11 +24,17 @@ def _positive_int(text: str | None) -> int | None:
     return value if value >= 1 else None
 
 
+def task_gate_workers(cores: int, capacity: int, tasks: int) -> tuple[int, int]:
+    """(a sibling task check's workers, a lone gate check's workers) for `capacity` lanes building `tasks` tasks each."""
+    return lane_workers(cores, capacity * max(tasks, 1)), lane_workers(cores, capacity)
+
+
 def lane_workers_from(environ: Mapping[str, str], cores: int, max_parallel: int = 1) -> int | None:
-    """Cores divided by the stated capacity times max_parallel; None for one lone check with no capacity."""
+    """A task check's workers under the stated capacity and max_parallel; None for one lone check with no capacity."""
     capacity = _positive_int(environ.get(LANE_CAPACITY_VAR))
-    divisor = (capacity or 1) * max(max_parallel, 1)
-    return None if capacity is None and divisor < 2 else lane_workers(cores, divisor)
+    if capacity is None and max_parallel < 2:
+        return None
+    return task_gate_workers(cores, capacity or 1, max_parallel)[0]
 
 
 def workers_env(environ: Mapping[str, str], workers: int) -> dict[str, str]:
