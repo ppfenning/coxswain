@@ -6,7 +6,7 @@ import socket
 import sqlite3
 
 import pytest
-from test_route_cli import _init_repo, _unmeasured_window, _write_harness
+from test_route_cli import _init_repo, _unmeasured_window, _write_harness, _write_provider_profile
 
 from agent_tools import cli, usage_window
 from agent_tools.cli import main
@@ -117,13 +117,15 @@ def test_local_on_a_full_host_is_refused_without_force_even_with_a_free_remote(t
     assert calls == []
 
 
-def test_a_decompose_placed_remotely_still_refuses_a_dropped_ceiling(tmp_path, monkeypatch, capsys):
+def test_a_decompose_placed_remotely_carries_the_ceilings_to_the_host(tmp_path, capsys):
     ws, argv = _setup(tmp_path, local_capacity=0)
-    calls = []
-    _fake_edge(monkeypatch, calls)
-    assert main([*argv, "--tier-ceiling", "deep"]) == 2
-    assert "placed on far, which does not carry --tier-ceiling" in capsys.readouterr().out
-    assert calls == []
+    profile = tmp_path / "profile.yaml"
+    provider = _write_provider_profile(tmp_path, tier="deep", effort="high")
+    profile.write_text(profile.read_text().replace("/opt/providers/acme.yaml", str(provider)), encoding="utf-8")
+    assert main([*argv, "--no-claim", "--dry-run", "--tier-ceiling", "standard", "--effort-ceiling", "low"]) == 0
+    out = capsys.readouterr().out
+    assert "placed on far" in out
+    assert "--no-claim --tier-ceiling standard --effort-ceiling low" in out
 
 
 def test_the_intake_repo_is_read_as_recorded_and_is_none_without_one(tmp_path):

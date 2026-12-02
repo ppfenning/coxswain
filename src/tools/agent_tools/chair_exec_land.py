@@ -41,7 +41,7 @@ from agent_tools.chair_rebase_exec import RebasePort
 from agent_tools.chair_revert_exec import ForgePort as RevertForgePort
 from agent_tools.chair_revert_exec import GitPort as RevertGitPort
 from agent_tools.chair_types import Action, ActionKind, action_text
-from agent_tools.remote_argv import ssh_argv, sync_argv
+from agent_tools.remote_argv import ceiling_flags, ssh_argv, sync_argv
 from core.jsontypes import is_list, is_mapping
 
 Status = Literal[
@@ -408,14 +408,19 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
         return [
             "cox", "route", "launch", "decompose", "--idea", idea, "--initiative-id", initiative_id, *task_ids, "--no-claim", *tag,
             *(["--on", decompose_host] if decompose_host else []),
+            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling")),
         ] if idea and initiative_id else None
     if kind == "rescue":
-        return ["cox", "route", "launch", "rescue", "--initiative", f"work/{initiative}", "--task", task, "--no-claim", *tag] if initiative and task else None
+        return [
+            "cox", "route", "launch", "rescue", "--initiative", f"work/{initiative}", "--task", task, "--no-claim", *tag,
+            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling")),
+        ] if initiative and task else None
     if kind in LAUNCH_KINDS:
         host = action.get("host", "")
         return [
             "cox", "route", "launch", "epic", "--initiative", f"work/{initiative}", "--no-claim", *tag,
             *(["--repo", repo] if repo else []), *(["--on", host] if host else []),
+            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling")),
         ] if initiative else None
     if kind == "pull":
         return ["cox", "route", "pull"]

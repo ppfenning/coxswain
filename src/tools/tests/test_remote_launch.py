@@ -69,6 +69,22 @@ def test_a_launch_with_a_repo_returns_a_record_naming_it(tmp_path, monkeypatch):
     assert result == remote_record("box", "t", "/r")
 
 
+def test_launch_on_host_carries_the_ceilings_to_the_ssh_argv(tmp_path, monkeypatch):
+    host, calls = _setup(tmp_path, monkeypatch), []
+    launch_on_host(
+        host, "init", "r1", "lbl", "t", _fake_run(calls, {"rsync": 0}), lambda p: p,
+        tier_ceiling="standard", effort_ceiling="low",
+    )
+    # The host command is one shell-quoted string, so the closing quote follows the last flag.
+    assert calls[-1][0] == "ssh" and calls[-1][-1].endswith("--tier-ceiling standard --effort-ceiling low'")
+
+
+def test_launch_on_host_without_ceilings_carries_neither_flag(tmp_path, monkeypatch):
+    host, calls = _setup(tmp_path, monkeypatch), []
+    launch_on_host(host, "init", "r1", "lbl", "t", _fake_run(calls, {"rsync": 0}), lambda p: p)
+    assert calls[-1][0] == "ssh" and "ceiling" not in calls[-1][-1]
+
+
 def test_a_failing_rsync_stops_before_the_ssh_step(tmp_path, monkeypatch):
     host, calls = _setup(tmp_path, monkeypatch), []
     result = launch_on_host(host, "init", "r1", "lbl", "t", _fake_run(calls, {"rsync": 1}), lambda p: p)

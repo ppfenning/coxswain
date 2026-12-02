@@ -481,6 +481,7 @@ def _route_launch(a: argparse.Namespace) -> int:
             launch_harness if checkouts else None, home=os.path.expanduser("~"), host_checkouts=checkouts,
             graph="decompose" if a.graph == "decompose" else "epic", intake=intake if a.graph == "decompose" else None,
             cartridges=_workspace_cartridges(runs_dir), phase=phase,
+            tier_ceiling=a.tier_ceiling, effort_ceiling=a.effort_ceiling,
         )
         for remote_argv in plan:
             print(f"dry-run: {shlex.join(remote_argv)}")
@@ -681,11 +682,9 @@ def _shadowed_note(profile_text: str, table_names: Sequence[str]) -> str | None:
 
 
 def _dropped_ceilings(a: argparse.Namespace) -> list[str]:
-    """The flags the remote command does not carry; a ceiling dropped silently would run uncapped, a base dropped would cut from another branch."""
+    """The flags the remote command does not carry; a base dropped would cut from another branch. The ceilings it does carry."""
     return [flag for flag, value in (
         ("--base", getattr(a, "base", None)),
-        ("--tier-ceiling", getattr(a, "tier_ceiling", None)),
-        ("--effort-ceiling", getattr(a, "effort_ceiling", None)),
         ("--fix-attempts", getattr(a, "fix_attempts", None)),
     ) if value is not None]
 
@@ -1007,6 +1006,7 @@ def _route_launch_on_host(
         graph=graph, intake=intake, cartridges=_workspace_cartridges(runs_dir), probe=_workspace_probe(runs_dir.parent),
         profile=provider, phase=phase, cartridge_sha=_published_cartridges(runs_dir, _routing_profile_or_empty(a)),
         stub=_decompose_stub(runs_dir.parent, initiative) if graph == "decompose" else None,
+        tier_ceiling=a.tier_ceiling, effort_ceiling=a.effort_ceiling,
     )
     if isinstance(result, remote_launch.LaunchError):
         print(f"routing: launch on {host.name} failed at {result.step}: {result.message}")

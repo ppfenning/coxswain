@@ -152,6 +152,14 @@ def test_launch_argv_places_each_value_after_its_flag():
     ]
 
 
+def test_launch_argvs_end_in_the_ceilings_when_given_and_carry_neither_flag_otherwise():
+    flags = ["--tier-ceiling", "standard", "--effort-ceiling", "low"]
+    assert launch_argv("init-x", "run-7", "lane-a", tier_ceiling="standard", effort_ceiling="low")[-4:] == flags
+    assert decompose_launch_argv("/ws/i.md", "init-x", "run-7", "lane-a", tier_ceiling="standard", effort_ceiling="low")[-4:] == flags
+    assert launch_argv("init-x", "run-7", "lane-a")[-1] == "--no-claim"
+    assert decompose_launch_argv("/ws/i.md", "init-x", "run-7", "lane-a")[-1] == "--no-claim"
+
+
 def test_decompose_launch_argv_detaches_right_after_local_and_the_epic_argv_does_not():
     argv = decompose_launch_argv("/ws/intake.md", "init-x", "run-7", "lane-a")
     assert argv[argv.index("--local") + 1] == "--detach"
