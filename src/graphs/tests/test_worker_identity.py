@@ -54,6 +54,14 @@ def test_a_row_reads_up_through_three_beats_stale_through_stale_s_and_gone_after
     assert wi.counted_lanes(found, NOW) == counted
 
 
+@pytest.mark.parametrize(("seconds", "text"), [
+    (None, ""), (0, "0s"), (119, "119s"), (120, "2m00s"), (3599, "59m59s"), (3900, "1h05m"), (86400, "1d00h"),
+    (259200, "3d00h"), (-5, "0s"),
+])
+def test_a_beat_age_reads_in_its_largest_unit(seconds, text):
+    assert wi.beat_age_text(seconds) == text
+
+
 def test_a_beat_that_cannot_be_read_is_gone_with_no_age():
     assert wi.standing(row(beat="not-a-time"), NOW) == ("gone", None)
     assert wi.standing(row(beat=""), NOW) == ("gone", None)

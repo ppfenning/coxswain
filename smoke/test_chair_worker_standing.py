@@ -1,7 +1,8 @@
-"""`cox chair status` counts the lanes of up phase workers only, from the same `workers` rows `cox worker status` reads.
+"""`cox chair status` prints the lanes of up phase workers only, from the same `workers` rows `cox worker status` reads.
 
 An up worker with 3 lanes and a stale one with 2 are written into the store, and the real entry point is run: the
-counted capacity reads 3 and the stale worker is named with its beat age. The exit code stays what the queue kinds say.
+counted capacity line reads 3 and the stale worker is named with its beat age. The line is display only: no planning
+path reads it. The exit code stays what the queue kinds say.
 The names are placeholders.
 """
 
@@ -12,7 +13,7 @@ import re
 from smoke.conftest import register_worker
 
 
-def test_chair_status_counts_the_up_worker_and_names_the_stale_one_with_its_beat_age(sandbox):
+def test_chair_status_prints_the_up_worker_s_lanes_as_counted_and_names_the_stale_one_with_its_beat_age(sandbox):
     clean = sandbox.cox("chair", "status")
     assert clean.returncode == 0 and "phase workers" not in clean.stdout, clean.stdout + clean.stderr
 

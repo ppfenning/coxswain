@@ -19,6 +19,16 @@ def test_up_stale_and_gone_workers_are_listed_and_only_the_up_workers_lanes_are_
     ]
 
 
+def test_a_three_day_old_beat_reads_in_days_as_cox_worker_status_prints_it() -> None:
+    old = {"name": "host-f", "state": "up", "lanes": 2, "beat_at": "2026-11-28T10:00:00Z"}
+    assert worker_lines([old], NOW)[1] == "  host-f: gone, 2 lane(s), beat 3d00h ago"
+
+
+def test_an_unreadable_store_is_said_in_place_of_the_worker_section() -> None:
+    lines = status_lines(frozenset(), None, [], CLOCK, None, [], "", "OperationalError: no store")
+    assert "phase workers: cannot read the store: OperationalError: no store" in lines
+
+
 def test_all_workers_up_names_nobody_as_left_out() -> None:
     assert worker_lines([UP], NOW)[-1] == "  counted capacity: 3 lane(s)"
 

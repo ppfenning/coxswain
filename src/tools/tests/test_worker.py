@@ -92,13 +92,6 @@ def test_the_json_view_of_a_worker_carries_the_same_standing_as_its_text_line():
         ("gone", 259200, 0), ("up", 0, 3)]
 
 
-@pytest.mark.parametrize(("seconds", "text"), [
-    (None, ""), (0, "0s"), (119, "119s"), (120, "2m00s"), (3599, "59m59s"), (3900, "1h05m"), (259200, "3d00h"), (-5, "0s"),
-])
-def test_a_beat_age_reads_in_its_largest_unit(seconds, text):
-    assert worker_cli._age(seconds) == text
-
-
 def test_status_shows_a_lapsed_claim_s_lost_run_and_whether_the_chair_marked_it():
     row = {"initiative": "ship", "phase": "p1", "state": "claimed", "claim_epoch": 1, "attempts": 1, "claimed_by": "a",
            "lease_until": "2026-11-20T09:59:28Z", "heartbeat_at": "2026-11-20T09:58:56Z", "requires_json": [],

@@ -26,7 +26,8 @@ from typing import Literal
 from harness import phase_pick
 
 __all__ = [
-    "BEAT_S", "STALE_S", "UP_S", "ForgetVerdict", "Verdict", "counted_lanes", "forget", "forget_note", "machine_id",
+    "BEAT_S", "STALE_S", "UP_S", "ForgetVerdict", "Verdict", "beat_age_text", "counted_lanes", "forget", "forget_note",
+    "machine_id",
     "parse_ioreg", "pick", "standing", "takeover", "takeover_note",
     "worker_view",
 ]
@@ -83,6 +84,20 @@ def standing(row: Mapping[str, object], now: str) -> tuple[str, int | None]:
     if age <= STALE_S:
         return "stale", age
     return "gone", age
+
+
+def beat_age_text(seconds: int | None) -> str:
+    """Pure. A beat age as `45s`, `2m00s`, `1h05m` or `3d00h`; empty when there is none. Every reader prints it."""
+    if seconds is None:
+        return ""
+    s = max(seconds, 0)
+    if s < 120:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m{s % 60:02d}s"
+    if s < 86400:
+        return f"{s // 3600}h{s % 3600 // 60:02d}m"
+    return f"{s // 86400}d{s % 86400 // 3600:02d}h"
 
 
 def counted_lanes(row: Mapping[str, object], now: str) -> int:
