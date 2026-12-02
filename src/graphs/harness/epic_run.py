@@ -173,6 +173,7 @@ def run_epic(
             repo_checks=repo_checks(agent_checks_text),
             test_database=cast(Mapping[str, str] | None, test_database_setting(cartridge)),
             lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1, max_parallel),
+            gate_workers=lane_workers_from(os.environ, os.cpu_count() or 1),
             pool=pool,
             artifacts=artifacts,
             store=store,
