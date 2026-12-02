@@ -1,6 +1,9 @@
 import os
+import subprocess
+import sys
+from pathlib import Path
 
-from conftest import HOST_DIR_VARS, leak_message, vars_under_home
+from conftest import HOST_DIR_VARS, REAL_HOME, leak_message, vars_under_home
 
 HOME = "/home/user"
 TMP = "/tmp/pytest-of-x/case"
@@ -48,3 +51,18 @@ def test_a_clean_environment_has_no_leak_message():
 
 def test_the_host_variables_are_cleared_inside_a_test():
     assert [n for n in HOST_DIR_VARS if n in os.environ] == []
+
+
+def test_a_polluted_worker_environment_does_not_break_the_full_install_test():
+    target = Path(__file__).parent / "test_setup_install_cli.py"
+    polluted = {name: str(Path(REAL_HOME) / f".leak-{name.lower()}") for name in HOST_DIR_VARS}
+    result = subprocess.run(
+        [
+            sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+            f"{target}::test_full_install_calls_uv_in_order_and_writes_profile",
+        ],
+        env={**os.environ, **polluted},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout
