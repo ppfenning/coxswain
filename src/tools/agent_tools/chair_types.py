@@ -110,8 +110,8 @@ class LimitsFacts(TypedDict):
     weekly_pace: NotRequired[str]  # the weekly verdict word: full, reduced, hold or not_judged
     month_fraction: NotRequired[float | None]  # month spend over the monthly budget; absent when the profile has no monthly budget
     month_verdict: NotRequired[str]  # the month's budget.MonthBudget verdict; absent when the profile has no monthly budget
-    tier_ceiling: NotRequired[str]  # the go_degraded verdict's tier ceiling; absent for every other verdict
-    effort_ceiling: NotRequired[str]  # the go_degraded verdict's effort ceiling; absent for every other verdict
+    tier_ceiling: NotRequired[str]  # the go_degraded verdict's tier ceiling, copied onto each launch; absent for every other verdict
+    effort_ceiling: NotRequired[str]  # the go_degraded verdict's effort ceiling, copied onto each launch; absent for every other verdict
 
 
 class HostLanes(TypedDict):
@@ -886,8 +886,8 @@ class Action(TypedDict, total=False):
     queue_phases carries changes and reason: the `phase_queue` rows the chair writes for ready phases of phase-model initiatives."""
 
     kind: Required[ActionKind]  # every action names its kind; the other keys depend on it
-    tier_ceiling: str  # a launch under a go_degraded verdict: the tier ceiling the verdict set
-    effort_ceiling: str  # a launch under a go_degraded verdict: the effort ceiling the verdict set
+    tier_ceiling: str  # a launch under a go_degraded verdict: the tier ceiling the verdict set; `argv_for` passes it as --tier-ceiling
+    effort_ceiling: str  # a launch under a go_degraded verdict: the effort ceiling the verdict set; `argv_for` passes it as --effort-ceiling
     epoch: int | None
     queue_kind: str  # C3, C4: the tick marks an action a queue worker could run (`chair_kinds.QUEUE_KINDS`); its perform rechecks that lease
     status: str  # a recorded action line carries the outcome the executor wrote

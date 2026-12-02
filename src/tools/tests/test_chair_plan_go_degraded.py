@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 import pytest
 
 from agent_tools import pacing
+from agent_tools.chair_exec_land import argv_for
 from agent_tools.chair_facts import limits_facts
 from agent_tools.chair_plan import plan_tick
 from agent_tools.chair_types import Facts
@@ -15,11 +16,12 @@ _POLICY = pacing.Policy(
     min_headroom_usd=1.0,
 )
 _LANES = 2
+_CEILING_KEYS = {"tier_ceiling", "effort_ceiling"}
 
 
-def _limits(verdict: str) -> dict:
+def _limits(verdict: str, lanes: int = _LANES) -> dict:
     assessment = pacing.Assessment(0.2, 0.5, 20.0, 10.0, verdict, "standard", "low", None, "literal")
-    return limits_facts(assessment, _POLICY, None, _LANES)
+    return limits_facts(assessment, _POLICY, None, lanes)
 
 
 def _initiative(id: str) -> dict:
@@ -70,3 +72,31 @@ def test_go_degraded_launches_carry_the_verdicts_ceilings():
 
 def test_go_launches_carry_no_ceilings():
     assert all("tier_ceiling" not in a and "effort_ceiling" not in a for a in _launches("go"))
+
+
+def test_go_degraded_limits_carry_the_assessments_ceilings():
+    limits = _limits("go_degraded")
+    assert (limits["tier_ceiling"], limits["effort_ceiling"]) == ("standard", "low")
+
+
+def test_go_limits_carry_no_ceilings_and_the_scaled_cap():
+    limits = _limits("go", 4)
+    assert _CEILING_KEYS.isdisjoint(limits)
+    assert limits["launch_cap"] == 4
+
+
+@pytest.mark.parametrize("verdict", ["hold", "stop"])
+def test_hold_and_stop_limits_carry_no_ceilings(verdict):
+    assert _CEILING_KEYS.isdisjoint(_limits(verdict))
+
+
+def test_a_launch_argv_passes_the_actions_ceilings():
+    action = {"kind": "launch_epic", "initiative": "x", "tier_ceiling": "standard", "effort_ceiling": "low"}
+    argv = argv_for(action)  # type: ignore[arg-type]
+    assert argv[argv.index("--tier-ceiling") + 1] == "standard"
+    assert argv[argv.index("--effort-ceiling") + 1] == "low"
+
+
+def test_a_launch_argv_without_ceilings_passes_neither_flag():
+    argv = argv_for({"kind": "launch_epic", "initiative": "x"})
+    assert "--tier-ceiling" not in argv and "--effort-ceiling" not in argv

@@ -396,6 +396,8 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
     run = action.get("run", "")
     phase = action.get("phase", "")
     idea = (action.get("intake_ids") or [""])[0]
+    tier, effort = action.get("tier_ceiling"), action.get("effort_ceiling")  # set only on a launch under go_degraded
+    ceilings = [*(["--tier-ceiling", tier] if tier else []), *(["--effort-ceiling", effort] if effort else [])]
     if kind == "land":
         return ["cox", "runs", "land", run, "--task", task, "--repo", repo, "--apply", "--no-claim", *tag] if run and task and repo else None
     if kind == "land_phase":
@@ -407,7 +409,7 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
         decompose_host = action.get("host", "")
         return [
             "cox", "route", "launch", "decompose", "--idea", idea, "--initiative-id", initiative_id, *task_ids, "--no-claim", *tag,
-            *(["--on", decompose_host] if decompose_host else []),
+            *(["--on", decompose_host] if decompose_host else []), *ceilings,
         ] if idea and initiative_id else None
     if kind == "rescue":
         return ["cox", "route", "launch", "rescue", "--initiative", f"work/{initiative}", "--task", task, "--no-claim", *tag] if initiative and task else None
@@ -415,7 +417,7 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
         host = action.get("host", "")
         return [
             "cox", "route", "launch", "epic", "--initiative", f"work/{initiative}", "--no-claim", *tag,
-            *(["--repo", repo] if repo else []), *(["--on", host] if host else []),
+            *(["--repo", repo] if repo else []), *(["--on", host] if host else []), *ceilings,
         ] if initiative else None
     if kind == "pull":
         return ["cox", "route", "pull"]
