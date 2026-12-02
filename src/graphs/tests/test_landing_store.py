@@ -167,6 +167,24 @@ def test_a_released_item_goes_back_to_queued_without_counting_an_attempt(conn):
     assert (item["state"], item["attempts"], item["claimed_by"]) == ("queued", 0, "")
 
 
+def _land_item(state="failed", kind=ls.INITIATIVE_LAND, updated=T1):
+    return {"id": f"{kind}:i1", "kind": kind, "initiative": "i1", "state": state, "updated_at": updated}
+
+
+@pytest.mark.parametrize(("item", "record", "expected"), [
+    (_land_item(), _record(state="conflicted", updated=T2), True),
+    (_land_item(), {**_record(updated=T0), "phases": {"integrate": {"state": "merged", "updated_at": T2}}}, True),
+    (_land_item(), _record(state="conflicted", updated=T1), False),
+    (_land_item(), {**_record(updated=T0), "phases": {"p1": {"state": "conflicted", "updated_at": T2}}}, False),
+    (_land_item("done"), _record(updated=T2), False),
+    (_land_item("queued"), _record(updated=T2), False),
+    (_land_item(kind=ls.PHASE_MERGE), _record(updated=T2), False),
+    (_land_item(updated=""), _record(updated=T2), False),
+])
+def test_land_retry_due_only_for_a_failed_land_whose_record_moved_after_it_failed(item, record, expected):
+    assert ls.land_retry_due(item, record) is expected
+
+
 def test_claimable_is_oldest_first_and_includes_lapsed_claims(conn):
     ls.enqueue(conn, ls.PHASE_MERGE, "i2", phase="p1", repo="r", now=T1)
     ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0)

@@ -448,6 +448,28 @@ def test_the_sweep_queues_what_an_event_missed_and_does_no_work_itself(world: Wo
     assert lander.sweep(world.ports) == [], "queued once"
 
 
+def _failed_land(world: World, initiative: str) -> None:
+    ident = ls.item_id(ls.INITIATIVE_LAND, initiative)
+    ls.enqueue(world.conn, ls.INITIATIVE_LAND, initiative, repo=str(world.repo), parent="main", now=world.now())
+    assert ls.claim(world.conn, ident, "lander-1", now=world.now(), lease_until="2026-11-12T23:00:00Z")
+    assert ls.fail(world.conn, ident, "lander-1", now=world.now(), error="merge conflict in shared.txt")
+
+
+def test_the_sweep_requeues_a_failed_land_whose_record_moved_on_and_leaves_one_that_did_not(world: World) -> None:
+    world.start("i", [task("a", "p1")])
+    world.start("j", [task("x", "p1")])
+    _failed_land(world, "i")
+    _failed_land(world, "j")
+    ls.put_record(world.conn, lr.with_state(world.record("i"), "conflicted", world.now(), error="conflict"))
+    events = lander.sweep(world.ports)
+    assert "sweep: requeued i to land, record moved on" in events
+    assert not any("requeued j" in e for e in events)
+    again = ls.get_item(world.conn, "initiative_land:i")
+    assert (again["state"], again["reason"], again["attempts"], again["last_error"]) == (
+        "queued", "record moved on", 1, "merge conflict in shared.txt")
+    assert ls.get_item(world.conn, "initiative_land:j")["state"] == "failed"
+
+
 def test_the_caps_are_separate_a_full_land_cap_does_not_delay_a_phase_merge(world: World) -> None:
     world.start("i", [task("a", "p1"), task("b", "p2")])
     world.build("i", "p1")

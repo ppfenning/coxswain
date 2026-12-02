@@ -202,6 +202,56 @@ def test_checks_that_cannot_be_read_keep_the_land_waiting_tell_the_chair_once_an
     assert _record(sandbox, "ship")["state"] == "pr_open"
 
 
+# -- a failed land whose record moves on -------------------------------------------------------------------------------
+
+def _fail_the_land_on_a_conflict(sandbox, initiative: str) -> None:
+    """The state a conflicted land leaves: the record `conflicted`, its `initiative_land` item closed `failed`."""
+    sandbox.python_json(
+        "import json; from pathlib import Path; from agent_tools import lander_ports; "
+        "from core import landing_record as lr; from harness import landing_store as ls; "
+        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); initiative = {initiative!r}; "
+        "record = ls.get_record(conn, initiative); "
+        "ls.put_record(conn, lr.with_state(record, 'conflicted', lander_ports.now_stamp(), error='merge conflict in shared.txt')); "
+        "ls.enqueue(conn, ls.INITIATIVE_LAND, initiative, repo=record['repo'], parent=record['parent'], now=lander_ports.now_stamp()); "
+        "ident = ls.item_id(ls.INITIATIVE_LAND, initiative); "
+        "assert ls.claim(conn, ident, 'smoke', now=lander_ports.now_stamp(), lease_until='2999-01-01T00:00:00Z'); "
+        "assert ls.fail(conn, ident, 'smoke', now=lander_ports.now_stamp(), error='merge conflict in shared.txt'); "
+        "print(json.dumps(True))")
+
+
+def test_a_land_that_failed_on_a_conflict_is_landed_once_the_integrate_phase_merges_with_no_store_edit(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path)
+    repo, origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    _in_flight(sandbox, repo, "app", "ship")
+    fields = {"id": "ship-integrate", "title": "Integrate", "phase": "integrate", "state": "ready"}
+    sandbox.write("work/ship/integrate/ship-integrate.md", plan.work_item_text(fields, "Task body"))
+    assert sandbox.cox("route", "import").returncode == 0
+    _fail_the_land_on_a_conflict(sandbox, "ship")
+    assert _item(sandbox, "initiative_land:ship")["state"] == "failed"
+
+    still = sandbox.cox("lander", "once")  # the record has not moved since the land failed: it stays failed
+    assert still.returncode == 0, still.stdout + still.stderr
+    assert _item(sandbox, "initiative_land:ship")["state"] == "failed", still.stdout
+    assert not _on_origin_main(sandbox, origin, "ship.txt")
+
+    phase = "epic/ship/integrate"  # the integrate phase resolves the conflict and merges
+    _git(sandbox, repo, "checkout", "--quiet", "-b", phase, "main")
+    (repo / "integrate.txt").write_text("integrate\n", encoding="utf-8")
+    _git(sandbox, repo, "add", "integrate.txt")
+    _git(sandbox, repo, "commit", "--quiet", "-m", "ship: integrate with main")
+    _git(sandbox, repo, "checkout", "--quiet", "main")
+    sandbox.write("work/ship/integrate/ship-integrate.md", plan.work_item_text(
+        {**fields, "state": "approved", "merged_commit": _git(sandbox, repo, "rev-parse", phase)}, "Task body"))
+    assert sandbox.cox("route", "import").returncode == 0
+
+    done = sandbox.cox("lander", "once")  # merges the integrate phase, which moves the record, and lands the initiative
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "ship recorded landed" in done.stdout, done.stdout
+    assert _on_origin_main(sandbox, origin, "ship.txt") and _on_origin_main(sandbox, origin, "integrate.txt")
+    assert _item(sandbox, "initiative_land:ship")["state"] == "done"
+
+
 # -- H3.3: the record against origin ----------------------------------------------------------------------------------
 
 def _published_and_lost(sandbox, tmp_path, *, lose_the_phase: bool, publish_the_phase: bool = False) -> tuple[Path, Path, str]:

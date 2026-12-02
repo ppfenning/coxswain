@@ -233,6 +233,21 @@ def claimable(items: Sequence[Mapping[str, Any]], now: str) -> list[Mapping[str,
     return sorted(free, key=lambda i: (str(i["queued_at"]), str(i["id"])))
 
 
+def land_retry_due(item: Mapping[str, Any], record: Mapping[str, Any]) -> bool:
+    """Pure. A failed `initiative_land` whose record was written, or a phase merged, after the item failed.
+
+    The item's `updated_at` is the failure stamp: the lander writes the record before it closes the item, so a record
+    stamp later than it is a move. An empty stamp on either side reads as not moved."""
+    if item.get("kind") != INITIATIVE_LAND or item.get("state") != "failed":
+        return False
+    failed_at = str(item.get("updated_at") or "")
+    if not failed_at:
+        return False
+    phases = record.get("phases") or {}
+    merged = [str(e.get("updated_at") or "") for e in phases.values() if isinstance(e, Mapping) and e.get("state") == "merged"]
+    return any(stamp > failed_at for stamp in [str(record.get("updated_at") or ""), *merged])
+
+
 def oldest_waiting(items: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
     """Pure. The longest-queued item not yet done: what the stall alarm reads."""
     waiting = [i for i in items if i["state"] in ("queued", "claimed", "failed")]

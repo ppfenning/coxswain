@@ -1210,7 +1210,20 @@ def sweep(ports: Ports, initiatives: Collection[str] | None = None) -> list[str]
             parent=str(current.get("parent") or ""), now=ports.now(), reason="sweep",
         ):
             events.append(f"sweep: queued {initiative} to land")
+        events += _requeue_failed_land(ports, initiative)
     return events
+
+
+def _requeue_failed_land(ports: Ports, initiative: str) -> list[str]:
+    """Edge. Queue a failed land again once its record has moved on since it failed; one whose record has not stays failed."""
+    record = ls.get_record(ports.conn, initiative)
+    item = ls.get_item(ports.conn, ls.item_id(ls.INITIATIVE_LAND, initiative))
+    if record is None or item is None or not ls.land_retry_due(item, record):
+        return []
+    if not ls.enqueue(ports.conn, ls.INITIATIVE_LAND, initiative, repo=str(record.get("repo") or ""),
+                      parent=str(record.get("parent") or ""), now=ports.now(), reason="record moved on"):
+        return []
+    return [f"sweep: requeued {initiative} to land, record moved on"]
 
 
 def _lift_merge_hold(ports: Ports, record: lr.LandingRecord) -> list[str]:
