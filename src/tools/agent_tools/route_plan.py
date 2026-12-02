@@ -64,11 +64,18 @@ def _fit(top: str | None, requested: str | None, ladder: tuple[str, ...]) -> str
     return requested if ladder.index(requested) <= ladder.index(top) else top
 
 
+def _profile_tops(profile: Mapping[str, object]) -> tuple[str | None, str | None]:
+    """Pure: the `(tier, effort)` tops a profile declares; None for an axis it does not usably declare."""
+    return (
+        _profile_top(_declared(profile, "tiers").keys(), _TIER_LADDER),
+        _profile_top(_declared(profile, "effort").values(), _EFFORT_LADDER),
+    )
+
+
 def fit_ceilings(profile: Mapping[str, object], tier_ceiling: str | None, effort_ceiling: str | None) -> tuple[str | None, str | None]:
     """Pure: the `(tier, effort)` ceilings a launch can apply to `profile`. A ceiling above the profile's own top
     runs at the top, and an axis the profile does not declare gets none, where `overlay` refuses both."""
-    tier_top = _profile_top(list(_declared(profile, "tiers")), _TIER_LADDER)
-    effort_top = _profile_top(list(_declared(profile, "effort").values()), _EFFORT_LADDER)
+    tier_top, effort_top = _profile_tops(profile)
     return _fit(tier_top, tier_ceiling, _TIER_LADDER), _fit(effort_top, effort_ceiling, _EFFORT_LADDER)
 
 
@@ -90,10 +97,9 @@ def overlay(profile: dict, tier_ceiling: str | None, effort_ceiling: str | None)
     into exit 2 before any file is written. No flags: `profile` comes back
     unchanged. Budgets are untouched — a ceiling is about model and effort.
     """
-    tiers = profile.get("tiers") if isinstance(profile.get("tiers"), dict) else {}
-    efforts = profile.get("effort") if isinstance(profile.get("effort"), dict) else {}
-    tier_top = _profile_top(tiers.keys(), _TIER_LADDER)
-    effort_top = _profile_top(efforts.values(), _EFFORT_LADDER)
+    tiers = _declared(profile, "tiers")
+    efforts = _declared(profile, "effort")
+    tier_top, effort_top = _profile_tops(profile)
 
     tier_cap, tier_error = _tighten("tier", tier_top, tier_ceiling, _TIER_LADDER)
     if tier_error is not None:

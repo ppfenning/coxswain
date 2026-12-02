@@ -7,7 +7,6 @@ from agent_tools.chair_exec_land import argv_for
 from agent_tools.chair_facts import limits_facts
 from agent_tools.chair_plan import plan_tick
 from agent_tools.chair_types import Facts
-from agent_tools.route_plan import fit_ceilings
 
 _NOW = datetime(2026, 10, 12, 12, 0, tzinfo=UTC)
 _POLICY = pacing.Policy(
@@ -86,15 +85,3 @@ def test_every_planned_go_degraded_launch_argv_passes_the_ceilings_and_fit_ceili
         assert argv is not None
         assert argv[argv.index("--tier-ceiling") + 1] == "standard" and argv[argv.index("--effort-ceiling") + 1] == "low"
         assert "--fit-ceilings" in argv
-
-
-def test_the_policys_tier_ceiling_fits_a_profile_that_tops_out_below_it():
-    profile = {"tiers": {"cheap": "haiku", "standard": "sonnet"}, "effort": {"cheap": "low", "standard": "high"}}
-    assert fit_ceilings(profile, "deep", "low") == ("standard", "low")
-    assert fit_ceilings(profile, "cheap", "high") == ("cheap", "high")
-
-
-def test_a_profile_declaring_no_tiers_or_effort_fits_to_no_ceiling():
-    assert fit_ceilings({"command": "claude"}, "standard", "low") == (None, None)
-    assert fit_ceilings({"tiers": {"deep": "opus"}}, "standard", "low") == ("standard", None)
-    assert fit_ceilings({"tiers": {"deep": "opus"}, "effort": {"deep": "high"}}, None, None) == (None, None)

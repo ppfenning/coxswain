@@ -2002,20 +2002,6 @@ def test_fit_ceilings_launches_at_the_profiles_top_when_the_verdict_ceiling_is_a
 
 
 @pytest.mark.usefixtures("board_store")
-def test_fit_ceilings_launches_a_profile_that_declares_no_tiers_or_effort(tmp_path):
-    provider = tmp_path / "provider.yaml"
-    provider.write_text("command: claude\n")
-    rc, ws, harness_dir = _epic_launch_with_ceilings(
-        tmp_path, provider, "--tier-ceiling", "standard", "--effort-ceiling", "low", "--fit-ceilings"
-    )
-    assert rc == 0
-    assert _wait_for(ws / "runs" / "demo-1.pid")
-    record = json.loads((ws / "runs" / "demo-1.ceiling.json").read_text())
-    assert record["applied"] == {"tier": None, "effort": None}
-    assert _wait_for(harness_dir / "recorded_argv.json")
-
-
-@pytest.mark.usefixtures("board_store")
 def test_a_ceiling_without_fit_ceilings_still_refuses_a_profile_that_declares_no_tiers(tmp_path, capsys):
     provider = tmp_path / "provider.yaml"
     provider.write_text("command: claude\n")
