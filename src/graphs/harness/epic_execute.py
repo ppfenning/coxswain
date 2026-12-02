@@ -748,7 +748,7 @@ def rescue_task(ctx: Ctx, item: Mapping[str, object], *, phase: str) -> dict[str
             ctx.checks,
             apply=apply,
             workdir=ctx.worktree_root / ctx.run_id,
-            env=checks_env(ctx, {}, phase, f"@rescue-{task}", environ=ctx.environ),
+            env=checks_env(ctx, {}, phase, f"@rescue-{task}"),
         )
     finally:
         # A rescue is one task under a run id of its own, so the run's whole temp directory goes with it.

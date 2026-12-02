@@ -286,7 +286,7 @@ def trim_phase(ctx: Ctx, phase: str) -> str | None:
             if before is None or after is None:
                 outcome = "refused (coverage floor)"
             else:
-                checks_ok = all_passed(run_checks(after_tree, ctx.checks, env=checks_env(ctx, {}, phase, "@trim", environ=ctx.environ))) if ctx.checks else True
+                checks_ok = all_passed(run_checks(after_tree, ctx.checks, env=checks_env(ctx, {}, phase, "@trim"))) if ctx.checks else True
                 if not (coverage_floor_holds(before, after) and checks_ok):
                     outcome = "refused (coverage floor)"
         finally:
