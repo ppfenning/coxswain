@@ -119,15 +119,21 @@ def vars_under_home(env: Mapping[str, str], names: tuple[str, ...], home: str) -
     return tuple(n for n in names if root and env.get(n) and (env[n].rstrip("/") == root or env[n].startswith(root + "/")))
 
 
+def leak_message(env: Mapping[str, str], names: tuple[str, ...], home: str) -> str | None:
+    """The failure text for a test that left a host-directory variable under `home`, or None when none did."""
+    leaked = vars_under_home(env, names, home)
+    return f"test left {', '.join(leaked)} pointing under the real home {home}" if leaked else None
+
+
 @pytest.fixture(autouse=True)
 def _isolate_host_dirs(monkeypatch):
     """No test inherits the host's XDG, uv or coxswain directories, and none may end pointing at the real home."""
     for name in HOST_DIR_VARS:
         monkeypatch.delenv(name, raising=False)
     yield
-    leaked = vars_under_home(os.environ, HOST_DIR_VARS, REAL_HOME)
-    if leaked:
-        pytest.fail(f"test left {', '.join(leaked)} pointing under the real home {REAL_HOME}")
+    message = leak_message(os.environ, HOST_DIR_VARS, REAL_HOME)
+    if message:
+        pytest.fail(message)
 
 
 @pytest.fixture(autouse=True)

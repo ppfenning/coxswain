@@ -103,8 +103,7 @@ def layout(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("HOME", str(user))
     monkeypatch.setenv("COXSWAIN_HOME", str(tmp_path / "coxhome"))
-    for var in ("AGENT_TOOLS_PROFILE", "XDG_DATA_HOME", "XDG_STATE_HOME"):
-        monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
     monkeypatch.setattr(cli, "_migrate_observe_hosts", lambda locs: [])
     monkeypatch.setattr(cli, "_migrate_tool_dir", lambda: None)  # never let a test reach the real uv tool dir
     calls = []

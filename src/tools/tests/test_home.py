@@ -102,8 +102,7 @@ def test_no_project_folder_segment():
 
 def test_edge_reads_record_and_writes_it(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
-    for name in ("COXSWAIN_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "AGENT_TOOLS_PROFILE"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
     first = resolve_here(flag=str(tmp_path / "elsewhere"))
     write_home_record(first)
     assert (tmp_path / ".config" / "agent-tools" / "home").read_text() == str(tmp_path / "elsewhere") + "\n"
