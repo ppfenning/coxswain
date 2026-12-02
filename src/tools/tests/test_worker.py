@@ -68,9 +68,28 @@ def test_status_says_who_holds_a_claim_and_when_one_has_lapsed():
         "claimable",
         "ship/p3: ready, epoch 0, 1 attempt(s), needs [os:macos]; claimable from 2026-11-20T10:01:00Z",
         "",
-        f"worker w1: up, 1 lane(s), [docker], beat {NOW}",
+        f"worker w1: up, 1 lane(s), [docker], beat {NOW} (0s ago)",
     ]
     assert worker_cli.status_lines([], [], NOW) == ["the phase queue is empty", "", "no worker has registered"]
+
+
+def test_status_reads_a_worker_s_standing_from_its_beat_age_not_its_stored_state():
+    stale = {"name": "host-b", "state": "up", "lanes": 1, "capabilities_json": ["docker"], "beat_at": "2026-11-20T09:58:00Z"}
+    gone = {"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": ["docker"], "beat_at": "2026-11-17T10:00:00Z",
+            "machine_id": "machine-a"}
+    unreadable = {"name": "host-c", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": ""}
+    assert worker_cli.status_lines([], [stale, gone, unreadable], NOW)[2:] == [
+        "worker host-b: stale, 1 lane(s), [docker], beat 2026-11-20T09:58:00Z (2m00s ago)",
+        "worker host-a: gone, 2 lane(s), [docker], beat 2026-11-17T10:00:00Z (3d00h ago), machine machine-a",
+        "worker host-c: gone, 1 lane(s), [], beat ",
+    ]
+
+
+def test_the_json_view_of_a_worker_carries_the_same_standing_as_its_text_line():
+    gone = {"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": [], "beat_at": "2026-11-17T10:00:00Z"}
+    up = {"name": "host-b", "state": "up", "lanes": 3, "capabilities_json": [], "beat_at": NOW}
+    assert [(v["state"], v["beat_age_s"], v["counted_lanes"]) for v in (worker_cli.worker_view(w, NOW) for w in (gone, up))] == [
+        ("gone", 259200, 0), ("up", 0, 3)]
 
 
 def test_status_shows_a_lapsed_claim_s_lost_run_and_whether_the_chair_marked_it():

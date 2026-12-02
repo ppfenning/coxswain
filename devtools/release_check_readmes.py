@@ -21,8 +21,21 @@ def old_to_new(current: set[str]) -> dict[str, str]:
     return {f"agent-{name[len('coxswain-'):]}": name for name in current if name.startswith("coxswain-")}
 
 
+_STATE_PATH_PREFIXES = ("XDG_STATE_HOME/", ".local/state/")
+
+
+def _in_state_path(text: str, start: int) -> bool:
+    """True when the mention is a directory segment of a state path, such as the ledger directory the code still writes."""
+    return text[:start].endswith(_STATE_PATH_PREFIXES)
+
+
 def _hits(text: str, mapping: Mapping[str, str]) -> list[tuple[int, str, str]]:
-    raw = [(m.start(), old) for old in mapping for m in re.finditer(rf"\b{re.escape(old)}\b", text)]
+    raw = [
+        (m.start(), old)
+        for old in mapping
+        for m in re.finditer(rf"\b{re.escape(old)}\b", text)
+        if not _in_state_path(text, m.start())
+    ]
     return sorted((text[:start].count("\n") + 1, old, f"rename {old} to {mapping[old]}") for start, old in raw)
 
 

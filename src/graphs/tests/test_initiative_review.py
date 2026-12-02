@@ -100,7 +100,7 @@ def test_a_revise_round_s_revision_is_the_one_task_of_its_own_phase():
     body = str(task["body"])
     assert body.startswith("Initiative review round 1 of ship asked for one revision of the initiative branch.")
     assert "- lib/copy.py: delete lib/copy.py" in body and "ship it" in body
-    assert task["surfaces"] == ["lib/copy.py"]
+    assert task["surfaces"] == []  # a revision is not fenced to the files the reviewers named
 
 
 def test_the_initiative_s_goal_is_its_own_prose():
@@ -193,7 +193,7 @@ CHECKS = """\
 cd src/tools && pytest -q -n auto
 # level: initiative
 cd src/tools && pytest -q -n auto
-pytest -q -rs smoke
+pytest -q -rfEs smoke
 pytest -q -n auto  # new model only
 """
 
@@ -201,10 +201,10 @@ pytest -q -n auto  # new model only
 def test_a_new_model_only_line_runs_at_its_level_and_the_old_model_s_list_leaves_it_out():
     parsed = repo_checks(CHECKS)
     whole = for_level(parsed, "initiative")
-    assert [c["cmd"] for c in whole] == ["cd src/tools && pytest -q -n auto", "pytest -q -rs smoke", "pytest -q -n auto"]
+    assert [c["cmd"] for c in whole] == ["cd src/tools && pytest -q -n auto", "pytest -q -rfEs smoke", "pytest -q -n auto"]
     assert whole[-1][NEW_MODEL_ONLY] is True and whole[-1]["name"] == "pytest -q -n auto"
     assert NEW_MODEL_ONLY not in whole[0]
-    assert [c["cmd"] for c in old_model_checks(parsed)] == ["cd src/tools && pytest -q -n auto", "pytest -q -rs smoke"]
+    assert [c["cmd"] for c in old_model_checks(parsed)] == ["cd src/tools && pytest -q -n auto", "pytest -q -rfEs smoke"]
 
 
 def test_the_suite_reads_the_tree_s_own_file(tmp_path):
@@ -212,7 +212,7 @@ def test_the_suite_reads_the_tree_s_own_file(tmp_path):
     assert [c["cmd"] for c in tree_gate_checks(landing, "ticket", tmp_path)] == ["sh gate.sh"]  # no file: the list alone
     (tmp_path / ".agent-checks").write_text(CHECKS, encoding="utf-8")
     assert [c["cmd"] for c in tree_gate_checks(landing, "ticket", tmp_path)] == [
-        "sh gate.sh", "cd src/tools && pytest -q -n auto", "pytest -q -rs smoke", "pytest -q -n auto"]
+        "sh gate.sh", "cd src/tools && pytest -q -n auto", "pytest -q -rfEs smoke", "pytest -q -n auto"]
     (tmp_path / ".agent-checks").write_bytes(b"\xff\xfe\x00bad")
     assert [c["cmd"] for c in tree_gate_checks(landing, "ticket", tmp_path)] == ["sh gate.sh"]
 
