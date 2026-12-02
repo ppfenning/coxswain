@@ -26,12 +26,13 @@ from typing import Literal
 from harness import phase_pick
 
 __all__ = [
-    "BEAT_S", "STALE_S", "ForgetVerdict", "Verdict", "forget", "forget_note", "machine_id", "parse_ioreg", "pick", "takeover",
-    "takeover_note",
+    "BEAT_S", "STALE_S", "UP_S", "ForgetVerdict", "Verdict", "counted_lanes", "forget", "forget_note", "machine_id",
+    "parse_ioreg", "pick", "standing", "takeover", "takeover_note",
 ]
 
 BEAT_S = 30  # how often a running worker beats its row
 STALE_S = 900  # a row not beaten for this long (thirty beats) is long lapsed: its worker is gone
+UP_S = 3 * BEAT_S  # a row beaten within this long (three beats) is up; the row records no lease, so the beat is the clock
 FALLBACK_FILE = "worker-machine-id"
 LINUX_FILES = ("/etc/machine-id", "/var/lib/dbus/machine-id")
 
@@ -63,6 +64,29 @@ def takeover(found: Mapping[str, object] | None, machine: str, now: str, stale_s
     except ValueError:  # a row with no readable beat has nothing to say it is live
         aged = True
     return "stale" if aged else "refused"
+
+
+def standing(row: Mapping[str, object], now: str) -> tuple[str, int | None]:
+    """Pure. A worker row's state at the store's `now` and its beat age in seconds. A stored `stopping` or `stopped`
+    is kept. Else the beat age says: up through `UP_S`, stale through `STALE_S`, gone beyond; an unreadable beat is
+    gone with no age."""
+    stored = str(row.get("state") or "")
+    try:
+        age = phase_pick.seconds(str(row.get("beat_at") or ""), now)
+    except ValueError:
+        return (stored, None) if stored in ("stopping", "stopped") else ("gone", None)
+    if stored in ("stopping", "stopped"):
+        return stored, age
+    if age <= UP_S:
+        return "up", age
+    if age <= STALE_S:
+        return "stale", age
+    return "gone", age
+
+
+def counted_lanes(row: Mapping[str, object], now: str) -> int:
+    """Pure. The lanes a row offers when its standing is up, else 0."""
+    return int(str(row.get("lanes") or 0)) if standing(row, now)[0] == "up" else 0
 
 
 ForgetVerdict = Literal["forget", "absent", "already", "live"]
