@@ -727,12 +727,11 @@ def _setup_migrate(a: argparse.Namespace) -> int:
         return _migrate_finish(a, locs)
     observed = _migrate_observe(locs, getattr(a, "to", None))
     plan = setup_migrate.migrate_plan(observed, locs)
-    host_plan = setup_migrate_hosts.host_migrate_plan(_migrate_observe_hosts(locs), locs)
+    # Another host's row belongs to --hosts: without it no host row is read and the plan names this machine only.
+    host_plan = setup_migrate_hosts.host_migrate_plan(_migrate_observe_hosts(locs), locs) if a.hosts else []
     if not a.apply:
         print(setup_migrate.render_plan(plan))
-        # Another host's row belongs to --hosts: the default plan names this machine only.
-        print("\n".join(setup_migrate_hosts.render_hosts_plan(host_plan))
-              if a.hosts else "other hosts' rows are not planned here; add --hosts to plan them")
+        print("\n".join(setup_migrate_hosts.render_hosts_plan(host_plan, a.hosts)))
         print("no changes made; run with --apply to migrate")
         return 0
     taken: list = []

@@ -177,9 +177,58 @@ def test_bare_command_changes_nothing_and_prints_the_closing_line(layout, capsys
 def test_the_host_plan_is_printed_only_with_hosts(layout, capsys):
     assert run() == 0
     out = capsys.readouterr().out
-    assert "add --hosts to plan them" in out and "rewrite_host_workspace" not in out
+    assert "add --hosts, on the chair's machine, to plan them" in out and "rewrite_host_workspace" not in out
     assert run(hosts=True) == 0
     assert "add --hosts" not in capsys.readouterr().out
+
+
+def two_stale_hosts(layout, monkeypatch):
+    """A store whose hosts table holds two other machines: host-a beats the monorepo checkout but its lane_hosts entry
+    is stale, host-b still beats a component checkout. Returns the list that records each read of the table."""
+    layout.profile.write_text(
+        layout.profile.read_text()
+        + "lane_hosts:\n  - name: host-a\n    ssh: ssh-a\n    workspace_dir: /old/a/ws\n"
+        + "  - name: host-b\n    ssh: ssh-b\n    workspace_dir: /old/b/ws\n"
+    )
+    (layout.user / "ws" / "runs").mkdir()
+    rows = [
+        {"name": "host-a", "ssh": "ssh-a", "state": "active", "beat_at": "2026-12-01T00:00:00Z",
+         "versions_json": json.dumps({"workspace_dir": "/new/a/ws", "repos": ["/new/a/installs/coxswain"]})},
+        {"name": "host-b", "ssh": "ssh-b", "state": "active", "beat_at": "2026-12-01T00:00:00Z",
+         "versions_json": json.dumps({"workspace_dir": "/new/b/ws", "repos": ["/old/b/coxswain-tools"]})},
+    ]
+    reads = []
+    monkeypatch.setattr(cli, "_migrate_observe_hosts", ORIGINAL_OBSERVE_HOSTS)
+    monkeypatch.setattr(cli.run_store, "hosts", lambda runs_dir: reads.append(runs_dir) or rows)
+    return reads
+
+
+def test_a_dry_run_without_hosts_plans_no_other_hosts_row_and_reads_none(layout, monkeypatch, capsys):
+    reads = two_stale_hosts(layout, monkeypatch)
+    before = (tree(layout.installs.parent), tree(layout.user))
+    assert run(dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert "rewrite_host_workspace" not in out and "remote_migrate" not in out
+    assert "add --hosts, on the chair's machine, to plan them" in out
+    assert reads == [] and (tree(layout.installs.parent), tree(layout.user)) == before
+
+
+def test_a_dry_run_with_hosts_plans_both_other_hosts_rows(layout, monkeypatch, capsys):
+    reads = two_stale_hosts(layout, monkeypatch)
+    before = (tree(layout.installs.parent), tree(layout.user))
+    assert run(dry_run=True, hosts=True) == 0
+    out = capsys.readouterr().out
+    assert any(line.startswith("host-a: rewrite_host_workspace:") for line in out.splitlines())
+    assert any(line.startswith("host-b: remote_migrate:") for line in out.splitlines())
+    assert "add --hosts" not in out and reads
+    assert (tree(layout.installs.parent), tree(layout.user)) == before
+
+
+def test_apply_without_hosts_reads_no_host_row_runs_no_host_step_and_says_so(layout, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "_migrate_observe_hosts", lambda locs: pytest.fail("host rows read"))
+    monkeypatch.setattr(cli, "_migrate_run_host_step", lambda step, locs: pytest.fail("host step ran"))
+    assert run(apply=True) == 0
+    assert "hosts: not touched; rerun with --apply --hosts on the chair's machine" in capsys.readouterr().out
 
 
 def repos_profile(layout, repos) -> None:

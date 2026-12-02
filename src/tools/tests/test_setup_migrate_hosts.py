@@ -105,14 +105,24 @@ def test_one_checkout_outside_installs_is_not_migrated():
 
 def test_no_hosts_is_empty_plan():
     assert host_migrate_plan([], LOCATIONS) == []
-    assert render_hosts_plan([]) == []
+    assert render_hosts_plan([], True) == []
+
+
+def test_without_hosts_the_plan_is_one_line_naming_the_flag_and_no_op():
+    stale = dataclasses.replace(LINUX_MIGRATED, profile_workspace_dir="/old/workspaces")
+    plan = host_migrate_plan([stale, MAC_OLD], LOCATIONS)
+    assert ops(plan) == [["rewrite_host_workspace"], ["remote_migrate"]]
+    (line,) = render_hosts_plan(plan, False)
+    assert "--hosts" in line and "chair's machine" in line
+    assert not any(op in line for op in ("rewrite_host_workspace", "remote_migrate", "skip", "print"))
+    assert render_hosts_plan([], False) == [line]
 
 
 def test_weird_alias_stays_one_argv_element_and_renders_quoted():
     weird = dataclasses.replace(MAC_OLD, ssh="we ird$host;name")
     (step,) = host_migrate_plan([weird], LOCATIONS)[0]
     assert step.argv == ["ssh", "we ird$host;name", "cox", "setup", "migrate", "--apply"]
-    (line,) = render_hosts_plan([[step]])
+    (line,) = render_hosts_plan([[step]], True)
     assert shlex.join(step.argv) in line
     assert "'we ird$host;name'" in line
 
@@ -121,7 +131,7 @@ def test_groups_never_mix_hosts():
     hosts = [LINUX_MIGRATED, MAC_OLD, dataclasses.replace(MAC_OLD, name="mac2", source="fallback")]
     plan = host_migrate_plan(hosts, LOCATIONS)
     assert [{step.host for step in group} for group in plan] == [{"linux1"}, {"mac1"}, {"mac2"}]
-    assert [line.split(":")[0] for line in render_hosts_plan(plan)] == ["linux1", "mac1", "mac2"]
+    assert [line.split(":")[0] for line in render_hosts_plan(plan, True)] == ["linux1", "mac1", "mac2"]
 
 
 def test_every_step_serialises_to_json():
