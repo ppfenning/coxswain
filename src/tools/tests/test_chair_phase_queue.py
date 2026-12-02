@@ -136,6 +136,15 @@ def test_the_tick_withdraws_the_ready_row_of_a_phase_whose_every_task_is_dropped
     assert [o for o in _ops(action["changes"]) if o[0] == "withdraw"] == [("withdraw", "ship", "p1")]  # p2 only moves up
 
 
+def test_only_a_phase_with_every_task_dropped_is_listed():
+    def row(phase, state, task_id):
+        return {"initiative": "ship", "phase": phase, "task_id": task_id, "state": state}
+
+    tasks = [row("p1", "dropped", "a"), row("p1", "dropped", "b"), row("p2", "dropped", "c"), row("p2", "ready", "d")]
+    assert chair_phase_queue.dropped_phases(tasks) == frozenset({("ship", "p1")})
+    assert chair_phase_queue.dropped_phases([]) == frozenset()
+
+
 def test_a_phase_with_a_dropped_and_a_ready_task_keeps_its_ready_row():
     initiatives = [_phase_initiative("ship", ("p1", [_task("t2", "p1")]))]
     tasks = [{"initiative": "ship", "phase": "p1", "task_id": "t1", "state": "dropped"},

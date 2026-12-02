@@ -3,6 +3,8 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from agent_tools import draft_apply, route_remove
 from agent_tools.store_cli import StateSet
 
@@ -109,6 +111,35 @@ def test_removal_finishes_the_unclaimed_queue_rows_after_the_files_and_the_mirro
     assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), queue_store([], calls)) == 0
     assert calls == [("demo", "stale", "operator")]
     assert "finished 2 phase-queue row(s) as removed" in capsys.readouterr().out
+
+
+def test_a_row_claimed_between_the_plan_and_the_finish_is_reported_and_exits_1(tmp_path, capsys):
+    ws = make_ws(tmp_path)
+    store = draft_apply.Store(
+        "store", lambda initiative: [{"initiative": initiative, "task_id": t, "state": "todo"} for t in "ab"],
+        lambda i, t, to, by, expected: StateSet({}), lambda initiative: (["demo/p1", "demo/p2"], []), lambda initiative, reason, by: 1,
+    )
+    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store) == 1
+    out = capsys.readouterr().out
+    assert "finished 1 phase-queue row(s) as removed" in out
+    assert "1 phase-queue row(s) were claimed before they could be finished" in out
+
+
+def test_a_queue_step_that_failed_is_not_retried_by_a_second_remove(tmp_path, capsys):
+    ws = make_ws(tmp_path)
+
+    def broken(initiative: str, reason: str, by: str) -> int:
+        raise RuntimeError("store down")
+
+    store = draft_apply.Store(
+        "store", lambda initiative: [{"initiative": initiative, "task_id": t, "state": "todo"} for t in "ab"],
+        lambda i, t, to, by, expected: StateSet({}), lambda initiative: (["demo/p1"], []), broken,
+    )
+    with pytest.raises(RuntimeError):
+        route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store)
+    capsys.readouterr()
+    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store) == 2
+    assert "no todo ticket to decline" in capsys.readouterr().out
 
 
 def test_a_dry_run_names_the_queue_rows_and_finishes_none(tmp_path, capsys):

@@ -27,6 +27,11 @@ def test_removal_plan_takes_unheld_rows_and_names_live_claims():
     assert store_phases.removal_plan([], "ship", AT) == ([], [])
 
 
+def test_removal_plan_takes_a_built_row_of_the_removed_initiative_only():
+    rows = [_r("parked", "built"), _r("other", "built", initiative="elsewhere")]
+    assert store_phases.removal_plan(rows, "ship", AT) == ([("ship", "parked")], [])
+
+
 @pytest.fixture
 def conn(store_url):
     c = open_store(store_url, AT)
@@ -50,3 +55,13 @@ def test_finish_removed_finishes_the_ready_row_and_leaves_the_claimed_one(conn):
     assert store_phases.get_row(conn, "ship", held)["state"] == "claimed"
     assert store_phases.claim_next(conn, "host-b", [], 1) is None
     assert store_phases.finish_removed(conn, "ship", "op", "obsolete") == 0
+
+
+def test_finish_removed_finishes_a_built_row_the_chair_would_queue_again(conn):
+    store_phases.apply_changes(conn, [_change("p1")], "chair")
+    p = conn.dialect.placeholder
+    conn.execute(f"UPDATE phase_queue SET state = 'built', lease_until = '' WHERE initiative = {p} AND phase = {p}", ("ship", "p1"))
+    assert store_phases.finish_removed(conn, "ship", "op", "obsolete") == 1
+    row = store_phases.get_row(conn, "ship", "p1")
+    assert (row["state"], row["outcome"], row["reason"]) == ("finished", "removed", "obsolete")
+    assert store_phases.claim_next(conn, "host-a", [], 1) is None

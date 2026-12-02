@@ -88,9 +88,16 @@ def _queue_plan(store: Store, initiative: str, reason: str | None) -> tuple[list
     return store.queue_plan(initiative)
 
 
-def _finish_queue(verb: str, initiative: str, by: str, store: Store, reason: str | None) -> None:
-    if reason is not None and store.mode == "store" and store.finish_queue is not None:
-        print(f"{verb}: {initiative}: finished {store.finish_queue(initiative, reason, by)} phase-queue row(s) as removed")
+def _finish_queue(verb: str, initiative: str, by: str, store: Store, reason: str | None, planned: int) -> int:
+    """Edge. Exit 0 when the store finished every row planned, STORE_STOPPED when a worker claimed one in between."""
+    if reason is None or store.mode != "store" or store.finish_queue is None:
+        return 0
+    finished = store.finish_queue(initiative, reason, by)
+    print(f"{verb}: {initiative}: finished {finished} phase-queue row(s) as removed")
+    if finished >= planned:
+        return 0
+    print(f"{verb}: {initiative}: {planned - finished} phase-queue row(s) were claimed before they could be finished; the claim stays live and its tasks are dropped.")
+    return STORE_STOPPED
 
 
 def _run(
@@ -117,9 +124,9 @@ def _run(
     initiative_path.write_bytes(plan.initiative_text.encode("utf-8"))
     print(f"{verb}: {initiative}: {', '.join(f'{task} {was} -> {to}' for task, was, to in plan.moves)}")
     stopped = _mirror(verb, initiative, plan, by, store)
-    if stopped == 0:
-        _finish_queue(verb, initiative, by, store, queue_reason)
-    return stopped
+    # A rerun finds no ticket left to drop and refuses, so a queue step that raises here is not retried by `remove`; the
+    # chair withdraws the ready row of a phase whose every task is dropped (`chair_phase_queue.dropped_phases`).
+    return stopped or _finish_queue(verb, initiative, by, store, queue_reason, len(unclaimed))
 
 
 def approve(

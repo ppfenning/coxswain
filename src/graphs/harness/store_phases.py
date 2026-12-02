@@ -249,11 +249,12 @@ def _key_of(row: Mapping[str, object]) -> Key:
 def removal_plan(rows: Sequence[Mapping[str, object]], initiative: str, now: str) -> tuple[list[Key], list[tuple[Key, str]]]:
     """Pure. For one initiative's phase rows: the (initiative, phase) keys a removal finishes, and the live claims as (key, worker).
 
-    A row nobody holds is `waiting`, `ready`, or `claimed` with a lapsed lease (the lane that held it is gone). A live
-    claim has a worker on it now, so the removal waits for it. Finished, withdrawn and `built` rows are left alone."""
+    A row nobody holds is `waiting`, `ready`, `built` (an older worker's park, which the chair would queue again), or
+    `claimed` with a lapsed lease (the lane that held it is gone). A live claim has a worker on it now, so the removal
+    waits for it. Finished and withdrawn rows are left alone."""
     mine = [r for r in rows if r["initiative"] == initiative]
     live = [r for r in mine if r["state"] == "claimed" and str(r["lease_until"]) >= now]
-    free = [r for r in mine if r["state"] in ("waiting", "ready") or (r["state"] == "claimed" and str(r["lease_until"]) < now)]
+    free = [r for r in mine if r["state"] in ("waiting", "ready", "built") or (r["state"] == "claimed" and str(r["lease_until"]) < now)]
     return [_key_of(r) for r in free], [(_key_of(r), str(r["claimed_by"])) for r in live]
 
 
@@ -273,7 +274,7 @@ def finish_removed(conn: Connection, initiative: str, by: str, reason: str) -> i
             conn.execute(
                 f"UPDATE phase_queue SET state = 'finished', outcome = 'removed', reason = {p}, lease_until = '', "
                 f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} "
-                f"AND (state IN ('waiting', 'ready') OR (state = 'claimed' AND lease_until < {p}))",
+                f"AND (state IN ('waiting', 'ready', 'built') OR (state = 'claimed' AND lease_until < {p}))",
                 (reason, now, by, i, ph, now),
             )
             for i, ph in free
