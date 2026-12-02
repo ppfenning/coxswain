@@ -19,6 +19,7 @@ import time
 
 import pytest
 
+from harness.lane_workers import task_gate_workers
 from smoke import plan
 
 psycopg = pytest.importorskip("psycopg")
@@ -160,6 +161,30 @@ def test_cox_route_launch_runs_an_epic_offline_and_its_phase_lands_on_main(launc
     assert land.returncode == 0, land.stdout + land.stderr
     assert sandbox.git(repo.origin, "show", f"main:{NOTE}") == "ok"
     assert sandbox.store_row(INITIATIVE, TASK)["state"] == "done"
+
+
+LEVEL_WORKERS_VAR, CAPACITY, PARALLEL = "COX_LANE_CAPACITY", 2, 3
+
+
+@pytest.mark.parametrize("stated", [True, False], ids=["capacity-stated", "no-capacity"])
+def test_an_epic_level_check_prints_the_gate_share_or_none_without_a_capacity(launchable, repo, stated):
+    """The level check runs alone, so a stated capacity gives it the cores over the capacity, where a task check
+    gets them over capacity times the parallel tasks; with none stated it gets no worker count, not the task share."""
+    sandbox = launchable.sandbox
+    cores = os.cpu_count() or 1
+    task_share, gate_share = task_gate_workers(cores, CAPACITY, PARALLEL)
+    if task_share == gate_share:
+        pytest.skip(f"{cores} core(s) give a task check and the level check the same share")
+    provider = sandbox.home / ".config" / "agent-tools" / "provider.yaml"
+    provider.write_text(provider.read_text(encoding="utf-8") + f"max_parallel: {PARALLEL}\n", encoding="utf-8")
+    # `cox route launch epic` states its own capacity unless the variable is set, even empty.
+    sandbox.env[LEVEL_WORKERS_VAR] = str(CAPACITY) if stated else ""
+    sandbox.env.pop("PYTEST_XDIST_AUTO_NUM_WORKERS", None)
+    _filed(sandbox)
+    _responses(launchable)
+    assert SUMMARY.format(run="ship-1") in _launched(sandbox, "ship-1")
+    printed = (sandbox.home / "level-workers.txt").read_text(encoding="utf-8").strip()
+    assert printed == (f"workers=[{gate_share}]" if stated else "workers=[]"), printed
 
 
 def test_a_run_whose_runner_cannot_be_built_ends_in_error_and_frees_its_lease(launchable, repo):

@@ -527,7 +527,7 @@ def make_launchable(sandbox: Sandbox, repo_path: Path, tmp_path: Path, extra: di
     cartridges, worktrees = tmp_path / "cartridges", tmp_path / "worktrees"
     shutil.copytree(ROOT / "src" / "cartridges" / "cartridges" / "base", cartridges / "base")
     (cartridges / TEAM).mkdir()
-    (cartridges / TEAM / "cartridge.yaml").write_text(plan.team_cartridge_text(TEAM, str(worktrees), plan.smoke_checks(str(sandbox.home / "lane-env.txt"))), encoding="utf-8")
+    (cartridges / TEAM / "cartridge.yaml").write_text(plan.team_cartridge_text(TEAM, str(worktrees), plan.smoke_checks(str(sandbox.home / "lane-env.txt")), plan.level_checks(str(sandbox.home / "level-workers.txt"))), encoding="utf-8")
     # The target repository's own venv, holding the probe `lane-probe` looks for; git ignores it, as a real one is.
     probe = repo_path / ".venv" / "bin" / plan.LANE_PROBE
     probe.parent.mkdir(parents=True)

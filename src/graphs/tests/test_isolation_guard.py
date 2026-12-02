@@ -42,4 +42,4 @@ def test_changed_cwd_is_reported():
 def test_every_guarded_module_exists_beside_this_file():
     here = Path(__file__).parent
     assert [name for name in GUARDED_MODULES if not (here / f"{name}.py").is_file()] == []
-    assert len(set(GUARDED_MODULES)) == len(GUARDED_MODULES) == 11
+    assert len(set(GUARDED_MODULES)) == len(GUARDED_MODULES) == 10

@@ -505,7 +505,7 @@ def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smo
 
 # L3: the worker count each check is spawned with. Three lanes share the machine, so the lane builds THREADS // 3 = 2
 # tasks at once: a task check gets cores // (2 * 3) workers and the phase smoke, which runs alone, cores // 3. On a machine
-# under 6 cores both are 1; that the two differ is proven by test_lane_workers.py and test_checks_env_gate.py, and this
+# under 6 cores both are 1; that the two differ is proven by test_lane_workers.py, and this
 # test proves each count reaches the spawned check on any machine.
 XDIST_VAR, LANES = "PYTEST_XDIST_AUTO_NUM_WORKERS", 3
 RECORD = f'echo "${XDIST_VAR}" >> {{marks}}/{{name}}'
