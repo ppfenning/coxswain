@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from agent_tools.chair_kinds import LEASE_PREFIX, QUEUE_KINDS
+from harness import worker_identity
 
-__all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines"]
+__all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines", "worker_lines"]
 
 _RELEASED = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -95,14 +96,36 @@ def all_live(queued: frozenset[str], kinds: Mapping[str, Standing]) -> bool:
     return all(kinds.get(kind, Standing("absent")).state == "live" for kind in queued)
 
 
+def _beat(age_s: int | None) -> str:
+    return f"beat {_span(age_s)} ago" if age_s is not None else "beat unreadable"
+
+
+def worker_lines(workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
+    """Pure. The phase workers at the store's `now` (a stamp): one line each with standing, lanes and beat age, then the
+    capacity the chair counts. Only an up worker's lanes count (`worker_identity.counted_lanes`); the others are named.
+    No rows give no lines, not a zero."""
+    if not workers:
+        return []
+    seen = [(row, *worker_identity.standing(row, now)) for row in workers]
+    counted = sum(worker_identity.counted_lanes(row, now) for row in workers)
+    left = [f"{row.get('name')} {state} ({_beat(age)})" for row, state, age in seen if state != "up"]
+    total = f"  counted capacity: {counted} lane(s)" + (f"; left out: {', '.join(left)}" if left else "")
+    return [
+        "phase workers:",
+        *(f"  {row.get('name')}: {state}, {row.get('lanes')} lane(s), {_beat(age)}" for row, state, age in seen),
+        total,
+    ]
+
+
 def status_lines(
     queued: frozenset[str], chair: LeaseRow | None, rows: Sequence[LeaseRow], now: datetime,
-    units: Mapping[str, str] | None = None,
+    units: Mapping[str, str] | None = None, workers: Sequence[Mapping[str, object]] = (), worker_now: str = "",
 ) -> list[str]:
-    """Pure. The status: the setting, the chair lease, one line per kind, the units' states when known, and the queues.
+    """Pure. The status: the setting, the chair lease, one line per kind, the phase workers when any are registered, the
+    units' states when known, and the queues.
 
     `rows` are the `chair:<kind>` lease rows; `units` maps a unit (or launchd label) to its state, None when the
-    platform has none to read."""
+    platform has none to read. `workers` are the `workers` rows and `worker_now` the store's stamp they are aged on."""
     by_kind = {row.name.removeprefix(LEASE_PREFIX): row for row in rows if row.name.startswith(LEASE_PREFIX)}
     listed = ", ".join(k for k in QUEUE_KINDS if k in queued) or "none (the tick plans every kind)"
     lines = [
@@ -115,6 +138,7 @@ def status_lines(
         standing = kind_standing(by_kind.get(kind), now)
         mark = "listed" if kind in queued else "not listed"
         lines.append(f"  {lease_line(f'{LEASE_PREFIX}{kind} ({mark})', standing)}")
+    lines.extend(worker_lines(workers, worker_now))
     if units is not None:
         lines.append("units:")
         lines.extend(f"  {name}: {state or 'unknown'}" for name, state in units.items())
