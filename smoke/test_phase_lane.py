@@ -501,3 +501,41 @@ def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smo
     assert not _owner(sandbox, "SELECT 1 FROM review_rounds WHERE initiative = %s", args=(INITIATIVE,))[0]
     assert f"lane: the phase smoke at {commits[-1]['sha'][:12]} failed" in _run_log(sandbox, run_id)
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
+
+
+NAMES_VARIABLE = "COXSWAIN_CLEAN_DENY"
+
+
+def _needing_names(sandbox, repo) -> None:
+    (repo.path / ".agent-checks").write_text("python .github/check_clean.py . --require-names\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "check the privacy names")
+
+
+def test_a_claimed_phase_whose_checks_need_unset_privacy_names_refuses_before_any_task_builds(lane_machine):
+    """The worker claims the phase, and its lane refuses at the start: `COXSWAIN_CLEAN_DENY` is unset in the worker's
+    environment, as under a systemd unit, so the privacy check could not run. No task is built and no worktree made."""
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    _needing_names(sandbox, repo)
+    unset = {k: v for k, v in env.items() if k != NAMES_VARIABLE}
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    worker = Worker(sandbox, unset, "once", "--name", name)
+    worker.proc.wait(timeout=300)
+    logs = worker.said() + "".join(p.read_text(encoding="utf-8") for p in (sandbox.workspace / "runs").glob("*.log"))
+
+    assert NAMES_VARIABLE in logs and "the lane's checks could not run" in logs, logs[-3000:]
+    assert _steps(sandbox) == []
+    assert not launchable.worktrees.exists() or not any(launchable.worktrees.iterdir())
+    assert sandbox.git(repo.origin, "branch", "--list", BRANCH) == ""  # the phase branch was never pushed
+    assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
+
+
+def test_a_claimed_phase_with_usable_privacy_names_gets_past_the_check_and_builds(lane_machine):
+    sandbox, repo, name, env, _, launchable = lane_machine
+    _needing_names(sandbox, repo)
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    worker = Worker(sandbox, {**env, NAMES_VARIABLE: "acme|globex"}, "once", "--name", name)
+    worker.proc.wait(timeout=300)
+
+    assert "the lane's checks could not run" not in worker.said(), worker.said()[-3000:]
+    assert _steps(sandbox), worker.said()[-3000:]

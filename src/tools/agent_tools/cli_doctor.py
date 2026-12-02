@@ -685,9 +685,19 @@ def _doctor_steward_rows(profile: dict | None) -> list[dict]:
     return [doctor.steward_row(chair_facts.steward_asked_for(raw))]
 
 
-def _is_lane_host(rows: list[dict], name: str) -> bool:
-    """Pure. A hosts row for `name` that is active and carries a capacity above zero."""
-    return any(r.get("name") == name and r.get("state") == "active" and int(r.get("capacity") or 0) > 0 for r in rows)
+def _host_labels(name: str) -> frozenset[str]:
+    """Pure. A host name and its short form, lowercased, so `host-a` and `host-a.example` meet."""
+    lowered = name.strip().lower()
+    short = "" if lowered.replace(".", "").isdigit() else lowered.split(".")[0]  # an address has no short form
+    return frozenset({lowered, short} - {""})
+
+
+def _is_lane_host(rows: list[dict], declared: tuple[str, ...], local: tuple[str, ...]) -> bool:
+    """Pure. Whether any of this machine's names (`local`) is a profile-declared lane host, or an active hosts row with a
+    capacity above zero. A name matches by its lowercase form or its short form, so an FQDN row meets the short hostname."""
+    mine = frozenset().union(*(_host_labels(n) for n in local))
+    tabled = [str(r.get("name") or "") for r in rows if r.get("state") == "active" and int(r.get("capacity") or 0) > 0]
+    return any(_host_labels(n) & mine for n in (*declared, *tabled))
 
 
 def _doctor_privacy_names_rows(profile: dict | None) -> list[dict]:
@@ -699,7 +709,10 @@ def _doctor_privacy_names_rows(profile: dict | None) -> list[dict]:
         return [doctor._skip("privacy check names")]
     from agent_tools import lander_cli
 
-    lane_host = _is_lane_host(run_store.hosts(Path(workspace).expanduser() / "runs"), socket.gethostname())
+    declared = lane_hosts.parse_lane_hosts(profile or {})
+    declared_names = () if isinstance(declared, lane_hosts.LaneHostError) else tuple(h.name for h in declared)
+    lane_host = _is_lane_host(run_store.hosts(Path(workspace).expanduser() / "runs"), declared_names,
+                              (socket.gethostname(), socket.getfqdn()))
     home = Path.home()
     unit_paths = [chair_service.unit_path(home), chair_service.chair_plist_path(home), lander_cli.unit_path(home)]
     unit_texts = [unit_env.decode_text(_read_bytes_or_none(path)) for path in unit_paths]
