@@ -57,7 +57,7 @@ from agent_tools.cli_lazy import (
     store_cli,
     work_state,
 )
-from agent_tools.cli_route_sync import _after_ids, _initiative_token
+from agent_tools.cli_route_sync import _after_ids, _initiative_token, _names_filing
 from agent_tools.cli_runs import _lane_live, _run_short_ids, _run_slug
 from agent_tools.cli_runs_fetch import _runs_dir_for_land
 from agent_tools.cli_usage import _resolved_gate_level, _usage_assessment
@@ -494,6 +494,9 @@ def _route_edit(a: argparse.Namespace) -> int:
     runs_dir, reason = _runs_dir_for_land(a)
     if runs_dir is None:
         print(f"route: {reason}")
+        return 2
+    written = a.body if a.body is not None else (_read_text_or_none(Path(a.body_file)) if a.body_file else a.note)
+    if _names_filing(a.title or "", written or "", flag_offered=False) is None:
         return 2
     now = _now_iso()
     live = _live_runs(runs_dir, now)
