@@ -94,3 +94,37 @@ def test_a_decompose_argv_ends_in_the_actions_ceilings():
 def test_a_launch_argv_without_ceilings_passes_neither_flag(action):
     argv = argv_for(action)  # type: ignore[arg-type]
     assert "--tier-ceiling" not in argv and "--effort-ceiling" not in argv
+
+
+_LITERAL = {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": True}
+_CHEAP_LOW = {"tier_ceiling": "cheap", "effort_ceiling": "low"}
+_HOLD = {"land": {"repo": "repo-a", "pr": 1, "commit": "abc"}, "failing_command": ["pytest"], "tail": "boom", "cause": "smoke_failed"}
+
+
+def _literal_launches(**limits) -> list[dict]:
+    facts = {**_facts("go"), "limits": {**_LITERAL, **limits}}
+    return [a for a in plan_tick(facts, _NOW) if a["kind"] == "launch_epic"]  # type: ignore[arg-type]
+
+
+def test_literal_go_degraded_limits_plan_capped_launches_stamped_with_the_ceilings():
+    launches = _literal_launches(**_CHEAP_LOW)
+    assert 1 <= len(launches) <= 2
+    assert all(_CHEAP_LOW.items() <= a.items() for a in launches)
+
+
+def test_literal_limits_without_go_degraded_stamp_neither_key():
+    launches = _literal_launches(go_degraded=False)
+    assert launches
+    assert all(_CEILING_KEYS.isdisjoint(a) for a in launches)
+
+
+def test_a_launch_cap_of_zero_plans_no_launch():
+    assert _literal_launches(launch_cap=0, **_CHEAP_LOW) == []
+
+
+def test_a_smoke_hold_plans_no_launch_even_when_go_degraded():
+    assert _literal_launches(smoke_hold=_HOLD, **_CHEAP_LOW) == []
+
+
+def test_a_hard_stop_plans_no_launch():
+    assert _literal_launches(hard_stop=True, **_CHEAP_LOW) == []
