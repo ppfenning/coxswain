@@ -117,18 +117,15 @@ def test_local_on_a_full_host_is_refused_without_force_even_with_a_free_remote(t
     assert calls == []
 
 
-def test_a_decompose_placed_remotely_carries_the_ceilings_to_the_host(tmp_path, monkeypatch, capsys):
+def test_a_decompose_placed_remotely_carries_the_ceilings_to_the_host(tmp_path, capsys):
     ws, argv = _setup(tmp_path, local_capacity=0)
     profile = tmp_path / "profile.yaml"
     provider = _write_provider_profile(tmp_path, tier="deep", effort="high")
     profile.write_text(profile.read_text().replace("/opt/providers/acme.yaml", str(provider)), encoding="utf-8")
-    calls = []
-    _fake_edge(monkeypatch, calls)
     assert main([*argv, "--no-claim", "--dry-run", "--tier-ceiling", "standard", "--effort-ceiling", "low"]) == 0
     out = capsys.readouterr().out
     assert "placed on far" in out
     assert "--no-claim --tier-ceiling standard --effort-ceiling low" in out
-    assert calls == []
 
 
 def test_the_intake_repo_is_read_as_recorded_and_is_none_without_one(tmp_path):

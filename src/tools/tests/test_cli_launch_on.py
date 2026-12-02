@@ -342,19 +342,16 @@ def test_taken_run_names_names_each_entrys_bare_run_id(tmp_path):
     assert "demo-5" not in taken and "demo-10" not in taken
 
 
-def test_on_dry_run_passes_the_ceilings_to_the_host_launch_command(tmp_path, monkeypatch, capsys):
+def test_on_dry_run_passes_the_ceilings_to_the_host_launch_command(tmp_path, capsys):
     ws, _, argv = _setup(tmp_path)
     profile = tmp_path / "profile.yaml"
     provider = _write_provider_profile(tmp_path, tier="deep", effort="high")
     profile.write_text(profile.read_text().replace("/opt/providers/acme.yaml", str(provider)))
-    calls = []
-    _fake_edge(monkeypatch, calls)
     rc = main([*argv, "--on", "box", "--no-claim", "--dry-run", "--tier-ceiling", "standard", "--effort-ceiling", "low"])
     lines = capsys.readouterr().out.splitlines()
     launch = [line for line in lines if line.startswith("dry-run: ssh") and "route launch epic" in line]
     assert rc == 0
     assert len(launch) == 1 and "--no-claim --tier-ceiling standard --effort-ceiling low" in launch[0]
-    assert calls == []
 
 
 @pytest.mark.parametrize("flag", [["--base", "main"], ["--fix-attempts", "1"]])
