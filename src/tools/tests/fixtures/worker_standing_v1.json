@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "at": "2026-12-01T12:00:00Z",
+  "workers": [
+    {
+      "name": "worker-a",
+      "state": "up",
+      "lanes": 4,
+      "counted_lanes": 4,
+      "beat_at": "2026-12-01T11:59:40Z",
+      "beat_age_s": 20,
+      "machine_id": "host-a"
+    },
+    {
+      "name": "worker-b",
+      "state": "stale",
+      "lanes": 2,
+      "counted_lanes": 0,
+      "beat_at": "2026-12-01T11:58:00Z",
+      "beat_age_s": 120,
+      "machine_id": "host-b"
+    },
+    {
+      "name": "worker-c",
+      "state": "gone",
+      "lanes": 2,
+      "counted_lanes": 0,
+      "beat_at": "2026-11-28T12:00:00Z",
+      "beat_age_s": 259200,
+      "machine_id": "host-c"
+    }
+  ]
+}
