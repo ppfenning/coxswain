@@ -167,20 +167,22 @@ def unwritten(rounds: Sequence[Round], step: Step) -> Round | None:
 
 
 def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, progress: Progress, cap: int = CAP,
-             spent: float = 0.0, budget: float = 0.0, output: Mapping[str, object] | None = None) -> tuple[str, str]:
-    """The (verdict, reason) the lane writes for round `number`, whose review (`output`, the `phase-review` result) said
-    `verdict`: as it said, except a revise the budget cannot buy (`next` would finish it). That is written as the
-    quarantine it comes to, unless every finding and objection of the review is fat or style (`deferred_fat`): then
-    the phase is approved and the reason lists the fat left, which the next review reads as a previous round's."""
+             spent: float = 0.0, budget: float = 0.0, output: Mapping[str, object] | None = None
+             ) -> tuple[str, str, list[dict[str, str]] | None]:
+    """The (verdict, reason, left) the lane writes for round `number`, whose review (`output`, the `phase-review`
+    result) said `verdict`: as it said, except a revise the budget cannot buy (`next` would finish it). That is
+    written as the quarantine it comes to, unless every finding and objection of the review is fat or style
+    (`deferred_fat`): then the phase is approved and the reason lists the fat left, which the next review reads as a
+    previous round's. `left` is that fat, the one source of the reason and of the follow-up; None for any other round."""
     if verdict != "revise":
-        return verdict, reason
+        return verdict, reason, None
     step = next([*rounds, Round(number, "revise", reason)], progress, cap, spent, budget)
     if step.action != "finish":
-        return verdict, reason
+        return verdict, reason, None
     left = deferred_fat(_part(output or {}, "review"), _part(output or {}, "adversary"))
     if left is not None:
-        return "approve", f"{FAT_LEFT}{deferred_fat_row(left)['output']}"
-    return "quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT
+        return "approve", f"{FAT_LEFT}{deferred_fat_row(left)['output']}", left
+    return "quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT, None
 
 
 def revision_id(phase: str, number: int) -> str:

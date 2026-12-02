@@ -100,7 +100,6 @@ from pathlib import Path
 from typing import Any, cast
 
 from graphs._contract import ContractViolation
-from graphs.delivery.review_fat import deferred_fat
 from harness import (
     initiative_review,
     lane_feedback,
@@ -964,8 +963,9 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
         return False
     cost = pending_usd + _cost(lane, [f"{c.phase}-review-{number}"])
     spent = sum(r.cost_usd for r in held) + cost
-    verdict, reason = review_loop.recorded(rounds, number, str(result.get("verdict") or ""), str(result.get("reason") or ""),
-                                           progress, spent=spent, budget=lane.budget, output=result)
+    verdict, reason, left = review_loop.recorded(rounds, number, str(result.get("verdict") or ""),
+                                                 str(result.get("reason") or ""), progress, spent=spent,
+                                                 budget=lane.budget, output=result)
     revision = ({} if verdict != "revise" else review_loop.revision_task(number, result) if lane.rows_phase is None
                 else initiative_review.revision_task(c.initiative, number, result))
     decided = round_row(initiative=c.initiative, phase=lane.scope, round_=number, verdict=verdict, reason=reason,
@@ -974,11 +974,14 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     written = lane.put(rows, result, rounds=[decided])
     lane.log(f"lane: review round {number} at {tip[:12]}: {verdict}" + (f": {' '.join(reason.split())[:300]}" if reason else "")
              + ("" if written else "; not written, the claim is gone"))
-    if written and verdict == "approve" and reason.startswith(review_loop.FAT_LEFT):
-        # A cap approval over fat: the fat is filed as an intake; a filing that fails never touches the approval.
-        left = deferred_fat(cast("Mapping[str, Any] | None", result.get("review")), cast("Mapping[str, Any] | None", result.get("adversary")))
-        if filed := file_phase_fat_follow_up(ctx, c.phase, left):
-            lane.log(f"lane: filed the fat the review left at the cap: {filed}")
+    # A cap approval over fat: the fat is filed as an intake, the `left` that built the approval's reason. The
+    # initiative review files none: it reads the fat earlier phases left, and a second filing would repeat it.
+    # The round is written before the intake: a lane that dies between the two leaves an approve and no intake,
+    # and the reason string, which `initiative_review.fat_left` reads, is then the only record. That is tolerable;
+    # a filing that fails never touches the approval.
+    if written and left is not None and c.phase != initiative_review.QUEUE_PHASE and (
+            filed := file_phase_fat_follow_up(ctx, c.phase, left)):
+        lane.log(f"lane: filed the fat the review left at the cap: {filed}")
     return written
 
 

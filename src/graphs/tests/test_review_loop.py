@@ -107,9 +107,9 @@ def test_a_reopened_episode_gets_its_own_three_rounds():
 def test_recorded_writes_a_revise_the_budget_cannot_buy_as_its_quarantine():
     rounds = _rounds("revise", "revise")
     assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3])) == (
-        "quarantine", f"{BUDGET_SPENT}: dup")
-    assert review_loop.recorded(rounds[:1], 2, "revise", "dup", Progress.of([1], [2])) == ("revise", "dup")
-    assert review_loop.recorded(rounds, 3, "approve", "fine", Progress()) == ("approve", "fine")
+        "quarantine", f"{BUDGET_SPENT}: dup", None)
+    assert review_loop.recorded(rounds[:1], 2, "revise", "dup", Progress.of([1], [2])) == ("revise", "dup", None)
+    assert review_loop.recorded(rounds, 3, "approve", "fine", Progress()) == ("approve", "fine", None)
 
 
 def _output(*kinds: str, objection: str = "") -> dict:
@@ -123,12 +123,14 @@ def _output(*kinds: str, objection: str = "") -> dict:
 def test_recorded_approves_a_cap_round_that_asks_only_for_fat_and_style():
     rounds = _rounds("revise", "revise")
     assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3]), output=_output("fat", "style")) == (
-        "approve", f"{BUDGET_SPENT}, only fat left: fat A8: a fat ask (t.py); style A8: a style ask (t.py)")
+        "approve", f"{BUDGET_SPENT}, only fat left: fat A8: a fat ask (t.py); style A8: a style ask (t.py)", [
+            {"kind": "fat", "charter_principle": "A8", "detail": "a fat ask", "file": "t.py"},
+            {"kind": "style", "charter_principle": "A8", "detail": "a style ask", "file": "t.py"}])
 
 
 def test_recorded_quarantines_a_cap_round_with_any_other_ask():
     rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
-    quarantine = ("quarantine", f"{BUDGET_SPENT}: dup")
+    quarantine = ("quarantine", f"{BUDGET_SPENT}: dup", None)
     assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("fat", "correctness")) == quarantine
     assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("goal")) == quarantine
     assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("fat", objection="correctness")) == quarantine
@@ -138,7 +140,7 @@ def test_recorded_quarantines_a_cap_round_with_any_other_ask():
 
 def test_recorded_leaves_a_fat_only_round_below_the_cap_a_revise():
     assert review_loop.recorded(_rounds("revise"), 2, "revise", "dup", Progress.of([1], [2]), output=_output("fat")) == (
-        "revise", "dup")
+        "revise", "dup", None)
 
 
 def test_rounds_of_reads_store_rows_in_round_order():

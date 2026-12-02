@@ -74,10 +74,20 @@ def test_the_evidence_row_lists_each_deferred_finding() -> None:
 
 
 def _at_the_cap(output: dict) -> tuple[str, str]:
-    """`recorded` for round 3 of a phase whose rounds 1 and 2 revised and were each revised."""
-    return review_loop.recorded(
+    """`recorded`'s (verdict, reason) for round 3 of a phase whose rounds 1 and 2 revised and were each revised."""
+    verdict, reason, _ = review_loop.recorded(
         [Round(1, "revise"), Round(2, "revise")], 3, "revise", "still open", Progress.of([1, 2], []), output=output
     )
+    return verdict, reason
+
+
+def test_a_cap_round_hands_back_the_fat_its_reason_lists_and_none_otherwise() -> None:
+    rounds, progress = [Round(1, "revise"), Round(2, "revise")], Progress.of([1, 2], [])
+    fat = {"review": _review(_finding("fat"))}
+    assert review_loop.recorded(rounds, 3, "revise", "still open", progress, output=fat)[2] == deferred_fat(fat["review"], None)
+    bad = {"review": _review(_finding("correctness"))}
+    assert review_loop.recorded(rounds, 3, "revise", "still open", progress, output=bad)[2] is None
+    assert review_loop.recorded(rounds, 3, "approve", "fine", progress, output=fat)[2] is None
 
 
 def test_a_cap_round_of_only_fat_is_approved_with_the_fat_in_its_reason() -> None:
