@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from graphs.delivery import phase_review
-from graphs.delivery.review_fat import deferred_fat, deferred_fat_text
+from graphs.delivery.lifecycle_schemas import ADVERSARY_SCHEMA, REVIEW_SCHEMA
+from graphs.delivery.review_fat import deferred_fat, deferred_fat_text, not_carried
 from harness import initiative_review
 from harness.review_loop import FAT_LEFT
 
@@ -14,6 +15,14 @@ def _finding(kind: str, principle: str = "A8", detail: str = "a test per branch"
 
 def _objection(kind: str, claim: str = "the helper is unused") -> dict:
     return {"claim": claim, "why_wrong": "nothing calls it", "kind": kind}
+
+
+def test_both_schemas_require_a_kind_from_the_four_values() -> None:
+    finding = REVIEW_SCHEMA["properties"]["findings"]["items"]
+    objection = ADVERSARY_SCHEMA["properties"]["objections"]["items"]
+    for item in (finding, objection):
+        assert "kind" in item["required"]
+        assert item["properties"]["kind"]["enum"] == ["correctness", "goal", "fat", "style"]
 
 
 def test_all_fat_findings_defer_with_the_item_shape() -> None:
@@ -42,6 +51,13 @@ def test_no_findings_and_no_objections_never_defer() -> None:
 
 def test_a_finding_without_a_kind_never_defers() -> None:
     assert deferred_fat([{"charter_principle": "A1", "detail": "d", "file": ""}], []) is None
+
+
+def test_fat_an_earlier_phase_already_left_is_not_filed_again() -> None:
+    again = deferred_fat([_finding("fat"), _finding("fat", "A1", "split it", "src/c.py")], []) or []
+    carried = ["p1: fat A8: a test per branch (src/a.py)"]
+    assert not_carried(again, carried) == [again[1]]
+    assert not_carried(again, []) == again
 
 
 def test_the_deferred_text_lists_each_deferred_finding() -> None:

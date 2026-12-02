@@ -31,6 +31,11 @@ def deferred_fat(findings: Sequence[Mapping[str, Any]], objections: Sequence[Map
     return [_deferred_item(item) for item in items] if deferrable else None
 
 
+def not_carried(deferred: Sequence[Mapping[str, str]], carried: Sequence[str]) -> list[Mapping[str, str]]:
+    """The deferred findings no `carried` line (the fat earlier phases left) already lists, so each is filed once."""
+    return [item for item in deferred if not any(deferred_fat_text([item]) in line for line in carried)]
+
+
 def deferred_fat_text(deferred: Sequence[Mapping[str, str]]) -> str:
     """One line listing what a cap round deferred."""
     return "; ".join(

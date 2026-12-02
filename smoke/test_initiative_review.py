@@ -257,8 +257,18 @@ def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_fil
                                          revise_1_review_1=APPROVE, revise_2_review_1=APPROVE),
                          "build@revise-1": _build("fix", "notes/fix.txt"), "build@revise-2": _build("more", "notes/more.txt")})
     _phases_built_and_merged(sandbox, env, name, clone)
+    _two_revisions_then_the_cap_round(sandbox, env, name)
+    intakes = sorted((sandbox.workspace / "intake").glob("*cleanup-after-phase*.md"))
+    assert len(intakes) == 1, intakes
+    text = intakes[0].read_text(encoding="utf-8")
+    assert f"after: [{INITIATIVE}]" in text and "- fat in notes/a.txt: A8: delete notes/a.txt" in text, text
+
+
+def _two_revisions_then_the_cap_round(sandbox, env: dict[str, str], name: str) -> None:
+    """Rounds 1 and 2 of the initiative review each ask for a revision, built and merged, and the review queues again;
+    round 3 is the cap and approves over the fat it lists, with the reason the lane records."""
     _queued_review(sandbox)
-    for n in (1, 2):  # rounds 1 and 2 each ask for a revision, which is built and merged, and the review queues again
+    for n in (1, 2):
         out = _claim_once(sandbox, env, name)
         assert f"finished revised: the initiative review's round {n} asked for revise-{n}" in out, out
         _tick(sandbox)
@@ -274,10 +284,29 @@ def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_fil
     (reason,) = _owner(sandbox, "SELECT reason FROM review_rounds WHERE initiative = %s AND phase = '' AND round = 3",
                        args=(INITIATIVE,))[0][0]
     assert reason == "revision budget spent, only fat left: fat A8: delete notes/a.txt (notes/a.txt)", reason
-    intakes = sorted((sandbox.workspace / "intake").glob("*cleanup-after-phase*.md"))
-    assert len(intakes) == 1, intakes
-    text = intakes[0].read_text(encoding="utf-8")
-    assert f"after: [{INITIATIVE}]" in text and "- fat in notes/a.txt: A8: delete notes/a.txt" in text, text
+
+
+def test_fat_a_phase_left_at_its_cap_and_the_initiative_review_lists_again_is_filed_once(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    fat = {"verdict": "revise", "rationale": "the goal is met",
+           "findings": [{"charter_principle": "A8", "file": "notes/a.txt", "kind": "fat", "detail": "delete notes/a.txt"}]}
+    open_ask = {**REVISE, "findings": [{**REVISE["findings"][0], "kind": "correctness"}]}
+    p1_open = {"verdict": "revise", "rationale": "a note is spare",
+               "findings": [{"charter_principle": "A8", "file": "notes/a.txt", "kind": "correctness", "detail": "delete notes/a.txt"}]}
+    answers = {**_plan_answers(p1_review_1=p1_open, p1_review_2=p1_open, p1_review_3=fat, p2_review_1=APPROVE,
+                               initiative_review_1=open_ask, initiative_review_2=open_ask, initiative_review_3=fat,
+                               revise_1_review_1=APPROVE, revise_2_review_1=APPROVE),
+               "build@revise-1": _build("fix", "notes/fix.txt"), "build@revise-2": _build("more", "notes/more.txt"),
+               "build@p1-rev-1": _build("rev 1", "notes/rev-1.txt"), "build@p1-rev-2": _build("rev 2", "notes/rev-2.txt")}
+    launchable.scripted(answers)
+    _phases_built_and_merged(sandbox, env, name, clone)
+    (p1_reason,) = _owner(sandbox, "SELECT reason FROM review_rounds WHERE initiative = %s AND phase = 'p1' AND round = 3",
+                          args=(INITIATIVE,))[0][0]
+    assert p1_reason == "revision budget spent, only fat left: fat A8: delete notes/a.txt (notes/a.txt)", p1_reason
+    _two_revisions_then_the_cap_round(sandbox, env, name)
+    # The initiative review was shown p1's fat and listed the same fat: the one intake is the phase's, not a second.
+    intakes = sorted(p.name for p in (sandbox.workspace / "intake").glob("*cleanup-after-phase*.md"))
+    assert len(intakes) == 1 and "phase-p1" in intakes[0], intakes
 
 
 @pytest.fixture

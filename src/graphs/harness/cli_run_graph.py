@@ -738,7 +738,7 @@ def register_stack_dump(stream: TextIO) -> None:
 
 def _run_phase_lane(
     *, parser: argparse.ArgumentParser, args: argparse.Namespace, cartridge: Mapping[str, Any], runner: Any,
-    specs: dict[str, GraphSpec], run_id: str, store: Store | None, ports: DecomposePorts | None,
+    specs: dict[str, GraphSpec], run_id: str, store: Store | None, ports: DecomposePorts,
 ) -> int:
     """Edge. `shell.py phase-lane`: build the one phase a worker claimed (`harness.phase_lane`), under its epoch."""
     from core.cartridge import test_database_setting
@@ -784,7 +784,7 @@ def _run_phase_lane(
         lane_workers=lane_workers(os.cpu_count() or 1, threads * phase_lane.lanes_of(os.environ)),
         pool=_pool_setting(enabled=not getattr(args, "no_pool", False), keep=getattr(args, "pool_keep", DEFAULT_POOL_KEEP),
                            worktree_root=worktree_root, landing_areas=cartridge.get("landing_areas")),
-        artifacts=artifacts, file_follow_up=ports.file_follow_up if ports is not None else None,
+        artifacts=artifacts, file_follow_up=ports.file_follow_up,
     )
     url, _ = lane_store_url(profile_storage_url(provider, args.runs_dir))
     register_stack_dump(sys.stdout)
@@ -822,6 +822,7 @@ def _run_graph(
     ports: DecomposePorts | None = None,
 ) -> int:
     if args.graph == "phase-lane":
+        assert ports is not None, "a phase lane started without the tools' ports"
         return _run_phase_lane(parser=parser, args=args, cartridge=cartridge, runner=runner, specs=specs,
                                run_id=run_id, store=store, ports=ports)
 
