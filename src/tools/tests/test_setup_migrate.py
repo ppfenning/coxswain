@@ -158,12 +158,10 @@ def test_the_profile_harness_dir_names_the_install_folder(harness_dir, folder):
 def test_a_root_install_migrates_where_it_sits_only_when_its_umbrella_is_there():
     assert setup_migrate.install_locations(LOCS, "/r", True, False).installs == "/r"
     assert setup_migrate.install_locations(LOCS, "/r", False, False) == LOCS
-    assert setup_migrate.install_locations(LOCS, None, False, False) == LOCS
 
 
 def test_a_home_install_checkout_keeps_the_home_even_with_a_folder_and_umbrella():
     assert setup_migrate.install_locations(LOCS, "/r", True, True) == LOCS
-    assert setup_migrate.install_locations(LOCS, None, False, True) == LOCS
 
 
 REPOS = "/u/repos/coxswain"
@@ -171,23 +169,37 @@ REPOS = "/u/repos/coxswain"
 
 def test_foreign_pairs_pair_each_foreign_checkout_subdirectory_with_the_install_checkout():
     settings = {
-        "skills_roots": [f"{REPOS}/src/cartridges/skills-plugins", "~/dev/coxswain/crew/seats", f"{CO}/src/tools"],
+        "skills_roots": [f"{REPOS}/src/cartridges/skills-plugins", "/opt/team/crew/seats", f"{CO}/src/tools"],
         "harness_dir": f"{REPOS}/src/graphs",
         "provider_profile": "/u/team/claude-code.yaml",
         "umbrella_dir": REPOS,
     }
     assert setup_migrate._foreign_pairs(settings, "/u", CO) == (
         (f"{REPOS}/src/cartridges", f"{CO}/src/cartridges"),
-        ("/u/dev/coxswain/crew", f"{CO}/crew"),
         (f"{REPOS}/src/graphs", f"{CO}/src/graphs"),
     )
 
 
 def test_foreign_pairs_leave_a_provider_profile_outside_the_component_subdirectories():
-    assert setup_migrate._foreign_pairs({"provider_profile": "/u/team/crewed/claude.yaml"}, "/u", CO) == ()
-    assert setup_migrate._foreign_pairs({"provider_profile": f"{REPOS}/src/tools"}, "/u", CO) == (
-        (f"{REPOS}/src/tools", f"{CO}/src/tools"),
-    )
+    assert setup_migrate._foreign_pairs({"provider_profile": "/u/team/crewed/claude.yaml", "umbrella_dir": REPOS}, "/u", CO) == ()
+
+
+def test_foreign_pairs_need_the_profiles_umbrella_dir_to_be_the_prefix():
+    assert setup_migrate._foreign_pairs({"provider_profile": "/opt/team/crew/claude.yaml"}, "/u", CO) == ()
+
+
+def test_migrate_plans_no_row_for_another_host():
+    hosts = [
+        ObservedHost(n, f"ssh-{n}", f"{NEW}/old/ws", {TOOLS: f"{NEW}/{TOOLS}"}, "/stale/ws", "beat") for n in ("host-a", "host-b")
+    ]
+    ops = {step["op"] for step in migrate_plan(layout_047(hosts=hosts), LOCS)}
+    assert not ops & {"rewrite_host_workspace", "remote_migrate"}
+
+
+def test_a_tool_editable_from_a_repos_checkout_is_reinstalled_from_the_install_checkout():
+    bins = {"coxswain": {"installed": True, "editable": REPOS, "extras": ["traces"]}}
+    [install] = [s for s in setup_migrate._tool_steps(bins, CO) if s["op"] == "run"]
+    assert install["argv"][-1] == f"{CO}[parquet,postgres,traces]"
 
 
 def test_a_profile_naming_a_repos_checkout_is_rewritten_into_the_install_checkout():

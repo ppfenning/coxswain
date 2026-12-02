@@ -288,14 +288,17 @@ _FOREIGN_KEYS = ("skills_roots", "harness_dir", "provider_profile")
 
 
 def _foreign_pairs(settings: Mapping[str, Any], user_home: str, checkout: str) -> tuple[tuple[str, str], ...]:
-    """`(X/<sub>, checkout/<sub>)` for each umbrella checkout X other than `checkout` that a profile path lies in,
-    where `<sub>` is the first component subdirectory the path names; a path naming none is not paired."""
+    """`(X/<sub>, checkout/<sub>)` where X is the profile's own `umbrella_dir`, when it is not `checkout`, and a
+    profile path lies in X/<sub>; `<sub>` is the first component subdirectory the path names. A path under any other
+    tree, such as a team's own `crew` folder, is not a coxswain checkout and is not paired."""
+    umbrella = _expand_all(settings.get("umbrella_dir"), user_home)
+    if not isinstance(umbrella, str) or not umbrella.startswith("/") or posixpath.normpath(umbrella) == checkout:
+        return ()
+    root = posixpath.normpath(umbrella)
     expanded = [_expand_all(settings.get(key), user_home) for key in _FOREIGN_KEYS]
     values = [item for value in expanded for item in (value if isinstance(value, list) else [value])]
     found = [(m.start(), m.group(1), v) for v in values if isinstance(v, str) and (m := _COMPONENT_DIR.search(v))]
-    pairs = [
-        (f"{v[:at]}/{sub}", f"{checkout}/{sub}") for at, sub, v in found if v.startswith("/") and at > 0 and v[:at] != checkout
-    ]
+    pairs = [(f"{root}/{sub}", f"{checkout}/{sub}") for at, sub, v in found if v[:at] == root]
     return tuple(dict.fromkeys(pairs))
 
 

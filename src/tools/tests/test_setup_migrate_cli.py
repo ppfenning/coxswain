@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import chair_read_lease, cli, store_cli
+from agent_tools import chair_read_lease, cli, doctor, store_cli
 from agent_tools.setup_migrate_hosts import ObservedHost
 
 ORIGINAL_OBSERVE_HOSTS = cli._migrate_observe_hosts
@@ -174,7 +174,36 @@ def test_bare_command_changes_nothing_and_prints_the_closing_line(layout, capsys
     assert tree(layout.installs.parent) == before and not layout.uv_log.exists()
 
 
-def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys):
+STALE_HOST = "lane_hosts:\n  - name: host-a\n    ssh: ssh-a\n    workspace_dir: /old/ws\n"
+
+
+def test_the_host_plan_is_printed_only_with_hosts(layout, monkeypatch, capsys):
+    layout.profile.write_text(layout.profile.read_text() + STALE_HOST)
+    stale = ObservedHost("host-a", "ssh-a", "/new/ws", {"coxswain": "/new/installs/coxswain"}, "/old/ws", "beat")
+    monkeypatch.setattr(cli, "_migrate_observe_hosts", lambda locs: [stale])
+    assert run() == 0
+    assert "rewrite_host_workspace" not in capsys.readouterr().out
+    assert run(hosts=True) == 0
+    assert "host-a: rewrite_host_workspace" in capsys.readouterr().out
+
+
+def test_migrate_and_the_doctor_agree_on_whether_the_machine_is_migrated(layout, capsys):
+    """The doctor says `not migrated` exactly while the home record is absent; the plan is not final in that case."""
+    record = layout.user / ".config" / "agent-tools" / "home"
+    locs = cli.home_paths.resolve_here(None)
+
+    def doctor_says_not_migrated(text):
+        rows = doctor.home_rows(locs, None, True, True, None, False, home_record=text)
+        return any("not migrated" in row["detail"] for row in rows)
+
+    assert run(dry_run=True) == 0
+    assert "rewrite_setting home_record" not in capsys.readouterr().out and not doctor_says_not_migrated(record.read_text())
+    record.unlink()
+    assert run(dry_run=True) == 0
+    assert "already final" not in capsys.readouterr().out and doctor_says_not_migrated(None)
+
+
+def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, monkeypatch, capsys):
     repos = tmp_path / "repos" / "coxswain"
     (repos / "src" / "graphs").mkdir(parents=True)
     layout.profile.write_text(
@@ -185,9 +214,13 @@ def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_chec
         f"umbrella_dir: {repos}\n"
     )
     (layout.user / ".config" / "agent-tools" / "home").unlink()
+    layout.profile.write_text(layout.profile.read_text() + STALE_HOST)
+    stale = ObservedHost("host-a", "ssh-a", "/new/ws", {"coxswain": "/new/installs/coxswain"}, "/old/ws", "beat")
+    monkeypatch.setattr(cli, "_migrate_observe_hosts", lambda locs: [stale])
     assert run(dry_run=True) == 0
     out = capsys.readouterr().out
     assert "already final" not in out and "rewrite_setting home_record" in out
+    assert "rewrite_host_workspace" not in out and "remote_migrate" not in out and "add --hosts" in out
     for key in ("skills_roots", "harness_dir", "umbrella_dir"):
         assert any(f"rewrite_profile_key {key} " in line and "-> " in line and str(layout.checkout) in line.split(" -> ")[-1]
                    for line in out.splitlines())
