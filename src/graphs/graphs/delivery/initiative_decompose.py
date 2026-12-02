@@ -43,6 +43,12 @@ from graphs.delivery.decompose_size import (
     single_ticket_initiative,
 )
 from graphs.delivery.decompose_split import split_foreign
+from graphs.delivery.open_initiatives import (
+    deterministic_needs,
+    foreign_need_ids,
+    open_rows,
+    render_open_initiatives,
+)
 from graphs.delivery.phase_split import split_same_phase_needs
 from graphs.delivery.repo_layout import repo_key
 from graphs.delivery.ticket_lint import Problem, heal_idea_reach, lint_tickets
@@ -720,14 +726,14 @@ def _validate_plan_surfaces(
     return _mark_new_surfaces(new_tasks, tree), failures
 
 
-def _drop_foreign_needs(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """New task dicts; a `needs` entry naming no id in this plan is removed and recorded.
+def _drop_foreign_needs(tasks: list[dict[str, Any]], keep: Collection[str] = frozenset()) -> list[dict[str, Any]]:
+    """New task dicts; a `needs` entry naming no id in this plan and none in `keep` is removed and recorded.
 
     A foreign id names real work, just not work this plan orders by an edge —
     it lands on its own schedule, so dropping the edge is correct, not a
-    workaround for a decompose mistake.
+    workaround for a decompose mistake. `keep` is the task ids of other open initiatives.
     """
-    ids = {str(t["id"]) for t in tasks}
+    ids = {str(t["id"]) for t in tasks} | set(keep)
     new_tasks: list[dict[str, Any]] = []
     for task in tasks:
         needs = task.get("needs") or []
@@ -843,6 +849,11 @@ def _prefixed(initiative_id: str, task_id: str) -> str:
     return task_id if task_id.startswith(f"{initiative_id}-") else f"{initiative_id}-{task_id}"
 
 
+def _scoped_needs(initiative_id: str, needs: Sequence[str], foreign: Collection[str]) -> list[str]:
+    """`needs` scoped to the initiative, except an id of another open initiative's task."""
+    return [n if n in foreign else _prefixed(initiative_id, n) for n in needs]
+
+
 def _apply_challenge(tasks: list[dict[str, Any]], challenge: Mapping[str, Any]) -> list[dict[str, Any]]:
     """Drop edges the adversary showed were not real; add ones it showed were.
 
@@ -854,7 +865,8 @@ def _apply_challenge(tasks: list[dict[str, Any]], challenge: Mapping[str, Any]) 
 
     for edge in challenge.get("spurious_edges") or []:
         task = by_id.get(str(edge.get("task")))
-        if task and str(edge.get("needs")) in task["needs"]:
+        # Only this plan's own edges are reviewed; a need on another initiative's task is not the adversary's to strip.
+        if task and str(edge.get("needs")) in by_id and str(edge.get("needs")) in task["needs"]:
             task["needs"] = [n for n in task["needs"] if n != str(edge.get("needs"))]
 
     for edge in challenge.get("missing_edges") or []:
@@ -867,14 +879,14 @@ def _apply_challenge(tasks: list[dict[str, Any]], challenge: Mapping[str, Any]) 
     return list(by_id.values())
 
 
-def _ordinal_needs_problems(tasks: Sequence[Mapping[str, Any]]) -> list[str]:
+def _ordinal_needs_problems(tasks: Sequence[Mapping[str, Any]], foreign: Collection[str] = frozenset()) -> list[str]:
     """One line per `needs` entry that names no id among the tasks the model listed.
 
     Ordinal mode asks the model for `t1`, `t2`, ... keys instead of full slugs;
     this is the check that a `needs` entry actually lands on one of them before
     anything downstream mints an id or writes a proposal from it.
     """
-    ids = {str(t.get("id")) for t in tasks}
+    ids = {str(t.get("id")) for t in tasks} | set(foreign)
     return [
         f"{task.get('id')}: needs unknown key {need!r}"
         for task in tasks
@@ -1037,11 +1049,12 @@ def _grant_sentence(grants: Sequence[str]) -> str:
 
 
 def _plan_from_output(
-    raw: Mapping[str, Any], task_ids: str, initiative_id: Any
+    raw: Mapping[str, Any], task_ids: str, initiative_id: Any, foreign: Collection[str] = frozenset()
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     """`(decomposition, reported moves, tasks)` from one decompose output; the same steps for every call.
 
     Same-phase edges are split, ordinal keys are checked, and ids are scoped to the initiative.
+    A `needs` entry in `foreign` names another open initiative's task and is left as written.
     """
     decomposition, moves = split_same_phase_needs(
         {**raw, "phases": list(raw.get("phases") or []), "tasks": list(raw.get("tasks") or [])}
@@ -1061,14 +1074,14 @@ def _plan_from_output(
     if not tasks:
         raise ContractViolation("decompose returned no tasks; there is nothing to propose")
     if task_ids == "ordinal":
-        ordinal_problems = _ordinal_needs_problems(tasks)
+        ordinal_problems = _ordinal_needs_problems(tasks, foreign)
         if ordinal_problems:
             raise ContractViolation(
                 "the decomposed graph used a needs key that names no listed task: " + "; ".join(ordinal_problems)
             )
     if initiative_id:
         tasks = [
-            dict(t, id=_prefixed(initiative_id, t["id"]), needs=[_prefixed(initiative_id, n) for n in t["needs"]])
+            dict(t, id=_prefixed(initiative_id, t["id"]), needs=_scoped_needs(initiative_id, t["needs"], foreign))
             for t in tasks
         ]
     return decomposition, reported_moves, tasks
@@ -1106,6 +1119,11 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     planned = _frontmatter_block(str(idea)) + heal.text if heal.notes else str(idea)
     carried = _carry(args, idea_frontmatter)
 
+    # Rows of other open initiatives, own id removed; none given leaves the prompt and the plan as they were.
+    own_id = str(args.get("initiative_id") or "")
+    open_other = open_rows([r for r in args.get("open_initiatives") or [] if str(r.get("id")) != own_id])
+    foreign = foreign_need_ids(open_other)
+
     decompose_hints = Hints(judgment="high")
     decompose_prompt = (
         f"Break this idea into phases and tasks.\n\nIdea: {planned}\nDate: {date}\n\n"
@@ -1132,6 +1150,12 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
             " Key each task t1, t2, t3, ... in the order you list them, rather than "
             "writing a full id yourself, and write every `needs` entry using those "
             "same t-keys instead of a full slug."
+        )
+    if open_other:
+        decompose_prompt += (
+            "\n\n"
+            + render_open_initiatives(open_other)
+            + "\n\nA task that needs code another open initiative adds must list that initiative's task id in `needs`."
         )
     # The size node is optional like the adversary: unbound, or no intake given,
     # and the graph runs as it always has. A verdict that does not parse, or an
@@ -1184,7 +1208,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     # A deterministic rewrite, not a model call. It runs before the adversary,
     # so the adversary sees the split phases.
     initiative_id = args.get("initiative_id")
-    decomposition, reported_moves, tasks = _plan_from_output(raw, task_ids, initiative_id)
+    decomposition, reported_moves, tasks = _plan_from_output(raw, task_ids, initiative_id, foreign)
 
     def challenge_edges(phases: Any, plan: list[dict[str, Any]]) -> dict[str, Any]:
         return dict(
@@ -1281,7 +1305,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
                 prompt=decompose_prompt + "\n\n" + _rewrite_correction(rewrite, grants),
             )
         )
-        decomposition, reported_moves, tasks = _plan_from_output(rewritten, task_ids, initiative_id)
+        decomposition, reported_moves, tasks = _plan_from_output(rewritten, task_ids, initiative_id, foreign)
         if challenge is not None:
             challenge = challenge_edges(decomposition.get("phases"), tasks)
             tasks = _apply_challenge(tasks, challenge)
@@ -1368,7 +1392,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
                 dict(
                     t,
                     id=_prefixed(initiative_id, t["id"]),
-                    needs=[_prefixed(initiative_id, n) for n in t.get("needs") or []],
+                    needs=_scoped_needs(initiative_id, t.get("needs") or [], foreign),
                 )
                 for t in added
             ]
@@ -1423,7 +1447,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
 
     # This plan's own task ids are the only valid `needs` targets — a foreign
     # id names real work, just ordered by landing rather than by an edge.
-    tasks = _drop_foreign_needs(tasks)
+    tasks = _drop_foreign_needs(tasks, foreign)
 
     # A test, migration or script the body names but surfaces omit is the most common layout refusal, and the fix is
     # mechanical when the name points at one file: add it, and say so on the ticket.
@@ -1442,6 +1466,8 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     tree_paths = frozenset(str(row["path"]) for row in named_tree if row.get("path"))
     tasks = [heal_bare_filenames(heal_layout(t), tree_paths) for t in tasks]
     tasks = [heal_new_markers(t, tree_paths) for t in tasks] if tree_paths else tasks
+    # A file another open initiative adds is not in the checkout yet: the edge comes from the rows, not from the model.
+    tasks = deterministic_needs(tasks, open_other, initiative_id) if open_other else tasks
     layout = check_layout(tasks)
     layout_notes: dict[str, list[str]] = {}
     for f in layout.findings:
@@ -1755,6 +1781,14 @@ SPEC = GraphSpec(
             required=False,
             help="JSON object mapping a repository path to the list of that repository's tracked file paths; "
             "a task whose files live in one of them is returned as a follow-up (default: no split)",
+        ),
+        Need(
+            "open_initiatives",
+            flag="--open-initiatives",
+            kind="json_file",
+            required=False,
+            help="JSON array of {id, title, phases, tasks} rows of the other open initiatives, each task "
+            "{id, phase, state, surfaces}; a task using code they add gets a need on theirs (default: none)",
         ),
     ),
 )
