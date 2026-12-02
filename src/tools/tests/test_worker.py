@@ -73,6 +73,17 @@ def test_status_says_who_holds_a_claim_and_when_one_has_lapsed():
     assert worker_cli.status_lines([], [], NOW) == ["the phase queue is empty", "", "no worker has registered"]
 
 
+def test_status_shows_the_cartridge_snapshot_each_worker_last_fetched():
+    workers = [
+        {"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW},
+        {"name": "w2", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW},
+    ]
+    snapshots = {"w1": {"fetched": "abc123", "on_disk": "abc123"}, "w2": {"fetched": None, "on_disk": None}}
+    lines = worker_cli.status_lines([], workers, NOW, snapshots)
+    assert lines[-2:] == [f"worker w1: up, 1 lane(s), [], beat {NOW}, cartridges abc123",
+                          f"worker w2: up, 1 lane(s), [], beat {NOW}, cartridges none"]
+
+
 def test_status_shows_a_lapsed_claim_s_lost_run_and_whether_the_chair_marked_it():
     row = {"initiative": "ship", "phase": "p1", "state": "claimed", "claim_epoch": 1, "attempts": 1, "claimed_by": "a",
            "lease_until": "2026-11-20T09:59:28Z", "heartbeat_at": "2026-11-20T09:58:56Z", "requires_json": [],

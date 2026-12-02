@@ -20,7 +20,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
-from agent_tools import worker, worker_ports
+from agent_tools import host_cmd, run_store, worker, worker_ports
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
 
 
@@ -53,8 +53,12 @@ def _held(row: Mapping[str, object], now: str) -> str:
     return f"lapsed at {claim.get('lease_until')}{ago} ({was}){run}{marked}, claimable"
 
 
-def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
-    """Pure. One line per queued phase, then one per worker, as of the store's `now`."""
+def status_lines(
+    phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str,
+    snapshots: Mapping[str, Mapping[str, str | None]] | None = None,
+) -> list[str]:
+    """Pure. One line per queued phase, then one per worker, as of the store's `now`. With `snapshots` (each host's
+    beat record by name) a worker line ends with the cartridge snapshot it last fetched, or `none`."""
     lines: list[str] = []
     for row in phases:
         state = str(row.get("state"))
@@ -77,7 +81,9 @@ def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mappi
         caps = row.get("capabilities_json")
         lines.append(f"worker {row.get('name')}: {row.get('state')}, {row.get('lanes')} lane(s), "
                      f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {row.get('beat_at')}"
-                     + (f", machine {row.get('machine_id')}" if row.get("machine_id") else ""))
+                     + (f", machine {row.get('machine_id')}" if row.get("machine_id") else "")
+                     + (f", cartridges {(snapshots.get(str(row.get('name'))) or {}).get('fetched') or 'none'}"
+                        if snapshots is not None else ""))
     if not workers:
         lines.append("no worker has registered")
     return lines
@@ -150,11 +156,13 @@ def cmd_status(a: argparse.Namespace) -> int:
         phases, workers, now = store.call(worker_ports.status)
     finally:
         store.close()
+    snapshots = {str(r["name"]): host_cmd.cartridge_snapshot_of(r) for r in run_store.hosts(ws / "runs")}
     if a.json:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
-        print(json.dumps({"now": now, "phases": shown, "workers": workers}, indent=2, default=str))
+        held = [{**w, "cartridge_snapshot": snapshots.get(str(w.get("name")))} for w in workers]
+        print(json.dumps({"now": now, "phases": shown, "workers": held}, indent=2, default=str))
     else:
-        print("\n".join(status_lines(phases, workers, now)))
+        print("\n".join(status_lines(phases, workers, now, snapshots)))
     return 0
 
 

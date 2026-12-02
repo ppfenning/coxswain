@@ -19,7 +19,7 @@ import yaml
 
 from agent_tools.cli_board import _launch_rows_then_export, _merge_initiative_tickets, _merging_into
 from agent_tools.cli_board import initiative_tickets as _initiative_tickets
-from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none, _stored_work_items, workspace_git_on
+from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none, _stored_work_items
 from agent_tools.cli_lake import _lake_provider
 from agent_tools.cli_land import (
     _initiative_target_branch,
@@ -520,6 +520,8 @@ def _route_launch(a: argparse.Namespace) -> int:
         _print_held_claim_hint(a, runs_dir, lock_before)
         _machine_refused(lane_worker, "machine", local_refusal)
         return 2
+    if lane_worker is not None and a.graph == "epic":
+        _fetch_published_cartridges(runs_dir)  # a worker builds with the chair's snapshot, not its workspace copy
     # `lane.path` puts the lane interpreter's folder first, so child_env's prefixes (spec §4: the repository venv
     # bin, then the harness bin) land ahead of it and the interpreter's folder precedes the caller's own entries.
     env = route.child_env({**os.environ, "PATH": lane.path}, **child_env_args)
@@ -935,23 +937,32 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
     return "cartridges" if (runs_dir.parent / "cartridges").is_dir() else None
 
 
-def _routing_profile_or_empty(a: argparse.Namespace) -> dict:
-    """Edge. The parsed routing profile; {} when it is missing or unreadable, which reads as every default."""
-    text = _read_text_or_none(_profile_path(a))
+def _fetch_published_cartridges(runs_dir: Path) -> None:
+    """Edge. Make this workspace's `cartridges` hold the snapshot the chair published last: a worker's local launch builds
+    from them. Nothing published, or a fetch that fails, keeps the workspace copy after saying so."""
+    from agent_tools import cartridge_snapshot
+
+    sha = cartridge_snapshot.latest_sha(runs_dir)
+    if sha is None:
+        return
+    # Known gap, not a safeguard: --replace overwrites an uncommitted edit in this workspace's cartridges.
     try:
-        return route.parse_profile(text) if text else {}
-    except route.ProfileError:
-        return {}
+        cartridge_snapshot.fetch(runs_dir, sha, cartridge_snapshot.cartridges_dir(runs_dir.parent), replace=True)
+    except (OSError, LookupError, ValueError) as exc:
+        print(f"cartridges: could not fetch snapshot {sha[:12]}, building with the workspace copy: {type(exc).__name__}: {exc}")
 
 
-def _published_cartridges(runs_dir: Path, profile: Mapping) -> str | None:
-    """Edge. The sha of the chair's cartridges, published to the store, when lanes read them from there: the
-    workspace is out of git, the store is shared, and the workspace holds a cartridges directory. None keeps the copy
-    by rsync (`profile` is the routing profile). A publish that fails also returns None, after saying so: the launch then copies them as before."""
+def published_cartridges(runs_dir: Path) -> str | None:
+    """Edge. The sha of the chair's cartridges, published to the store, whether the workspace is in git or out of it:
+    the store is shared and the workspace holds a cartridges directory. None keeps the copy by rsync.
+    A publish that fails also returns None, after saying so: the launch then copies them as before."""
     from agent_tools import cartridge_snapshot, courier_bus
 
+    # Known gap, not a safeguard: the fetch step the sha buys writes with --replace into the host's `cartridges`
+    # directory, so a lane host's uncommitted edit in a tracked workspace is overwritten by the snapshot. The rsync it
+    # replaces mirrored with --delete and did the same. A guard that refuses instead is a separate work item.
     folder = _workspace_cartridges(runs_dir)  # the same directory the rsync copies
-    if workspace_git_on(profile) or folder is None or not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
+    if folder is None or not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
         return None
     try:
         return cartridge_snapshot.publish(runs_dir, runs_dir.parent / folder)
@@ -1005,7 +1016,7 @@ def _route_launch_on_host(
         host, initiative, run_id, _holder_label(a), launched_at, run, locate, repo, harness_dir,
         preflight=preflight, home=home, host_checkouts=_host_checkouts(run_store.hosts(runs_dir), host.name), tools=tools,
         graph=graph, intake=intake, cartridges=_workspace_cartridges(runs_dir), probe=_workspace_probe(runs_dir.parent),
-        profile=provider, phase=phase, cartridge_sha=_published_cartridges(runs_dir, _routing_profile_or_empty(a)),
+        profile=provider, phase=phase, cartridge_sha=published_cartridges(runs_dir),
         stub=_decompose_stub(runs_dir.parent, initiative) if graph == "decompose" else None,
     )
     if isinstance(result, remote_launch.LaunchError):

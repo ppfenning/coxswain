@@ -79,6 +79,30 @@ def read_tree(root: Path) -> Files:
     return found
 
 
+def snapshot_record(marker_text: str | None, on_disk: Files | None) -> dict[str, str | None]:
+    """Pure: `fetched` is the sha the last fetch left in its marker, `on_disk` the sha of the files held now. Each is None when unknown."""
+    fetched = (marker_text or "").strip() or None
+    return {"fetched": fetched, "on_disk": sha_of(on_disk) if on_disk else None}
+
+
+def read_snapshot_record(runs_dir: Path, root: Path) -> dict[str, str | None]:
+    """Edge: `snapshot_record` of the marker under `runs_dir` and the tree under `root`. An absent or unreadable one reads as None; never raises."""
+    try:
+        marker: str | None = (Path(runs_dir) / _FETCHED).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        marker = None
+    try:
+        files: Files | None = read_tree(Path(root)) if Path(root).is_dir() else None
+    except OSError:
+        files = None
+    return snapshot_record(marker, files)
+
+
+def cartridges_dir(workspace: Path) -> Path:
+    """Pure: the directory a launch's fetch writes and the beat reads, so the two cannot name different ones."""
+    return Path(workspace) / "cartridges"
+
+
 def _conn(runs_dir: Path) -> Any:
     from agent_tools import courier_bus  # one migrated connection per store for the life of the process
 
@@ -99,6 +123,16 @@ def publish(runs_dir: Path, root: Path, by: str | None = None) -> str:
         at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         store_cartridges.put(conn, sha, at, by or socket.gethostname(), json.dumps(files, sort_keys=True))
     return sha
+
+
+def latest_sha(runs_dir: Path) -> str | None:
+    """Edge: the sha of the snapshot the chair published last. None when none was published or the store does not answer."""
+    from harness import store_cartridges
+
+    try:
+        return store_cartridges.latest(_conn(runs_dir))
+    except Exception:
+        return None
 
 
 def fetch(runs_dir: Path, sha: str, root: Path, replace: bool = False) -> tuple[int, int]:

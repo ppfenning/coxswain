@@ -1,0 +1,44 @@
+"""A worker's local launch builds with the snapshot the chair published last, not its stale workspace cartridges."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from agent_tools import cartridge_snapshot as cs
+from agent_tools import cli_route_launch as crl
+
+
+def _write(root: Path, rel: str, data: bytes) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    """A workspace whose runs directory holds a real (sqlite) store, the test double for the shared one."""
+    ws = tmp_path / "ws"
+    (ws / "runs").mkdir(parents=True)
+    _write(ws / "cartridges", "team/cartridge.yaml", b"k: v\n")
+    return ws
+
+
+def test_a_stale_worker_workspace_ends_with_the_snapshot_published_after_the_change(workspace: Path) -> None:
+    runs, folder = workspace / "runs", workspace / "cartridges"
+    _write(folder, "team/cartridge.yaml", b"k: new\n")
+    _write(folder, "team/context/builders.md", b"new context\n")
+    new = cs.publish(runs, folder)  # the chair's change, published when the phase is queued
+    _write(folder, "team/cartridge.yaml", b"k: stale\n")  # the worker's own copy, behind the chair's
+    (folder / "team" / "context" / "builders.md").unlink()
+    assert cs.sha_of(cs.read_tree(folder)) != new
+    crl._fetch_published_cartridges(runs)
+    assert cs.sha_of(cs.read_tree(folder)) == new
+    assert (runs / cs._FETCHED).read_text().strip() == new, "the beat reads this marker"
+
+
+def test_a_worker_with_no_published_snapshot_keeps_its_workspace_cartridges(workspace: Path) -> None:
+    before = cs.read_tree(workspace / "cartridges")
+    crl._fetch_published_cartridges(workspace / "runs")
+    assert cs.read_tree(workspace / "cartridges") == before

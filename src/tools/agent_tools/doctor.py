@@ -16,7 +16,7 @@ from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
 
-__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
+__all__ = ["artifacts_rows", "cartridge_snapshot_row", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
 
 _MISSING = object()
 _SKIPPED = "skipped: no profile"
@@ -722,6 +722,22 @@ def lane_host_paths_row(hosts: Sequence[ObservedHost]) -> dict:
     if findings:
         return {"check": check, "ok": True, "warn": True, "detail": "; ".join(findings)}
     return {"check": check, "ok": True, "detail": f"{len(hosts)} hosts on the monorepo checkout"}
+
+
+def cartridge_snapshot_row(snapshots: Mapping[str, Mapping[str, str | None]], latest: str | None) -> dict:
+    """Warn-only: a host whose cartridges on disk are not the chair's last published `latest`. A host that holds none, or
+    never fetched a snapshot, is compared too and shows as `none`."""
+    check = "lane host cartridges"
+    if latest is None:
+        return {"check": check, "ok": True, "detail": "the chair has published no cartridge snapshot to compare against"}
+    findings = [
+        f"{name} holds cartridges {(held.get('on_disk') or 'none')[:12]}, the chair's latest published are {latest[:12]}"
+        for name, held in sorted(snapshots.items())
+        if held.get("on_disk") != latest
+    ]
+    if findings:
+        return {"check": check, "ok": True, "warn": True, "detail": "; ".join(findings)}
+    return {"check": check, "ok": True, "detail": f"{len(snapshots)} hosts hold the chair's latest published cartridges"}
 
 
 _STORE_CHECK = "shared store"

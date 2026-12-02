@@ -19,6 +19,12 @@ def get(conn: Connection, sha: str) -> str | None:
     return None if row is None else str(row[0])
 
 
+def latest(conn: Connection) -> str | None:
+    """The sha of the snapshot published last (newest `at`, then sha), None when nothing was published."""
+    row = conn.query_one("SELECT sha FROM cartridge_snapshots ORDER BY at DESC, sha DESC LIMIT 1", ())
+    return None if row is None else str(row[0])
+
+
 def has(conn: Connection, sha: str) -> bool:
     p = conn.dialect.placeholder
     return conn.query_one(f"SELECT 1 FROM cartridge_snapshots WHERE sha = {p}", (sha,)) is not None
