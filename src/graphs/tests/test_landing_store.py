@@ -177,3 +177,58 @@ def test_claimable_is_oldest_first_and_includes_lapsed_claims(conn):
     assert [i["id"] for i in ls.claimable(items, T9)] == ["phase_merge:i1:p1", "phase_merge:i3:p1", "phase_merge:i2:p1"]
     assert ls.oldest_waiting(items)["id"] == "phase_merge:i1:p1"
     assert ls.oldest_waiting([]) is None
+
+
+def _row(ident, state, kind="phase_merge", by="", lease="", initiative="i1"):
+    return {"id": ident, "kind": kind, "initiative": initiative, "state": state, "claimed_by": by, "lease_until": lease,
+            "queued_at": T0}
+
+
+def test_removal_plan_finishes_queued_and_lapsed_rows_and_names_live_claims():
+    rows = [
+        _row("a", "queued"),
+        _row("b", "claimed", by="host-a", lease=T9),
+        _row("c", "claimed", by="host-b", lease=T0),
+        _row("d", "done"),
+        _row("e", "queued", kind="chair_note"),
+        _row("f", "queued", kind="initiative_land"),
+    ]
+    assert ls.removal_plan(rows, T1) == (["a", "c", "f"], [("b", "host-a")])
+    assert ls.removal_plan([], T1) == ([], [])
+
+
+def test_removed_is_a_state_and_its_note_names_who_and_why():
+    assert "removed" in ls.ITEM_STATES
+    assert ls.removed_note("op", "stale") == "removed by op: stale"
+
+
+def test_a_removed_item_keeps_the_reason_and_is_neither_claimable_nor_waiting(conn):
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0)
+    assert ls.apply_removal(conn, "i1", "op", "stale", T1) == 1
+    item = ls.get_item(conn, "phase_merge:i1:p1")
+    assert (item["state"], item["last_error"]) == ("removed", "removed by op: stale")
+    assert ls.claimable(ls.list_items(conn), T9) == []
+    assert ls.oldest_waiting(ls.list_items(conn)) is None
+    assert ls.claim(conn, "phase_merge:i1:p1", "lander-a", now=T9, lease_until=T9) is False
+
+
+def test_removal_leaves_a_live_claim_and_another_initiative_alone(conn):
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0)
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p2", repo="r", now=T0)
+    ls.enqueue(conn, ls.PHASE_MERGE, "i2", phase="p1", repo="r", now=T0)
+    ls.claim(conn, "phase_merge:i1:p2", "host-a", now=T1, lease_until=T9)
+    assert ls.plan_removal(conn, "i1", T2) == (["phase_merge:i1:p1"], [("phase_merge:i1:p2", "host-a")])
+    assert ls.finish_removed(conn, "phase_merge:i1:p2", "n", T2) is False
+    assert ls.apply_removal(conn, "i1", "op", "stale", T2) == 1
+    assert {i["id"]: i["state"] for i in ls.list_items(conn)} == {
+        "phase_merge:i1:p1": "removed", "phase_merge:i1:p2": "claimed", "phase_merge:i2:p1": "queued",
+    }
+
+
+def test_an_item_enqueued_again_after_removal_is_queued_as_new_work(conn):
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0)
+    ls.apply_removal(conn, "i1", "op", "stale", T1)
+    assert ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T2) is True
+    item = ls.get_item(conn, "phase_merge:i1:p1")
+    assert (item["state"], item["queued_at"]) == ("queued", T2)
+    assert [i["id"] for i in ls.claimable(ls.list_items(conn), T2)] == ["phase_merge:i1:p1"]

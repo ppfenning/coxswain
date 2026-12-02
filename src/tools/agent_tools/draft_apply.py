@@ -18,6 +18,9 @@ class Store:
     mode: str  # work_state.work_state_mode: "store" or "files"; "files" never touches the other two fields
     rows: Callable[[str], list[dict]]  # the work_items rows of one initiative
     set_state: Callable[..., Any]  # (initiative, task, state, by, expected) -> store_cli.SetStateResult
+    # Store mode only; None leaves the phase queue alone (the decompose withdrawal builds a Store without them).
+    queue_plan: Callable[[str], tuple[list[str], list[tuple[str, str]]]] | None = None  # initiative -> (ids to finish, (id, worker) live claims)
+    finish_queue: Callable[[str, str, str], int] | None = None  # (initiative, reason, by) -> rows finished
 
 
 def store_stop(task: str, result: store_cli.SetStateResult) -> str | None:
@@ -72,9 +75,27 @@ def _refuse(verb: str, refusal: Refusal) -> int:
     return REFUSED
 
 
+def held_by(live: list[tuple[str, str]]) -> str:
+    """Pure. The refusal text for live phase-queue claims, naming each holding worker."""
+    held = ", ".join(f"{worker} holds {ident}" for ident, worker in live)
+    return f"the phase queue is claimed ({held}); wait for the claim to end, then remove again"
+
+
+def _queue_plan(store: Store, initiative: str, reason: str | None) -> tuple[list[str], list[tuple[str, str]]]:
+    """Edge. The phase-queue rows a removal or decline would finish, and the live claims that stop it. Empty off the store."""
+    if reason is None or store.mode != "store" or store.queue_plan is None:
+        return [], []
+    return store.queue_plan(initiative)
+
+
+def _finish_queue(verb: str, initiative: str, by: str, store: Store, reason: str | None) -> None:
+    if reason is not None and store.mode == "store" and store.finish_queue is not None:
+        print(f"{verb}: {initiative}: finished {store.finish_queue(initiative, reason, by)} phase-queue row(s) as removed")
+
+
 def _run(
     verb: str, work_dir: Path, initiative: str, by: str, store: Store, plan_of: Callable[[str, Mapping[str, str]], Plan | Refusal],
-    *, dry_run: bool = False,
+    *, dry_run: bool = False, queue_reason: str | None = None,
 ) -> int:
     loaded = _load(work_dir, initiative)
     if isinstance(loaded, Refusal):
@@ -83,14 +104,22 @@ def _run(
     plan = plan_of(_read(initiative_path), {task: _read(path) for task, path in paths.items()})
     if isinstance(plan, Refusal):
         return _refuse(verb, plan)
+    unclaimed, live = _queue_plan(store, initiative, queue_reason)
+    if live:
+        return _refuse(verb, Refusal(held_by(live)))
     if dry_run:
         print(f"would {verb}: {initiative}: {', '.join(f'{task} {was} -> {to}' for task, was, to in plan.moves)}")
+        if unclaimed:
+            print(f"would finish {len(unclaimed)} phase-queue row(s) as removed: {', '.join(unclaimed)}")
         return 0
     for task, text in plan.tickets.items():  # tickets first: a crash leaves the draft flag set, so a rerun finishes the job
         paths[task].write_bytes(text.encode("utf-8"))
     initiative_path.write_bytes(plan.initiative_text.encode("utf-8"))
     print(f"{verb}: {initiative}: {', '.join(f'{task} {was} -> {to}' for task, was, to in plan.moves)}")
-    return _mirror(verb, initiative, plan, by, store)
+    stopped = _mirror(verb, initiative, plan, by, store)
+    if stopped == 0:
+        _finish_queue(verb, initiative, by, store, queue_reason)
+    return stopped
 
 
 def approve(
@@ -108,7 +137,10 @@ def decline(
 ) -> int:
     """Edge. Same exits as `approve`."""
     who, now = by or user(), clock()
-    return _run("decline", work_dir, initiative, who, store, lambda text, tickets: plan_decline(text, tickets, reason, who, now))
+    return _run(
+        "decline", work_dir, initiative, who, store, lambda text, tickets: plan_decline(text, tickets, reason, who, now),
+        queue_reason=reason,
+    )
 
 
 def _as_declinable(initiative_text: str, tickets: Mapping[str, str]) -> tuple[str, dict[str, str]]:
@@ -135,5 +167,6 @@ def remove(
     """Edge. Decline's path for a removal: drops ready tickets as well as todo ones, on an approved initiative too. `dry_run` writes nothing. Same exits as `approve`."""
     who, now = by or user(), clock()
     return _run(
-        "remove", work_dir, initiative, who, store, lambda text, tickets: _plan_remove(text, tickets, reason, who, now), dry_run=dry_run
+        "remove", work_dir, initiative, who, store, lambda text, tickets: _plan_remove(text, tickets, reason, who, now), dry_run=dry_run,
+        queue_reason=reason,
     )

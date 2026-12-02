@@ -2,7 +2,8 @@
 
 Each function takes an open `Connection`. Times are UTC strings (`%Y-%m-%dT%H:%M:%SZ`), which compare in order as
 text. A queue item moves `queued -> claimed -> done | failed`, and back to `queued` when it is enqueued again or
-its failed attempt is to be retried; a `claimed` item whose `lease_until` has passed may be claimed again.
+its failed attempt is to be retried; a `claimed` item whose `lease_until` has passed may be claimed again. An
+initiative's removal closes its unclaimed items as `removed`; enqueueing one again makes it new work.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from harness.store_dialect import Connection, insert_ignore, json_text, upsert
 PHASE_MERGE = "phase_merge"
 INITIATIVE_LAND = "initiative_land"
 ITEM_KINDS = (PHASE_MERGE, INITIATIVE_LAND)
-ITEM_STATES = ("queued", "claimed", "done", "failed")
+ITEM_STATES = ("queued", "claimed", "done", "failed", "removed")
 
 _RECORD_COLUMNS = ("initiative", "repo", "state", "record_json", "created_at", "updated_at")
 _ITEM_COLUMNS = (
@@ -147,7 +148,7 @@ def requeued_at(state: str, queued_at: str, now: str) -> str:
 
 def enqueue(conn: Connection, kind: str, initiative: str, *, repo: str, now: str, phase: str = "", parent: str = "",
             reason: str = "") -> bool:
-    """Queue one item. True when this call queued it: a new item, or one that was `done` or `failed`.
+    """Queue one item. True when this call queued it: a new item, or one that was `done`, `failed` or `removed`.
 
     An item already `queued` or `claimed` is left alone, so an event and the sweep may both name it. Queueing again
     keeps `attempts` and `last_error`, so a retried item still shows its history, and a `failed` item keeps its
@@ -225,6 +226,49 @@ def release(conn: Connection, ident: str, worker: str, *, now: str, error: str =
         (error, now, ident, worker),
     )
     return changed == 1
+
+
+def removal_plan(items: Sequence[Mapping[str, Any]], now: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """Pure. For the queue items of one initiative: the ids to close as removed, and the live claims as (id, claimed_by).
+
+    Unclaimed is `queued`, or `claimed` with a lapsed lease (the same test `claimable` uses). A live claim has a worker
+    on it now, so removal waits for it. Other states and kinds are not the removal's to touch."""
+    mine = [i for i in items if i["kind"] in ITEM_KINDS]
+    free = [str(i["id"]) for i in claimable(mine, now)]
+    live = [(str(i["id"]), str(i["claimed_by"])) for i in mine if i["state"] == "claimed" and str(i["lease_until"]) >= now]
+    return free, live
+
+
+def removed_note(by: str, reason: str) -> str:
+    """Pure. What a removed item keeps in `last_error`."""
+    return f"removed by {by}: {reason}"
+
+
+def finish_removed(conn: Connection, ident: str, note: str, now: str) -> bool:
+    """Close one unclaimed item as `removed`, keeping `note`. False when it is claimed with a live lease, or not open."""
+    p = conn.dialect.placeholder
+    changed = conn.execute(
+        f"UPDATE land_queue SET state = 'removed', last_error = {p}, claimed_by = '', claimed_at = '', lease_until = '', "
+        f"updated_at = {p} WHERE id = {p} AND (state = 'queued' OR (state = 'claimed' AND lease_until < {p}))",
+        (note, now, ident, now),
+    )
+    return changed == 1
+
+
+def items_of(conn: Connection, initiative: str) -> list[dict[str, Any]]:
+    return [i for i in list_items(conn) if i["initiative"] == initiative]
+
+
+def plan_removal(conn: Connection, initiative: str, now: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """The `removal_plan` of one initiative's items in the store."""
+    return removal_plan(items_of(conn, initiative), now)
+
+
+def apply_removal(conn: Connection, initiative: str, by: str, reason: str, now: str) -> int:
+    """Close the initiative's unclaimed items as `removed` in one transaction. The number closed."""
+    with conn.transaction():
+        free, _live = plan_removal(conn, initiative, now)
+        return sum(finish_removed(conn, ident, removed_note(by, reason), now) for ident in free)
 
 
 def claimable(items: Sequence[Mapping[str, Any]], now: str) -> list[Mapping[str, Any]]:

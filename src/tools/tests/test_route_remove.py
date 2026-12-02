@@ -84,6 +84,55 @@ def test_store_mode_expects_the_real_old_state(tmp_path):
     assert calls == [("a", "dropped", "todo"), ("b", "dropped", "ready")]
 
 
+def queue_store(live: list[tuple[str, str]], calls: list, mode: str = "store") -> draft_apply.Store:
+    def finish(initiative: str, reason: str, by: str) -> int:
+        calls.append((initiative, reason, by))
+        return 2
+
+    return draft_apply.Store(
+        mode, lambda initiative: [{"initiative": initiative, "task_id": t, "state": "todo"} for t in "ab"],
+        lambda i, t, to, by, expected: StateSet({}), lambda initiative: (["q1", "q2"], live), finish,
+    )
+
+
+def test_a_live_phase_queue_claim_refuses_the_removal_and_names_the_worker(tmp_path, capsys):
+    ws, calls = make_ws(tmp_path), []
+    before = snapshot(ws)
+    store = queue_store([("phase_merge:demo:p1", "host-a")], calls)
+    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store) == 2
+    assert snapshot(ws) == before and calls == []
+    assert "host-a holds phase_merge:demo:p1" in capsys.readouterr().out
+
+
+def test_removal_finishes_the_unclaimed_queue_rows_after_the_files_and_the_mirror(tmp_path, capsys):
+    ws, calls = make_ws(tmp_path), []
+    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), queue_store([], calls)) == 0
+    assert calls == [("demo", "stale", "operator")]
+    assert "finished 2 phase-queue row(s) as removed" in capsys.readouterr().out
+
+
+def test_a_dry_run_names_the_queue_rows_and_finishes_none(tmp_path, capsys):
+    ws, calls = make_ws(tmp_path), []
+    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), queue_store([], calls), dry_run=True) == 0
+    assert calls == []
+    assert "would finish 2 phase-queue row(s) as removed: q1, q2" in capsys.readouterr().out
+
+
+def test_files_mode_never_reads_or_finishes_the_queue(tmp_path):
+    ws, calls = make_ws(tmp_path), []
+    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), queue_store([("x", "w")], calls, "files")) == 0
+    assert calls == []
+
+
+def test_declining_a_draft_initiative_finishes_its_queue_rows(tmp_path):
+    ws, calls = make_ws(tmp_path), []
+    root = ws / "work" / "demo"
+    (root / "initiative.md").write_text("---\ntitle: T\ndraft: true\n---\nProse\n")
+    (root / "1-build" / "b.md").write_text("---\nstate: todo\n---\nB\n")
+    assert draft_apply.decline(ws / "work", "demo", "no", "operator", queue_store([], calls)) == 0
+    assert calls == [("demo", "no", "operator")]
+
+
 def queued(*names: str) -> list[dict]:
     return [{"kind": "intake", "state": "queued", "task_id": name, "initiative": None} for name in names]
 

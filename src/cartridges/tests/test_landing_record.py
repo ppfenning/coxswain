@@ -81,6 +81,11 @@ def test_a_queued_phase_reads_queued_until_it_merges() -> None:
     assert lr.mergeable_phases(record(p1={"state": "queued"}), tasks) == ["p1"]
 
 
+def test_a_phase_whose_every_task_is_dropped_is_never_mergeable() -> None:
+    tasks = [task("a", "p1", "dropped"), task("b", "p1", "dropped")]
+    assert lr.mergeable_phases(record(), tasks) == []
+
+
 def test_a_phase_whose_tasks_are_all_done_reads_merged_whatever_the_record_says() -> None:
     tasks = [task("a", "p1", "done"), task("x", "p1", "dropped"), task("c", "p3", needs=("a",))]
     assert lr.phase_states(None, tasks) == {"p1": "merged", "p3": "open"}
