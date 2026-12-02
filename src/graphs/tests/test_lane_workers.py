@@ -46,7 +46,18 @@ def test_the_incident_lane_gives_each_task_one_worker_and_the_gate_four():
     """2026-12-01: 14 cores, 3 lanes, `hosts.threads` 0, so 4 tasks at once."""
     threads = lane_plan.threads(0, 14, 3)
     assert phase_lane_workers(14, threads, {LANE_CAPACITY_VAR: "3"}) == (1, 4)
-    assert phase_lane_workers(14, 1, {}) == (14, 14)
+    assert phase_lane_workers(14, 3, {LANE_CAPACITY_VAR: "3"}) == (1, 4)
+    assert phase_lane_workers(14, 1, {LANE_CAPACITY_VAR: "3"}) == (4, 4)
+
+
+def test_the_lanes_of_a_machine_never_ask_for_more_workers_than_it_has_cores():
+    # A task's share is the inline `lane_workers(cores, threads * lanes)` the lane used before the gate split.
+    for cores, threads, lanes in ((14, 4, 3), (14, 1, 3), (6, 2, 3), (8, 2, 2), (36, 3, 3)):
+        task, gate = phase_lane_workers(cores, threads, {LANE_CAPACITY_VAR: str(lanes)})
+        assert task == lane_workers(cores, threads * lanes)
+        assert lanes * threads * task <= cores
+        assert lanes * gate <= cores
+    assert phase_lane_workers(4, 2, {LANE_CAPACITY_VAR: "3"}) == (1, 1)  # one worker is the floor, even past the cores
 
 
 def test_parallel_tasks_share_the_cores_when_no_capacity_is_stated():

@@ -504,7 +504,9 @@ def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smo
 
 
 # L3: the worker count each check is spawned with. Three lanes share the machine, so the lane builds THREADS // 3 = 2
-# tasks at once: a task check gets cores // (2 * 3) workers and the phase smoke, which runs alone, cores // 3.
+# tasks at once: a task check gets cores // (2 * 3) workers and the phase smoke, which runs alone, cores // 3. On a machine
+# under 6 cores both are 1; that the two differ is proven by test_lane_workers.py and test_checks_env_gate.py, and this
+# test proves each count reaches the spawned check on any machine.
 XDIST_VAR, LANES = "PYTEST_XDIST_AUTO_NUM_WORKERS", 3
 RECORD = f'echo "${XDIST_VAR}" >> {{marks}}/{{name}}'
 
@@ -512,8 +514,8 @@ RECORD = f'echo "${XDIST_VAR}" >> {{marks}}/{{name}}'
 def test_a_lane_on_a_shared_machine_spawns_each_task_check_with_its_share_and_the_phase_smoke_with_the_lane_s_slice(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     cores = os.cpu_count() or 1
-    if cores < 2 * LANES or XDIST_VAR in env:
-        pytest.skip("needs 6 cores or more, and no operator-set worker count, for a task's share to differ from the lane's")
+    if XDIST_VAR in env:
+        pytest.skip("an operator-set worker count wins over the lane's share")
     marks = sandbox.home / "marks"
     (repo.path / ".agent-checks").write_text(
         f"# level: phase\n{RECORD.format(marks=marks, name='smoke-workers')}\n", encoding="utf-8")
@@ -527,6 +529,5 @@ def test_a_lane_on_a_shared_machine_spawns_each_task_check_with_its_share_and_th
     Worker(sandbox, {**env, "COX_LANE_CAPACITY": str(LANES)}, "once", "--name", name).finished()
 
     task, gate = max(1, cores // (THREADS // LANES * LANES)), max(1, cores // LANES)
-    assert task != gate
     recorded = {n: set((marks / n).read_text(encoding="utf-8").split()) for n in ("task-workers", "smoke-workers")}
     assert recorded == {"task-workers": {str(task)}, "smoke-workers": {str(gate)}}, recorded
