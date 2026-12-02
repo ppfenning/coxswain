@@ -1,12 +1,7 @@
 [project]
 name = "coxswain"
-<<<<<<< HEAD
-version = "2026.11.9"
-description = "Coxswain is the agent platform, shipped as one package with one command"
-=======
 version = "2026.12.1"
-description = "Coxswain: the agent platform. One package, one command: `cox`."
->>>>>>> 08135ee94e80455d090b8de27bb5c95934d421cd
+description = "Coxswain is the agent platform, shipped as one package with one command"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.14"
