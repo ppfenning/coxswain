@@ -23,7 +23,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import quote
@@ -416,15 +416,17 @@ class Sandbox:
         return next(r for r in self.store_rows() if (r["initiative"], r["task_id"]) == (initiative, task_id))
 
 
-def register_worker(sandbox: Sandbox, name: str, lanes: int, age_s: int, machine_id: str) -> None:
-    """Write the worker row `name` with `lanes` lanes, last beaten `age_s` seconds before the store's own now."""
+def register_worker(
+    sandbox: Sandbox, name: str, lanes: int, age_s: int, machine_id: str, capabilities: Sequence[str] = ()
+) -> None:
+    """Write the worker row `name` with `lanes` lanes and `capabilities`, last beaten `age_s` seconds before the store's own now."""
     psycopg = pytest.importorskip("psycopg")
     beat = "to_char(now() AT TIME ZONE 'UTC' - make_interval(secs => %s), 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
     with psycopg.connect(sandbox.store_url, connect_timeout=10) as conn:
         conn.execute(
             "INSERT INTO workers (name, capabilities_json, lanes, threads, state, version, doctor_json, doctor_at, "
-            f"started_at, beat_at, machine_id) VALUES (%s, '[]', %s, 0, 'up', '', '{{}}', '', '', {beat}, %s)",
-            (name, lanes, age_s, machine_id),
+            f"started_at, beat_at, machine_id) VALUES (%s, %s, %s, 0, 'up', '', '{{}}', '', '', {beat}, %s)",
+            (name, json.dumps(list(capabilities)), lanes, age_s, machine_id),
         )
 
 

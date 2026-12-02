@@ -54,20 +54,6 @@ def _held(row: Mapping[str, object], now: str) -> str:
     return f"lapsed at {claim.get('lease_until')}{ago} ({was}){run}{marked}, claimable"
 
 
-def _age(seconds: int | None) -> str:
-    """Pure. A beat age as `45s`, `2m00s`, `1h05m` or `3d00h`; empty when there is none."""
-    if seconds is None:
-        return ""
-    s = max(seconds, 0)
-    if s < 120:
-        return f"{s}s"
-    if s < 3600:
-        return f"{s // 60}m{s % 60:02d}s"
-    if s < 86400:
-        return f"{s // 3600}h{s % 3600 // 60:02d}m"
-    return f"{s // 86400}d{s % 86400 // 3600:02d}h"
-
-
 def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
     """Pure. One line per queued phase, then one per worker, as of the store's `now`."""
     lines: list[str] = []
@@ -93,7 +79,7 @@ def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mappi
         age = view["beat_age_s"]
         lines.append(f"worker {view.get('name')}: {view['state']}, {view.get('lanes')} lane(s), "
                      f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {view.get('beat_at')}"
-                     + (f" ({_age(age)} ago)" if isinstance(age, int) else "")
+                     + (f" ({worker_identity.beat_age_text(age)} ago)" if isinstance(age, int) else "")
                      + (f", machine {view.get('machine_id')}" if view.get("machine_id") else ""))
     if not workers:
         lines.append("no worker has registered")
