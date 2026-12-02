@@ -17,6 +17,7 @@
 "smoke/test_chair_queue_workers.py": 66.5,
 "smoke/test_chair_stranded_stall_alarm.py": 10.0,
 "smoke/test_chair_tick_cache.py": 10.2,
+"smoke/test_chair_worker_standing.py": 5.0,
 "smoke/test_contract_chair_quarantine.py": 5.3,
 "smoke/test_contract_gh.py": 3.9,
 "smoke/test_contract_host_cli.py": 6.3,

@@ -22,6 +22,7 @@ from typing import cast
 
 from agent_tools import worker, worker_ports
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
+from harness.worker_identity import worker_view
 
 
 def claim_of(row: Mapping[str, object], now: str) -> dict[str, object] | None:
@@ -51,13 +52,6 @@ def _held(row: Mapping[str, object], now: str) -> str:
     marked = " (the chair marked it)" if claim.get("marked_lost") else ""
     was = f"was {claim.get('holder')}'s, epoch {claim.get('epoch')}"
     return f"lapsed at {claim.get('lease_until')}{ago} ({was}){run}{marked}, claimable"
-
-
-def worker_view(row: Mapping[str, object], now: str) -> dict[str, object]:
-    """Pure. A worker row with its computed standing in place of the stored state, its beat age and counted lanes.
-    The text and the JSON of `status` both read it, so the two cannot disagree."""
-    state, age = worker_identity.standing(row, now)
-    return {**row, "state": state, "beat_age_s": age, "counted_lanes": worker_identity.counted_lanes(row, now)}
 
 
 def _age(seconds: int | None) -> str:

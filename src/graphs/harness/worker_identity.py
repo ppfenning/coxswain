@@ -28,6 +28,7 @@ from harness import phase_pick
 __all__ = [
     "BEAT_S", "STALE_S", "UP_S", "ForgetVerdict", "Verdict", "counted_lanes", "forget", "forget_note", "machine_id",
     "parse_ioreg", "pick", "standing", "takeover", "takeover_note",
+    "worker_view",
 ]
 
 BEAT_S = 30  # how often a running worker beats its row
@@ -87,6 +88,13 @@ def standing(row: Mapping[str, object], now: str) -> tuple[str, int | None]:
 def counted_lanes(row: Mapping[str, object], now: str) -> int:
     """Pure. The lanes a row offers when its standing is up, else 0."""
     return int(str(row.get("lanes") or 0)) if standing(row, now)[0] == "up" else 0
+
+
+def worker_view(row: Mapping[str, object], now: str) -> dict[str, object]:
+    """Pure. A worker row with its computed standing in place of the stored state, its beat age and counted lanes.
+    Every reader (`cox worker status`, `cox chair status`, the dash feed) reads it, so they cannot disagree."""
+    state, age = standing(row, now)
+    return {**row, "state": state, "beat_age_s": age, "counted_lanes": counted_lanes(row, now)}
 
 
 ForgetVerdict = Literal["forget", "absent", "already", "live"]

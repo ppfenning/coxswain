@@ -16,6 +16,7 @@ import time
 from contextlib import contextmanager
 
 from smoke import plan
+from smoke.conftest import register_worker
 
 LINE_TIMEOUT_S = 60
 TASK = {"id": "t1", "title": "Add the note", "state": "ready", "phase": "p1", "repo": "app"}
@@ -156,3 +157,13 @@ def test_the_budget_reads_ended_runs_from_the_lake_once_it_is_synced_and_the_sto
     _spend(sandbox, "delete")
     spent, stderr = _budget(sandbox)
     assert (spent, "live store" in stderr) == (2.0, False), stderr
+
+
+def test_the_feed_reads_a_worker_whose_heartbeat_stopped_as_stale_with_its_beat_age(sandbox):
+    assert sandbox.cox("worker", "status", cwd=sandbox.workspace).returncode == 0  # the store, migrated
+    register_worker(sandbox, "worker-a", 2, 120, "host-a")
+    done = sandbox.cox("dash", "--once")
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    [row] = [w for w in json.loads(done.stdout)["workers"] if w["name"] == "worker-a"]
+    assert (row["state"], row["lanes"], row["counted_lanes"], row["machine_id"]) == ("stale", 2, 0, "host-a"), row
+    assert 120 <= row["beat_age_s"] < 180, row
