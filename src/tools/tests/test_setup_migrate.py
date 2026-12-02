@@ -156,8 +156,50 @@ def test_the_profile_harness_dir_names_the_install_folder(harness_dir, folder):
 
 
 def test_a_root_install_migrates_where_it_sits_only_when_its_umbrella_is_there():
-    assert setup_migrate.install_locations(LOCS, "/r", umbrella_present=True).installs == "/r"
-    assert setup_migrate.install_locations(LOCS, "/r", umbrella_present=False) == LOCS
+    assert setup_migrate.install_locations(LOCS, "/r", True, False).installs == "/r"
+    assert setup_migrate.install_locations(LOCS, "/r", False, False) == LOCS
+
+
+def test_a_home_install_checkout_keeps_the_home_even_with_a_folder_and_umbrella():
+    assert setup_migrate.install_locations(LOCS, "/r", True, True) == LOCS
+
+
+REPOS = "/u/repos/coxswain"
+
+
+def test_foreign_pairs_pair_each_foreign_checkout_subdirectory_with_the_install_checkout():
+    settings = {
+        "skills_roots": [
+            f"{REPOS}/src/cartridges/skills-plugins",
+            "/u/team/crewed/seats",
+            "/opt/team/crew/seats",
+            f"{CO}/src/tools",
+        ],
+        "harness_dir": f"{REPOS}/src/graphs",
+        "umbrella_dir": REPOS,
+    }
+    assert setup_migrate._foreign_pairs(settings, "/u", CO) == (
+        (f"{REPOS}/src/cartridges", f"{CO}/src/cartridges"),
+        (f"{REPOS}/src/graphs", f"{CO}/src/graphs"),
+    )
+    assert setup_migrate._foreign_pairs({"skills_roots": ["/opt/team/crew/seats"]}, "/u", CO) == ()
+
+
+def test_a_profile_naming_a_repos_checkout_is_rewritten_into_the_install_checkout():
+    settings = {
+        "skills_roots": [f"{REPOS}/src/cartridges/skills-plugins"],
+        "harness_dir": f"{REPOS}/src/graphs",
+        "umbrella_dir": REPOS,
+    }
+    steps = migrate_plan(layout_047(settings=settings), LOCS)
+    rewrites = {s["key"]: s["new"] for s in steps if s["op"] == "rewrite_profile_key"}
+    assert rewrites == {
+        "skills_roots": [f"{SRC_CART}/skills-plugins"],
+        "harness_dir": f"{CO}/src/graphs",
+        "umbrella_dir": CO,
+    }
+    named = [s for s in steps if REPOS in json.dumps([s.get(k) for k in ("path", "target", "new", "src", "dst")])]
+    assert named == []
 
 
 def test_a_root_install_retires_beside_itself_and_writes_no_home_record():

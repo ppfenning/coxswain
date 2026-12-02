@@ -56,7 +56,9 @@ Rules, in plan order:
    worktrees are repaired there. Nothing is deleted.
 
 A 0.47 install made with `cox install --root <X>` is migrated where it sits: `install_locations` makes `<X>` the
-installs folder, and no home record is written, since that install is not under the home.
+installs folder, and no home record is written, since that install is not under the home. When the home already
+holds an install checkout, `<X>` is a development checkout and the home's installs folder is migrated instead; profile
+values under a foreign umbrella checkout then move into the install checkout.
 
 A host already in the monorepo layout plans one skip step, so a second run plans nothing. Every step is a dict
 with `op`, a one-sentence `why`, and the fields of its op.
@@ -281,6 +283,25 @@ def _key_steps(
     return [_step("rewrite_profile_key", f"{key} still points into a component checkout.", key=key, old=value, new=new)]
 
 
+_COMPONENT_DIR = re.compile("/(" + "|".join(re.escape(sub) for sub in SUBDIRS.values()) + r")(?=/|\Z)")
+_FOREIGN_KEYS = ("skills_roots", "harness_dir")
+
+
+def _foreign_pairs(settings: Mapping[str, Any], user_home: str, checkout: str) -> tuple[tuple[str, str], ...]:
+    """`(X/<sub>, checkout/<sub>)` where X is the profile's own `umbrella_dir`, when it is not `checkout`, and a
+    profile path lies in X/<sub>; `<sub>` is the first component subdirectory the path names. A path under any other
+    tree, such as a team's own `crew` folder, is not a coxswain checkout and is not paired."""
+    umbrella = _expand_all(settings.get("umbrella_dir"), user_home)
+    if not isinstance(umbrella, str) or not umbrella.startswith("/") or posixpath.normpath(umbrella) == checkout:
+        return ()
+    root = posixpath.normpath(umbrella)
+    expanded = [_expand_all(settings.get(key), user_home) for key in _FOREIGN_KEYS]
+    values = [item for value in expanded for item in (value if isinstance(value, list) else [value])]
+    found = [(m.start(), m.group(1), v) for v in values if isinstance(v, str) and (m := _COMPONENT_DIR.search(v))]
+    pairs = [(f"{root}/{sub}", f"{checkout}/{sub}") for at, sub, v in found if v[:at] == root]
+    return tuple(dict.fromkeys(pairs))
+
+
 def _setting_steps(
     settings: Mapping[str, Any],
     home_record: str | None,
@@ -290,10 +311,14 @@ def _setting_steps(
     home_spellings: Sequence[str] = (),
     profile_tracked: bool | None = None,
 ) -> list[Step]:
-    """Profile keys under a component checkout move into the checkout; `umbrella_dir` names the checkout; a
-    `repo_map` value naming a retired checkout follows it; the home record names the home."""
+    """Profile keys under a component checkout, or under a foreign umbrella checkout, move into the checkout;
+    `umbrella_dir` names the checkout; a `repo_map` value naming a retired checkout follows it; the home record
+    names the home."""
     user_home = posixpath.dirname(locs.config)
-    pairs = tuple((posixpath.join(locs.installs, name), posixpath.join(checkout, SUBDIRS[name])) for name in RETIRED)
+    pairs = (
+        *((posixpath.join(locs.installs, name), posixpath.join(checkout, SUBDIRS[name])) for name in RETIRED),
+        *_foreign_pairs(settings, user_home, checkout),
+    )
     keys = [
         step
         for key in SETTING_KEYS
@@ -474,10 +499,15 @@ def profile_install_folder(harness_dir: Any, user_home: str) -> str | None:
     return next((path[: -len(s)] for s in suffixes if path.endswith(s) and len(path) > len(s)), None)
 
 
-def install_locations(locs: Locations, folder: str | None, umbrella_present: bool) -> Locations:
+def install_locations(
+    locs: Locations, folder: str | None, umbrella_present: bool, home_checkout_present: bool
+) -> Locations:
     """The locations the migration works in. A 0.47 install made with `cox install --root <X>` keeps its checkouts
-    under `<X>`, not the home: when the profile names such a folder and `<X>/coxswain` is there, the install is
-    migrated where it sits (`installs` becomes `<X>`). Anything else migrates the home's installs folder."""
+    under `<X>`, not the home: when the profile names such a folder, `<X>/coxswain` is there and the home has no
+    install checkout, the install is migrated where it sits (`installs` becomes `<X>`). A home install checkout
+    wins: the profile folder is then a development checkout, and the home's installs folder is migrated."""
+    if home_checkout_present:
+        return locs
     return replace(locs, installs=folder) if folder and folder != locs.installs and umbrella_present else locs
 
 
