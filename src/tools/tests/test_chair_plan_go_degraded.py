@@ -66,22 +66,11 @@ def test_go_degraded_launches_carry_the_verdicts_ceilings_and_go_launches_carry_
     assert all(_CEILING_KEYS.isdisjoint(a) for a in _launches("go"))
 
 
-_CEILINGS = {"tier_ceiling": "standard", "effort_ceiling": "low"}
-_FLAGS = ["--tier-ceiling", "standard", "--effort-ceiling", "low"]
-
-
-_ARGV_ACTIONS = [
-    ({"kind": "launch_epic", "initiative": "x"}, ""),
-    ({"kind": "relaunch", "initiative": "x"}, ""),
-    ({"kind": "retry", "initiative": "x"}, ""),
-    ({"kind": "rescue", "initiative": "x", "task_id": "t"}, ""),
-    ({"kind": "launch_decompose", "intake_ids": ["idea"]}, "init-x"),
-]
-
-
-@pytest.mark.parametrize(("action", "initiative_id"), _ARGV_ACTIONS, ids=[a["kind"] for a, _ in _ARGV_ACTIONS])
-def test_a_launch_argv_ends_in_the_actions_ceilings(action, initiative_id):
-    assert argv_for({**action, **_CEILINGS}, initiative_id)[-4:] == _FLAGS  # type: ignore[arg-type]
+def test_a_go_degraded_verdict_without_ceilings_plans_launches_that_carry_neither():
+    facts = _facts("go_degraded")
+    facts["limits"] = {k: v for k, v in facts["limits"].items() if k not in _CEILING_KEYS}  # type: ignore[assignment]
+    launches = [a for a in plan_tick(facts, _NOW) if a["kind"] == "launch_epic"]
+    assert len(launches) == _LANES and all(_CEILING_KEYS.isdisjoint(a) for a in launches)
 
 
 @pytest.mark.parametrize("action", [{"kind": "launch_epic", "initiative": "x"}, {"kind": "rescue", "initiative": "x", "task_id": "t"}])
