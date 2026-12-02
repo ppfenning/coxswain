@@ -3,6 +3,7 @@ import re
 import shutil
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,29 @@ def _child_interpreters_import_this_tree():
 def _no_host_profile(monkeypatch, tmp_path_factory):
     """The default profile is not absent in tests: `~/.config/agent-tools/profile.yaml` is read unless a test names another."""
     monkeypatch.setenv("AGENT_TOOLS_PROFILE", str(tmp_path_factory.getbasetemp() / "no-profile.yaml"))
+
+
+# Variables that point a tool at a host directory. The worker's own values never reach a test.
+HOST_DIR_VARS = ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "UV_TOOL_DIR", "COXSWAIN_HOME")
+# Captured at import, before any test redirects HOME.
+REAL_HOME = os.path.expanduser("~")
+
+
+def vars_under_home(env: Mapping[str, str], names: tuple[str, ...], home: str) -> tuple[str, ...]:
+    """The names whose value is `home` or lies below it, by whole path component; an unset name, an empty value and a root `home` match nothing."""
+    root = home.rstrip("/")
+    return tuple(n for n in names if root and env.get(n) and (env[n].rstrip("/") == root or env[n].startswith(root + "/")))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_host_dirs(monkeypatch):
+    """No test inherits the host's XDG, uv or coxswain directories, and none may end pointing at the real home."""
+    for name in HOST_DIR_VARS:
+        monkeypatch.delenv(name, raising=False)
+    yield
+    leaked = vars_under_home(os.environ, HOST_DIR_VARS, REAL_HOME)
+    if leaked:
+        pytest.fail(f"test left {', '.join(leaked)} pointing under the real home {REAL_HOME}")
 
 
 @pytest.fixture(autouse=True)
