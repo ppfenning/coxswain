@@ -52,15 +52,7 @@ from agent_tools.cli_leader import _is_chair_run_command, _pid_command
 from agent_tools.cli_route import _courier_profile
 from agent_tools.cli_runs import _leader_heartbeat_minutes, _leader_runs_dir_or_refuse
 from agent_tools.cli_runs_fetch import _holder_label
-
-
-def _write_private(path: Path, text: str) -> None:
-    """Edge. A unit or agent file, readable by its owner only: created 0600 before any byte is written."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    path.chmod(0o600)
+from agent_tools.file_modes import UNIT_MODE, write_text_at_mode
 
 
 def _chair_run(a: argparse.Namespace) -> int:
@@ -410,8 +402,7 @@ def _chair_service_install(a: argparse.Namespace, path: Path) -> int:
     if isinstance(text, _ChairUnitRefusal):
         print(text.message)
         return 2
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    write_text_at_mode(path, text, UNIT_MODE)
     print(path)
     print("\n".join(chair_service.systemctl_lines()))
     return 0
@@ -735,7 +726,7 @@ def _chair_watchdog_install(a: argparse.Namespace) -> int:
         return 2
     plan = _watchdog_install_plan(sys.platform, Path.home(), resolved, a.interval_minutes)
     for path, text in plan:
-        _write_private(path, text)
+        write_text_at_mode(path, text, UNIT_MODE)
         print(path)
     print("\n".join(_watchdog_activation_lines(sys.platform, plan[0][0])))
     return 0

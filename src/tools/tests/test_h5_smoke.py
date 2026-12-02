@@ -49,8 +49,11 @@ def machine(tmp_path: Path) -> dict:
     return {"home": home, "bin": bin_dir, "profile": profile, "env": env, "tmp": tmp_path}
 
 
-def _cox(machine: dict, *args: str, extra_env: dict | None = None, timeout: float = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(["cox", *args], env={**machine["env"], **(extra_env or {})}, cwd=machine["tmp"],
+def _cox(machine: dict, *args: str, extra_env: dict | None = None, timeout: float = 120,
+         umask: str | None = None) -> subprocess.CompletedProcess:
+    """`umask`, when given, is set in a shell that execs cox, so the child alone runs under it."""
+    argv = ["cox", *args] if umask is None else ["sh", "-c", f'umask {umask}; exec cox "$@"', "sh", *args]
+    return subprocess.run(argv, env={**machine["env"], **(extra_env or {})}, cwd=machine["tmp"],
                           capture_output=True, text=True, timeout=timeout)
 
 
@@ -80,21 +83,23 @@ def test_a_hung_gh_is_killed_and_reported_by_the_scheduled_edge_upgrade(machine:
         os.kill(hung, 0)  # killed with its process group, not left sleeping
 
 
-def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machine: dict) -> None:
+@pytest.mark.parametrize("umask", ["002", "022"])
+def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machine: dict, umask: str) -> None:
     """Done when: all three units read one env file. `cox setup unit-env` writes it with the stored token; the chair,
-    lander and upgrade installs then each load that same file; nothing printed carries the token."""
+    lander and upgrade installs then each load that same file; nothing printed carries the token. Every command runs
+    in a child under `umask`, and each unit lands at exactly 0644 and the env file at exactly 0600."""
     home = machine["home"]
     (home / ".config" / "agent-tools" / "claude-token").write_text("tok-smoke-1\n", encoding="utf-8")
     env_file = home / ".config" / "agent-tools" / "garage.env"
     env_file.write_text("STORE_HOST=db.example\n", encoding="utf-8")
-    wrote = _cox(machine, "setup", "unit-env")
+    wrote = _cox(machine, "setup", "unit-env", umask=umask)
     assert wrote.returncode == 0, wrote.stdout + wrote.stderr
     assert wrote.stdout.splitlines() == [str(env_file), "names: CLAUDE_CODE_OAUTH_TOKEN, STORE_HOST"]
     assert env_file.read_text() == "CLAUDE_CODE_OAUTH_TOKEN=tok-smoke-1\nSTORE_HOST=db.example\n"
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
     for args in (("chair", "service", "--install"), ("lander", "service", "--install"), ("upgrade", "--install-timer")):
         # The suites' store stand-in: installing a unit file reads no store, but the chair and lander groups are gated.
-        done = _cox(machine, *args, extra_env={"COXSWAIN_STORE_DOUBLE": "sqlite"})
+        done = _cox(machine, *args, extra_env={"COXSWAIN_STORE_DOUBLE": "sqlite"}, umask=umask)
         assert done.returncode == 0, (args, done.stdout + done.stderr)
         assert "tok-smoke-1" not in done.stdout + done.stderr
     # The chair and lander installs write systemd user units on every platform; the upgrade install writes a launchd
@@ -106,7 +111,7 @@ def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machin
         units.append("coxswain-upgrade.service")
     for name in units:
         assert (unit_dir / name).read_text().splitlines().count(line) == 1, name
-        assert stat.S_IMODE((unit_dir / name).stat().st_mode) in (0o600, 0o644), name
+        assert stat.S_IMODE((unit_dir / name).stat().st_mode) == 0o644, name
     if sys.platform == "darwin":
         assert not (unit_dir / "coxswain-upgrade.service").exists()
         plist = home / "Library" / "LaunchAgents" / "coxswain-upgrade.plist"
@@ -115,7 +120,7 @@ def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machin
         arguments = plistlib.loads(text.encode())["ProgramArguments"]
         assert arguments[:2] == ["/bin/sh", "-c"] and arguments[4] == str(env_file), arguments
         assert arguments[6:8] == ["upgrade", "--scheduled"], arguments  # then the same command the systemd unit runs
-        assert stat.S_IMODE(plist.stat().st_mode) in (0o600, 0o644)
+        assert stat.S_IMODE(plist.stat().st_mode) == 0o644
 
 
 def test_the_launchd_agents_carry_no_secret_and_read_the_env_file_at_launch(machine: dict) -> None:
