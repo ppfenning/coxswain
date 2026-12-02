@@ -377,7 +377,7 @@ SPECS = {
 
 def drive(
     repo, cart, tmp_path, *, runner=None, work=None, assume="a", run_id="epic-1", patches=None, fix_attempts=None,
-    keep_worktrees=False, specs=None, **extra,
+    keep_worktrees=False, specs=None, max_parallel=3, **extra,
 ):
     runner = runner or Runner(patches if patches is not None else {t: new_file_patch(f"{t}.txt") for t in TASK_IDS})
     if "store" not in extra:
@@ -390,7 +390,7 @@ def drive(
         specs=specs if specs is not None else SPECS,
         run_id=run_id,
         date="2026-09-01",
-        max_parallel=3,
+        max_parallel=max_parallel,
         ledger_path=tmp_path / "ledger.jsonl",
         provider_profile=PROFILE,
         runs_dir=tmp_path / "runs",
