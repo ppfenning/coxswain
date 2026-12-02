@@ -14,7 +14,13 @@ from graphs._contract import (
 )
 from graphs.delivery.clean_gate import GateStatus
 from graphs.delivery.lifecycle_patch import _hints
-from graphs.delivery.lifecycle_schemas import ADVERSARY_SCHEMA, ARBITRATE_SCHEMA, HANDOFF_SCHEMA, REVIEW_SCHEMA
+from graphs.delivery.lifecycle_schemas import (
+    ADVERSARY_SCHEMA,
+    ARBITRATE_SCHEMA,
+    CORRECTNESS,
+    HANDOFF_SCHEMA,
+    REVIEW_SCHEMA,
+)
 from graphs.delivery.phase_validate import _PLACEHOLDER_MARKERS
 from runner.protocol import BudgetStop, NodeRunner, RunnerError
 from runner.system_one import Answer
@@ -379,7 +385,7 @@ def _handoff_critique(
         {
             "verdict": "revise",
             "findings": [
-                {"charter_principle": "handoff evidence", "detail": item, "file": "", "kind": "correctness"}
+                {"charter_principle": "handoff evidence", "detail": item, "file": "", "kind": CORRECTNESS}
                 for item in missing
             ],
             "rationale": str(handoff.get("brief") or "")
@@ -499,7 +505,7 @@ def _review_harness_fault() -> dict[str, Any]:
                 "charter_principle": "harness fault",
                 "detail": "both reviewers returned a placeholder twice and produced no judgment",
                 "file": "",
-                "kind": "correctness",
+                "kind": CORRECTNESS,
             }
         ],
         "rationale": "harness fault: review placeholders",
@@ -510,7 +516,7 @@ def _patch_truncated_review(reason: str) -> dict[str, Any]:
     """Pure: the review slot for a patch still truncated after its one retry."""
     return {
         "verdict": "revise",
-        "findings": [{"charter_principle": "harness fault", "detail": reason, "file": "", "kind": "correctness"}],
+        "findings": [{"charter_principle": "harness fault", "detail": reason, "file": "", "kind": CORRECTNESS}],
         "rationale": "patch_truncated",
     }
 
@@ -519,7 +525,7 @@ def _clean_critique(finding: str) -> dict[str, Any]:
     """Pure: the review slot for a clean-check hit. No reviewer ran; the finding carries the quoted hit lines."""
     return {
         "verdict": "revise",
-        "findings": [{"charter_principle": "clean check", "detail": finding, "file": "", "kind": "correctness"}],
+        "findings": [{"charter_principle": "clean check", "detail": finding, "file": "", "kind": CORRECTNESS}],
         "rationale": "clean_check",
     }
 

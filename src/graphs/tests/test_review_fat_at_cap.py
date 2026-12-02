@@ -32,62 +32,48 @@ def test_both_schemas_require_a_kind_from_the_four_values() -> None:
         assert item["properties"]["kind"]["enum"] == ["correctness", "goal", "fat", "style"]
 
 
-def test_every_hand_built_finding_is_correctness() -> None:
-    built = [
-        lifecycle_review._review_harness_fault(),
-        lifecycle_review._patch_truncated_review("cut off"),
-        lifecycle_review._clean_critique("a hit"),
-        lifecycle_review._handoff_critique({"complete": False, "missing": ["a run"], "brief": "b"})[0],
-    ]
-    assert [f["kind"] for review in built for f in review["findings"]] == ["correctness"] * 4
-    assert deferred_fat(lifecycle_review._review_harness_fault(), None, None) is None
+def test_a_harness_built_finding_never_defers() -> None:
+    assert deferred_fat(lifecycle_review._review_harness_fault(), None) is None
 
 
 def test_all_fat_findings_defer_with_the_item_shape() -> None:
-    assert deferred_fat(_review(_finding("fat"), _finding("style", "naming", "rename x", "src/b.py")), None, None) == [
+    assert deferred_fat(_review(_finding("fat"), _finding("style", "naming", "rename x", "src/b.py")), None) == [
         {"kind": "fat", "charter_principle": "A8", "detail": "a test per branch", "file": "src/a.py"},
         {"kind": "style", "charter_principle": "naming", "detail": "rename x", "file": "src/b.py"},
     ]
 
 
 def test_a_fat_objection_defers_as_a_claim() -> None:
-    assert deferred_fat(_review(_finding("fat")), _adversary(_objection("fat")), None) == [
+    assert deferred_fat(_review(_finding("fat")), _adversary(_objection("fat"))) == [
         {"kind": "fat", "charter_principle": "A8", "detail": "a test per branch", "file": "src/a.py"},
         {"kind": "fat", "claim": "the helper is unused", "detail": "nothing calls it", "file": ""},
     ]
 
 
 def test_one_correctness_or_goal_finding_blocks_deferral() -> None:
-    assert deferred_fat(_review(_finding("fat"), _finding("correctness")), None, None) is None
-    assert deferred_fat(_review(_finding("goal")), None, None) is None
+    assert deferred_fat(_review(_finding("fat"), _finding("correctness")), None) is None
+    assert deferred_fat(_review(_finding("goal")), None) is None
 
 
 def test_a_correctness_objection_blocks_deferral_when_the_findings_are_fat() -> None:
-    assert deferred_fat(_review(_finding("fat")), _adversary(_objection("correctness")), None) is None
+    assert deferred_fat(_review(_finding("fat")), _adversary(_objection("correctness"))) is None
 
 
 def test_an_empty_findings_list_never_defers() -> None:
-    assert deferred_fat(_review(), None, None) is None
-    assert deferred_fat(_review(), _adversary(), None) is None
+    assert deferred_fat(_review(), None) is None
+    assert deferred_fat(_review(), _adversary()) is None
 
 
 def test_a_reject_never_defers() -> None:
-    assert deferred_fat(_review(_finding("fat"), verdict="reject"), None, None) is None
+    assert deferred_fat(_review(_finding("fat"), verdict="reject"), None) is None
 
 
 def test_a_finding_without_a_kind_never_defers() -> None:
-    assert deferred_fat(_review({"charter_principle": "A1", "detail": "d", "file": ""}), None, None) is None
-
-
-def test_the_arbitration_does_not_change_the_answer() -> None:
-    review = _review(_finding("fat"))
-    arbitration = {"verdict": "approve", "sided_with": "neither", "reasoning": "r"}
-    assert deferred_fat(review, None, arbitration) == deferred_fat(review, None, None) is not None
-    assert deferred_fat(_review(_finding("goal")), None, arbitration) is None
+    assert deferred_fat(_review({"charter_principle": "A1", "detail": "d", "file": ""}), None) is None
 
 
 def test_the_evidence_row_lists_each_deferred_finding() -> None:
-    row = deferred_fat_row(deferred_fat(_review(_finding("fat"), _finding("style", "naming", "rename x", "")), None, None))
+    row = deferred_fat_row(deferred_fat(_review(_finding("fat"), _finding("style", "naming", "rename x", "")), None))
     assert row == {
         "check": "fat deferred at cap",
         "output": "fat A8: a test per branch (src/a.py); style naming: rename x",

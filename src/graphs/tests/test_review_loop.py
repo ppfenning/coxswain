@@ -112,6 +112,35 @@ def test_recorded_writes_a_revise_the_budget_cannot_buy_as_its_quarantine():
     assert review_loop.recorded(rounds, 3, "approve", "fine", Progress()) == ("approve", "fine")
 
 
+def _output(*kinds: str, objection: str = "") -> dict:
+    """A `phase-review` result whose reviewer found one finding of each kind, and the adversary one objection."""
+    return {"review": {"verdict": "revise", "findings": [
+                {"charter_principle": "A8", "detail": f"a {k} ask", "file": "t.py", "kind": k} for k in kinds]},
+            "adversary": {"verdict": "revise", "objections": [{"claim": "c", "why_wrong": "w", "kind": objection}]
+                          if objection else []}}
+
+
+def test_recorded_approves_a_cap_round_that_asks_only_for_fat_and_style():
+    rounds = _rounds("revise", "revise")
+    assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3]), output=_output("fat", "style")) == (
+        "approve", f"{BUDGET_SPENT}, only fat left: fat A8: a fat ask (t.py); style A8: a style ask (t.py)")
+
+
+def test_recorded_quarantines_a_cap_round_with_any_other_ask():
+    rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
+    quarantine = ("quarantine", f"{BUDGET_SPENT}: dup")
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("fat", "correctness")) == quarantine
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("goal")) == quarantine
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("fat", objection="correctness")) == quarantine
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output()) == quarantine
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress) == quarantine
+
+
+def test_recorded_leaves_a_fat_only_round_below_the_cap_a_revise():
+    assert review_loop.recorded(_rounds("revise"), 2, "revise", "dup", Progress.of([1], [2]), output=_output("fat")) == (
+        "revise", "dup")
+
+
 def test_rounds_of_reads_store_rows_in_round_order():
     rows = [{"round": 2, "verdict": "approve", "reason": "", "revision_json": {}, "cost_usd": 0.5},
             {"round": 1, "verdict": "revise", "reason": "dup", "revision_json": {"id": "p1-rev-1"}, "cost_usd": 1}]

@@ -96,7 +96,7 @@ from graphs.delivery.lifecycle_review import (
     review_is_placeholder,
     round_summary,
 )
-from graphs.delivery.lifecycle_schemas import BUILD_SCHEMA, PLAN_SCHEMA, SCOPE_SCHEMA
+from graphs.delivery.lifecycle_schemas import BUILD_SCHEMA, CORRECTNESS, PLAN_SCHEMA, SCOPE_SCHEMA
 from graphs.delivery.review_fat import deferred_fat, deferred_fat_row
 from runner.decision_source import DecisionSource
 from runner.protocol import BudgetStop, NodeRunner
@@ -489,7 +489,7 @@ def _run(
             review = {
                 "verdict": "revise",
                 "rationale": checkpoint_reason,
-                "findings": [{"charter_principle": "checkpoint", "detail": checkpoint_reason, "file": "", "kind": "correctness"}],
+                "findings": [{"charter_principle": "checkpoint", "detail": checkpoint_reason, "file": "", "kind": CORRECTNESS}],
             }
             adversary, arbitration, verdict, review_placeholder, review_quarantine = None, None, "revise", False, False
         elif patch_truncated:
@@ -497,7 +497,7 @@ def _run(
             verdict, review_placeholder, review_quarantine = "revise", False, False
         elif build_output_invalid:
             review = {"verdict": "revise", "rationale": "build_output_invalid",
-                      "findings": [{"charter_principle": "harness fault", "detail": invalid, "file": "", "kind": "correctness"}]}
+                      "findings": [{"charter_principle": "harness fault", "detail": invalid, "file": "", "kind": CORRECTNESS}]}
             adversary, arbitration, verdict, review_placeholder, review_quarantine = None, None, "revise", False, False
         elif clean_finding is not None:
             review, adversary, arbitration = _clean_critique(clean_finding), None, None
@@ -709,7 +709,7 @@ def _run(
     if verdict != "approve" and stopped is None:
         stopped = "attempts_exhausted"
         # A cap round asking only for fat or style is approved with the asks recorded.
-        deferred = deferred_fat(review, adversary, arbitration)
+        deferred = deferred_fat(review, adversary)
         if deferred is not None:
             verdict, stopped = "approve", None
 

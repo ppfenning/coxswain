@@ -8,7 +8,8 @@ The machine is `test_phase_lane.py`'s (`lane_machine`): three tasks t1, t2 and t
 adding `notes/<task>.txt`. The cases share it two to a test, since each run of the machine costs about a minute:
 - a duplicated helper revised away in round 1, approved in round 2; then a task added to the approved phase, which the
   chair reopens, and whose new episode is reviewed afresh and quarantined in its first round for missing the goal;
-- reviewers that always revise, stopped after round 3 with the revision budget spent.
+- reviewers that always revise, stopped after round 3 with the revision budget spent;
+- the same, but round 3 asks only for fat: the phase is approved and the round's reason lists what was left.
 """
 
 from __future__ import annotations
@@ -39,8 +40,10 @@ lane_machine = lanes.lane_machine  # the machine these tests request, as a fixtu
 
 HELPER = "def helper(): ..."
 REVISE = {"verdict": "revise", "rationale": "a helper is written twice",
-          "findings": [{"charter_principle": "fat", "file": "lib/copy.py",
+          "findings": [{"charter_principle": "fat", "file": "lib/copy.py", "kind": "correctness",
                         "detail": "lib/copy.py repeats lib/helper.py: delete lib/copy.py"}]}
+ONLY_FAT = {"verdict": "revise", "rationale": "the goal is met",
+            "findings": [{"charter_principle": "A8", "file": "lib/copy.py", "kind": "fat", "detail": "delete lib/copy.py"}]}
 REJECT = {"verdict": "reject", "findings": [],
           "rationale": "t4's note is written but nothing reads it: the phase's goal is missed"}
 DELETE_COPY = (f"diff --git a/lib/copy.py b/lib/copy.py\ndeleted file mode 100644\n--- a/lib/copy.py\n+++ /dev/null\n"
@@ -195,6 +198,24 @@ def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_wit
         commits[3]["sha"])
     # Every builder's tree is gone with the run: the shared checkout lists only itself.
     assert sandbox.git(repo.path, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_cap_round_that_asks_only_for_fat_approves_the_phase_and_records_the_fat(lane_machine):
+    sandbox, repo, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=REVISE)  # rounds 1 and 2 revise on a correctness finding
+    answers[f"review_phase@{PHASE}-review-3"] = ONLY_FAT
+    for n in (1, 2):
+        answers[f"build@{PHASE}-rev-{n}"] = _build(plan.new_file_patch(f"notes/rev-{n}.txt", f"rev {n}"), [f"notes/rev-{n}.txt"])
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    row = _row(sandbox)
+    assert "finished approved: the phase review approved it in round 3" in out, out
+    assert (row["state"], row["outcome"], row["attempts"]) == ("finished", "approved", 1), row
+    rounds = _rounds(sandbox)
+    assert [r[:2] for r in rounds] == [(1, "revise"), (2, "revise"), (3, "approve")]
+    assert rounds[2][2] == "revision budget spent, only fat left: fat A8: delete lib/copy.py (lib/copy.py)", rounds
+    assert not [s for s in _steps(sandbox, row["run_id"]) if s["task_id"] == f"{PHASE}-rev-3"]  # no third revision
 
 
 def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_budget_spent(lane_machine):

@@ -50,9 +50,11 @@ BUILD_SCHEMA = {
 }
 
 
+CORRECTNESS = "correctness"  # the kind of every finding the harness builds itself: it is never deferrable fat
+
 FINDING_KIND = {
     "type": "string",
-    "enum": ["correctness", "goal", "fat", "style"],
+    "enum": [CORRECTNESS, "goal", "fat", "style"],
     "description": (
         "fat is code or tests that add weight without protecting behaviour; "
         "style is naming or formatting taste; correctness and goal are everything that changes behaviour or misses the ticket"

@@ -19,16 +19,11 @@ def _deferred_item(item: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def deferred_fat(
-    review: Mapping[str, Any] | None,
-    adversary: Mapping[str, Any] | None,
-    arbitration: Mapping[str, Any] | str | None,
-) -> list[dict[str, str]] | None:
+def deferred_fat(review: Mapping[str, Any] | None, adversary: Mapping[str, Any] | None) -> list[dict[str, str]] | None:
     """The fat findings a cap round defers, or None when anything else is left.
 
     Only a revise defers, and only when at least one finding or objection exists
-    and every one is fat or style. A missing kind is not fat. The arbitration is
-    accepted and ignored: it decides the verdict, the kinds carry the substance.
+    and every one is fat or style. A missing kind is not fat.
     """
     items = [
         *((review or {}).get("findings") or []),
