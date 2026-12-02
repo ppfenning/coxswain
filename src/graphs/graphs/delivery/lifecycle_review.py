@@ -379,7 +379,7 @@ def _handoff_critique(
         {
             "verdict": "revise",
             "findings": [
-                {"charter_principle": "handoff evidence", "detail": item, "file": ""}
+                {"charter_principle": "handoff evidence", "detail": item, "file": "", "kind": "correctness"}
                 for item in missing
             ],
             "rationale": str(handoff.get("brief") or "")
@@ -499,6 +499,7 @@ def _review_harness_fault() -> dict[str, Any]:
                 "charter_principle": "harness fault",
                 "detail": "both reviewers returned a placeholder twice and produced no judgment",
                 "file": "",
+                "kind": "correctness",
             }
         ],
         "rationale": "harness fault: review placeholders",
@@ -509,7 +510,7 @@ def _patch_truncated_review(reason: str) -> dict[str, Any]:
     """Pure: the review slot for a patch still truncated after its one retry."""
     return {
         "verdict": "revise",
-        "findings": [{"charter_principle": "harness fault", "detail": reason, "file": ""}],
+        "findings": [{"charter_principle": "harness fault", "detail": reason, "file": "", "kind": "correctness"}],
         "rationale": "patch_truncated",
     }
 
@@ -518,7 +519,7 @@ def _clean_critique(finding: str) -> dict[str, Any]:
     """Pure: the review slot for a clean-check hit. No reviewer ran; the finding carries the quoted hit lines."""
     return {
         "verdict": "revise",
-        "findings": [{"charter_principle": "clean check", "detail": finding, "file": ""}],
+        "findings": [{"charter_principle": "clean check", "detail": finding, "file": "", "kind": "correctness"}],
         "rationale": "clean_check",
     }
 

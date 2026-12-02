@@ -97,6 +97,7 @@ from graphs.delivery.lifecycle_review import (
     round_summary,
 )
 from graphs.delivery.lifecycle_schemas import BUILD_SCHEMA, PLAN_SCHEMA, SCOPE_SCHEMA
+from graphs.delivery.review_fat import deferred_fat, deferred_fat_row
 from runner.decision_source import DecisionSource
 from runner.protocol import BudgetStop, NodeRunner
 
@@ -488,7 +489,7 @@ def _run(
             review = {
                 "verdict": "revise",
                 "rationale": checkpoint_reason,
-                "findings": [{"charter_principle": "checkpoint", "detail": checkpoint_reason, "file": ""}],
+                "findings": [{"charter_principle": "checkpoint", "detail": checkpoint_reason, "file": "", "kind": "correctness"}],
             }
             adversary, arbitration, verdict, review_placeholder, review_quarantine = None, None, "revise", False, False
         elif patch_truncated:
@@ -496,7 +497,7 @@ def _run(
             verdict, review_placeholder, review_quarantine = "revise", False, False
         elif build_output_invalid:
             review = {"verdict": "revise", "rationale": "build_output_invalid",
-                      "findings": [{"charter_principle": "harness fault", "detail": invalid, "file": ""}]}
+                      "findings": [{"charter_principle": "harness fault", "detail": invalid, "file": "", "kind": "correctness"}]}
             adversary, arbitration, verdict, review_placeholder, review_quarantine = None, None, "revise", False, False
         elif clean_finding is not None:
             review, adversary, arbitration = _clean_critique(clean_finding), None, None
@@ -704,8 +705,13 @@ def _run(
             stopped = "objection_standing"
             break
 
+    deferred = None
     if verdict != "approve" and stopped is None:
         stopped = "attempts_exhausted"
+        # A cap round asking only for fat or style is approved with the asks recorded.
+        deferred = deferred_fat(review, adversary, arbitration)
+        if deferred is not None:
+            verdict, stopped = "approve", None
 
     if verdict == "approve":
         # A draft PR has no effect until someone opens it, which is why it is the
@@ -771,6 +777,7 @@ def _run(
                     # Only when the gate ran or skipped: a row for a gate with
                     # nothing to run on would claim a check that never happened.
                     *([clean_gate_row] if clean_gate_row else []),
+                    *([deferred_fat_row(deferred)] if deferred else []),
                     *([{"check": "tier escalation", "output": escalation}] if escalation else []),
                     {"check": "changed lines", "output": str(facts["changed_lines"])},
                     # Only when a budget was set, and attributed to where it
@@ -833,6 +840,7 @@ def _run(
             **({"continuation_refused": continuation_refused} if continuation_refused is not None else {}),
             **({"checkpoint_reason": checkpoint_reason} if checkpoint_reason is not None else {}),
             **({"review_placeholder": True} if any_review_placeholder else {}),
+            **({"deferred_fat": deferred} if deferred else {}),
         },
         "proposals": proposals,
     }

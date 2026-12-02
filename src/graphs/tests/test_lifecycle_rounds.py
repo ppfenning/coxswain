@@ -95,7 +95,7 @@ def _run(cartridge, scripted):
 def test_a_clean_critique_is_a_revise_with_one_clean_check_finding() -> None:
     assert lifecycle_review._clean_critique(HIT_LINE) == {
         "verdict": "revise",
-        "findings": [{"charter_principle": "clean check", "detail": HIT_LINE, "file": ""}],
+        "findings": [{"charter_principle": "clean check", "detail": HIT_LINE, "file": "", "kind": "correctness"}],
         "rationale": "clean_check",
     }
 
