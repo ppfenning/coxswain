@@ -79,3 +79,28 @@ def test_the_default_withdrawal_drops_the_row_then_deletes_the_file(tmp_path, mo
     assert harness_ports.withdraw_tasks(tmp_path / "runs", tmp_path, "demo", [rel], False) == [rel]
 
     assert not (tmp_path / rel).exists()
+
+
+def test_queue_rows_group_into_one_open_initiative_row_per_initiative() -> None:
+    rows = [
+        {"initiative": "b", "task_id": "b-t1", "phase": "p2", "state": "ready", "title": "Second", "surfaces": ["y.py (new)"]},
+        {"initiative": "a", "task_id": "a-t1", "phase": "p1", "state": "done", "title": "First", "surfaces": []},
+        {"initiative": "a", "task_id": "a-t2", "phase": "p1", "state": "ready", "title": "", "surfaces": None},
+    ]
+    assert harness_ports.open_initiative_rows(rows) == [
+        {
+            "id": "a",
+            "title": "First",
+            "phases": ["p1"],
+            "tasks": [
+                {"id": "a-t1", "phase": "p1", "state": "done", "surfaces": []},
+                {"id": "a-t2", "phase": "p1", "state": "ready", "surfaces": []},
+            ],
+        },
+        {
+            "id": "b",
+            "title": "Second",
+            "phases": ["p2"],
+            "tasks": [{"id": "b-t1", "phase": "p2", "state": "ready", "surfaces": ["y.py (new)"]}],
+        },
+    ]

@@ -1080,6 +1080,40 @@ def _filing_in_memory(*, fail: str | None = None) -> tuple[list[dict], Decompose
     return rows, ports
 
 
+def test_a_decompose_with_no_open_initiatives_file_gets_the_rows_the_port_reads(tmp_path) -> None:
+    rows = [{"id": "other", "title": "Other", "phases": ["p1"], "tasks": [{"id": "other-t1", "phase": "p1"}]}]
+    seen: list[dict] = []
+
+    def graph(graph_args, runner):
+        seen.append(dict(graph_args))
+        return {"proposals": []}
+
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("provider: test\n", encoding="utf-8")
+    spec = SimpleNamespace(name="decompose", graph_name=DECOMPOSE_GRAPH_NAME, needs=(), run=graph)
+    args = SimpleNamespace(
+        graph="decompose",
+        date="2026-09-29",
+        runs_dir=tmp_path / "runs",
+        ledger=tmp_path / "ledger.jsonl",
+        provider_profile=str(profile),
+        repo=None,
+        assume="a",
+        result_out=None,
+    )
+    ports = dataclasses.replace(decompose_ports(), open_initiatives=lambda runs_dir: rows)
+    cli._run_graph(
+        specs={"decompose": spec},
+        parser=_FakeParser(args),
+        args=args,
+        cartridge=_CARTRIDGE,
+        runner=ScriptedRunner({}),
+        run_id="r1",
+        ports=ports,
+    )
+    assert [a["open_initiatives"] for a in seen] == [rows]
+
+
 def test_a_decompose_with_three_approved_creates_leaves_three_store_rows_and_three_files(
     tmp_path, store_conn, monkeypatch, capsys
 ) -> None:

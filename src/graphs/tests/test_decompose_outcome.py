@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -56,7 +57,7 @@ def exit_code(store: Store | None, run, monkeypatch) -> int:
     """Drive the real `_run_graph` arm that every non-epic, non-cos graph shares, with `run` as the graph."""
     monkeypatch.setattr(cli, "_materialise", lambda spec, args, parser: {})
     spec = SimpleNamespace(graph_name=GRAPH_NAME, run=lambda graph_args, runner: run())
-    args = SimpleNamespace(graph=GRAPH_NAME, date="2026-10-06")
+    args = SimpleNamespace(graph=GRAPH_NAME, date="2026-10-06", runs_dir="runs")
     return cli._run_graph(
         specs={GRAPH_NAME: spec},
         parser=None,
@@ -65,7 +66,7 @@ def exit_code(store: Store | None, run, monkeypatch) -> int:
         runner=None,
         run_id="r1",
         store=store,
-        ports=decompose_ports(),
+        ports=dataclasses.replace(decompose_ports(), open_initiatives=lambda runs_dir: []),
     )
 
 

@@ -45,3 +45,8 @@ def test_no_known_path_emits_no_apply_key() -> None:
     assert "apply" not in _state_move({})
     assert state_move_apply(None, "approved") == {}
     assert item_apply(None, ITEM) == {}
+
+
+def test_item_create_keeps_a_need_naming_another_initiatives_task() -> None:
+    item = {**ITEM, "needs": ["other-init-t1"]}
+    assert item_apply("work/i/p1/t1.md", item)["apply"]["item"]["needs"] == ["other-init-t1"]

@@ -1077,6 +1077,9 @@ def _run_graph(
             )
             if trees:
                 graph_args["repo_trees"] = trees
+            # an explicit --open-initiatives file wins; otherwise the store says what else is in flight
+            if "open_initiatives" not in graph_args:
+                graph_args["open_initiatives"] = list(ports.open_initiatives(Path(args.runs_dir)))
         try:
             result = spec.run(graph_args, runner)
         except LintRefusal as exc:

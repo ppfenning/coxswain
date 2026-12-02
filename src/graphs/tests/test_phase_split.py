@@ -60,3 +60,13 @@ def test_a_decomposition_with_no_same_phase_edge_is_returned_equal_with_no_moves
     result, moves = split_same_phase_needs(decomposition)
     assert result == decomposition
     assert moves == []
+
+
+def test_a_need_naming_another_initiatives_task_is_kept_and_does_not_move_the_task():
+    decomposition = {
+        "phases": [{"id": "p", "goal": "Build it"}],
+        "tasks": [{"id": "a", "phase": "p", "needs": ["other-init-t1"]}],
+    }
+    result, moves = split_same_phase_needs(decomposition)
+    assert result == decomposition
+    assert moves == []
