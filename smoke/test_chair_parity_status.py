@@ -124,6 +124,7 @@ def test_status_names_every_lease_and_says_which_listed_kind_has_no_worker(sandb
     assert "chair.queues: housekeeping, watch, quarantine, decompose, launch" in none.stdout
     assert all(f"chair:{kind} (listed): no lease row" in none.stdout for kind in KINDS), none.stdout
     assert "NOT RUNNING: housekeeping, watch, quarantine, decompose, launch" in none.stdout
+    assert any(l.startswith("weekly stop: ") and l.endswith((" (cartridge)", " (file)", " (default)")) for l in none.stdout.splitlines()), none.stdout
 
     argv = [str(sandbox.install.cox), "chair", "worker", "--kind", "housekeeping", "--settle", "0"]
     worker = subprocess.Popen(argv, env=sandbox.env, cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

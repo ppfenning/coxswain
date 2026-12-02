@@ -9,6 +9,7 @@ import json
 import math
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_lazy import chair_capacity, pacing, route, run_store, usage_meter, usage_window
@@ -72,18 +73,11 @@ def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object] | None
     falls back; the ladder falls back whole. The file's `max_in_flight` is not a `Policy` field: `chair run`
     reads it as its lane cap after the team cartridge's (`_chair_max_in_flight`, 3 when absent)."""
     default = usage_window.DEFAULT_POLICY
+    raw: dict[str, Any]  # values stay as the file or cartridge gave them; `float()` below raises on a malformed one
     if profile is None:
-        text = _read_text_or_none(runs_dir / "policy.pacing.json")
-        if text is None:
-            return default
-        try:
-            raw = json.loads(text)
-        except json.JSONDecodeError:
-            return default
-        if not isinstance(raw, dict):
-            return default
+        raw = chair_capacity.pacing_file(runs_dir)
     else:
-        raw, _source = chair_capacity.chair_pacing(runs_dir, profile)
+        raw, _ = chair_capacity.chair_pacing(runs_dir, profile)
         _refresh_pacing_cache(runs_dir, raw, chair_capacity.pacing_file(runs_dir))
     return pacing.Policy(
         pace_thresholds=tuple(raw.get("pace_thresholds", default.pace_thresholds)),
