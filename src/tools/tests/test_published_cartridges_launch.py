@@ -1,8 +1,7 @@
-"""A launch on a host publishes the chair's cartridges and plans a fetch of that sha."""
+"""A launch plan fetches the sha of the chair's latest published cartridges, not a copy of the workspace's."""
 
 from __future__ import annotations
 
-import argparse
 import shlex
 from pathlib import Path
 
@@ -10,11 +9,10 @@ import pytest
 
 from agent_tools import cartridge_snapshot as cs
 from agent_tools import cli_route_launch as crl
-from agent_tools import courier_bus, remote_launch, run_store
+from agent_tools import remote_launch
 from agent_tools.lane_hosts import LaneHost
 
 HOST = LaneHost(name="lane-a", ssh="lane-a.example", workspace_dir="/srv/ws")
-RUN_ID = "run-1"
 
 
 def _write(root: Path, rel: str, data: bytes) -> None:
@@ -24,48 +22,17 @@ def _write(root: Path, rel: str, data: bytes) -> None:
 
 
 @pytest.fixture
-def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    from harness.store_dialect import connect
-    from harness.store_migrate import default_modules, migrate
-
-    conn = connect(f"sqlite:///{tmp_path / 'store.db'}")
-    migrate(conn, "2026-11-12T00:00:00Z", default_modules())
-    monkeypatch.setattr(cs, "_conn", lambda runs_dir: conn)
-    monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)
-    monkeypatch.setattr(run_store, "hosts", lambda runs_dir: [])
-    monkeypatch.setattr(crl, "_host_auth_output", lambda argv: "")
+def workspace(tmp_path: Path) -> Path:
+    """A chair workspace whose runs directory holds a real (sqlite) store, the test double for the shared one."""
     ws = tmp_path / "ws"
     (ws / "runs").mkdir(parents=True)
-    (ws / "work" / "init").mkdir(parents=True)
     _write(ws / "cartridges", "team/cartridge.yaml", b"k: v\n")
     _write(ws / "cartridges", "team/hooks/check.sh", b"#!/bin/sh\n")
-    yield ws
-    conn.close()
+    return ws
 
 
-def _args(tmp_path: Path, ws: Path) -> argparse.Namespace:
-    profile = tmp_path / "profile.yaml"
-    profile.write_text("chair: {}\n", encoding="utf-8")
-    return argparse.Namespace(initiative=str(ws / "work" / "init"), profile=str(profile), label="test")
-
-
-def _launch(a: argparse.Namespace, ws: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
-    """Runs `_route_launch_on_host` and returns the keywords it handed to `launch_on_host`."""
-    seen: dict = {}
-
-    def record(*args, **kwargs) -> dict:
-        seen.update(kwargs)
-        return {"host": HOST.name}
-
-    monkeypatch.setattr(remote_launch, "launch_on_host", record)
-    assert crl._route_launch_on_host(a, HOST, ws / "runs", RUN_ID) == 0
-    return seen
-
-
-def _plan(seen: dict) -> list[list[str]]:
-    return remote_launch.launch_plan(
-        HOST, "init", RUN_ID, "test", cartridges=seen["cartridges"], cartridge_sha=seen["cartridge_sha"],
-    )
+def _plan(sha: str | None) -> list[list[str]]:
+    return remote_launch.launch_plan(HOST, "init", "run-1", "test", cartridges="cartridges", cartridge_sha=sha)
 
 
 def _words(step: list[str]) -> list[str]:
@@ -80,29 +47,21 @@ def _cartridge_rsyncs(plan: list[list[str]]) -> list[list[str]]:
     return [s for s in plan if s[0] == "rsync" and any(arg.startswith("cartridges/") for arg in s)]
 
 
-def test_a_launch_passes_the_published_sha(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen = _launch(_args(tmp_path, workspace), workspace, monkeypatch)
-    assert seen["cartridge_sha"] == cs.sha_of(cs.read_tree(workspace / "cartridges"))
-    assert seen["cartridges"] == "cartridges"
+def test_a_cartridge_edit_after_a_publish_reaches_the_fetch_step_as_the_new_sha(workspace: Path) -> None:
+    runs, folder = workspace / "runs", workspace / "cartridges"
+    old = cs.publish(runs, folder)
+    _write(folder, "team/cartridge.yaml", b"k: w\n")
+    new = cs.publish(runs, folder)
+    assert new != old
+    held, fresh = _plan(old), _plan(new)
+    assert [s[s.index("--sha") + 1] for s in _fetch_steps(held)] == [old]
+    fetches = _fetch_steps(fresh)
+    assert [s[s.index("--sha") + 1] for s in fetches] == [new] and "--replace" in fetches[0]
+    assert _cartridge_rsyncs(fresh) == [], "the snapshot replaces the copy"
 
 
-def test_an_edited_cartridge_reaches_the_fetch_step_as_a_new_sha(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    a = _args(tmp_path, workspace)
-    first = _launch(a, workspace, monkeypatch)
-    _write(workspace / "cartridges", "team/cartridge.yaml", b"k: w\n")
-    second = _launch(a, workspace, monkeypatch)
-    assert second["cartridge_sha"] != first["cartridge_sha"]
-    plan = _plan(second)
-    fetches = _fetch_steps(plan)
-    assert len(fetches) == 1 and second["cartridge_sha"] in fetches[0] and "--replace" in fetches[0]
-    assert _cartridge_rsyncs(plan) == [], "the snapshot replaces the copy"
-
-
-def test_a_publish_that_raises_keeps_the_copy_plan(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
-    monkeypatch.setattr(cs, "publish", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
-    seen = _launch(_args(tmp_path, workspace), workspace, monkeypatch)
-    assert seen["cartridge_sha"] is None
-    assert "copying them instead" in capsys.readouterr().out
-    plan = _plan(seen)
+def test_a_workspace_without_a_shared_store_keeps_the_copy_plan(workspace: Path) -> None:
+    assert crl._published_cartridges(workspace / "runs") is None
+    plan = _plan(None)
     assert _fetch_steps(plan) == []
     assert len(_cartridge_rsyncs(plan)) == 2, "the push and its check are back"

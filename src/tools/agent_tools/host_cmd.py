@@ -93,8 +93,8 @@ def shadowed(profile_hosts: Sequence[LaneHost], table_names: Sequence[str]) -> l
 
 def cartridge_snapshot_of(row: Row | None) -> dict[str, str | None]:
     """The `{fetched, on_disk}` snapshot shas a host's own beat recorded; both None when it never beat with them."""
-    held = _versions(row).get("cartridge_snapshot") if row is not None else None
-    held = held if isinstance(held, Mapping) else {}
+    raw = _versions(row).get("cartridge_snapshot") if row is not None else None
+    held = raw if isinstance(raw, Mapping) else {}
     return {key: held[key] if isinstance(held.get(key), str) else None for key in ("fetched", "on_disk")}
 
 

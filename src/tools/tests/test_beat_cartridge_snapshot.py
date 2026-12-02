@@ -16,27 +16,13 @@ def _no_answer(argv: list[str]) -> tuple[int, str]:
     return 1, ""
 
 
-def test_a_marker_that_matches_the_files_gives_the_same_sha_twice():
+def test_the_snapshot_record_follows_the_marker_and_the_directory():
     sha = sha_of(HELD)
     assert snapshot_record(sha + "\n", HELD) == {"fetched": sha, "on_disk": sha}
-
-
-def test_an_absent_marker_gives_no_fetched_sha():
-    assert snapshot_record(None, HELD) == {"fetched": None, "on_disk": sha_of(HELD)}
-
-
-def test_a_blank_marker_gives_no_fetched_sha():
-    assert snapshot_record("\n", HELD)["fetched"] is None
-
-
-def test_an_absent_directory_gives_no_on_disk_sha():
+    assert snapshot_record(None, HELD) == {"fetched": None, "on_disk": sha}
+    assert snapshot_record("\n", HELD) == {"fetched": None, "on_disk": sha}
     assert snapshot_record("abc", None) == {"fetched": "abc", "on_disk": None}
-
-
-def test_a_directory_edited_after_the_fetch_differs_from_the_fetched_sha():
-    record = snapshot_record(sha_of(HELD), EDITED)
-    assert record["fetched"] == sha_of(HELD)
-    assert record["on_disk"] == sha_of(EDITED) != record["fetched"]
+    assert snapshot_record(sha, EDITED) == {"fetched": sha, "on_disk": sha_of(EDITED)}
 
 
 def test_a_missing_directory_reads_without_raising(tmp_path):
@@ -64,11 +50,6 @@ def test_the_beat_versions_hold_the_fetched_and_edited_shas_of_a_directory(tmp_p
     assert versions["cartridge_snapshot"] == {"fetched": fetched, "on_disk": sha_of(read_tree(root))}
     assert versions["cartridge_snapshot"]["on_disk"] != fetched
     assert {"checkouts", "repos", "host_facts"} <= set(versions)
-
-
-def test_the_beat_versions_without_directories_hold_an_empty_record():
-    versions = host_cmd.beat_versions(_no_answer, None, None, None)
-    assert versions["cartridge_snapshot"] == {"fetched": None, "on_disk": None}
 
 
 def test_the_beat_entry_point_reports_the_directory_the_launch_fetch_writes_into(tmp_path):

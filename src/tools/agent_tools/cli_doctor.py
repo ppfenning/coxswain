@@ -575,9 +575,10 @@ def _lane_host_cartridge_row(profile: dict) -> dict:
 
     workspace = profile.get("workspace_dir")
     root = Path(workspace).expanduser() if isinstance(workspace, str) else None
-    rows = run_store.hosts(root / "runs") if root is not None and (root / "runs").is_dir() else []
+    runs = root / "runs" if root is not None and (root / "runs").is_dir() else None
+    rows = run_store.hosts(runs) if runs is not None else []
     held = {str(r["name"]): host_cmd.cartridge_snapshot_of(r) for r in rows if r.get("beat_at") is not None}
-    latest = cartridge_snapshot.latest_sha(root / "runs") if root is not None and (root / "runs").is_dir() else None
+    latest = cartridge_snapshot.latest_sha(runs) if runs is not None else None
     return doctor.cartridge_snapshot_row(held, latest)
 
 
