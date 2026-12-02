@@ -21,7 +21,7 @@ def test_only_active_rows_are_lane_hosts_and_the_workspace_comes_from_the_profil
 
 
 def test_the_host_list_line_has_state_capacity_beat_age_and_login():
-    assert host_cmd.format_host_list([HOST_A], NOW) == ["host-a  active  cap 8  beat 2m ago  login ok"]
+    assert host_cmd.format_host_list([HOST_A], NOW) == ["host-a  active  cap 8  beat 2m ago  login ok  cartridges none recorded"]
 
 
 def test_an_unreachable_host_line_reads_last_seen_not_beat():
@@ -76,7 +76,7 @@ def test_local_host_add_argv_uses_the_hostname_as_its_own_ssh_destination():
 
 def test_a_host_that_never_beat_reads_never_and_login_unknown():
     row = {**HOST_A, "beat_at": None, "versions_json": None}
-    assert host_cmd.format_host_list([row], NOW) == ["host-a  active  cap 8  beat never  login ?"]
+    assert host_cmd.format_host_list([row], NOW) == ["host-a  active  cap 8  beat never  login ?  cartridges none recorded"]
 
 
 def test_versions_report_keeps_a_missing_claude_as_null():
@@ -85,16 +85,16 @@ def test_versions_report_keeps_a_missing_claude_as_null():
 
 def test_a_draining_host_with_no_live_lane_reads_drained():
     row = {**HOST_A, "state": "draining"}
-    assert host_cmd.format_host_list([row], NOW, {"host-a": 0}) == ["host-a  drained  cap 8  beat 2m ago  login ok"]
+    assert host_cmd.format_host_list([row], NOW, {"host-a": 0}) == ["host-a  drained  cap 8  beat 2m ago  login ok  cartridges none recorded"]
 
 
 def test_a_draining_host_with_a_live_lane_still_reads_draining():
     row = {**HOST_A, "state": "draining"}
-    assert host_cmd.format_host_list([row], NOW, {"host-a": 1}) == ["host-a  draining  cap 8  beat 2m ago  login ok"]
+    assert host_cmd.format_host_list([row], NOW, {"host-a": 1}) == ["host-a  draining  cap 8  beat 2m ago  login ok  cartridges none recorded"]
 
 
 def test_an_active_host_is_unaffected_by_live_by_host():
-    assert host_cmd.format_host_list([HOST_A], NOW, {"host-a": 0}) == ["host-a  active  cap 8  beat 2m ago  login ok"]
+    assert host_cmd.format_host_list([HOST_A], NOW, {"host-a": 0}) == ["host-a  active  cap 8  beat 2m ago  login ok  cartridges none recorded"]
 
 
 def test_a_draining_row_is_never_a_lane_host_no_matter_how_many_lanes_it_still_has():
@@ -117,7 +117,7 @@ def test_a_deploy_only_row_is_never_a_lane_host():
 
 
 def test_a_deploy_only_host_line_names_the_state_with_no_drained_or_lane_wording():
-    assert host_cmd.host_line(_EVERY_STATE[0], NOW, {"zed": 0}) == "zed  deploy_only  cap 8  beat 2m ago  login ok"
+    assert host_cmd.host_line(_EVERY_STATE[0], NOW, {"zed": 0}) == "zed  deploy_only  cap 8  beat 2m ago  login ok  cartridges none recorded"
 
 
 def test_the_local_row_is_never_a_lane_host_candidate():
@@ -136,7 +136,7 @@ def test_the_host_list_counts_this_machines_own_lanes_under_its_own_row_name():
     lanes = [run_store.Lane("r1", None, "t", "t"), run_store.Lane("r2", "host-a", "t", "t"), run_store.Lane("r3", "pi", "t", "t")]
     live = cli._live_by_host_name(lanes, "host-a")
     assert live == {"host-a": 2, "pi": 1}
-    assert host_cmd.format_host_list([{**HOST_A, "state": "draining"}], NOW, live) == ["host-a  draining  cap 8  beat 2m ago  login ok"]
+    assert host_cmd.format_host_list([{**HOST_A, "state": "draining"}], NOW, live) == ["host-a  draining  cap 8  beat 2m ago  login ok  cartridges none recorded"]
 
 
 def test_a_gather_that_cannot_run_is_null_and_never_raises():
@@ -399,7 +399,7 @@ def test_a_table_only_host_takes_the_workspace_its_own_beat_recorded_and_becomes
 
 def test_a_postgres_row_with_jsonb_versions_and_a_datetime_beat_reads_like_a_sqlite_one():
     row = {**HOST_A, "beat_at": datetime.datetime(2026, 9, 26, 11, 58, tzinfo=datetime.UTC), "versions_json": {"login_ok": True}}
-    assert host_cmd.format_host_list([row], NOW) == ["host-a  active  cap 8  beat 2m ago  login ok"]
+    assert host_cmd.format_host_list([row], NOW) == ["host-a  active  cap 8  beat 2m ago  login ok  cartridges none recorded"]
 
 
 def test_profile_hosts_the_table_does_not_name_are_shadowed():
