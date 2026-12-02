@@ -38,6 +38,7 @@ from graphs.delivery.review_fat import deferred_fat, deferred_fat_row
 __all__ = [
     "BUDGET_SPENT",
     "CAP",
+    "FAT_LEFT",
     "QUARANTINE_TASK",
     "REOPENED",
     "REVIEW_CAUSE",
@@ -56,6 +57,7 @@ __all__ = [
 CAP = 3  # review rounds an episode may hold
 REOPENED = "reopened"  # the chair's row that closes an episode when it reopens the phase
 BUDGET_SPENT = "revision budget spent"
+FAT_LEFT = f"{BUDGET_SPENT}, only fat left: "  # the reason an approve at the cap starts with; the initiative review reads it
 # The chair's reaction to a quarantined phase: one `queue_phases` change per task (`store_api.phase_changes_on`), whose
 # quarantine carries the cause triage reads, the review's.
 QUARANTINE_TASK = "quarantine_task"
@@ -177,7 +179,7 @@ def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, pr
         return verdict, reason
     left = deferred_fat(_part(output or {}, "review"), _part(output or {}, "adversary"))
     if left is not None:
-        return "approve", f"{BUDGET_SPENT}, only fat left: {deferred_fat_row(left)['output']}"
+        return "approve", f"{FAT_LEFT}{deferred_fat_row(left)['output']}"
     return "quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT
 
 

@@ -37,6 +37,7 @@ __all__ = [
     "SUITE_FAILED",
     "SuiteSeen",
     "ended",
+    "fat_left",
     "fix_phase",
     "initiative_goal",
     "lane_verdict",
@@ -64,6 +65,20 @@ def rounds_phase(queue_phase: str) -> str:
     """Pure. The phase a queue row's review rounds and phase step rows are under: `''` for the initiative review's
     row, else the row's own phase."""
     return ROUNDS_PHASE if queue_phase == QUEUE_PHASE else queue_phase
+
+
+def fat_left(rows: Sequence[Mapping[str, object]]) -> list[str]:
+    """Pure. The fat the phases of an initiative were approved with at their round cap, one `<phase>: <fat>` line per
+    phase, for the initiative review to read. `rows` are the phases' review rounds ({phase, round, verdict, reason});
+    only a phase whose last round is such an approve counts, so a phase reopened and approved afresh lists nothing."""
+    last: dict[str, Mapping[str, object]] = {}
+    for row in sorted(rows, key=lambda r: int(str(r.get("round") or 0))):
+        last[str(row.get("phase") or "")] = row
+    return [
+        f"{phase}: {str(row['reason'])[len(review_loop.FAT_LEFT):]}"
+        for phase, row in sorted(last.items())
+        if phase != ROUNDS_PHASE and row.get("verdict") == "approve" and str(row.get("reason") or "").startswith(review_loop.FAT_LEFT)
+    ]
 
 
 def initiative_goal(initiative: Mapping[str, object]) -> str:

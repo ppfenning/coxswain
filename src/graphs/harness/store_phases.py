@@ -42,6 +42,7 @@ __all__ = [
     "list_rows",
     "list_workers",
     "live_claims",
+    "phase_rounds",
     "put_steps_fenced",
     "register",
     "release",
@@ -433,6 +434,18 @@ def review_rounds(conn: Connection, initiative: str, phase: str) -> list[Row]:
         (initiative, phase),
     )
     return [{**dict(zip(columns, r, strict=True)), "revision_json": json_load(r[4])} for r in rows]
+
+
+def phase_rounds(conn: Connection, initiative: str) -> list[Row]:
+    """Edge. Every review round of every phase of the initiative (not its own review's, under phase ''), as
+    {phase, round, verdict, reason}: what `initiative_review.fat_left` reads."""
+    p = conn.dialect.placeholder
+    columns = ("phase", "round", "verdict", "reason")
+    rows = conn.query_all(
+        f"SELECT {', '.join(columns)} FROM review_rounds WHERE initiative = {p} AND phase <> {p} ORDER BY phase, round",
+        (initiative, ""),
+    )
+    return [dict(zip(columns, r, strict=True)) for r in rows]
 
 
 def task_commits(conn: Connection, initiatives: Sequence[str]) -> list[Row]:

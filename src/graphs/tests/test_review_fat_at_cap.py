@@ -1,11 +1,12 @@
-"""A cap round that asks only for fat or style approves and records what it deferred."""
+"""A cap round that asks only for fat or style approves, and the initiative review is shown what was left."""
 
 from __future__ import annotations
 
-from graphs.delivery import lifecycle_propose, lifecycle_review
+from graphs.delivery import phase_review
 from graphs.delivery.lifecycle_schemas import ADVERSARY_SCHEMA, REVIEW_SCHEMA
 from graphs.delivery.review_fat import deferred_fat, deferred_fat_row
-from runner import ScriptedRunner
+from harness import initiative_review, review_loop
+from harness.review_loop import BUDGET_SPENT, FAT_LEFT, Progress, Round
 
 
 def _finding(kind: str, principle: str = "A8", detail: str = "a test per branch", file: str = "src/a.py") -> dict:
@@ -32,10 +33,6 @@ def test_both_schemas_require_a_kind_from_the_four_values() -> None:
         assert item["properties"]["kind"]["enum"] == ["correctness", "goal", "fat", "style"]
 
 
-def test_a_harness_built_finding_never_defers() -> None:
-    assert deferred_fat(lifecycle_review._review_harness_fault(), None) is None
-
-
 def test_all_fat_findings_defer_with_the_item_shape() -> None:
     assert deferred_fat(_review(_finding("fat"), _finding("style", "naming", "rename x", "src/b.py")), None) == [
         {"kind": "fat", "charter_principle": "A8", "detail": "a test per branch", "file": "src/a.py"},
@@ -53,10 +50,6 @@ def test_a_fat_objection_defers_as_a_claim() -> None:
 def test_one_correctness_or_goal_finding_blocks_deferral() -> None:
     assert deferred_fat(_review(_finding("fat"), _finding("correctness")), None) is None
     assert deferred_fat(_review(_finding("goal")), None) is None
-
-
-def test_a_correctness_objection_blocks_deferral_when_the_findings_are_fat() -> None:
-    assert deferred_fat(_review(_finding("fat")), _adversary(_objection("correctness"))) is None
 
 
 def test_an_empty_findings_list_never_defers() -> None:
@@ -80,72 +73,48 @@ def test_the_evidence_row_lists_each_deferred_finding() -> None:
     }
 
 
-def _second(build_response: dict) -> dict:
-    return {**build_response, "patch": "--- a/src/a.py\n+++ b/src/a.py\n-old line\n+a different fix\n+with its own test\n"}
-
-
-def _cap_run(cartridge, plan_response, build_response, charter: list[dict], adversary: list[dict] | None = None):
-    """Two rounds, `fix_attempts` 1: the second round is the cap round."""
-    roles = {"plan": plan_response, "build": [build_response, _second(build_response)], "review_charter": charter}
-    if adversary is not None:
-        cartridge["policy"] = {"review_tier": {"tier2_surfaces": ["schema"]}}
-        for role in ("review_adversary", "arbitrate"):
-            cartridge["skills"][role] = f"acme-skills:{role}"
-        roles["review_adversary"] = adversary
-        roles["arbitrate"] = {"verdict": "revise", "sided_with": "neither", "reasoning": "still open"}
-    return lifecycle_propose.run(
-        {
-            "run_id": "run-1",
-            "date": "2026-12-01",
-            "ticket": "TICKET-1",
-            "cartridge": cartridge,
-            "fix_attempts": 1,
-            **({"surfaces": ["schema"]} if adversary is not None else {}),
-        },
-        ScriptedRunner(roles),
+def _at_the_cap(output: dict) -> tuple[str, str]:
+    """`recorded` for round 3 of a phase whose rounds 1 and 2 revised and were each revised."""
+    return review_loop.recorded(
+        [Round(1, "revise"), Round(2, "revise")], 3, "revise", "still open", Progress.of([1, 2], []), output=output
     )
 
 
-def _stopped_at_the_cap(result: dict) -> None:
-    assert result["proposals"] == []
-    assert result["fix_loop"]["stopped"] == "attempts_exhausted"
-    assert "deferred_fat" not in result["fix_loop"]
+def test_a_cap_round_of_only_fat_is_approved_with_the_fat_in_its_reason() -> None:
+    assert _at_the_cap({"review": _review(_finding("fat"))}) == (
+        "approve",
+        f"{FAT_LEFT}fat A8: a test per branch (src/a.py)",
+    )
 
 
-def test_a_cap_round_of_only_fat_approves_and_records_what_it_deferred(cartridge, plan_response, build_response) -> None:
-    result = _cap_run(cartridge, plan_response, build_response, [_review(_finding("correctness")), _review(_finding("fat"))])
-    assert [p["kind"] for p in result["proposals"]] == ["draft_pr_create"]
-    assert result["fix_loop"]["stopped"] is None
-    assert result["fix_loop"]["deferred_fat"] == [
-        {"kind": "fat", "charter_principle": "A8", "detail": "a test per branch", "file": "src/a.py"}
+def test_a_cap_round_with_a_correctness_finding_is_quarantined() -> None:
+    output = {"review": _review(_finding("fat"), _finding("correctness"))}
+    assert _at_the_cap(output) == ("quarantine", f"{BUDGET_SPENT}: still open")
+
+
+def test_a_correctness_objection_the_arbiter_dismissed_still_quarantines_at_the_cap() -> None:
+    """`_asks` leaves a dismissed objection out of the revision, but `deferred_fat` counts every objection."""
+    output = {
+        "review": _review(_finding("fat")),
+        "adversary": _adversary(_objection("correctness")),
+        "arbitration": {"verdict": "revise", "sided_with": "reviewer", "reasoning": "the objection falls"},
+    }
+    assert _at_the_cap(output) == ("quarantine", f"{BUDGET_SPENT}: still open")
+
+
+def test_the_initiative_review_lists_the_fat_a_phase_was_approved_with_at_its_cap() -> None:
+    rows = [
+        {"phase": "p1", "round": 1, "verdict": "revise", "reason": "r"},
+        {"phase": "p1", "round": 2, "verdict": "approve", "reason": f"{FAT_LEFT}fat A8: delete x (x.py)"},
+        {"phase": "p2", "round": 1, "verdict": "approve", "reason": "the goal is met"},
+        {"phase": "p3", "round": 1, "verdict": "approve", "reason": f"{FAT_LEFT}style naming: rename y"},
+        {"phase": "p3", "round": 2, "verdict": "approve", "reason": "reopened, then approved clean"},
+        {"phase": "", "round": 1, "verdict": "approve", "reason": f"{FAT_LEFT}its own review's row"},
     ]
-    rows = {row["check"]: row["output"] for row in result["proposals"][0]["evidence"]}
-    assert rows["fat deferred at cap"] == "fat A8: a test per branch (src/a.py)"
+    assert initiative_review.fat_left(rows) == ["p1: fat A8: delete x (x.py)"]
 
 
-def test_a_cap_round_mixing_fat_and_correctness_stops_at_the_cap(cartridge, plan_response, build_response) -> None:
-    result = _cap_run(
-        cartridge, plan_response, build_response, [_review(_finding("fat")), _review(_finding("fat"), _finding("correctness"))]
-    )
-    _stopped_at_the_cap(result)
-
-
-def test_a_cap_round_with_one_goal_finding_stops_at_the_cap(cartridge, plan_response, build_response) -> None:
-    _stopped_at_the_cap(_cap_run(cartridge, plan_response, build_response, [_review(_finding("fat")), _review(_finding("goal"))]))
-
-
-def test_a_cap_round_revise_with_no_findings_stops_at_the_cap(cartridge, plan_response, build_response) -> None:
-    _stopped_at_the_cap(_cap_run(cartridge, plan_response, build_response, [_review(_finding("fat")), _review()]))
-
-
-def test_a_correctness_objection_blocks_deferral_when_the_charter_findings_are_fat(
-    cartridge, plan_response, build_response
-) -> None:
-    result = _cap_run(
-        cartridge,
-        plan_response,
-        build_response,
-        [_review(_finding("fat")), _review(_finding("fat"))],
-        [_adversary(_objection("fat", "first claim")), _adversary(_objection("correctness", "second claim"))],
-    )
-    _stopped_at_the_cap(result)
+def test_the_initiative_review_ticket_shows_the_fat_its_phases_left() -> None:
+    args = {"phase": "initiative", "scope": "initiative", "goal": "g", "fat_left": ["p1: fat A8: delete x (x.py)"]}
+    assert "- p1: fat A8: delete x (x.py)" in phase_review._ticket(args)
+    assert "left standing" not in phase_review._ticket({k: v for k, v in args.items() if k != "fat_left"})
