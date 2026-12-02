@@ -100,7 +100,7 @@ def test_a_revise_round_s_revision_is_the_one_task_of_its_own_phase():
     body = str(task["body"])
     assert body.startswith("Initiative review round 1 of ship asked for one revision of the initiative branch.")
     assert "- lib/copy.py: delete lib/copy.py" in body and "ship it" in body
-    assert task["surfaces"] == ["lib/copy.py"]
+    assert task["surfaces"] == []  # a revision is not fenced to the files the reviewers named
 
 
 def test_the_initiative_s_goal_is_its_own_prose():
