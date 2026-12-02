@@ -59,7 +59,7 @@ from itertools import count
 from typing import cast
 
 from agent_tools import chair_initiative_review
-from agent_tools.chair_phase_quarantine import MARK_KEY
+from agent_tools.chair_phase_quarantine import MARK_KEY, phase_told
 from agent_tools.chair_types import Action, ActionKind, Facts, InitiativeFacts
 from agent_tools.lane_prereqs import DOCKER_CAPABILITY
 from agent_tools.queue_rows import launchable_by_tick
@@ -374,17 +374,34 @@ def approvals(stored: Sequence[Row], tasks: Sequence[Row], rollups: Sequence[Row
 _OPEN = frozenset({"todo", "ready", "in_progress"})  # the task states a phase's quarantine moves
 
 
+def _finished_quarantined(stored: Sequence[Row]) -> dict[Key, Row]:
+    return {_key(r): r for r in stored if r.get("state") == "finished" and r.get("outcome") == "quarantined"}
+
+
+def told_phases(stored: Sequence[Row], tasks: Sequence[Row]) -> set[Key]:
+    """The phases finished quarantined whose task rows already carry that quarantine's mark (`phase_told`)."""
+    by_phase: dict[Key, list[Row]] = {}
+    for t in tasks:
+        by_phase.setdefault((str(t.get("initiative")), str(t.get("phase"))), []).append(t)
+    return {k for k, r in _finished_quarantined(stored).items()
+            if phase_told(by_phase.get(k, []), review_loop.REVIEW_CAUSE, str(r.get("run_id") or ""))}
+
+
 def quarantines(stored: Sequence[Row], tasks: Sequence[Row]) -> list[dict[str, object]]:
     """The `queue_phases` changes that quarantine each open task (todo, ready or in progress) of a phase whose row
     finished quarantined: its review quarantined it, and the row's reason is the round's. Each moves from the state
     read, and marks the task with the review's cause, that reason and the run that reviewed it, which triage reads. A
     task approved, done, dropped, blocked or quarantined already is left as it is, so a repeat plans nothing; and a
-    phase finished quarantined because its tasks had stopped (`phase_pick.verdict`) has no open task to move."""
-    finished = {_key(r): r for r in stored if r.get("state") == "finished" and r.get("outcome") == "quarantined"}
+    phase finished quarantined because its tasks had stopped (`phase_pick.verdict`) has no open task to move. A phase
+    whose task rows already carry that quarantine's mark is told (`phase_told`) and is not planned again, so a task a
+    person set back to ready stays ready while the row stays finished quarantined."""
+    finished = _finished_quarantined(stored)
+    told = told_phases(stored, tasks)
     out: list[dict[str, object]] = []
     for task in sorted(tasks, key=lambda t: (str(t.get("initiative")), str(t.get("phase")), str(t.get("task_id")))):
-        row = finished.get((str(task.get("initiative")), str(task.get("phase"))))
-        if row is None or task.get("state") not in _OPEN:
+        key = (str(task.get("initiative")), str(task.get("phase")))
+        row = finished.get(key)
+        if row is None or key in told or task.get("state") not in _OPEN:
             continue
         mark = {"cause": review_loop.REVIEW_CAUSE, "reason": str(row.get("reason") or ""), "run": str(row.get("run_id") or "")}
         out.append({"op": review_loop.QUARANTINE_TASK, "initiative": str(task.get("initiative")),
@@ -410,7 +427,9 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     closed, stopped = frozenset(queue["closed"]), bool(facts["limits"]["hard_stop"])
     approve = approvals(queue["rows"], queue.get("tasks") or [], queue.get("rollups") or [])
     quarantine = quarantines(queue["rows"], queue.get("tasks") or [])
-    pending = {(a["initiative"], a["phase"]) for a in approve} | {_key(q) for q in quarantine}
+    told = told_phases(queue["rows"], queue.get("tasks") or [])  # still waiting on its open tasks: not reopened here
+    waiting = {(str(t.get("initiative")), str(t.get("phase"))) for t in queue.get("tasks") or [] if t.get("state") in _OPEN}
+    pending = {(a["initiative"], a["phase"]) for a in approve} | {_key(q) for q in quarantine} | (told & waiting)
     wanted = [w for w in rows(facts.get("initiatives") or [], queue["lane_prereqs"], held, held_phases, closed, stopped)
               if _key(w) not in pending]
     withheld_ids = {i for i in queue["phase_initiatives"]

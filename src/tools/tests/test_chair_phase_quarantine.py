@@ -5,6 +5,7 @@ from agent_tools.chair_phase_quarantine import (
     marked_extra,
     newest_run,
     phase_targets,
+    phase_told,
     release_commands,
     row_mark,
 )
@@ -34,6 +35,22 @@ def test_release_commands_name_the_hand_move_per_task():
 
 def _row(task: str, state: str, phase: str = "p1", initiative: str = "i1", kind: str = "task") -> dict:
     return {"kind": kind, "initiative": initiative, "task_id": task, "phase": phase, "state": state}
+
+
+def _marked(task: str, state: str, run: str, cause: str = "review") -> dict:
+    return {**_row(task, state), "extra": marked_extra({"note": "kept"}, cause, "why", run)}
+
+
+def test_a_phase_whose_task_rows_carry_its_mark_is_told_even_after_the_operator_set_them_ready():
+    rows = [_marked("t1", "ready", "i1-3"), _row("t2", "approved")]
+    assert phase_told(rows, "review", "i1-3") is True
+
+
+def test_a_phase_with_no_mark_or_another_run_or_cause_is_not_yet_told():
+    assert phase_told([_row("t1", "ready"), {**_row("t2", "ready"), "extra": {"note": "x"}}], "review", "i1-3") is False
+    assert phase_told([_marked("t1", "quarantined", "i1-2")], "review", "i1-3") is False
+    assert phase_told([_marked("t1", "quarantined", "i1-3", cause="main_red")], "review", "i1-3") is False
+    assert phase_told([], "review", "i1-3") is False
 
 
 def test_phase_targets_are_the_approved_and_done_tasks_of_that_phase_only():

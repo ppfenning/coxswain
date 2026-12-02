@@ -437,17 +437,18 @@ def review_rounds(conn: Connection, initiative: str, phase: str) -> list[Row]:
 
 def task_commits(conn: Connection, initiatives: Sequence[str]) -> list[Row]:
     """Edge. The task rows of the named initiatives as the chair's approvals read them: {initiative, task_id, phase,
-    state, merged_commit ('' for none)}."""
+    state, merged_commit ('' for none), extra ({} for none), which carries the chair's quarantine mark}."""
     if not initiatives:
         return []
     p = conn.dialect.placeholder
-    columns = ("initiative", "task_id", "phase", "state", "merged_commit")
+    columns = ("initiative", "task_id", "phase", "state", "merged_commit", "extra_json")
     rows = conn.query_all(
         f"SELECT {', '.join(columns)} FROM work_items WHERE kind = 'task' "
         f"AND initiative IN ({', '.join(p for _ in initiatives)}) ORDER BY initiative, task_id",
         tuple(initiatives),
     )
-    return [{**dict(zip(columns, r, strict=True)), "merged_commit": r[4] or ""} for r in rows]
+    return [{"initiative": r[0], "task_id": r[1], "phase": r[2], "state": r[3], "merged_commit": r[4] or "",
+             "extra": json_load(r[5]) or {}} for r in rows]
 
 
 def host_threads(conn: Connection, name: str) -> int:

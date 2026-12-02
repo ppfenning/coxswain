@@ -79,6 +79,12 @@ def row_mark(extra: Mapping[str, object] | None) -> dict[str, str] | None:
     return {"cause": cause, "reason": str(mark.get("reason") or ""), "run": str(mark.get("run") or "")}
 
 
+def phase_told(tasks: Iterable[Mapping[str, object]], cause: str, run: str) -> bool:
+    """A phase's quarantine is told once any task row carries a mark of this `cause` and `run`; it is not planned again."""
+    marks = (row_mark(extra if is_mapping(extra := t.get("extra")) else None) for t in tasks)
+    return any(m is not None and m["cause"] == cause and m["run"] == run for m in marks)
+
+
 def marked_cause(mark: Mapping[str, str] | None, attempts: Sequence[Mapping[str, object]]) -> Mapping[str, str] | None:
     """The mark, while no attempt of the task comes from a run newer than the one the mark names; else None."""
     if mark is None:

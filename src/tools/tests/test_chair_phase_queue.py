@@ -284,6 +284,26 @@ def test_the_tick_quarantines_a_quarantined_phase_s_tasks_and_does_not_reopen_it
     assert not [a for a in again if a["kind"] == "queue_phases"]
 
 
+def test_a_phase_whose_tasks_carry_its_mark_is_told_and_a_ready_task_is_not_quarantined_again():
+    stored = {**_stored("p1", state="finished", outcome="quarantined"), "run_id": "ship.p1-7", "reason": "goal missed"}
+    mark = {"quarantine_mark": {"cause": "review", "reason": "goal missed", "run": "ship.p1-7"}}
+    untold = _tasks(("t1", "p1", "ready", ""), ("t2", "p1", "ready", ""))
+    told = [{**untold[0], "extra": mark}, untold[1]]  # t1 was quarantined, then set ready by the operator
+    assert [c["task_id"] for c in chair_phase_queue.quarantines([stored], untold)] == ["t1", "t2"]
+    assert chair_phase_queue.quarantines([stored], told) == []
+    again = {**stored, "run_id": "ship.p1-8"}  # a later episode's quarantine is told afresh
+    assert [c["task_id"] for c in chair_phase_queue.quarantines([again], told)] == ["t1", "t2"]
+
+
+def test_the_tick_leaves_a_told_phase_s_ready_task_alone_and_does_not_reopen_the_phase():
+    initiatives = [_phase_initiative("ship", ("p1", [_task("t1", "p1")]))]
+    stored = {**_stored("p1", state="finished", outcome="quarantined"), "reason": "goal missed", "run_id": "ship.p1-2"}
+    mark = {"quarantine_mark": {"cause": "review", "reason": "goal missed", "run": "ship.p1-2"}}
+    queue = {**_queue([stored]), "tasks": [{**_tasks(("t1", "p1", "ready", ""))[0], "extra": mark}]}
+    planned = plan_tick({**_tick_facts(initiatives=initiatives), "phase_queue": queue}, NOW)
+    assert not [a for a in planned if a["kind"] == "queue_phases"]
+
+
 def _lost(phase="p1", *, epoch=1, lease_until="2026-11-20T09:59:00Z", reason="", attempts=1):
     return {**_stored(phase, state="claimed", epoch=epoch, attempts=attempts, lease_until=lease_until),
             "claimed_by": "a", "run_id": f"ship.{phase}-{epoch}", "reason": reason}
