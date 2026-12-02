@@ -98,6 +98,11 @@ def read_snapshot_record(runs_dir: Path, root: Path) -> dict[str, str | None]:
     return snapshot_record(marker, files)
 
 
+def cartridges_dir(workspace: Path) -> Path:
+    """Pure: the directory a launch's fetch writes and the beat reads, so the two cannot name different ones."""
+    return Path(workspace) / "cartridges"
+
+
 def _conn(runs_dir: Path) -> Any:
     from agent_tools import courier_bus  # one migrated connection per store for the life of the process
 

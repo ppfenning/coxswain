@@ -725,20 +725,19 @@ def lane_host_paths_row(hosts: Sequence[ObservedHost]) -> dict:
 
 
 def cartridge_snapshot_row(snapshots: Mapping[str, Mapping[str, str | None]], latest: str | None) -> dict:
-    """Warn-only: a host that has fetched a snapshot and whose cartridges on disk are not the chair's last published `latest`.
-    A host that never fetched one (the chair's own, or one that ran no phase) has nothing to compare and is skipped."""
+    """Warn-only: a host whose cartridges on disk are not the chair's last published `latest`. A host that holds none, or
+    never fetched a snapshot, is compared too and shows as `none`."""
     check = "lane host cartridges"
     if latest is None:
         return {"check": check, "ok": True, "detail": "the chair has published no cartridge snapshot to compare against"}
-    fetched = {name: held for name, held in sorted(snapshots.items()) if held.get("fetched") is not None}
     findings = [
         f"{name} holds cartridges {(held.get('on_disk') or 'none')[:12]}, the chair's latest published are {latest[:12]}"
-        for name, held in fetched.items()
+        for name, held in sorted(snapshots.items())
         if held.get("on_disk") != latest
     ]
     if findings:
         return {"check": check, "ok": True, "warn": True, "detail": "; ".join(findings)}
-    return {"check": check, "ok": True, "detail": f"{len(fetched)} hosts hold the chair's latest published cartridges"}
+    return {"check": check, "ok": True, "detail": f"{len(snapshots)} hosts hold the chair's latest published cartridges"}
 
 
 _STORE_CHECK = "shared store"

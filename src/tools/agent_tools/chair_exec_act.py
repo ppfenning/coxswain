@@ -372,8 +372,11 @@ def _close_initiative(action: Action, deps: Deps) -> Result:
 def _queue_phases(action: Action, deps: Deps) -> Result:
     """Edge. The tick's `phase_queue` writes for ready phases (`chair_phase_queue.changes`), in one transaction at the
     store's time. Each write names the state it moves from, so a repeat, or a worker's claim in between, changes nothing."""
+    from agent_tools import cli_route_launch
     from harness import store_api
 
+    if action.get("changes"):
+        cli_route_launch.published_cartridges(deps.runs_dir)  # a worker's claim fetches what the chair holds when it queues
     written = store_api.apply_phase_changes(
         run_store.store_url_for(deps.runs_dir), action.get("changes", []), "chair-loop", _stamp_now(),
     )

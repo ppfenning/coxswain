@@ -520,6 +520,8 @@ def _route_launch(a: argparse.Namespace) -> int:
         _print_held_claim_hint(a, runs_dir, lock_before)
         _machine_refused(lane_worker, "machine", local_refusal)
         return 2
+    if lane_worker is not None and a.graph == "epic":
+        _fetch_published_cartridges(runs_dir)  # a worker builds with the chair's snapshot, not its workspace copy
     # `lane.path` puts the lane interpreter's folder first, so child_env's prefixes (spec §4: the repository venv
     # bin, then the harness bin) land ahead of it and the interpreter's folder precedes the caller's own entries.
     env = route.child_env({**os.environ, "PATH": lane.path}, **child_env_args)
@@ -935,7 +937,22 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
     return "cartridges" if (runs_dir.parent / "cartridges").is_dir() else None
 
 
-def _published_cartridges(runs_dir: Path) -> str | None:
+def _fetch_published_cartridges(runs_dir: Path) -> None:
+    """Edge. Make this workspace's `cartridges` hold the snapshot the chair published last: a worker's local launch builds
+    from them. Nothing published, or a fetch that fails, keeps the workspace copy after saying so."""
+    from agent_tools import cartridge_snapshot
+
+    sha = cartridge_snapshot.latest_sha(runs_dir)
+    if sha is None:
+        return
+    # Known gap, not a safeguard: --replace overwrites an uncommitted edit in this workspace's cartridges.
+    try:
+        cartridge_snapshot.fetch(runs_dir, sha, cartridge_snapshot.cartridges_dir(runs_dir.parent), replace=True)
+    except (OSError, LookupError, ValueError) as exc:
+        print(f"cartridges: could not fetch snapshot {sha[:12]}, building with the workspace copy: {type(exc).__name__}: {exc}")
+
+
+def published_cartridges(runs_dir: Path) -> str | None:
     """Edge. The sha of the chair's cartridges, published to the store, whether the workspace is in git or out of it:
     the store is shared and the workspace holds a cartridges directory. None keeps the copy by rsync.
     A publish that fails also returns None, after saying so: the launch then copies them as before."""
@@ -999,7 +1016,7 @@ def _route_launch_on_host(
         host, initiative, run_id, _holder_label(a), launched_at, run, locate, repo, harness_dir,
         preflight=preflight, home=home, host_checkouts=_host_checkouts(run_store.hosts(runs_dir), host.name), tools=tools,
         graph=graph, intake=intake, cartridges=_workspace_cartridges(runs_dir), probe=_workspace_probe(runs_dir.parent),
-        profile=provider, phase=phase, cartridge_sha=_published_cartridges(runs_dir),
+        profile=provider, phase=phase, cartridge_sha=published_cartridges(runs_dir),
         stub=_decompose_stub(runs_dir.parent, initiative) if graph == "decompose" else None,
     )
     if isinstance(result, remote_launch.LaunchError):

@@ -476,7 +476,7 @@ def _checkout_env(run: Run, repo: str) -> tuple[str, CheckoutEnvEntry]:
 def beat_versions(
     run: Run, package_version: str | None, harness_dir: str | None, cartridges_dir: str | None,
     workspace_dir: str | None = None, repos: Sequence[str] = (),
-    runs_dir: str | None = None, snapshot_dir: str | None = None,
+    runs_dir: str | Path | None = None, snapshot_dir: str | Path | None = None,
 ) -> dict:
     """This machine's versions, plus its workspace_dir, checkout paths, host facts, live host load, load record, per-checkout branch
     and commits-behind-main, per-checkout lock and synced hashes, per-checkout corrupt ref paths, and the cartridge snapshot last
