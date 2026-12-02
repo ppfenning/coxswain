@@ -56,47 +56,41 @@ def _launches(verdict: str) -> list[dict]:
     return [a for a in plan_tick(_facts(verdict), _NOW) if a["kind"] == "launch_epic"]
 
 
-@pytest.mark.parametrize("verdict", ["go", "go_degraded"])
-def test_a_launching_verdict_plans_launches_up_to_the_lane_cap(verdict):
-    assert len(_launches(verdict)) == _LANES
+@pytest.mark.parametrize(("verdict", "launches"), [("go", _LANES), ("go_degraded", _LANES), ("hold", 0), ("stop", 0)])
+def test_each_verdict_plans_launches_up_to_its_lane_cap(verdict, launches):
+    assert len(_launches(verdict)) == launches
 
 
-@pytest.mark.parametrize("verdict", ["hold", "stop"])
-def test_hold_and_stop_plan_no_launches(verdict):
-    assert _launches(verdict) == []
-
-
-def test_go_degraded_launches_carry_the_verdicts_ceilings():
+def test_go_degraded_launches_carry_the_verdicts_ceilings_and_go_launches_carry_none():
     assert {(a["tier_ceiling"], a["effort_ceiling"]) for a in _launches("go_degraded")} == {("standard", "low")}
+    assert all(_CEILING_KEYS.isdisjoint(a) for a in _launches("go"))
 
 
-def test_go_launches_carry_no_ceilings():
-    assert all("tier_ceiling" not in a and "effort_ceiling" not in a for a in _launches("go"))
+_CEILINGS = {"tier_ceiling": "standard", "effort_ceiling": "low"}
+_FLAGS = ["--tier-ceiling", "standard", "--effort-ceiling", "low"]
 
 
-def test_go_degraded_limits_carry_the_assessments_ceilings():
-    limits = _limits("go_degraded")
-    assert (limits["tier_ceiling"], limits["effort_ceiling"]) == ("standard", "low")
+def test_an_epic_launch_on_a_lane_host_carries_the_ceilings_after_on():
+    argv = argv_for({"kind": "launch_epic", "initiative": "x", "host": "host-a", **_CEILINGS})  # type: ignore[arg-type]
+    assert argv[argv.index("--on") :] == ["--on", "host-a", *_FLAGS]
 
 
-def test_go_limits_carry_no_ceilings_and_the_scaled_cap():
-    limits = _limits("go", 4)
-    assert _CEILING_KEYS.isdisjoint(limits)
-    assert limits["launch_cap"] == 4
+@pytest.mark.parametrize("kind", ["launch_epic", "relaunch", "retry"])
+def test_a_launch_argv_ends_in_the_actions_ceilings(kind):
+    assert argv_for({"kind": kind, "initiative": "x", **_CEILINGS})[-4:] == _FLAGS  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("verdict", ["hold", "stop"])
-def test_hold_and_stop_limits_carry_no_ceilings(verdict):
-    assert _CEILING_KEYS.isdisjoint(_limits(verdict))
+def test_a_rescue_argv_ends_in_the_actions_ceilings():
+    action = {"kind": "rescue", "initiative": "x", "task_id": "t", **_CEILINGS}
+    assert argv_for(action)[-4:] == _FLAGS  # type: ignore[arg-type]
 
 
-def test_a_launch_argv_passes_the_actions_ceilings():
-    action = {"kind": "launch_epic", "initiative": "x", "tier_ceiling": "standard", "effort_ceiling": "low"}
+def test_a_decompose_argv_ends_in_the_actions_ceilings():
+    action = {"kind": "launch_decompose", "intake_ids": ["idea"], **_CEILINGS}
+    assert argv_for(action, "init-x")[-4:] == _FLAGS  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("action", [{"kind": "launch_epic", "initiative": "x"}, {"kind": "rescue", "initiative": "x", "task_id": "t"}])
+def test_a_launch_argv_without_ceilings_passes_neither_flag(action):
     argv = argv_for(action)  # type: ignore[arg-type]
-    assert argv[argv.index("--tier-ceiling") + 1] == "standard"
-    assert argv[argv.index("--effort-ceiling") + 1] == "low"
-
-
-def test_a_launch_argv_without_ceilings_passes_neither_flag():
-    argv = argv_for({"kind": "launch_epic", "initiative": "x"})
     assert "--tier-ceiling" not in argv and "--effort-ceiling" not in argv

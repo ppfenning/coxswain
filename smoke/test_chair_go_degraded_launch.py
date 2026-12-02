@@ -1,8 +1,11 @@
 """A go_degraded verdict plans launches and the launch argv carries the verdict's ceilings; a hold plans none.
 
-Runs the installed packages' own planner and argv builder, the two steps `cox chair run` takes between the pacing
-verdict and the `cox route launch epic` it starts. Nothing is stubbed.
+Runs the installed packages' own planner and argv builder, which `cox chair run` calls between the pacing verdict
+and the launch, then runs the installed `cox route launch epic --dry-run` on that argv, alone and with `--on host-a`.
+It does not run `cox chair run`. Nothing is stubbed.
 """
+
+from smoke import plan
 
 CODE = """import json
 from datetime import UTC, datetime
@@ -39,3 +42,37 @@ def test_a_go_degraded_plan_launches_with_the_ceilings_on_the_argv(sandbox):
 
 def test_a_hold_plan_launches_nothing(sandbox):
     assert sandbox.python_json(CODE.format(verdict="hold")) == []
+
+
+def _launch_dry_run(sandbox, repo, argv_from_plan: list[str]):
+    """The argv the plan built for a launch, run as `cox route launch ... --dry-run` against an initiative in the workspace.
+
+    The plan's argv names no repo, so the sandbox clone is given with `--repo`, as the initiative's own repo would be."""
+    argv_from_plan = [*argv_from_plan, "--repo", str(repo.path)]
+    initiative = sandbox.write("work/a/initiative.md", "---\nid: a\ntitle: A\n---\n\nBody\n")
+    config = sandbox.home / ".config" / "agent-tools"
+    # A ceiling tightens a profile that offers tiers; the scripted one offers none, and a dry run runs no harness.
+    tiers = "".join(f"  {name}: {model}\n" for name, model in (("cheap", "haiku"), ("standard", "sonnet"), ("deep", "opus")))
+    efforts = "".join(f"  {name}: high\n" for name in ("cheap", "standard", "deep"))
+    (config / "provider.yaml").write_text(
+        f"{plan.provider_profile_text(sandbox.store_url)}command: claude\ntiers:\n{tiers}effort:\n{efforts}", encoding="utf-8"
+    )
+    profile = config / "profile.yaml"
+    host_dir = sandbox.home / "host-a-ws"
+    profile.write_text(
+        profile.read_text() + f"lane_hosts:\n  - {{name: host-a, ssh: me@host-a, workspace_dir: {host_dir}}}\n", encoding="utf-8"
+    )
+    assert argv_from_plan[:4] == ["cox", "route", "launch", "epic"]
+    return sandbox.cox(*argv_from_plan[1:], "--dry-run", cwd=initiative.parents[2])
+
+
+def test_the_launch_command_accepts_the_plans_ceilings_locally_and_on_a_lane_host(launchable, repo):
+    """`cox route launch` parses the flags `argv_for` appends, and `--on host-a` does not refuse them."""
+    sandbox = launchable.sandbox
+    local = sandbox.python_json(CODE.format(verdict="go_degraded"))[0]
+    done = _launch_dry_run(sandbox, repo, local)
+    assert done.returncode == 0, done.stdout + done.stderr
+    cut = local.index("--tier-ceiling")
+    on_host = _launch_dry_run(sandbox, repo, [*local[:cut], "--on", "host-a", *local[cut:]])
+    assert on_host.returncode == 0, on_host.stdout + on_host.stderr
+    assert "--tier-ceiling standard --effort-ceiling low" in on_host.stdout, on_host.stdout

@@ -120,18 +120,27 @@ def test_a_hard_stop_returns_lands_and_needs_chair_and_no_launches():
     ]
 
 
-def test_go_degraded_plans_the_same_kinds_as_go():
-    def kinds(go_degraded: bool) -> list[str]:
+def test_go_degraded_plans_the_same_actions_as_go_plus_the_ceilings_on_each_launch():
+    ceilings = {"tier_ceiling": "standard", "effort_ceiling": "low"}
+
+    def plan(limits_extra: dict) -> list[dict]:
         facts = _facts(
-            limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": go_degraded},
+            limits={
+                "hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5,
+                "go_degraded": bool(limits_extra), **limits_extra,
+            },
             approved=[_approved("t1")],
             initiatives=[_initiative("i")],
             quarantines=[{"task_id": "p", "initiative": "m", "cause": "scope", "harness_failures": 0}],
             intake=["n1", "n2"],
         )
-        return _kinds(plan_tick(facts))
+        return plan_tick(facts)
 
-    assert kinds(True) == kinds(False)
+    go = plan({})
+    degraded = plan(ceilings)
+    launches = [a for a in degraded if a["kind"] in {"launch_epic", "launch_decompose", "relaunch", "retry", "rescue"}]
+    assert launches and all(ceilings.items() <= a.items() for a in launches)
+    assert [{k: v for k, v in a.items() if k not in ceilings} for a in degraded] == go
 
 
 def test_launch_cap_keeps_the_first_relaunches_in_order_and_drops_the_paired_clear_of_the_rest():

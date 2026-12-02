@@ -378,6 +378,12 @@ def failed_reason(stdout: str, stderr: str, cap: int = _REASON_CAP) -> str:
         return ""
 
 
+def _ceiling_flags(action: Action) -> list[str]:
+    """The `--tier-ceiling` and `--effort-ceiling` a launch under a go_degraded verdict carries; none for any other launch."""
+    tier, effort = action.get("tier_ceiling"), action.get("effort_ceiling")
+    return [*(["--tier-ceiling", tier] if tier else []), *(["--effort-ceiling", effort] if effort else [])]
+
+
 def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", label: str = "") -> list[str] | None:
     """The cox argv for a land, fetch, launch or pull action; None for any other kind or a missing required field.
 
@@ -396,8 +402,6 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
     run = action.get("run", "")
     phase = action.get("phase", "")
     idea = (action.get("intake_ids") or [""])[0]
-    tier, effort = action.get("tier_ceiling"), action.get("effort_ceiling")  # set only on a launch under go_degraded
-    ceilings = [*(["--tier-ceiling", tier] if tier else []), *(["--effort-ceiling", effort] if effort else [])]
     if kind == "land":
         return ["cox", "runs", "land", run, "--task", task, "--repo", repo, "--apply", "--no-claim", *tag] if run and task and repo else None
     if kind == "land_phase":
@@ -409,15 +413,18 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
         decompose_host = action.get("host", "")
         return [
             "cox", "route", "launch", "decompose", "--idea", idea, "--initiative-id", initiative_id, *task_ids, "--no-claim", *tag,
-            *(["--on", decompose_host] if decompose_host else []), *ceilings,
+            *(["--on", decompose_host] if decompose_host else []), *_ceiling_flags(action),
         ] if idea and initiative_id else None
     if kind == "rescue":
-        return ["cox", "route", "launch", "rescue", "--initiative", f"work/{initiative}", "--task", task, "--no-claim", *tag] if initiative and task else None
+        return [
+            "cox", "route", "launch", "rescue", "--initiative", f"work/{initiative}", "--task", task, "--no-claim", *tag,
+            *_ceiling_flags(action),
+        ] if initiative and task else None
     if kind in LAUNCH_KINDS:
         host = action.get("host", "")
         return [
             "cox", "route", "launch", "epic", "--initiative", f"work/{initiative}", "--no-claim", *tag,
-            *(["--repo", repo] if repo else []), *(["--on", host] if host else []), *ceilings,
+            *(["--repo", repo] if repo else []), *(["--on", host] if host else []), *_ceiling_flags(action),
         ] if initiative else None
     if kind == "pull":
         return ["cox", "route", "pull"]
