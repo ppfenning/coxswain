@@ -188,29 +188,19 @@ def _stale_index() -> str:
 _AUDIT_LOG = "checkout-audit.log"
 
 
-def _checkout_audit_hook() -> str:
-    """A `post-checkout` hook that logs `checkout` and then the tree's porcelain status after every switch.
-    A file written before a switch and carried across it, as git does for a file identical at both heads, is listed."""
-    return ("#!/bin/sh\n"
-            f'{{ echo checkout; git status --porcelain; }} >> "$(git rev-parse --git-dir)/{_AUDIT_LOG}"\n')
-
-
 def _audit_checkouts(umbrella: Path) -> None:
     hook = umbrella / ".git" / "hooks" / "post-checkout"
     hook.parent.mkdir(exist_ok=True)
-    hook.write_text(_checkout_audit_hook())
+    # Logs `checkout` and then the porcelain status after every switch. A file written before a switch and carried
+    # across it, as git does for a file identical at both heads, is listed.
+    hook.write_text("#!/bin/sh\n"
+                    f'{{ echo checkout; git status --porcelain; }} >> "$(git rev-parse --git-dir)/{_AUDIT_LOG}"\n')
     hook.chmod(0o755)
 
 
 def _checkout_log(umbrella: Path) -> list[str]:
     log = umbrella / ".git" / _AUDIT_LOG
     return log.read_text().splitlines() if log.exists() else []
-
-
-def test_the_checkout_audit_hook_logs_the_status_after_each_switch():
-    hook = _checkout_audit_hook()
-    assert hook.startswith("#!/bin/sh\n")
-    assert "git status --porcelain" in hook
 
 
 def test_a_rerun_whose_release_branch_lacks_the_index_commits_it_there_and_leaves_the_checkout_clean(tmp_path):
