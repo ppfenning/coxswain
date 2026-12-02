@@ -83,6 +83,7 @@ __all__ = [
     "refunds_of",
     "refusal",
     "seconds",
+    "smoke_host_fault",
     "stamp_of",
     "stop_at",
     "verdict",
@@ -423,6 +424,15 @@ class SmokeSeen:
     ok: bool
     reason: str
     faults: int = 0
+    host_timeouts: int = 0  # the phase's smokes, any run or tip, on this host with a `timed_out` check; 0 if not one
+
+
+def smoke_host_fault(smoke: SmokeSeen | None) -> str:
+    """Why a failed smoke is this host's fault, not the phase's: its host has now timed out `host_timeouts` smokes of
+    the phase, two or more. "" for an ok smoke, no smoke, or fewer."""
+    if smoke is None or smoke.ok or smoke.host_timeouts < 2:
+        return ""
+    return f"the phase smoke timed out {smoke.host_timeouts} times on this machine, the last: {smoke.reason}"
 
 
 _WHY_KEYS = ("error", "reason", "quarantine", "why")  # where a failed step row's `result_json` says why
