@@ -72,6 +72,7 @@ from harness.epic_execute import (
     with_stored_causes,
     without_cause,
 )
+from harness.epic_fat_followup import file_fat_follow_up
 from harness.epic_phase_branch import (
     ASSEMBLY_FAILED,
     blocking_commits,
@@ -1036,6 +1037,10 @@ def run_phase_tasks(
                 item["arbitration_verdict"] = str(
                     arbitration.get("verdict") if is_mapping(arbitration) else arbitration or ""
                 )
+
+        # Deferred fat is filed only for a build that stands; a filing that fails never touches the approval.
+        if not build.get("quarantine") and (filed := file_fat_follow_up(ctx, final, as_mapping(by_id.get(task)))):
+            build["evidence"].append({"check": "fat follow-up", "output": filed})
 
         test_database: _TaskExtras = {"test_database": build["test_database"]} if "test_database" in build else {}
         refix: _TaskExtras = {"refix": fixed} if (fixed := build.get("refix")) else {}
