@@ -1,4 +1,8 @@
+from pathlib import Path
+
 from harness import lane_plan
+from harness.epic_branches import checks_env
+from harness.epic_context import Ctx
 from harness.lane_workers import (
     LANE_CAPACITY_VAR,
     XDIST_VAR,
@@ -120,3 +124,35 @@ def test_check_env_does_not_mutate_its_input():
     environ = {"HOME": "/h"}
     check_env(environ, 20, 5)
     assert environ == {"HOME": "/h"}
+
+
+def _ctx(tmp_path: Path, **fields) -> Ctx:
+    return Ctx(
+        repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="run-1", date="2026-12-02", max_parallel=3,
+        ledger_path=tmp_path / "ledger.jsonl", provider_profile="p", runs_dir=tmp_path / "runs",
+        worktree_root=tmp_path / "worktrees", assume=None, fix_attempts=0, initiative_id="init", default_ref="main", **fields,
+    )
+
+
+def test_checks_env_gives_a_gate_check_the_gate_share_and_any_other_the_task_share(tmp_path, monkeypatch):
+    monkeypatch.delenv(XDIST_VAR, raising=False)
+    ctx = _ctx(tmp_path, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "5"
+    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "2"
+
+
+def test_checks_env_falls_back_to_the_task_share_for_a_gate_check_when_no_gate_share_is_stated(tmp_path, monkeypatch):
+    """14 cores, no capacity, 3 parallel tasks: the task share is 4, so a level check is capped at 4, never `-n auto`'s 14."""
+    monkeypatch.delenv(XDIST_VAR, raising=False)
+    ctx = _ctx(tmp_path, lane_workers=lane_workers_from({}, 14, 3), gate_workers=lane_workers_from({}, 14))
+    assert (ctx.lane_workers, ctx.gate_workers) == (4, None)
+    assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "4"
+
+
+def test_checks_env_adds_no_worker_count_without_any_share_and_keeps_an_operators_count(tmp_path, monkeypatch):
+    monkeypatch.delenv(XDIST_VAR, raising=False)
+    assert XDIST_VAR not in checks_env(_ctx(tmp_path), {}, "p1", "t1", gate=True)
+    monkeypatch.setenv(XDIST_VAR, "7")
+    ctx = _ctx(tmp_path, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "7"
+    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "7"

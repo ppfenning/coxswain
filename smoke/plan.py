@@ -831,10 +831,19 @@ def lane_env_lines(text: str) -> tuple[str, str] | None:
     return (lines[0], lines[1]) if len(lines) == 2 else None
 
 
-def team_cartridge_text(team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = ()) -> str:
-    """A team cartridge over `base`: the smoke skills bound, worktrees under `worktree_root`, and `checks` run on each
-    built task. JSON is YAML, so the cartridge loader reads it as written."""
+def level_checks(out: str) -> tuple[dict[str, str], ...]:
+    """The epic level check that writes `workers=[<value>]` to `out`: the worker count its spawn environment holds,
+    empty when the harness set none."""
+    return ({"name": "level-workers", "cmd": f'echo "workers=[${{PYTEST_XDIST_AUTO_NUM_WORKERS-}}]" > {out}'},)
+
+
+def team_cartridge_text(team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = (),
+                        level: Sequence[Mapping[str, str]] = ()) -> str:
+    """A team cartridge over `base`: the smoke skills bound, worktrees under `worktree_root`, `checks` run on each
+    built task and `level` once per phase. JSON is YAML, so the cartridge loader reads it as written."""
     landing: dict[str, object] = {"worktree_root": worktree_root, "checks": [dict(c) for c in checks]}
+    if level:
+        landing["level_checks"] = [dict(c) for c in level]
     return json.dumps({"team": team, "extends": "base", "version": 1, "skills": SMOKE_SKILLS, "landing_areas": landing},
                       indent=2) + "\n"
 

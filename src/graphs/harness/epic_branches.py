@@ -765,7 +765,9 @@ def scratch_dir(ctx: Ctx, phase: str, task: str) -> Path:
 def checks_env(ctx: Ctx, lane: Mapping[str, str], phase: str, task: str, *, gate: bool = False) -> dict[str, str]:
     """The process environment with the worker count, the lane variable and a made temp directory (TMPDIR) over it.
 
-    A gate check (level, smoke, suite) takes `ctx.gate_workers` when the lane states one; any other takes `ctx.lane_workers`."""
+    A gate check (level, smoke, suite) takes `ctx.gate_workers` when the lane states one, else the task share, so a gate
+    check never gets more workers than a task check when no capacity is stated and `-n auto` would take every core;
+    any other takes `ctx.lane_workers`."""
     scratch = scratch_dir(ctx, phase, task)
     scratch.mkdir(parents=True, exist_ok=True)
     count = ctx.gate_workers if gate and ctx.gate_workers is not None else ctx.lane_workers

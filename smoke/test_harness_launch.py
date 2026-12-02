@@ -162,6 +162,30 @@ def test_cox_route_launch_runs_an_epic_offline_and_its_phase_lands_on_main(launc
     assert sandbox.store_row(INITIATIVE, TASK)["state"] == "done"
 
 
+LEVEL_WORKERS_VAR, CAPACITY, PARALLEL = "COX_LANE_CAPACITY", 1, 3
+
+
+@pytest.mark.parametrize("stated", [True, False], ids=["capacity-stated", "no-capacity"])
+def test_an_epic_level_check_prints_the_gate_share_or_the_task_share_without_a_capacity(launchable, repo, stated):
+    """The level check runs alone, so a capacity of 1 gives it every core, where a task check gets a third of them
+    (3 parallel tasks); with none stated it gets the task share. Both are written as the divisions, not read from
+    the product's `task_gate_workers`, so a wrong formula fails here. Without a read of `max_parallel` the
+    no-capacity share would be the cores, not a third of them (on one core they agree, and the case still runs)."""
+    sandbox = launchable.sandbox
+    cores = os.cpu_count() or 1
+    gate_share, task_share = max(1, cores // CAPACITY), max(1, cores // (CAPACITY * PARALLEL))
+    provider = sandbox.home / ".config" / "agent-tools" / "provider.yaml"
+    provider.write_text(provider.read_text(encoding="utf-8") + f"max_parallel: {PARALLEL}\n", encoding="utf-8")
+    # `cox route launch epic` states its own capacity unless the variable is set, even empty.
+    sandbox.env[LEVEL_WORKERS_VAR] = str(CAPACITY) if stated else ""
+    sandbox.env.pop("PYTEST_XDIST_AUTO_NUM_WORKERS", None)
+    _filed(sandbox)
+    _responses(launchable)
+    assert SUMMARY.format(run="ship-1") in _launched(sandbox, "ship-1")
+    printed = (sandbox.home / "level-workers.txt").read_text(encoding="utf-8").strip()
+    assert printed == f"workers=[{gate_share if stated else task_share}]", printed
+
+
 def test_a_run_whose_runner_cannot_be_built_ends_in_error_and_frees_its_lease(launchable, repo):
     sandbox = launchable.sandbox
     _filed(sandbox)
