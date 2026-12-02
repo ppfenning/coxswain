@@ -236,17 +236,19 @@ def smoke_due(failed: Mapping[str, str], stopping: bool) -> bool:
 
 def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: LaneClaim, number: int, goal: str,
                 tasks: Sequence[str], patch: str, smoke: Mapping[str, object],
-                held: Sequence[review_loop.Round]) -> dict[str, Any]:
+                held: Sequence[review_loop.Round], fat_left: Sequence[str] = ()) -> dict[str, Any]:
     """Pure. The `phase-review` graph's arguments for review round `number`: its graph run (`<run>:<phase>-review-N`,
     the task its model calls are recorded under), the phase's goal and tasks, the branch's diff against its base, the
     smoke at the tip, and what the episode's earlier rounds said. The initiative review's claim
-    (`initiative_review.QUEUE_PHASE`) reviews the whole initiative: its run is `<run>:initiative-review-N`."""
+    (`initiative_review.QUEUE_PHASE`) reviews the whole initiative: its run is `<run>:initiative-review-N`, and
+    `fat_left` names the fat its phases were approved with at their round cap."""
     return {
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
         "initiative": claim.initiative, "phase": claim.phase, "round": number, "goal": goal, "tasks": list(tasks),
         "patch": patch, "smoke": dict(smoke),
         "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
+        **({"fat_left": list(fat_left)} if fat_left else {}),
     }
 
 
@@ -935,8 +937,12 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     ok, diff = review_diff(lane.phase_worktree, lane.base_sha, tip)
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
+    fat = []
+    if c.phase == initiative_review.QUEUE_PHASE:
+        with lane.store_lock:
+            fat = initiative_review.fat_left(store_phases.phase_rounds(lane.conn, c.initiative))
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff + "\n" if ok and diff else "",
-                       _smoke_at(lane, tip, number), held)
+                       _smoke_at(lane, tip, number), held, fat)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)
@@ -957,7 +963,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     cost = pending_usd + _cost(lane, [f"{c.phase}-review-{number}"])
     spent = sum(r.cost_usd for r in held) + cost
     verdict, reason = review_loop.recorded(rounds, number, str(result.get("verdict") or ""), str(result.get("reason") or ""),
-                                           progress, spent=spent, budget=lane.budget)
+                                           progress, spent=spent, budget=lane.budget, output=result)
     revision = ({} if verdict != "revise" else review_loop.revision_task(number, result) if lane.rows_phase is None
                 else initiative_review.revision_task(c.initiative, number, result))
     decided = round_row(initiative=c.initiative, phase=lane.scope, round_=number, verdict=verdict, reason=reason,
