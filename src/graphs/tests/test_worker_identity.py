@@ -40,6 +40,34 @@ def test_a_row_is_stale_only_once_its_beat_is_stale_s_old():
     assert wi.STALE_S >= 10 * wi.BEAT_S, "a live worker misses many beats before it can look stale"
 
 
+@pytest.mark.parametrize(("beat", "state", "age", "counted"), [
+    ("2026-11-21T09:59:40Z", "up", 20, 2),
+    ("2026-11-21T09:58:30Z", "up", 90, 2),
+    ("2026-11-21T09:58:29Z", "stale", 91, 0),
+    ("2026-11-21T09:45:00Z", "stale", 900, 0),
+    ("2026-11-21T09:44:59Z", "gone", 901, 0),
+    ("2026-11-18T10:00:00Z", "gone", 259200, 0),
+])
+def test_a_row_reads_up_through_three_beats_stale_through_stale_s_and_gone_after(beat, state, age, counted):
+    found = {**row(beat=beat), "lanes": 2}
+    assert wi.standing(found, NOW) == (state, age)
+    assert wi.counted_lanes(found, NOW) == counted
+
+
+def test_a_beat_that_cannot_be_read_is_gone_with_no_age():
+    assert wi.standing(row(beat="not-a-time"), NOW) == ("gone", None)
+    assert wi.standing(row(beat=""), NOW) == ("gone", None)
+    assert wi.counted_lanes({**row(beat="not-a-time"), "lanes": 2}, NOW) == 0
+
+
+@pytest.mark.parametrize("stored", ["stopping", "stopped"])
+def test_a_stopping_row_keeps_its_state_whatever_its_beat(stored):
+    assert wi.standing(row(state=stored), NOW) == (stored, 30)
+    assert wi.standing(row(state=stored, beat=OLD), NOW) == (stored, 3600)
+    assert wi.standing(row(state=stored, beat="not-a-time"), NOW) == (stored, None)
+    assert wi.counted_lanes({**row(state=stored), "lanes": 2}, NOW) == 0
+
+
 def test_what_is_said_names_the_other_machine_and_how_to_fix_it():
     refused = wi.takeover_note("devbox", "refused", row(), "desk")
     assert "devbox is registered and live from machine laptop" in refused and "--name" in refused
