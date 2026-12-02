@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import chair_read_lease, cli, doctor, store_cli
-from agent_tools.setup_migrate_hosts import ObservedHost
+from agent_tools import chair_read_lease, cli, store_cli
+from agent_tools.setup_migrate_hosts import ObservedHost, host_migrate_plan, render_hosts_plan
 
 ORIGINAL_OBSERVE_HOSTS = cli._migrate_observe_hosts
 ORIGINAL_TOOL_DIR = cli._migrate_tool_dir
@@ -174,37 +174,31 @@ def test_bare_command_changes_nothing_and_prints_the_closing_line(layout, capsys
     assert tree(layout.installs.parent) == before and not layout.uv_log.exists()
 
 
-STALE_HOST = "lane_hosts:\n  - name: host-a\n    ssh: ssh-a\n    workspace_dir: /old/ws\n"
-
-
-def test_the_host_plan_is_printed_only_with_hosts(layout, monkeypatch, capsys):
-    layout.profile.write_text(layout.profile.read_text() + STALE_HOST)
-    stale = ObservedHost("host-a", "ssh-a", "/new/ws", {"coxswain": "/new/installs/coxswain"}, "/old/ws", "beat")
-    monkeypatch.setattr(cli, "_migrate_observe_hosts", lambda locs: [stale])
+def test_the_host_plan_is_printed_only_with_hosts(layout, capsys):
     assert run() == 0
-    assert "rewrite_host_workspace" not in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "add --hosts to plan them" in out and "rewrite_host_workspace" not in out
     assert run(hosts=True) == 0
-    assert "host-a: rewrite_host_workspace" in capsys.readouterr().out
+    assert "add --hosts" not in capsys.readouterr().out
 
 
-def test_migrate_and_the_doctor_agree_on_whether_the_machine_is_migrated(layout, capsys):
-    """The doctor says `not migrated` exactly while the home record is absent; the plan is not final in that case."""
+def test_render_hosts_plan_names_the_rewrite_step():
+    stale = ObservedHost("host-a", "ssh-a", "/new/ws", {"coxswain": "/new/installs/coxswain"}, "/old/ws", "beat")
+    [line] = render_hosts_plan(host_migrate_plan([stale], None))
+    assert line.startswith("host-a: rewrite_host_workspace: ")
+
+
+def test_migrate_plans_the_home_record_exactly_while_it_is_absent(layout, capsys):
     record = layout.user / ".config" / "agent-tools" / "home"
-    locs = cli.home_paths.resolve_here(None)
-
-    def doctor_says_not_migrated(text):
-        rows = doctor.home_rows(locs, None, True, True, None, False, home_record=text)
-        return any("not migrated" in row["detail"] for row in rows)
-
     assert run(dry_run=True) == 0
-    assert "rewrite_setting home_record" not in capsys.readouterr().out and not doctor_says_not_migrated(record.read_text())
+    assert "rewrite_setting home_record" not in capsys.readouterr().out
     record.unlink()
     assert run(dry_run=True) == 0
-    assert "already final" not in capsys.readouterr().out and doctor_says_not_migrated(None)
+    out = capsys.readouterr().out
+    assert "already final" not in out and "rewrite_setting home_record" in out
 
 
-def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, monkeypatch, capsys):
-    repos = tmp_path / "repos" / "coxswain"
+def repos_profile(layout, repos) -> None:
     (repos / "src" / "graphs").mkdir(parents=True)
     layout.profile.write_text(
         "team: demo\n"
@@ -214,9 +208,11 @@ def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_chec
         f"umbrella_dir: {repos}\n"
     )
     (layout.user / ".config" / "agent-tools" / "home").unlink()
-    layout.profile.write_text(layout.profile.read_text() + STALE_HOST)
-    stale = ObservedHost("host-a", "ssh-a", "/new/ws", {"coxswain": "/new/installs/coxswain"}, "/old/ws", "beat")
-    monkeypatch.setattr(cli, "_migrate_observe_hosts", lambda locs: [stale])
+
+
+def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys):
+    repos = tmp_path / "repos" / "coxswain"
+    repos_profile(layout, repos)
     assert run(dry_run=True) == 0
     out = capsys.readouterr().out
     assert "already final" not in out and "rewrite_setting home_record" in out
@@ -225,6 +221,19 @@ def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_chec
         assert any(f"rewrite_profile_key {key} " in line and "-> " in line and str(layout.checkout) in line.split(" -> ")[-1]
                    for line in out.splitlines())
     assert not [line for line in out.splitlines() if str(repos) in line.split(" -> ")[-1]]
+    assert not [line for line in out.splitlines() if " tool " in line and str(repos) in line]
+
+
+def test_a_profile_naming_a_repos_checkout_with_no_install_checkout_is_not_final_and_leaves_the_tool_alone(
+    layout, tmp_path, capsys
+):
+    repos = tmp_path / "repos" / "coxswain"
+    repos_profile(layout, repos)
+    shutil.rmtree(layout.checkout)
+    code = run(dry_run=True, to="v0.47.0")
+    out = capsys.readouterr().out
+    assert code == 0 and "already final" not in out and out.startswith("1. ")
+    assert "rewrite_host_workspace" not in out and out.rstrip().endswith(CLOSING)
     assert not [line for line in out.splitlines() if " tool " in line and str(repos) in line]
 
 

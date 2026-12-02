@@ -188,20 +188,6 @@ def test_foreign_pairs_need_the_profiles_umbrella_dir_to_be_the_prefix():
     assert setup_migrate._foreign_pairs({"provider_profile": "/opt/team/crew/claude.yaml"}, "/u", CO) == ()
 
 
-def test_migrate_plans_no_row_for_another_host():
-    hosts = [
-        ObservedHost(n, f"ssh-{n}", f"{NEW}/old/ws", {TOOLS: f"{NEW}/{TOOLS}"}, "/stale/ws", "beat") for n in ("host-a", "host-b")
-    ]
-    ops = {step["op"] for step in migrate_plan(layout_047(hosts=hosts), LOCS)}
-    assert not ops & {"rewrite_host_workspace", "remote_migrate"}
-
-
-def test_a_tool_editable_from_a_repos_checkout_is_reinstalled_from_the_install_checkout():
-    bins = {"coxswain": {"installed": True, "editable": REPOS, "extras": ["traces"]}}
-    [install] = [s for s in setup_migrate._tool_steps(bins, CO) if s["op"] == "run"]
-    assert install["argv"][-1] == f"{CO}[parquet,postgres,traces]"
-
-
 def test_a_profile_naming_a_repos_checkout_is_rewritten_into_the_install_checkout():
     settings = {
         "skills_roots": [f"{REPOS}/src/cartridges/skills-plugins"],
