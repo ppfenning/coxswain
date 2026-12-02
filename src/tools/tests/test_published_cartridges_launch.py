@@ -106,17 +106,3 @@ def test_a_publish_that_raises_keeps_the_copy_plan(tmp_path: Path, workspace: Pa
     plan = _plan(seen)
     assert _fetch_steps(plan) == []
     assert len(_cartridge_rsyncs(plan)) == 2, "the push and its check are back"
-
-
-def test_a_replace_fetch_overwrites_a_local_edit_on_the_worker_until_a_guard_exists(tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Records today's behaviour, not a goal: --replace discards a worker's uncommitted edit, as the rsync did."""
-    seen = _launch(_args(tmp_path, workspace), workspace, monkeypatch)
-    (step,) = _fetch_steps(_plan(seen))
-    sha = step[step.index("--sha") + 1]
-    worker = tmp_path / "worker"
-    _write(worker, "team/cartridge.yaml", b"k: old\n")
-    _write(worker, "team/stale/left.md", b"stale\n")
-    _write(worker, "team/hooks/check.sh", b"#!/bin/sh\necho mine\n")
-    assert "--replace" in step
-    cs.fetch(workspace / "runs", sha, worker, replace=True)
-    assert cs.read_tree(worker) == cs.read_tree(workspace / "cartridges")

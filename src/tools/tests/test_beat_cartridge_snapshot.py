@@ -80,7 +80,10 @@ def test_the_beat_entry_point_reports_the_directory_the_launch_fetch_writes_into
     fetched = sha_of(read_tree(root))
     (workspace / "runs" / _FETCHED).write_text(fetched + "\n")
     (root / "a.md").write_text("edited")
-    profile = {"workspace_dir": str(workspace), "cartridges_dir": str(root)}
+    team = tmp_path / "team-cartridges"  # the team cartridge location: a different directory with other content
+    team.mkdir()
+    (team / "b.md").write_text("team")
+    profile = {"workspace_dir": str(workspace), "cartridges_dir": str(team)}
     argv = cli_host._beat_argv(profile, "lane-a", workspace / "runs")
     recorded = json.loads(argv[argv.index("--versions") + 1])["cartridge_snapshot"]
     plan = remote_launch.launch_plan(

@@ -570,15 +570,14 @@ def _doctor_home_rows(profile: dict | None) -> list[dict]:
 
 
 def _lane_host_cartridge_row(profile: dict) -> dict:
-    """Edge. Each beaten host's snapshot record against the sha of the chair's workspace cartridges, which is what a publish would store."""
+    """Edge. Each beaten host's snapshot record against the sha of the chair's last published snapshot, not its working tree."""
     from agent_tools import cartridge_snapshot
 
     workspace = profile.get("workspace_dir")
     root = Path(workspace).expanduser() if isinstance(workspace, str) else None
     rows = run_store.hosts(root / "runs") if root is not None and (root / "runs").is_dir() else []
     held = {str(r["name"]): host_cmd.cartridge_snapshot_of(r) for r in rows if r.get("beat_at") is not None}
-    cartridges = root / "cartridges" if root is not None else None
-    latest = cartridge_snapshot.sha_of(cartridge_snapshot.read_tree(cartridges)) if cartridges is not None and cartridges.is_dir() else None
+    latest = cartridge_snapshot.latest_sha(root / "runs") if root is not None and (root / "runs").is_dir() else None
     return doctor.cartridge_snapshot_row(held, latest)
 
 

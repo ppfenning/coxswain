@@ -120,6 +120,16 @@ def publish(runs_dir: Path, root: Path, by: str | None = None) -> str:
     return sha
 
 
+def latest_sha(runs_dir: Path) -> str | None:
+    """Edge: the sha of the snapshot the chair published last. None when none was published or the store does not answer."""
+    from harness import store_cartridges
+
+    try:
+        return store_cartridges.latest(_conn(runs_dir))
+    except Exception:
+        return None
+
+
 def fetch(runs_dir: Path, sha: str, root: Path, replace: bool = False) -> tuple[int, int]:
     """Edge: make `root` hold exactly the snapshot `sha`; (files written, files deleted). Nothing is touched when the
     directory already matches. Raises LookupError when the store has no such snapshot, ValueError when the

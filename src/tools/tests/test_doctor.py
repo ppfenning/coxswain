@@ -1137,23 +1137,30 @@ def test_lane_host_paths_warns_when_the_profile_workspace_dir_differs():
     )
 
 
-def test_lane_host_cartridges_warns_on_a_host_that_differs_or_fetched_nothing():
+def test_lane_host_cartridges_warns_on_a_fetching_host_that_differs_and_skips_one_that_never_fetched():
     latest = "a" * 40
     row = doctor.cartridge_snapshot_row(
         {
             "h1": {"fetched": latest, "on_disk": latest},
             "h2": {"fetched": latest, "on_disk": "b" * 40},
-            "h3": {"fetched": None, "on_disk": latest},
+            "h3": {"fetched": None, "on_disk": "d" * 40},
         },
         latest,
     )
     assert (row["ok"], row["warn"]) == (True, True)
-    assert row["detail"] == "h2 holds cartridges bbbbbbbbbbbb, the chair's are aaaaaaaaaaaa; h3 has fetched no snapshot"
+    assert row["detail"] == "h2 holds cartridges bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa"
 
 
-def test_lane_host_cartridges_is_quiet_when_every_host_holds_the_chairs_sha():
-    row = doctor.cartridge_snapshot_row({"h1": {"fetched": "c" * 40, "on_disk": "c" * 40}}, "c" * 40)
-    assert row == {"check": "lane host cartridges", "ok": True, "detail": "1 hosts hold the chair's cartridges"}
+def test_lane_host_cartridges_is_quiet_when_every_fetching_host_holds_the_latest_sha():
+    row = doctor.cartridge_snapshot_row(
+        {"h1": {"fetched": "c" * 40, "on_disk": "c" * 40}, "h2": {"fetched": None, "on_disk": None}}, "c" * 40,
+    )
+    assert row == {"check": "lane host cartridges", "ok": True, "detail": "1 hosts hold the chair's latest published cartridges"}
+
+
+def test_lane_host_cartridges_says_so_when_nothing_was_published():
+    row = doctor.cartridge_snapshot_row({"h1": {"fetched": "c" * 40, "on_disk": "c" * 40}}, None)
+    assert "warn" not in row and "published no cartridge snapshot" in row["detail"]
 
 
 _DASH_WARN = {
