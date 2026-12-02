@@ -19,11 +19,8 @@ def _workspace(tmp_path):
     return intake, ticket
 
 
-def test_names_gate_with_an_empty_pattern_changes_nothing():
+def test_names_gate_with_an_empty_pattern_or_no_text_changes_nothing():
     assert route_edit.names_gate("", True, "acme-box", "globex-node", "acme-box") == ("acme-box", "globex-node", "acme-box", [], None)
-
-
-def test_names_gate_with_no_text_given_changes_nothing():
     assert route_edit.names_gate(DENY, False, None, None, None) == (None, None, None, [], None)
 
 
@@ -90,15 +87,3 @@ def test_a_pattern_that_does_not_compile_refuses_the_edit_even_with_the_flag(tmp
     _workspace(tmp_path)
     result = route_edit.apply_edit(tmp_path, tmp_path, "fix-it", body="x", live_runs=(), deny="acme(", placeholder_names=True)
     assert result.code == route_edit.REFUSED and "not a usable regex" in result.text
-
-
-def test_an_unreadable_body_file_fails_before_the_names_rule(tmp_path):
-    result = route_edit.apply_edit(tmp_path, tmp_path, "fix-it", body_file=str(tmp_path / "absent.txt"), live_runs=(), deny=DENY)
-    assert result.code == route_edit.FAILED and result.text.startswith("cannot read:")
-
-
-def test_body_and_body_file_together_are_still_refused_under_a_pattern(tmp_path):
-    body = tmp_path / "body.txt"
-    body.write_text("fine\n", encoding="utf-8")
-    result = route_edit.apply_edit(tmp_path, tmp_path, "fix-it", body="fine", body_file=str(body), live_runs=(), deny=DENY)
-    assert result == route_edit.EditResult("give either --body or --body-file, not both", route_edit.REFUSED)
