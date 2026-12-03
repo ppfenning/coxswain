@@ -19,15 +19,24 @@ its reason is on `ALLOWED_SKIPS`, a short list of skips no extra lifts. With COX
 jobs set it, only `ALLOWED_SKIPS` excuses a skip: a test the extras jobs select must run there. So a test that skips
 by any other route (`try: import pyarrow` and a `skipif` in its own words, say) fails `unit` until it is marked.
 
+The proc check is a third hook. A test that reads the proc filesystem (`reads_proc`) fails in setup unless it carries
+`linux_only`, whose skip the unit guard excuses; macOS has no /proc. The check runs on every platform, so Linux CI
+catches the missing marker before a macOS lane host does.
+
 A suite's `tests/conftest.py` calls `register(config)` from its `pytest_configure`.
 """
 
 from __future__ import annotations
 
+import ast
 import inspect
 import os
+import sys
+import textwrap
 from functools import cache
 from pathlib import Path
+
+import pytest
 
 EXTRAS_SIGNS = ("importorskip(", "find_spec(")
 POSTGRES_SIGNS = ("COX_TEST_POSTGRES_URL", "COXSWAIN_TEST_PG_URL")
@@ -37,6 +46,9 @@ MARKERS = (
     "extras: reaches for an optional extra or a test Postgres; the extras jobs run it (harness/extras_tests.py)",
     "postgres: reads a test Postgres; the extras jobs run it serially (harness/extras_tests.py)",
 )
+# The reason `linux_only` skips with. Not an extras skip: it holds none of the `_SKIP_PHRASES`.
+LINUX_ONLY_REASON = "the test reads the proc filesystem, which this platform lacks"
+linux_only = pytest.mark.skipif(sys.platform != "linux", reason=LINUX_ONLY_REASON)
 GUARD_FAILED = 1
 GUARD_ENV = "COX_EXTRAS_GUARD"
 GUARD_MODES = ("unit", "extras")
@@ -53,6 +65,7 @@ ALLOWED_SKIPS = (
      "a file-mode refusal does not hold for root"),
     ("win32", ("needs /bin/sh", "POSIX shells and process groups"), "POSIX-only behaviour, skipped on Windows"),
     ("ripgrep", ("ripgrep not installed",), "the digest test shells out to rg, which the CI image does not carry"),
+    ("linux", (LINUX_ONLY_REASON,), "the test reads the proc filesystem, which macOS lacks"),
     ("sqlite dialect", ("the trigger statement is sqlite's; the exemption rule itself is dialect-free",),
      "a sqlite-only statement, skipped on a dialect test's postgres param"),
 )
@@ -89,6 +102,68 @@ def unexcused(skips: list[tuple[str, str, frozenset[str]]], mode: str) -> list[s
         for nodeid, reason, marks in skips
         if allowed_skip(reason) is None and not (mode == "unit" and "extras" in marks)
     ]
+
+
+def reads_proc(source: str) -> bool:
+    """Whether `source` has a `Path(...)` or `open(...)` call whose first argument is a string or f-string starting
+    `/proc/`. A dict key, a docstring or an error message that only names a proc path is not a read."""
+    try:
+        tree = ast.parse(textwrap.dedent(source))
+    except SyntaxError:
+        return False
+    return any(
+        isinstance(node, ast.Call) and _is_path_or_open(node.func) and node.args and _starts_proc(node.args[0])
+        for node in ast.walk(tree)
+    )
+
+
+def _is_path_or_open(func: ast.expr) -> bool:
+    return (isinstance(func, ast.Name) and func.id in ("Path", "open")) or (
+        isinstance(func, ast.Attribute) and func.attr == "Path"
+    )
+
+
+def _starts_proc(arg: ast.expr) -> bool:
+    head = arg.values[0] if isinstance(arg, ast.JoinedStr) and arg.values else arg
+    return isinstance(head, ast.Constant) and isinstance(head.value, str) and head.value.startswith("/proc/")
+
+
+def has_linux_marker(skipifs) -> bool:
+    """Whether any of these `skipif` marks carries `LINUX_ONLY_REASON`."""
+    return any(mark.kwargs.get("reason") == LINUX_ONLY_REASON for mark in skipifs)
+
+
+def _called_names(source: str) -> frozenset[str]:
+    try:
+        tree = ast.parse(textwrap.dedent(source))
+    except SyntaxError:
+        return frozenset()
+    return frozenset(
+        node.func.id for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    )
+
+
+@cache
+def reads_proc_through(func) -> bool:
+    """Whether `func`, or a function of its own module that it calls by name (at any depth), reads the proc filesystem."""
+    seen, pending = set(), [func]
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        try:
+            source = inspect.getsource(current)
+        except (OSError, TypeError):
+            continue
+        if reads_proc(source):
+            return True
+        scope = getattr(current, "__globals__", {})
+        pending.extend(
+            helper for name in _called_names(source)
+            if inspect.isfunction(helper := scope.get(name)) and helper.__module__ == current.__module__
+        )
+    return False
 
 
 _UNSET = object()
@@ -142,6 +217,17 @@ class _Plugin:
         self.config = config
         self.skips: list[tuple[str, str, frozenset[str]]] = []
         self.controller = not hasattr(config, "workerinput")
+
+    def pytest_runtest_setup(self, item) -> None:
+        func = getattr(item, "function", None)
+        fixtures = getattr(item, "_fixtureinfo", None)
+        definitions = [d for found in (fixtures.name2fixturedefs.values() if fixtures is not None else ()) for d in found]
+        funcs = [func, *(definition.func for definition in definitions)] if func is not None else []
+        if any(reads_proc_through(f) for f in funcs) and not has_linux_marker(item.iter_markers("skipif")):
+            pytest.fail(
+                f"{item.nodeid} reads the proc filesystem, which macOS lacks: apply @linux_only from harness.extras_tests",
+                pytrace=False,
+            )
 
     def pytest_itemcollected(self, item) -> None:
         for name in sorted(_item_marks(item)):

@@ -15,6 +15,7 @@ import pytest
 
 import runner.claude_code_runner as ccr
 import runner.claude_stream as claude_stream
+from harness.extras_tests import linux_only
 from runner.claude_code_runner import ClaudeCodeRunner, _NodeTimeout
 
 PROFILE = {
@@ -48,6 +49,7 @@ def _gone(pid: int) -> bool:
     return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
 
 
+@linux_only
 def test_a_proc_entry_reaped_between_open_and_read_counts_as_gone(monkeypatch) -> None:
     def reaped(self, *a, **kw):
         raise ProcessLookupError(3, "No such process")
@@ -69,6 +71,7 @@ def _reap_tool(pidfile: Path) -> None:
             os.kill(int(pidfile.read_text(encoding="utf-8")), signal.SIGKILL)
 
 
+@linux_only
 def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> None:
     script, pidfile = _stand_in(tmp_path, "sleep 600")
     runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=2)
@@ -86,6 +89,7 @@ def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> Non
     assert tool_killed, "the tool claude started outlived the timeout: the group was not killed"
 
 
+@linux_only
 @pytest.mark.skipif(shutil.which("setsid") is None, reason="setsid is Linux-only")
 def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(ccr, "_REAP_SECONDS", 1)
@@ -106,6 +110,7 @@ def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, mo
     assert elapsed < 7
 
 
+@linux_only
 def test_any_other_error_kills_the_group_closes_the_pipes_and_reraises(tmp_path: Path, monkeypatch) -> None:
     script, pidfile = _stand_in(tmp_path, "sleep 600")
     runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=60)
