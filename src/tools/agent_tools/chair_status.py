@@ -15,8 +15,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from agent_tools.chair_kinds import LEASE_PREFIX, QUEUE_KINDS
+from harness.worker_identity import beat_age_text, worker_view
 
-__all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines"]
+__all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines", "worker_lines"]
 
 _RELEASED = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -66,24 +67,15 @@ def kind_standing(row: LeaseRow | None, now: datetime) -> Standing:
     return Standing(state, row.holder, row.epoch, beat_age, left)
 
 
-def _span(seconds: float) -> str:
-    whole = int(abs(seconds))
-    if whole < 120:
-        return f"{whole}s"
-    if whole < 7200:
-        return f"{whole // 60}m{whole % 60:02d}s"
-    return f"{whole // 3600}h{(whole % 3600) // 60:02d}m"
-
-
 def lease_line(name: str, standing: Standing) -> str:
     """Pure. One lease as a line: its name, its state, its holder and epoch, and how old its last beat is."""
     if standing.state == "absent":
         return f"{name}: no lease row"
-    beat = f", beat {_span(standing.beat_age_s)} ago" if standing.beat_age_s is not None else ""
+    beat = f", beat {beat_age_text(int(standing.beat_age_s))} ago" if standing.beat_age_s is not None else ""
     if standing.state == "live" and standing.expires_in_s is not None:
-        tail = f", expires in {_span(standing.expires_in_s)}"
+        tail = f", expires in {beat_age_text(int(abs(standing.expires_in_s)))}"
     elif standing.state == "expired" and standing.expires_in_s is not None:
-        tail = f", expired {_span(standing.expires_in_s)} ago"
+        tail = f", expired {beat_age_text(int(abs(standing.expires_in_s)))} ago"
     else:
         tail = ""
     holder = standing.holder or "nobody"
@@ -95,14 +87,44 @@ def all_live(queued: frozenset[str], kinds: Mapping[str, Standing]) -> bool:
     return all(kinds.get(kind, Standing("absent")).state == "live" for kind in queued)
 
 
+def _beat(age_s: int | None) -> str:
+    return f"beat {beat_age_text(age_s)} ago" if age_s is not None else "beat unreadable"
+
+
+def _age(view: Mapping[str, object]) -> int | None:
+    age = view["beat_age_s"]
+    return age if isinstance(age, int) else None
+
+
+def worker_lines(workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
+    """Pure. The phase workers at the store's `now` (a stamp): one line each with standing, lanes and beat age, then the
+    counted capacity. Display only: only an up worker's lanes count (`worker_view`) and the others are named, but no
+    planning path reads worker rows today, since chair planning takes its lane counts from the configured hosts.
+    No rows give no lines, not a zero."""
+    if not workers:
+        return []
+    views = [worker_view(row, now) for row in workers]
+    counted = sum(int(str(v["counted_lanes"])) for v in views)
+    left = [f"{v.get('name')} {v['state']} ({_beat(_age(v))})" for v in views if v["state"] != "up"]
+    total = f"  counted capacity: {counted} lane(s)" + (f"; left out: {', '.join(left)}" if left else "")
+    return [
+        "phase workers:",
+        *(f"  {v.get('name')}: {v['state']}, {v.get('lanes')} lane(s), {_beat(_age(v))}" for v in views),
+        total,
+    ]
+
+
 def status_lines(
     queued: frozenset[str], chair: LeaseRow | None, rows: Sequence[LeaseRow], now: datetime,
-    units: Mapping[str, str] | None = None,
+    units: Mapping[str, str] | None = None, workers: Sequence[Mapping[str, object]] = (), worker_now: str = "",
+    worker_problem: str = "",
 ) -> list[str]:
-    """Pure. The status: the setting, the chair lease, one line per kind, the units' states when known, and the queues.
+    """Pure. The status: the setting, the chair lease, one line per kind, the phase workers when any are registered, the
+    units' states when known, and the queues.
 
     `rows` are the `chair:<kind>` lease rows; `units` maps a unit (or launchd label) to its state, None when the
-    platform has none to read."""
+    platform has none to read. `workers` are the `workers` rows and `worker_now` the store's stamp they are aged on;
+    `worker_problem` is why they could not be read, which the status says instead of leaving the section out."""
     by_kind = {row.name.removeprefix(LEASE_PREFIX): row for row in rows if row.name.startswith(LEASE_PREFIX)}
     listed = ", ".join(k for k in QUEUE_KINDS if k in queued) or "none (the tick plans every kind)"
     lines = [
@@ -115,6 +137,7 @@ def status_lines(
         standing = kind_standing(by_kind.get(kind), now)
         mark = "listed" if kind in queued else "not listed"
         lines.append(f"  {lease_line(f'{LEASE_PREFIX}{kind} ({mark})', standing)}")
+    lines.extend([f"phase workers: cannot read the store: {worker_problem}"] if worker_problem else worker_lines(workers, worker_now))
     if units is not None:
         lines.append("units:")
         lines.extend(f"  {name}: {state or 'unknown'}" for name, state in units.items())
