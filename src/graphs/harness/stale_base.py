@@ -67,6 +67,19 @@ def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
     return f"{task}: the build produced no change and its checks pass: {', '.join(str(r.get('name')) for r in rows)}"
 
 
+OUTPUT_TAIL_CHARS = 400
+
+
+def failing_check_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
+    """The quarantine reason for an empty build whose own checks fail: each failing check's name, command and output tail."""
+    failing = [r for r in rows if not r.get("passed")]
+    named = "; ".join(
+        f"{r.get('name')} (`{r.get('cmd')}`): {str(r.get('output_tail') or '').strip()[-OUTPUT_TAIL_CHARS:]}"
+        for r in failing
+    )
+    return f"{task}: the build produced no change and the check fails on the branch as it stands: {named}"
+
+
 # Must equal `harness.cause_rule._WRONG_REPOSITORY_PREFIX`, which imports nothing from here.
 WRONG_REPOSITORY_PREFIX = "wrong repository:"
 

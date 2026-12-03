@@ -1,5 +1,7 @@
 from harness.stale_base import (
+    OUTPUT_TAIL_CHARS,
     WRONG_REPOSITORY_PREFIX,
+    failing_check_reason,
     is_patch_empty,
     missing_paths,
     settle_verdict,
@@ -102,3 +104,28 @@ def test_settled_reason_names_the_task_and_the_passing_checks():
     assert settled_reason("t1-probe", _PASS) == (
         "t1-probe: the build produced no change and its checks pass: verify-1, verify-2"
     )
+
+
+def test_failing_check_reason_names_the_check_its_command_and_its_output():
+    rows = [{"name": "verify-1", "cmd": "pytest -q", "passed": False, "output_tail": "1 failed\n"}]
+    assert failing_check_reason("t1", rows) == (
+        "t1: the build produced no change and the check fails on the branch as it stands: "
+        "verify-1 (`pytest -q`): 1 failed"
+    )
+
+
+def test_failing_check_reason_leaves_out_a_passing_check():
+    rows = [
+        {"name": "verify-1", "cmd": "true", "passed": True, "output_tail": "fine"},
+        {"name": "verify-2", "cmd": "false", "passed": False, "output_tail": "boom"},
+    ]
+    reason = failing_check_reason("t1", rows)
+    assert "verify-2" in reason and "verify-1" not in reason
+
+
+def test_failing_check_reason_keeps_only_the_bounded_tail_of_the_output():
+    rows = [{"name": "verify-1", "cmd": "x", "passed": False, "output_tail": "a" * 5000 + "END"}]
+    reason = failing_check_reason("t1", rows)
+    assert reason.endswith("a" * (OUTPUT_TAIL_CHARS - 3) + "END")
+    assert len(reason) < OUTPUT_TAIL_CHARS + 200
+    assert "patch_empty" not in reason

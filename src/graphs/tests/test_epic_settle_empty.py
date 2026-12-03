@@ -44,17 +44,22 @@ def test_a_patch_empty_build_whose_checks_pass_is_settled_as_dropped(repo, cart,
 
 
 def test_a_patch_empty_build_whose_check_fails_is_quarantined_naming_the_check(repo, cart, tmp_path) -> None:
-    result, store = _drive(repo, cart, tmp_path, ["false"])
+    result, store = _drive(repo, cart, tmp_path, ["echo marker-xyz; false"])
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "no_work"
     assert "verify-1" in entry["reason"]
+    assert "marker-xyz" in entry["reason"]
     assert "patch_empty" not in entry["reason"]
     assert "settled_reason" not in (_row(store).get("extra") or {})
-    assert store.conn.query_one(f"SELECT kind FROM attempts WHERE task_id = '{TASK}'")[0] == "no_work"
+    attempt = store.conn.query_one(f"SELECT kind, reason FROM attempts WHERE task_id = '{TASK}'")
+    assert attempt[0] == "no_work"
+    assert attempt[1] == entry["reason"]
 
 
 def test_a_patch_empty_build_with_no_verify_commands_is_still_quarantined(repo, cart, tmp_path) -> None:
     result, _ = _drive(repo, cart, tmp_path, [])
 
-    assert next(q for q in result["quarantined"] if q["id"] == TASK)["kind"] == "no_work"
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "no_work"
+    assert "patch_empty" in entry["reason"]

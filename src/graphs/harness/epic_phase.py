@@ -150,6 +150,7 @@ from harness.handoff import plan_context
 from harness.invoke import Invocation, invoke_graphs
 from harness.resume import load_result, reusable
 from harness.stale_base import (
+    failing_check_reason,
     is_patch_empty,
     settle_verdict,
     settled_reason,
@@ -919,7 +920,7 @@ def run_phase_tasks(
                 _, rows = task_checks(
                     ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
                 )
-                outcome, failing = settle_verdict(rows)
+                outcome, _ = settle_verdict(rows)
                 if outcome == "satisfied":
                     settled = settled_reason(failed, rows)
                     if (why := settle_task(ctx, by_id[failed], settled)) is None:
@@ -927,7 +928,7 @@ def run_phase_tasks(
                         continue
                     epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
                 else:
-                    reason = f"{failed}: the build produced no change and check {failing} fails"
+                    reason = failing_check_reason(failed, rows)
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
