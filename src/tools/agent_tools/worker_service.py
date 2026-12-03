@@ -8,13 +8,11 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path, PurePath
-from xml.sax.saxutils import escape
 
-from agent_tools import chair_service, unit_env, unit_tmpdir
+from agent_tools import chair_queue_units, chair_service, unit_env, unit_tmpdir
 
 UNIT_NAME = "coxswain-worker.service"
 PLIST_LABEL = "coxswain-worker"
@@ -81,32 +79,20 @@ def plist_text(arguments: Sequence[str], workspace_dir: str, path: str, environm
     """The launchd agent: the unit's settings as a plist. KeepAlive restarts it on any exit; every value is XML-escaped;
     the agent sources `environment_file` at each launch."""
     program = chair_service.program_arguments(environment_file, list(arguments))
-    lines = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-        '<plist version="1.0">',
-        "<dict>",
-        "  <key>Label</key>",
-        f"  <string>{escape(PLIST_LABEL)}</string>",
-        "  <key>ProgramArguments</key>",
-        "  <array>",
-        *(f"    <string>{escape(argument)}</string>" for argument in program),
-        "  </array>",
-        "  <key>RunAtLoad</key>",
-        "  <true/>",
-        "  <key>KeepAlive</key>",
-        "  <true/>",
-        "  <key>ExitTimeOut</key>",
-        f"  <integer>{STOP_TIMEOUT_S}</integer>",
-        "  <key>ThrottleInterval</key>",
-        f"  <integer>{RESTART_SEC}</integer>",
-        "  <key>WorkingDirectory</key>",
-        f"  <string>{escape(workspace_dir)}</string>",
-        *chair_service.environment_variable_lines(path, tmpdir),
-        "</dict>",
-        "</plist>",
-    ]
-    return "\n".join(lines) + "\n"
+    return chair_queue_units.agent_plist_text(
+        PLIST_LABEL, program, workspace_dir, path, tmpdir,
+        (("ExitTimeOut", STOP_TIMEOUT_S), ("ThrottleInterval", RESTART_SEC)))
+
+
+def unsafe_refusal(name: str | None, capabilities: Sequence[str] | None) -> str | None:
+    """The refusal for a `--name` or `--capability` systemd would split or expand, or None when all are safe."""
+    odd = unit_env.unsafe_values({
+        **({"--name": name} if name else {}),
+        **{f"--capability {n}": value for n, value in enumerate(capabilities or (), start=1)},
+    })
+    if not odd:
+        return None
+    return f"worker service: systemd would split or expand {', '.join(odd)}; use only letters, digits and . _ @ + : , / = -"
 
 
 def enable_lines(platform: str, path: PurePath, uid: int) -> list[str]:
@@ -128,18 +114,12 @@ def cmd_service(a: argparse.Namespace) -> int:
         text = cli._read_text_or_none(target)
         print(f"no unit at {target}" if text is None else text, end="" if text else "\n")
         return 0
-    odd = unit_env.unsafe_values({
-        **({"--name": a.name} if a.name else {}),
-        **{f"--capability {n}": value for n, value in enumerate(a.capability or (), start=1)},
-    })
-    if odd:
-        print(f"worker service: systemd would split or expand {', '.join(odd)}; use only letters, digits and . _ @ + : , / = -")
-        return 2
-    if shutil.which("cox") is None:
-        print("worker service: cox is not on PATH")
+    refusal = unsafe_refusal(a.name, a.capability)
+    if refusal is not None:
+        print(refusal)
         return 2
     env_file = cli._chair_service_environment_file(a)
-    resolved = cli._chair_unit_inputs("worker", env_file, cli._profile_path(a))
+    resolved = cli._chair_unit_inputs(None, env_file, cli._profile_path(a))
     if isinstance(resolved, cli._ChairUnitRefusal):
         print(resolved.message)
         return 2

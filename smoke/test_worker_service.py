@@ -41,8 +41,10 @@ def test_install_writes_the_service_file_and_prints_the_lines_to_run(sandbox, tm
     env = {**sandbox.env, "PATH": f"{fakes}:{sandbox.env['PATH']}", "COX_FAKE_LOG": str(log)}
     target = _file(sandbox.home)
     assert not target.exists()
-    # This machine's hosts row, named as `cox host` registers it, so the doctor row decides on a real row.
-    added = sandbox.cox("host", "add", socket.gethostname(), "--ssh", "worker-host.invalid", "--capacity", "2")
+    # This machine's hosts row, spelled as an operator may: the short name in capitals, never `gethostname()` itself, so
+    # the doctor row must match by short name and case to decide on the real row.
+    added = sandbox.cox("host", "add", socket.gethostname().split(".")[0].upper(), "--ssh", "worker-host.invalid",
+                        "--capacity", "2")
     assert added.returncode == 0, added.stdout + added.stderr
 
     def doctor_row() -> dict:
