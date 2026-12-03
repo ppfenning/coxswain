@@ -514,6 +514,18 @@ def dash_build_row(dev_install: bool, dash_present: bool, toolchain_found: bool)
 _WORKER_UNIT = "worker unit"
 
 
+def this_host_inputs(rows: list[dict], hostname: str) -> tuple[bool, int]:
+    """(active, capacity) of the hosts row named exactly `hostname`; (False, 0) when none, a null or non-numeric capacity is 0."""
+    mine = next((r for r in rows if str(r.get("name")) == hostname), None)
+    if mine is None:
+        return False, 0
+    try:
+        capacity = int(mine["capacity"]) if mine.get("capacity") is not None else 0
+    except (TypeError, ValueError):
+        capacity = 0
+    return mine.get("state") == "active", capacity
+
+
 def worker_unit_row(hosts_row_active: bool, capacity: int, unit_present: bool) -> dict:
     """Warns only for an active hosts row with capacity and no worker unit; `ok` stays True so `exit_code` ignores it."""
     if not hosts_row_active or capacity <= 0:

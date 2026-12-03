@@ -593,9 +593,7 @@ def _doctor_worker_unit_rows(profile: dict | None) -> list[dict]:
         return []
     runs = Path(workspace).expanduser() / "runs"
     rows = run_store.hosts(runs) if runs.is_dir() else []
-    mine = next((r for r in rows if str(r["name"]) == socket.gethostname()), None)
-    active = mine is not None and mine.get("state") == "active"
-    capacity = int(mine["capacity"]) if mine is not None and mine.get("capacity") is not None else 0
+    active, capacity = doctor.this_host_inputs(rows, socket.gethostname())
     unit = worker_service.service_file(sys.platform, Path.home())
     return [doctor.worker_unit_row(active, capacity, unit is not None and unit.is_file())]
 

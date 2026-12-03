@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import plistlib
+import sys
 from pathlib import PurePosixPath
+
+import pytest
 
 from agent_tools import worker_service
 
@@ -72,6 +76,14 @@ def test_lanes_name_and_capabilities_reach_the_arguments_in_a_fixed_order():
     assert worker_service.run_arguments(COX, PROFILE, 3, "host-a", ["os:macos", "toolchain:go"]) == [
         COX, "worker", "run", "--profile", PROFILE, "--lanes", "3", "--name", "host-a",
         "--capability", "os:macos", "--capability", "toolchain:go"]
+
+
+@pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="the worker service is systemd or launchd only")
+def test_install_without_cox_on_the_path_refuses_in_the_workers_own_words(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    done = worker_service.cmd_service(argparse.Namespace(install=True, name=None, capability=None, lanes=None))
+    assert done == 2
+    assert capsys.readouterr().out == "worker service: cox is not on PATH\n"
 
 
 def test_the_lines_to_run_name_the_manager_and_the_file():

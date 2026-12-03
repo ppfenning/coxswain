@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -40,6 +41,18 @@ def test_install_writes_the_service_file_and_prints_the_lines_to_run(sandbox, tm
     env = {**sandbox.env, "PATH": f"{fakes}:{sandbox.env['PATH']}", "COX_FAKE_LOG": str(log)}
     target = _file(sandbox.home)
     assert not target.exists()
+    # This machine's hosts row, named as `cox host` registers it, so the doctor row decides on a real row.
+    added = sandbox.cox("host", "add", socket.gethostname(), "--ssh", "worker-host.invalid", "--capacity", "2")
+    assert added.returncode == 0, added.stdout + added.stderr
+
+    def doctor_row() -> dict:
+        done = subprocess.run([str(sandbox.install.cox), "setup", "doctor", "--json"], env=env, cwd=sandbox.home,
+                              capture_output=True, text=True, timeout=300)
+        return {row["check"]: row for row in json.loads(done.stdout)["rows"]}["worker unit"]
+
+    before = doctor_row()
+    assert before["ok"] is True and before.get("warn") is True, before
+    assert "cox worker service --install" in before["detail"], before
 
     missing = subprocess.run([str(sandbox.install.cox), "worker", "service", "--status"], env=env, cwd=sandbox.home,
                              capture_output=True, text=True, timeout=120)
@@ -70,8 +83,6 @@ def test_install_writes_the_service_file_and_prints_the_lines_to_run(sandbox, tm
     shown = subprocess.run([str(sandbox.install.cox), "worker", "service", "--status"], env=env, cwd=sandbox.home,
                            capture_output=True, text=True, timeout=120)
     assert shown.returncode == 0 and shown.stdout == target.read_text(encoding="utf-8")
-    doctor = subprocess.run([str(sandbox.install.cox), "setup", "doctor", "--json"], env=env, cwd=sandbox.home,
-                            capture_output=True, text=True, timeout=300)
-    rows = {row["check"]: row for row in json.loads(doctor.stdout)["rows"]}
-    assert rows["worker unit"]["ok"] is True and "warn" not in rows["worker unit"], rows["worker unit"]
+    after = doctor_row()
+    assert after["ok"] is True and "warn" not in after and after["detail"] == "worker unit installed", after
     assert not log.exists(), "the installer started a service manager: " + log.read_text(encoding="utf-8")

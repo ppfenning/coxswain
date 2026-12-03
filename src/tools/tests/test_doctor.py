@@ -1178,6 +1178,19 @@ def test_worker_unit_row_does_not_warn_without_an_active_hosts_row_or_capacity()
     assert doctor.worker_unit_row(True, 0, False) == quiet
 
 
+def test_this_host_inputs_reads_the_row_named_exactly_like_the_hostname():
+    rows = [{"name": "host-a", "state": "active", "capacity": 2}, {"name": "host-b", "state": "draining", "capacity": 4}]
+    assert doctor.this_host_inputs(rows, "host-a") == (True, 2)
+    assert doctor.this_host_inputs(rows, "host-b") == (False, 4)
+
+
+def test_this_host_inputs_is_inactive_for_a_row_under_another_name_a_null_capacity_or_no_rows():
+    rows = [{"name": "host-a.example", "state": "active", "capacity": 2}, {"name": "host-c", "state": "active", "capacity": None}]
+    assert doctor.this_host_inputs(rows, "host-a") == (False, 0)
+    assert doctor.this_host_inputs(rows, "host-c") == (True, 0)
+    assert doctor.this_host_inputs([], "host-a") == (False, 0)
+
+
 def test_dash_build_warning_contributes_to_exit_code_like_a_freshness_warning():
     dash = [doctor.dash_build_row(True, True, False)]
     fresh = doctor.freshness_rows(_PROFILE, _CATALOG, ["model-a"], lambda p, c, v: [_STALE])

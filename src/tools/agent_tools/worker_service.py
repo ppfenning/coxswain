@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path, PurePath
@@ -133,6 +134,9 @@ def cmd_service(a: argparse.Namespace) -> int:
     })
     if odd:
         print(f"worker service: systemd would split or expand {', '.join(odd)}; use only letters, digits and . _ @ + : , / = -")
+        return 2
+    if shutil.which("cox") is None:
+        print("worker service: cox is not on PATH")
         return 2
     env_file = cli._chair_service_environment_file(a)
     resolved = cli._chair_unit_inputs("worker", env_file, cli._profile_path(a))
