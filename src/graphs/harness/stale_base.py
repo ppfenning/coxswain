@@ -91,6 +91,31 @@ def command_phrases(body: str) -> tuple[str, ...]:
     return tuple(sorted(found))
 
 
+# A sentence that opens a command with one of these words, or a `(new)` after it, adds the command: the base lacks it by design.
+_ADDING = re.compile(r"\b(?:add|adds|adding|create|creates|creating|introduce|introduces|implement|implements|new)\b", re.I)
+_SENTENCE_END = re.compile(r"[.!?;\n]\s")
+
+
+def _is_added(body: str, match: re.Match[str]) -> bool:
+    lead = _SENTENCE_END.split(body[: match.start()])[-1]
+    return bool(_ADDING.search(lead)) or body[match.end() :].startswith(" (new)")
+
+
+def used_commands(body: str) -> tuple[str, ...]:
+    """The command phrases the task uses: those with an occurrence no adding verb or `(new)` marker covers.
+
+    A phrase the ticket only adds ("Add `cox x y` to the installer") is absent from its base on purpose, so it is
+    not a missing target; a phrase the ticket relies on is.
+    """
+    phrases = set(command_phrases(body))
+    used = {
+        phrase
+        for m in _BACKTICKED.finditer(body)
+        if (phrase := " ".join(m.group(1).split())) in phrases and not _is_added(body, m)
+    }
+    return tuple(sorted(used))
+
+
 def _phrase_pattern(phrase: str) -> re.Pattern[str]:
     words = phrase.split()[1:]
     return re.compile(".*".join(rf"(?<![\w-]){re.escape(w)}(?![\w-])" for w in words))

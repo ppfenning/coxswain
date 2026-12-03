@@ -9,6 +9,7 @@ from harness.stale_base import (
     split_by_default,
     stale_base_reason,
     ticket_paths,
+    used_commands,
     wrong_repository,
     wrong_repository_reason,
 )
@@ -132,3 +133,16 @@ def test_missing_target_reason_starts_with_the_prefix_and_lists_files_and_comman
     assert reason.startswith(MISSING_TARGET_PREFIX)
     assert "t1-probe" in reason
     assert "src/a.py, src/b.py, cox worker service install" in reason
+
+
+def test_a_command_the_ticket_only_adds_is_not_a_used_command():
+    assert used_commands("Add `cox zzqx frobnicate widgets` to the installer.") == ()
+    assert used_commands("Introduces `cox a b`. Also `cox c d` (new).") == ()
+
+
+def test_a_command_the_ticket_relies_on_is_a_used_command():
+    assert used_commands("Check the units that `cox zzqx frobnicate widgets` writes.") == ("cox zzqx frobnicate widgets",)
+
+
+def test_a_command_added_in_one_sentence_and_used_in_the_next_is_used():
+    assert used_commands("Add `cox a b`. Then run `cox a b` in the doctor.") == ("cox a b",)

@@ -104,3 +104,26 @@ def test_queue_rows_group_into_one_open_initiative_row_per_initiative() -> None:
             "tasks": [{"id": "b-t1", "phase": "p2", "state": "ready", "surfaces": ["y.py (new)"]}],
         },
     ]
+
+
+def test_open_initiatives_reads_the_rows_a_real_store_holds(tmp_path) -> None:
+    from agent_tools import run_store
+
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    for task, phase, state, surfaces in (("a-t1", "p1", "ready", ["x.py (new)"]), ("a-t2", "p2", "done", [])):
+        row = {"kind": "task", "initiative": "a", "task_id": task, "phase": phase, "state": state, "needs": [],
+               "surfaces": surfaces, "title": "Add a", "body": "", "extra": {}}
+        assert run_store.upsert_row(runs, row)
+
+    assert harness_ports.open_initiatives(runs) == [
+        {
+            "id": "a",
+            "title": "Add a",
+            "phases": ["p1", "p2"],
+            "tasks": [
+                {"id": "a-t1", "phase": "p1", "state": "ready", "surfaces": ["x.py (new)"]},
+                {"id": "a-t2", "phase": "p2", "state": "done", "surfaces": []},
+            ],
+        }
+    ]

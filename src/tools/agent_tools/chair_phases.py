@@ -49,8 +49,9 @@ def launchable_phases(
     done, dropped, or approved with the merged flag. A need inside the task's own phase is met as before.
 
     `items` are the rows of one initiative (`id`, `phase`, `state`, `merged`, `needs`). A ready task counts only when
-    its own needs are met; a need naming no row is unmet, unless `foreign_states` (task id to state, for the tasks of
-    other initiatives) holds it: then it is met once that task is done or dropped. Phases keep their first-appearance order.
+    its own needs are met; a need naming no row is unmet without `foreign_states`. With it (task id to state, for every
+    task of the store) the need is met once that task is done or dropped, or has no row left. Phases keep their
+    first-appearance order.
     """
     from core.landing import is_initiative  # lazy: core sits beside agent_tools in one venv
 
@@ -78,7 +79,11 @@ def launchable_phases(
         def met_need(need: object) -> bool:
             if str(need) in by_id:
                 return one(by_id[str(need)])
-            return (foreign_states or {}).get(str(need)) in ("done", "dropped")
+            if foreign_states is None:
+                return False
+            # `foreign_states` holds every task row of the store, so an id missing from it has no row left (archived
+            # or purged): it reads as dropped, not as a need that can never be met.
+            return foreign_states.get(str(need), "dropped") in ("done", "dropped")
 
         return all(met_need(need) for need in _needs(item))
 

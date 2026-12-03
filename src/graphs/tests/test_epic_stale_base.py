@@ -148,10 +148,22 @@ def _command_task(body: str) -> dict:
     return _one_task(["src/new_thing.py (new)"], body=body)
 
 
-def test_a_patch_empty_build_naming_a_command_no_file_holds_is_the_ticket_s(repo, cart, tmp_path) -> None:
+def test_a_patch_empty_build_adding_a_command_no_file_holds_stays_no_work(repo, cart, tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = FailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Add `cox zzqx frobnicate widgets` to the installer.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-added-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "no_work"
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert attempt[0] == "no_work"
+
+
+def test_a_patch_empty_build_using_a_command_no_file_holds_is_the_ticket_s(repo, cart, tmp_path) -> None:
     store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
     runner = CountingFailingBuild("node 'build' failed: patch_empty")
-    work = _command_task("Add `cox zzqx frobnicate widgets` to the installer.")
+    work = _command_task("Check the units that `cox zzqx frobnicate widgets` writes.")
     result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-missing-command")
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
@@ -183,7 +195,7 @@ def test_a_command_named_only_in_docs_is_still_missing_from_the_base(repo, cart,
     git("commit", "-qm", "docs only", cwd=repo)
     store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
     runner = CountingFailingBuild("node 'build' failed: patch_empty")
-    work = _command_task("Add `cox zzqx frobnicate widgets` to the installer.")
+    work = _command_task("Check the units that `cox zzqx frobnicate widgets` writes.")
     result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-docs-command")
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)

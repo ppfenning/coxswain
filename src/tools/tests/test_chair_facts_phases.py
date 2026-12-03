@@ -83,6 +83,12 @@ def test_the_schedule_inputs_read_a_foreign_need_from_the_rows_of_every_initiati
     assert phases("done") == ["ready"]
 
 
+def test_a_need_on_an_id_the_store_no_longer_holds_reads_as_dropped_not_as_unmet_forever():
+    rows = [_row("a", "p1", "ready", ["a.rs"], needs=["purged-t1"])]
+    assert [p["phase"] for p in phase_facts(rows, "ticket", frozenset(), {"other-t1": "in_progress"})] == ["p1"]
+    assert phase_facts(rows, "ticket", frozenset(), None) == []
+
+
 def _docket() -> dict:
     return {"initiatives": [{"id": "x", "started": False, "ready_tasks": [], "landed": []}]}
 

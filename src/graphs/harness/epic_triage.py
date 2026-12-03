@@ -36,7 +36,7 @@ from harness.epic_types import EpicItem, Quarantine, as_list, as_mapping
 from harness.gate import apply_arm_for
 from harness.phase_remote import Kind, fetch_branch
 from harness.resume import write_atomic
-from harness.stale_base import command_phrases, missing_commands, missing_paths, split_by_default, ticket_paths
+from harness.stale_base import missing_commands, missing_paths, split_by_default, ticket_paths, used_commands
 
 
 def _frontmatter_block(body: str) -> str | None:
@@ -667,8 +667,8 @@ _NOT_CODE = (":(exclude)docs", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/
 
 
 def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
-    """Edge. The body's command phrases no tracked code line of the head holds; empty when the lines cannot be read."""
-    phrases = command_phrases(body)
+    """Edge. The body's used command phrases no tracked code line of the head holds; empty when the lines cannot be read."""
+    phrases = used_commands(body)
     if not phrases:
         return ()
     words = sorted({p.split()[-1] for p in phrases})
