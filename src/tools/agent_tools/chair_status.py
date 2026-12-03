@@ -10,6 +10,7 @@ oldest item to show; the status says so rather than print a zero that would read
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -99,7 +100,7 @@ def weekly_stop_line(pacing: Mapping[str, object], source: str, default: float) 
     """Pure. The weekly hard stop and where it comes from: `weekly stop: 98% (cartridge)`. A value that is not a number
     shows the code default, as the pacing verdict does for none."""
     value = pacing.get("weekly_hard_stop_fraction")
-    fraction = float(value) if isinstance(value, int | float) and not isinstance(value, bool) else default
+    fraction = float(value) if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) else default
     return f"weekly stop: {fraction:.0%} ({source})"
 
 

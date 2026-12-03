@@ -778,24 +778,29 @@ def _doctor_log_rows(profile: dict | None, *, fix: bool, out) -> list[dict]:
 
 
 def _doctor_pacing_rows(profile: dict | None) -> list[dict]:
-    """Edge. A warning when the team cartridge declares pacing keys the runs dir's `policy.pacing.json` does not hold, so
-    the pacing in effect is not the cartridge's. The chair rewrites that file on its next pass. Nothing without a
-    profile or a declared pacing policy."""
+    """Edge. A warning when `policy.pacing.json` in the runs dir holds a key the team cartridge's `policy.pacing` sets
+    differently, or holds the weekly stop the cartridge no longer declares. The cartridge wins key by key and nothing is
+    written, so the file is either ignored for that key or the only source of the stop. Nothing without a profile."""
     from agent_tools import chair_cap, chair_capacity
 
     if profile is None:
         return []
     declared = chair_capacity.cartridge_pacing_only(profile)
-    if not declared:
-        return []
     runs_dir, _ = _dash_dirs(None, None, profile)
-    in_effect = chair_capacity.pacing_file(runs_dir)
-    keys = chair_cap.drift(declared, in_effect)
-    if not keys:
-        return [{"check": "pacing", "ok": True, "detail": "the cartridge's pacing policy is the one in effect"}]
-    shown = ", ".join(f"{k}: cartridge {declared[k]!r}, in effect {in_effect.get(k, 'unset')!r}" for k in keys)
-    return [{"check": "pacing", "ok": True, "warn": True,
-             "detail": f"the cartridge's pacing policy is not the one in effect ({shown}); the chair rewrites policy.pacing.json on its next pass"}]
+    on_file = chair_capacity.pacing_file(runs_dir)
+    named = bool(profile.get("cartridges_dir") and profile.get("team"))
+    ignored = [k for k in chair_cap.drift(declared, on_file) if k in on_file]
+    orphan = named and chair_cap.WEEKLY_STOP_KEY in on_file and chair_cap.WEEKLY_STOP_KEY not in declared
+    notes = [f"{k}: cartridge {declared[k]!r} wins over policy.pacing.json {on_file[k]!r}" for k in ignored]
+    if orphan:
+        notes.append(f"{chair_cap.WEEKLY_STOP_KEY} {on_file[chair_cap.WEEKLY_STOP_KEY]!r} comes from policy.pacing.json alone, "
+                     "the cartridge does not declare it")
+    if notes:
+        return [{"check": "pacing", "ok": True, "warn": True,
+                 "detail": f"policy.pacing.json disagrees with the cartridge ({'; '.join(notes)}); declare the value in the cartridge, then update or delete the file"}]
+    if declared:
+        return [{"check": "pacing", "ok": True, "detail": "the cartridge's pacing policy is in effect"}]
+    return []
 
 
 def _setup_doctor(a: argparse.Namespace) -> int:

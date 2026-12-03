@@ -49,21 +49,9 @@ def _weekly_pace_lanes(
     return tuple((float(a), float(b)) for a, b in raw) if ok else default
 
 
-def _refresh_pacing_cache(runs_dir: Path, merged: dict[str, object], on_file: dict[str, object]) -> None:
-    """Rewrite `policy.pacing.json` as the merged mapping when it differs from the file's own, so the file caches the
-    cartridge. The file's other keys, such as `max_in_flight`, survive. A write that fails is skipped."""
-    if merged == on_file:
-        return
-    try:
-        runs_dir.mkdir(parents=True, exist_ok=True)
-        (runs_dir / "policy.pacing.json").write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    except OSError:
-        return
-
-
 def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object] | None = None) -> pacing.Policy:
     """The cartridge's resolved `policy.pacing`. With a `profile`, the team cartridge and its `extends` chain win key
-    by key over `<runs_dir>/policy.pacing.json`, and the file is rewritten as a cache of that merge. Without one, only
+    by key over `<runs_dir>/policy.pacing.json`; nothing is written. Without one, only
     the file is read, when a landing step has dropped one there;
     the unmeasured-and-uncapped `usage_window.DEFAULT_POLICY` when the file is
     absent, unreadable, or not a mapping — same skip-not-raise contract as
@@ -73,19 +61,18 @@ def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object] | None
     falls back; the ladder falls back whole. The file's `max_in_flight` is not a `Policy` field: `chair run`
     reads it as its lane cap after the team cartridge's (`_chair_max_in_flight`, 3 when absent)."""
     default = usage_window.DEFAULT_POLICY
-    raw: dict[str, Any]  # values stay as the file or cartridge gave them; `float()` below raises on a malformed one
+    raw: dict[str, Any]  # values stay as the file or cartridge gave them; `_number_or` falls back on a malformed one
     if profile is None:
         raw = chair_capacity.pacing_file(runs_dir)
     else:
         raw, _ = chair_capacity.chair_pacing(runs_dir, profile)
-        _refresh_pacing_cache(runs_dir, raw, chair_capacity.pacing_file(runs_dir))
     return pacing.Policy(
         pace_thresholds=tuple(raw.get("pace_thresholds", default.pace_thresholds)),
         tier_ladder=tuple(raw.get("tier_ladder", default.tier_ladder)),
         effort_ladder=tuple(raw.get("effort_ladder", default.effort_ladder)),
-        min_headroom_usd=float(raw.get("min_headroom_usd", default.min_headroom_usd)),
-        hard_stop_fraction=float(raw.get("hard_stop_fraction", default.hard_stop_fraction)),
-        weekly_hard_stop_fraction=float(raw.get("weekly_hard_stop_fraction", default.weekly_hard_stop_fraction)),
+        min_headroom_usd=_number_or(raw.get("min_headroom_usd"), default.min_headroom_usd),
+        hard_stop_fraction=_number_or(raw.get("hard_stop_fraction"), default.hard_stop_fraction),
+        weekly_hard_stop_fraction=_number_or(raw.get("weekly_hard_stop_fraction"), default.weekly_hard_stop_fraction),
         weekly_target_fraction=_number_or(raw.get("weekly_target_fraction"), default.weekly_target_fraction),
         weekly_pace_lanes=_weekly_pace_lanes(raw.get("weekly_pace_lanes"), default.weekly_pace_lanes),
     )

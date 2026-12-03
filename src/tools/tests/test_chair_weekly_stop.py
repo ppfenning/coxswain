@@ -1,4 +1,4 @@
-"""`cox chair status` names the weekly stop's source, and the doctor warns when the cartridge's pacing is not in effect."""
+"""`cox chair status` names the weekly stop's source, and the doctor warns when policy.pacing.json disagrees with the cartridge."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from agent_tools import chair_cap, chair_capacity
 from agent_tools.chair_status import weekly_stop_line
 from agent_tools.cli_chair_units import _qu_weekly_stop_line
 from agent_tools.cli_doctor import _doctor_pacing_rows
+from agent_tools.cli_usage import _resolved_pacing_policy
 
 CARTRIDGE = "policy:\n  pacing:\n    weekly_hard_stop_fraction: 0.98\n    hard_stop_fraction: 0.9\n"
 
@@ -68,21 +69,35 @@ def test_cartridge_pacing_only_reads_the_declared_mapping_or_nothing(tmp_path: P
     assert chair_capacity.cartridge_pacing_only({}) == {}
 
 
+def test_status_line_for_a_malformed_value_shows_the_default_the_verdict_enforces(tmp_path: Path) -> None:
+    profile = _profile(tmp_path, "policy:\n  pacing:\n    weekly_hard_stop_fraction: '98%'\n")
+    assert _qu_weekly_stop_line(tmp_path / "ws" / "runs", profile) == "weekly stop: 93% (cartridge)"
+    assert _resolved_pacing_policy(tmp_path / "ws" / "runs", profile).weekly_hard_stop_fraction == 0.93
+
+
 def test_doctor_warns_on_a_stale_file_that_disagrees_with_the_cartridge(tmp_path: Path) -> None:
     _file(tmp_path, {"weekly_hard_stop_fraction": 0.93, "hard_stop_fraction": 0.9})
     (row,) = _doctor_pacing_rows(_profile(tmp_path, CARTRIDGE))
     assert row["ok"] is True and row["warn"] is True
-    assert "weekly_hard_stop_fraction: cartridge 0.98, in effect 0.93" in row["detail"]
+    assert "weekly_hard_stop_fraction: cartridge 0.98 wins over policy.pacing.json 0.93" in row["detail"]
 
 
-def test_doctor_warns_when_the_file_is_missing(tmp_path: Path) -> None:
-    (row,) = _doctor_pacing_rows(_profile(tmp_path, CARTRIDGE))
-    assert row["warn"] is True and "in effect 'unset'" in row["detail"]
+def test_doctor_warns_when_the_file_alone_holds_the_weekly_stop(tmp_path: Path) -> None:
+    _file(tmp_path, {"weekly_hard_stop_fraction": 0.98})
+    (row,) = _doctor_pacing_rows(_profile(tmp_path, "policy:\n  dispatch:\n    max_in_flight: 2\n"))
+    assert row["ok"] is True and row["warn"] is True
+    assert "0.98 comes from policy.pacing.json alone" in row["detail"]
 
 
-def test_doctor_passes_when_the_file_matches_and_is_silent_without_a_declared_policy(tmp_path: Path) -> None:
-    _file(tmp_path, {"weekly_hard_stop_fraction": 0.98, "hard_stop_fraction": 0.9, "max_in_flight": 2})
-    (row,) = _doctor_pacing_rows(_profile(tmp_path, CARTRIDGE))
+def test_doctor_is_quiet_for_a_cartridge_value_with_no_file_or_a_matching_file(tmp_path: Path) -> None:
+    profile = _profile(tmp_path, CARTRIDGE)
+    (row,) = _doctor_pacing_rows(profile)
     assert row["ok"] is True and "warn" not in row
+    _file(tmp_path, {"weekly_hard_stop_fraction": 0.98, "hard_stop_fraction": 0.9, "max_in_flight": 2})
+    (row,) = _doctor_pacing_rows(profile)
+    assert row["ok"] is True and "warn" not in row
+
+
+def test_doctor_is_silent_without_a_declared_policy_or_a_profile(tmp_path: Path) -> None:
     assert _doctor_pacing_rows(_profile(tmp_path / "other", "policy:\n  dispatch:\n    max_in_flight: 2\n")) == []
     assert _doctor_pacing_rows(None) == []
