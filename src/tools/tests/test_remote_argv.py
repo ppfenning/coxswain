@@ -154,8 +154,9 @@ def test_launch_argv_places_each_value_after_its_flag():
 
 def test_launch_argvs_end_in_the_ceilings_when_given_and_carry_neither_flag_otherwise():
     flags = ["--tier-ceiling", "standard", "--effort-ceiling", "low"]
-    assert launch_argv("init-x", "run-7", "lane-a", tier_ceiling="standard", effort_ceiling="low")[-4:] == flags
-    assert decompose_launch_argv("/ws/i.md", "init-x", "run-7", "lane-a", tier_ceiling="standard", effort_ceiling="low")[-4:] == flags
+    fitted = [*flags, "--fit-ceilings"]
+    assert launch_argv("init-x", "run-7", "lane-a", tier_ceiling="standard", effort_ceiling="low")[-5:] == fitted
+    assert decompose_launch_argv("/ws/i.md", "init-x", "run-7", "lane-a", tier_ceiling="standard", effort_ceiling="low")[-5:] == fitted
     assert launch_argv("init-x", "run-7", "lane-a")[-1] == "--no-claim"
     assert decompose_launch_argv("/ws/i.md", "init-x", "run-7", "lane-a")[-1] == "--no-claim"
 

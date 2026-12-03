@@ -76,4 +76,12 @@ def test_a_go_degraded_verdict_without_ceilings_plans_launches_that_carry_neithe
 @pytest.mark.parametrize("action", [{"kind": "launch_epic", "initiative": "x"}, {"kind": "rescue", "initiative": "x", "task_id": "t"}])
 def test_a_launch_argv_without_ceilings_passes_neither_flag(action):
     argv = argv_for(action)  # type: ignore[arg-type]
-    assert "--tier-ceiling" not in argv and "--effort-ceiling" not in argv
+    assert "--tier-ceiling" not in argv and "--effort-ceiling" not in argv and "--fit-ceilings" not in argv
+
+
+def test_every_planned_go_degraded_launch_argv_passes_the_ceilings_and_fit_ceilings():
+    for action in _launches("go_degraded"):
+        argv = argv_for(action)  # type: ignore[arg-type]
+        assert argv is not None
+        assert argv[argv.index("--tier-ceiling") + 1] == "standard" and argv[argv.index("--effort-ceiling") + 1] == "low"
+        assert "--fit-ceilings" in argv

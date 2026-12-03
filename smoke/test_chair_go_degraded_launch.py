@@ -17,7 +17,7 @@ PROVIDER = ".config/agent-tools/provider.yaml"
 CCUSAGE_CACHE = ".ccusage-block.json"  # usage_window._CCUSAGE_CACHE_FILE
 
 
-def _spend(sandbox, cost_usd: float) -> None:
+def _spend(sandbox, cost_usd: float, offered: int = 3) -> None:
     """A window two hours into five that has spent `cost_usd` of a $250 ceiling: $140 is go_degraded, $240 is hold, $249 is stop (0.99 of the ceiling)."""
     now = datetime.datetime.now(datetime.UTC)
     block = {
@@ -29,11 +29,12 @@ def _spend(sandbox, cost_usd: float) -> None:
     (sandbox.workspace / "runs" / CCUSAGE_CACHE).write_text(json.dumps({"at": now.isoformat(), "blocks": {"blocks": [block]}}), encoding="utf-8")
     profile = sandbox.home / PROFILE
     profile.write_text(profile.read_text(encoding="utf-8") + "spend:\n  window_ceiling_usd: 250\n", encoding="utf-8")
-    # A ceiling tightens a profile that offers tiers and efforts, so the launch can apply it.
+    # `offered` tiers of the provider profile, cheapest first; 0 leaves the profile declaring no tiers or efforts.
     provider = sandbox.home / PROVIDER
-    tiers = "".join(f"  {name}: {model}\n" for name, model in (("cheap", "haiku"), ("standard", "sonnet"), ("deep", "opus")))
-    efforts = "".join(f"  {name}: {effort}\n" for name, effort in (("cheap", "low"), ("standard", "high"), ("deep", "high")))
-    provider.write_text(provider.read_text(encoding="utf-8") + f"tiers:\n{tiers}effort:\n{efforts}", encoding="utf-8")
+    tiers = "".join(f"  {name}: {model}\n" for name, model in (("cheap", "haiku"), ("standard", "sonnet"), ("deep", "opus"))[:offered])
+    efforts = "".join(f"  {name}: {effort}\n" for name, effort in (("cheap", "low"), ("standard", "high"), ("deep", "high"))[:offered])
+    if offered:
+        provider.write_text(provider.read_text(encoding="utf-8") + f"tiers:\n{tiers}effort:\n{efforts}", encoding="utf-8")
 
 
 def _ready_initiative(launchable) -> None:
@@ -75,6 +76,30 @@ def test_a_go_degraded_tick_launches_the_epic_at_the_verdicts_ceilings(launchabl
     assert [p.name for p in ceilings] == ["ship-1.ceiling.json"], why
     applied = json.loads(ceilings[0].read_text(encoding="utf-8"))["applied"]
     assert applied == {"tier": assessed["tier_ceiling"], "effort": assessed["effort_ceiling"]}, why
+
+
+def _tick_applied(launchable, offered: int) -> tuple[dict, str]:
+    """A go_degraded tick against a provider profile that offers `offered` tiers: the ceilings the launch applied, and the tick's output."""
+    sandbox = launchable.sandbox
+    _ready_initiative(launchable)
+    _spend(sandbox, 140.0, offered)
+    tick = sandbox.cox("chair", "run", "--once", timeout=300)
+    runs = sandbox.workspace / "runs"
+    why = tick.stdout + tick.stderr + "\n" + json.dumps([p.name for p in runs.iterdir()])
+    _wait_for_runs_to_end(runs)
+    assert tick.returncode == 0, why
+    assert [p.name for p in sorted(runs.glob("ship-*.ceiling.json"))] == ["ship-1.ceiling.json"], why
+    return json.loads((runs / "ship-1.ceiling.json").read_text(encoding="utf-8"))["applied"], why
+
+
+def test_a_go_degraded_tick_launches_on_a_provider_profile_that_declares_no_tiers(launchable, repo):
+    applied, why = _tick_applied(launchable, 0)
+    assert applied == {"tier": None, "effort": None}, why
+
+
+def test_a_go_degraded_tick_launches_at_the_top_of_a_profile_below_the_verdicts_ceiling(launchable, repo):
+    applied, why = _tick_applied(launchable, 1)  # the verdict's tier ceiling is standard; this profile tops out at cheap
+    assert applied == {"tier": "cheap", "effort": "low"}, why
 
 
 def test_a_stop_tick_launches_nothing(launchable, repo):

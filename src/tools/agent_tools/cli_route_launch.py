@@ -163,6 +163,30 @@ def _queue_proof(a: argparse.Namespace) -> tuple[chair_kinds.QueueProof | None, 
     return chair_kinds.QueueProof(lease, holder, epoch), ""
 
 
+def _ceiling_overlay(a: argparse.Namespace, profile: dict) -> tuple[dict | None, tuple[str | None, str | None], int | None]:
+    """Edge. `(overlaid provider profile, applied (tier, effort), exit code)` for a launch's ceilings; the profile is
+    None and the pair is `(None, None)` when no ceiling is asked for, and the code is set when the launch is refused.
+    `--fit-ceilings` is the chair's go_degraded launch: a ceiling the profile cannot apply is lowered or dropped."""
+    if a.tier_ceiling is None and a.effort_ceiling is None:
+        return None, (None, None), None
+    provider_path = Path(profile["provider_profile"]).expanduser()
+    provider_text = _read_text_or_none(provider_path)
+    try:
+        parsed = yaml.safe_load(provider_text) if provider_text is not None else None
+    except yaml.YAMLError as exc:
+        print(f"routing: provider profile at {provider_path} is not valid YAML: {exc}")
+        return None, (None, None), 2
+    if not isinstance(parsed, dict):
+        print(f"routing: no provider profile to apply a ceiling to at {provider_path}")
+        return None, (None, None), 2
+    applied = route.fit_ceilings(parsed, a.tier_ceiling, a.effort_ceiling) if a.fit_ceilings else (a.tier_ceiling, a.effort_ceiling)
+    overlaid = route.overlay(parsed, *applied)
+    if isinstance(overlaid, str):
+        print(overlaid)
+        return None, applied, 2
+    return overlaid, applied, None
+
+
 def _route_launch(a: argparse.Namespace) -> int:
     phases = list(dict.fromkeys(getattr(a, "phase", None) or []))
     if phases and a.graph != "epic":
@@ -275,22 +299,9 @@ def _route_launch(a: argparse.Namespace) -> int:
         print(line)
     if usage_code is not None:
         return usage_code
-    overlaid_provider_profile = None
-    if a.tier_ceiling is not None or a.effort_ceiling is not None:
-        provider_path = Path(profile["provider_profile"]).expanduser()
-        provider_text = _read_text_or_none(provider_path)
-        try:
-            parsed = yaml.safe_load(provider_text) if provider_text is not None else None
-        except yaml.YAMLError as exc:
-            print(f"routing: provider profile at {provider_path} is not valid YAML: {exc}")
-            return 2
-        if not isinstance(parsed, dict):
-            print(f"routing: no provider profile to apply a ceiling to at {provider_path}")
-            return 2
-        overlaid_provider_profile = route.overlay(parsed, a.tier_ceiling, a.effort_ceiling)
-        if isinstance(overlaid_provider_profile, str):
-            print(overlaid_provider_profile)
-            return 2
+    overlaid_provider_profile, (applied_tier, applied_effort), ceiling_code = _ceiling_overlay(a, profile)
+    if ceiling_code is not None:
+        return ceiling_code
     runs_dir.mkdir(parents=True, exist_ok=True)
 
     if a.graph in ("epic", "rescue"):
@@ -530,7 +541,7 @@ def _route_launch(a: argparse.Namespace) -> int:
         (runs_dir / f"{run_id}.ceiling.json").write_text(
             json.dumps({
                 "requested": {"tier": a.tier_ceiling, "effort": a.effort_ceiling},
-                "applied": {"tier": a.tier_ceiling, "effort": a.effort_ceiling},
+                "applied": {"tier": applied_tier, "effort": applied_effort},
                 "profile": str(overlaid_path),
             }, indent=2),
             encoding="utf-8",
