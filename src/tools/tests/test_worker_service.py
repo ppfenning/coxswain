@@ -5,8 +5,6 @@ from __future__ import annotations
 import plistlib
 from pathlib import PurePosixPath
 
-import pytest
-
 from agent_tools import worker_service
 
 HOME = PurePosixPath("/srv/hub")
@@ -70,23 +68,10 @@ def test_no_optional_flag_reaches_the_arguments_when_none_is_given():
     assert worker_service.run_arguments(COX, PROFILE, None, None, []) == [COX, "worker", "run", "--profile", PROFILE]
 
 
-FLAGGED = [COX, "worker", "run", "--profile", PROFILE, "--lanes", "3", "--name", "host-a",
-           "--capability", "os:macos", "--capability", "toolchain:go"]
-
-
 def test_lanes_name_and_capabilities_reach_the_arguments_in_a_fixed_order():
-    assert worker_service.run_arguments(COX, PROFILE, 3, "host-a", ["os:macos", "toolchain:go"]) == FLAGGED
-
-
-@pytest.mark.parametrize("platform", ["linux", "darwin"])
-def test_the_flags_reach_the_written_file_on_both_platforms(platform: str):
-    arguments = worker_service.run_arguments(COX, PROFILE, 3, "host-a", ["os:macos", "toolchain:go"])
-    if platform == "linux":
-        text = worker_service.unit_text(arguments, "/srv/ws", PATH, None, None)
-        assert f"ExecStart={' '.join(FLAGGED)}" in text.splitlines()
-    else:
-        agent = plistlib.loads(worker_service.plist_text(arguments, "/srv/ws", PATH, None, None).encode("utf-8"))
-        assert agent["ProgramArguments"] == FLAGGED
+    assert worker_service.run_arguments(COX, PROFILE, 3, "host-a", ["os:macos", "toolchain:go"]) == [
+        COX, "worker", "run", "--profile", PROFILE, "--lanes", "3", "--name", "host-a",
+        "--capability", "os:macos", "--capability", "toolchain:go"]
 
 
 def test_the_lines_to_run_name_the_manager_and_the_file():

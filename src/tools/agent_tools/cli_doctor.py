@@ -583,6 +583,23 @@ def _doctor_dash_build_rows(profile: dict | None) -> list[dict]:
     return [doctor.dash_build_row(dev_install, dash_present, shutil.which("cargo") is not None)]
 
 
+def _doctor_worker_unit_rows(profile: dict | None) -> list[dict]:
+    """Edge. The `worker unit` row: this machine's hosts row (named by its hostname, as `cox host` registers it) and
+    whether the worker's service file exists; none without a profile or a workspace."""
+    from agent_tools import worker_service
+
+    workspace = (profile or {}).get("workspace_dir")
+    if not isinstance(workspace, str):
+        return []
+    runs = Path(workspace).expanduser() / "runs"
+    rows = run_store.hosts(runs) if runs.is_dir() else []
+    mine = next((r for r in rows if str(r["name"]) == socket.gethostname()), None)
+    active = mine is not None and mine.get("state") == "active"
+    capacity = int(mine["capacity"]) if mine is not None and mine.get("capacity") is not None else 0
+    unit = worker_service.service_file(sys.platform, Path.home())
+    return [doctor.worker_unit_row(active, capacity, unit is not None and unit.is_file())]
+
+
 def _doctor_running_install_rows(profile: dict | None) -> list[dict]:
     """Edge. The `running install` row: where this interpreter's `coxswain` distribution is editable from, against the
     install checkout; none without a profile or a resolvable home."""
@@ -806,6 +823,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_notify_queue_rows(profile),
         *_doctor_worker_role_rows(profile),
         *_doctor_dash_build_rows(profile),
+        *_doctor_worker_unit_rows(profile),
         *_doctor_running_install_rows(profile),
         *_doctor_extras_rows(),
         *_doctor_tmpdir_rows(profile),

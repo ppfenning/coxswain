@@ -7,6 +7,7 @@ neither was ever called. `--status` reads the file back, and a second install re
 
 from __future__ import annotations
 
+import json
 import plistlib
 import subprocess
 import sys
@@ -69,4 +70,8 @@ def test_install_writes_the_service_file_and_prints_the_lines_to_run(sandbox, tm
     shown = subprocess.run([str(sandbox.install.cox), "worker", "service", "--status"], env=env, cwd=sandbox.home,
                            capture_output=True, text=True, timeout=120)
     assert shown.returncode == 0 and shown.stdout == target.read_text(encoding="utf-8")
+    doctor = subprocess.run([str(sandbox.install.cox), "setup", "doctor", "--json"], env=env, cwd=sandbox.home,
+                            capture_output=True, text=True, timeout=300)
+    rows = {row["check"]: row for row in json.loads(doctor.stdout)["rows"]}
+    assert rows["worker unit"]["ok"] is True and "warn" not in rows["worker unit"], rows["worker unit"]
     assert not log.exists(), "the installer started a service manager: " + log.read_text(encoding="utf-8")

@@ -511,6 +511,22 @@ def dash_build_row(dev_install: bool, dash_present: bool, toolchain_found: bool)
     )
 
 
+_WORKER_UNIT = "worker unit"
+
+
+def worker_unit_row(hosts_row_active: bool, capacity: int, unit_present: bool) -> dict:
+    """Warns only for an active hosts row with capacity and no worker unit; `ok` stays True so `exit_code` ignores it."""
+    if not hosts_row_active or capacity <= 0:
+        return {"check": _WORKER_UNIT, "ok": True, "detail": "no active hosts row with capacity"}
+    if unit_present:
+        return {"check": _WORKER_UNIT, "ok": True, "detail": "worker unit installed"}
+    return _home_warn_row(
+        _WORKER_UNIT,
+        "no worker unit is installed, so nothing claims queued phases here after a logout, reboot or crash; "
+        "run cox worker service --install",
+    )
+
+
 _STEWARD = "steward"
 
 

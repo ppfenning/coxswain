@@ -1161,6 +1161,23 @@ def test_dash_build_row_warns_on_a_development_install_with_the_checkout_and_no_
     assert doctor.dash_build_row(True, True, False) == _DASH_WARN
 
 
+def test_worker_unit_row_warns_on_an_active_hosts_row_with_capacity_and_no_unit():
+    row = doctor.worker_unit_row(True, 2, False)
+    assert row["check"] == "worker unit" and row["ok"] is True and row["warn"] is True
+    assert "cox worker service --install" in row["detail"]
+    assert doctor.exit_code(doctor.checks(_good_facts()) + [row]) == 0
+
+
+def test_worker_unit_row_is_ok_when_the_unit_is_installed():
+    assert doctor.worker_unit_row(True, 2, True) == {"check": "worker unit", "ok": True, "detail": "worker unit installed"}
+
+
+def test_worker_unit_row_does_not_warn_without_an_active_hosts_row_or_capacity():
+    quiet = {"check": "worker unit", "ok": True, "detail": "no active hosts row with capacity"}
+    assert doctor.worker_unit_row(False, 2, False) == quiet
+    assert doctor.worker_unit_row(True, 0, False) == quiet
+
+
 def test_dash_build_warning_contributes_to_exit_code_like_a_freshness_warning():
     dash = [doctor.dash_build_row(True, True, False)]
     fresh = doctor.freshness_rows(_PROFILE, _CATALOG, ["model-a"], lambda p, c, v: [_STALE])
