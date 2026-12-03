@@ -344,9 +344,11 @@ A task check that runs the whole smoke suite, with no file or node of it named, 
 lane finds the first check of the phase level that runs the same suite, and the task check gets the larger of its own
 timeout, or the 600 second default, and that check's. The worker's factor then multiplies the result, so a suite
 that has 2400 seconds in the phase smoke has 7200 seconds as a task check at a factor of 3. A marker expression or
-a report flag does not make a command narrower. When no check of the phase level runs the suite, the task check keeps
-its own timeout. The task's `checks:timeouts` evidence row names each check given the suite's timeout and the seconds
-it got, and the lane copies that row to the run log.
+a report flag does not make a command narrower. `pytest`, `python -m pytest` and `uv run pytest` all count as running
+the suite. A check without `-m "not forge"` can run more tests than the phase check, and it still gets that check's
+timeout: nothing has measured whether that is enough for the wider run. `smoke/timings.json` is not consulted. When no
+check of the phase level runs the suite, the task check keeps its own timeout. The task's `checks:timeouts` evidence
+row names each check given the suite's timeout and the seconds it got, and the lane copies that row to the run log.
 
 To see where a slow host spends its time, run the smoke suite there with the slowest tests listed:
 

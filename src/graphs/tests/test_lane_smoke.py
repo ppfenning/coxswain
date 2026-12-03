@@ -133,6 +133,17 @@ def test_the_whole_smoke_command_is_recognised_with_a_marker_and_either_slash():
     assert lane_smoke.runs_whole_smoke("./bin/pytest -q -rs smoke")
 
 
+def test_the_whole_smoke_command_is_recognised_behind_python_dash_m_or_uv_run():
+    assert lane_smoke.runs_whole_smoke("python -m pytest -q smoke")
+    assert lane_smoke.runs_whole_smoke('python3 -m pytest -q -rs smoke -m "not forge"')
+    assert lane_smoke.runs_whole_smoke("python3.12 -m pytest -q smoke/")
+    assert lane_smoke.runs_whole_smoke("uv run pytest -q smoke")
+    assert not lane_smoke.runs_whole_smoke("python -m pytest -q smoke/test_x.py")
+    assert not lane_smoke.runs_whole_smoke("python -m pytest -q src/graphs")
+    assert not lane_smoke.runs_whole_smoke("python -m pip install smoke")
+    assert not lane_smoke.runs_whole_smoke("uv run ruff check smoke")
+
+
 def test_the_whole_smoke_command_is_not_recognised_for_a_file_a_node_or_another_directory():
     assert not lane_smoke.runs_whole_smoke("pytest -q smoke/test_x.py")
     assert not lane_smoke.runs_whole_smoke("pytest -q smoke/test_x.py::test_a")

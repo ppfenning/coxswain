@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import math
 import posixpath
+import re
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -123,14 +124,29 @@ _VALUE_OPTIONS = frozenset({"-m", "-k", "-p", "-c", "-o", "-n", "--deselect", "-
                             "--durations", "--rootdir", "--confcutdir"})  # pytest options that take the next word
 
 
+_PYTHON = re.compile(r"python[\d.]*")
+
+
+def _pytest_words(words: Sequence[str]) -> list[str] | None:
+    """`words` from `pytest` on when the command is `pytest`, `python -m pytest` (any `python3.N`) or `uv run pytest`,
+    else None."""
+    head = posixpath.basename(words[0]) if words else ""
+    if head == "pytest":
+        return ["pytest", *words[1:]]
+    if (_PYTHON.fullmatch(head) and words[1:3] == ["-m", "pytest"]) or (head == "uv" and words[1:3] == ["run", "pytest"]):
+        return ["pytest", *words[3:]]
+    return None
+
+
 def runs_whole_smoke(cmd: str) -> bool:
     """Whether `cmd` is one `pytest` run of the whole `smoke` directory: a path argument `smoke` or `smoke/` and none
-    to a file or node under it. A marker expression or a report flag does not narrow it; a `&&` chain is not one run."""
+    to a file or node under it. `python -m pytest` and `uv run pytest` are `pytest`. A marker expression or a report
+    flag does not narrow it; a `&&` chain is not one run."""
     try:
-        words = shlex.split(cmd)
+        words = _pytest_words(shlex.split(cmd))
     except ValueError:
         return False
-    if not words or posixpath.basename(words[0]) != "pytest" or "&&" in words:
+    if words is None or "&&" in words:
         return False
     paths = [w for prev, w in pairwise(words) if prev not in _VALUE_OPTIONS and not w.startswith("-")]
     narrowed = any(w.startswith("smoke/") and w != "smoke/" for w in paths)
@@ -158,7 +174,7 @@ def suite_timeout_grants(before: Sequence[Mapping[str, object]], granted: Sequen
     """The (name, seconds) of each check whose timeout `with_suite_timeout` raised: `before` and `granted` are the
     checks and its result, `final` the same entries after the factor, so the seconds are what the check got."""
     return [(str(old.get("name", old.get("cmd", ""))), check_timeout(last, DEFAULT_CHECK_TIMEOUT_S))
-            for old, new, last in zip(before, granted, final)
+            for old, new, last in zip(before, granted, final, strict=True)
             if check_timeout(new, DEFAULT_CHECK_TIMEOUT_S) > check_timeout(old, DEFAULT_CHECK_TIMEOUT_S)]
 
 

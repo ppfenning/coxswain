@@ -67,16 +67,7 @@ def test_a_phase_smoke_mark_below_the_default_never_shortens_a_whole_smoke_task_
     seconds. The task check takes the larger of the two, so the stand-in suite that sleeps 4 seconds keeps the 600 s
     default and passes, with no scale set. The phase smoke itself still runs under its own 2 second mark."""
     sandbox, repo, name, env, init_sha, launchable = lane_machine
-    shim = repo.path / "bin" / "pytest"
-    shim.parent.mkdir()
-    shim.write_text(f"#!/bin/sh\nsleep {SLEEP_S}\n", encoding="utf-8")
-    shim.chmod(0o755)
-    (repo.path / ".agent-checks").write_text(
-        f"# level: task\n{SUITE}\n# level: phase\n{SUITE} # timeout: {MARK_S}\n", encoding="utf-8")
-    sandbox.git(repo.path, "add", ".agent-checks", "bin/pytest")
-    sandbox.git(repo.path, "commit", "--quiet", "-m", "the task and phase levels")
-    sandbox.git(repo.path, "push", "--quiet", "origin", f"main:refs/heads/{lanes.INIT}")  # the lane's tree has the shim
-    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    _whole_smoke_levels(sandbox, repo, launchable, MARK_S, f"sleep {SLEEP_S}")
     Worker(sandbox, {k: v for k, v in env.items() if k != SCALE_VAR}, "once", "--name", name).finished()
 
     run_id = _row(sandbox)["run_id"]
@@ -89,19 +80,16 @@ def test_a_phase_smoke_mark_below_the_default_never_shortens_a_whole_smoke_task_
 PHASE_MARK_S = 2400  # the phase smoke's mark: the figure a whole-smoke task check takes
 
 
-def _whole_smoke_levels(sandbox, repo, launchable) -> None:
-    """The task level runs the smoke directory whole with no mark; the phase level runs it under `PHASE_MARK_S`. The
-    repository holds a trivial passing test file there, and `bin/pytest` stands in for the runner and passes at once."""
+def _whole_smoke_levels(sandbox, repo, launchable, phase_mark: int, shim_body: str) -> None:
+    """The task level runs the smoke directory whole with no mark; the phase level runs it under `phase_mark`. The
+    repository's `bin/pytest` stands in for the runner and runs `shim_body`, a shell command."""
     shim = repo.path / "bin" / "pytest"
     shim.parent.mkdir()
-    shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    shim.write_text(f"#!/bin/sh\n{shim_body}\n", encoding="utf-8")
     shim.chmod(0o755)
-    trivial = repo.path / "smoke" / "test_trivial.py"
-    trivial.parent.mkdir(exist_ok=True)
-    trivial.write_text("def test_it_passes():\n    assert True\n", encoding="utf-8")
     (repo.path / ".agent-checks").write_text(
-        f"# level: task\n{SUITE}\n# level: phase\n{SUITE} # timeout: {PHASE_MARK_S}\n", encoding="utf-8")
-    sandbox.git(repo.path, "add", ".agent-checks", "bin/pytest", "smoke/test_trivial.py")
+        f"# level: task\n{SUITE}\n# level: phase\n{SUITE} # timeout: {phase_mark}\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks", "bin/pytest")
     sandbox.git(repo.path, "commit", "--quiet", "-m", "the task and phase levels")
     sandbox.git(repo.path, "push", "--quiet", "origin", f"main:refs/heads/{lanes.INIT}")  # the lane's tree has the shim
     launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
@@ -114,7 +102,7 @@ def _timeouts_rows(sandbox, run_id: str) -> list[str]:
 
 def test_a_whole_smoke_task_check_names_the_phase_smokes_timeout_in_its_timeouts_row(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
-    _whole_smoke_levels(sandbox, repo, launchable)
+    _whole_smoke_levels(sandbox, repo, launchable, PHASE_MARK_S, "exit 0")
     Worker(sandbox, {k: v for k, v in env.items() if k != SCALE_VAR}, "once", "--name", name).finished()
 
     rows = _timeouts_rows(sandbox, _row(sandbox)["run_id"])
@@ -124,7 +112,7 @@ def test_a_whole_smoke_task_check_names_the_phase_smokes_timeout_in_its_timeouts
 
 def test_the_workers_factor_multiplies_the_phase_smokes_timeout_in_the_row(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
-    _whole_smoke_levels(sandbox, repo, launchable)
+    _whole_smoke_levels(sandbox, repo, launchable, PHASE_MARK_S, "exit 0")
     Worker(sandbox, {**env, SCALE_VAR: "3"}, "once", "--name", name).finished()
 
     rows = _timeouts_rows(sandbox, _row(sandbox)["run_id"])
