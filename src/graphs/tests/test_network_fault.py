@@ -18,6 +18,10 @@ OUTAGE = ("routing: git fetch origin in the coxswain checkout exited 128: "
     "fatal: unable to access 'https://forge.example/app.git/': Failed to connect to forge.example port 443",
     "fatal: unable to access 'https://forge.example/app.git/': Operation timed out after 300000 milliseconds",
     "ssh: connect to host forge port 22: Network is unreachable",
+    "fatal: unable to access 'https://forge.example/app.git/': Connection reset by peer",
+    "ssh: connect to host forge port 22: No route to host",
+    "ssh: connect to host forge port 22: Connection refused",
+    "could not resolve host: forge.example",
 ])
 def test_a_network_failure_line_classifies_true(output):
     assert network_fault.is_network_error(output)

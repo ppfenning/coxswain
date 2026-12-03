@@ -49,9 +49,9 @@ def test_classify_reads_exit_zero_as_ok_and_a_timeout_as_the_network():
     assert classify(124, "timed out: git ls-remote") == Probe(False, True, "origin listing timed out after 8s")
 
 
-def test_classify_reads_a_network_marker_as_the_network_and_one_line_of_detail():
-    got = classify(128, "fatal: unable to access 'https://h/r.git/':\nCould not resolve host: h\n")
-    assert got == Probe(False, True, "Could not resolve host: h")
+def test_classify_keeps_one_line_of_detail():
+    assert classify(128, "fatal: unable to access 'https://h/r.git/':\nCould not resolve host: h\n").detail == (
+        "Could not resolve host: h")
 
 
 def test_classify_reads_any_other_failure_as_not_the_network():

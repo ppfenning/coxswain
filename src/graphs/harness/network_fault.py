@@ -1,19 +1,26 @@
-"""Whether a launch's or a check's output reports a network error: the machine's link, not the work, failed."""
+"""Whether a launch's output reports a network error: the machine's link, not the work, failed."""
 
 from __future__ import annotations
 
-# A bare "unable to access" is not here: git prints it for a 403 or a certificate failure too, and those are real faults.
+# Lowercase substrings, matched against lowercased output. A bare "unable to access" is not here: git prints it for a 403
+# or a certificate failure too, and those are real faults.
 MARKERS = (
-    "Could not resolve host",
-    "Temporary failure in name resolution",
-    "Name or service not known",
-    "Connection refused",
-    "Connection timed out",
-    "Failed to connect to",
-    "Operation timed out",
-    "Network is unreachable",
+    "could not resolve host",
+    "temporary failure in name resolution",
+    "name or service not known",
+    "connection refused",
+    "connection timed out",
+    "connection reset",
+    "failed to connect to",
+    "unable to connect",
+    "could not connect",
+    "operation timed out",
+    "network is unreachable",
+    "no route to host",
+    "ssh: connect to host",
 )
 
 
 def is_network_error(output: str) -> bool:
-    return any(marker in output for marker in MARKERS)
+    text = output.lower()
+    return any(marker in text for marker in MARKERS)

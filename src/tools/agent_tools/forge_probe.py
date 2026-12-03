@@ -3,7 +3,7 @@
 A pure policy over plain data (`due`, `claiming_allowed`, `step`, `classify`) and one thin edge (`run_probe`) that lists
 the remote of a checkout's origin under a short bound. Only a failure a network marker or a timeout explains blocks
 claiming; any other failure (git missing, no origin, a refused login) is logged by the caller and allows it, so a probe
-that cannot run never stalls a worker for good. The marker set is this module's own."""
+that cannot run never stalls a worker for good. The marker set is `harness.network_fault`'s."""
 
 from __future__ import annotations
 
@@ -14,29 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core import bounded_proc
+from harness import network_fault
 
 INTERVAL_S = 60.0  # how long a probe's answer stands before the next one
 PROBE_TIMEOUT_S = 8.0
 REPO_ENV = "COXSWAIN_FORGE_PROBE_REPO"  # the checkout whose origin is listed; this module's own checkout by default
 INTERVAL_ENV = "COXSWAIN_FORGE_PROBE_INTERVAL_S"
 _DETAIL_MAX = 120
-
-# Lowercase substrings of git's stderr that say the network, not the repository, is why the listing failed.
-NETWORK_MARKERS = (
-    "could not resolve host",
-    "temporary failure in name resolution",
-    "name or service not known",
-    "connection refused",
-    "connection timed out",
-    "connection reset",
-    "failed to connect",
-    "unable to connect",
-    "could not connect",
-    "network is unreachable",
-    "no route to host",
-    "operation timed out",
-    "ssh: connect to host",
-)
 
 
 @dataclass(frozen=True)
@@ -63,7 +47,7 @@ def classify(returncode: int, text: str) -> Probe:
         return Probe(True, False, "origin answered")
     if returncode == bounded_proc.TIMEOUT_RETURNCODE:
         return Probe(False, True, f"origin listing timed out after {PROBE_TIMEOUT_S:g}s")
-    network = any(marker in text.lower() for marker in NETWORK_MARKERS)
+    network = network_fault.is_network_error(text)
     return Probe(False, network, _one_line(text, f"git exited {returncode}"))
 
 
