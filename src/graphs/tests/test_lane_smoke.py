@@ -1,6 +1,6 @@
 """L2: what one run of a phase's level gate means (`lane_smoke`), pure, no mocks."""
 
-from harness import lane_smoke
+from harness import epic_build, lane_smoke
 
 PASS = {"name": "smoke", "cmd": "pytest -q smoke", "passed": True, "outcome": "passed", "exit_code": 0,
         "counts": {"passed": 12, "skipped": 2}}
@@ -125,3 +125,23 @@ def test_a_factor_of_one_returns_equal_entries_and_the_argument_is_never_changed
     scaled = lane_smoke.scale_timeouts(checks, 2.0)
     assert scaled is not checks and scaled[0] is not own
     assert checks == [{"name": "smoke", "cmd": "pytest -q smoke", "timeout": 120}, {"name": "unit", "cmd": "pytest -q"}]
+
+
+def test_a_whole_smoke_task_check_without_a_mark_takes_the_phase_smokes_timeout():
+    level = [{"name": "smoke", "cmd": 'pytest -q -rfEs smoke -m "not forge"', "timeout": 2400}]
+    bare = {"name": "smoke", "cmd": "pytest -q -rs smoke"}
+    marked = {"name": "smoke90", "cmd": "pytest -q smoke", "timeout": 90}
+    narrowed = {"name": "one", "cmd": "pytest -q smoke/test_x.py"}
+    unit = {"name": "unit", "cmd": "cd src/graphs && pytest -q"}
+    assert lane_smoke.with_suite_timeout([bare, marked, narrowed, unit], level) == [
+        {**bare, "timeout": 2400}, marked, narrowed, unit]
+    assert lane_smoke.with_suite_timeout([bare], []) == [bare]
+
+
+def test_a_factor_other_than_one_or_a_problem_earns_one_timeouts_row_and_a_plain_factor_none():
+    assert epic_build.timeout_scale_rows(1.0, "") == []
+    assert epic_build.timeout_scale_rows(3.0, "") == [
+        {"check": "checks:timeouts", "output": "the task checks' timeouts are scaled by 3"}
+    ]
+    (row,) = epic_build.timeout_scale_rows(1.0, "COX_SMOKE_TIMEOUT_SCALE='x' is not a number")
+    assert row["check"] == "checks:timeouts" and "scaled by 1: COX_SMOKE_TIMEOUT_SCALE='x'" in str(row["output"])
