@@ -92,3 +92,36 @@ def test_a_pass_of_9_with_126_skipped_on_a_host_without_docker_is_never_reused_o
     skipped = {"run_id": "ship.p1-2", "ok": 1, "subject_sha": "abc",
                "result_json": lane_smoke.result_json("abc", cmds, "no-docker", lane_smoke.outcome([only]), [only])}
     assert lane_smoke.reusable([skipped], "abc", cmds, "no-docker") is None
+
+
+def test_an_unset_or_empty_scale_is_one_and_a_number_from_one_to_ten_is_itself():
+    assert lane_smoke.scale_of(None) == (1.0, "")
+    assert lane_smoke.scale_of("") == (1.0, "")
+    assert lane_smoke.scale_of("2") == (2.0, "")
+    assert lane_smoke.scale_of("2.5") == (2.5, "")
+    assert lane_smoke.scale_of("1") == (1.0, "")
+    assert lane_smoke.scale_of("10") == (10.0, "")
+
+
+def test_a_scale_out_of_range_or_not_a_number_is_one_with_a_problem_naming_the_value():
+    for raw in ("0.5", "11", "abc", "nan", "inf"):
+        factor, problem = lane_smoke.scale_of(raw)
+        assert factor == 1.0 and repr(raw) in problem, (raw, problem)
+
+
+def test_a_scaled_timeout_is_the_checks_own_or_the_default_times_the_factor_rounded_up():
+    own = {"name": "smoke", "cmd": "pytest -q smoke", "timeout": 120}
+    bare = {"name": "unit", "cmd": "pytest -q"}
+    assert lane_smoke.scale_timeouts([own, bare], 3.0) == [{**own, "timeout": 360}, {**bare, "timeout": 1800}]
+    assert lane_smoke.scale_timeouts([{**own, "timeout": 7}], 1.5) == [{**own, "timeout": 11}]  # 10.5 rounds up
+    assert lane_smoke.scale_timeouts([{**own, "timeout": 600}], 1.1)[0]["timeout"] == 660  # no float noise upward
+
+
+def test_a_factor_of_one_returns_equal_entries_and_the_argument_is_never_changed():
+    own = {"name": "smoke", "cmd": "pytest -q smoke", "timeout": 120}
+    bare = {"name": "unit", "cmd": "pytest -q"}
+    checks = [own, bare]
+    assert lane_smoke.scale_timeouts(checks, 1.0) == [own, bare]
+    scaled = lane_smoke.scale_timeouts(checks, 2.0)
+    assert scaled is not checks and scaled[0] is not own
+    assert checks == [{"name": "smoke", "cmd": "pytest -q smoke", "timeout": 120}, {"name": "unit", "cmd": "pytest -q"}]
