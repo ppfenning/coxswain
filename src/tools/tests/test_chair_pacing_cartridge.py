@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agent_tools import chair_cap, chair_capacity, usage_window
+from agent_tools import chair_cap, chair_capacity, dash_feed_sections, usage_window
 from agent_tools.cli_usage import _resolved_pacing_policy
 
 DEFAULT = usage_window.DEFAULT_POLICY
@@ -116,3 +116,20 @@ def test_an_unwritable_runs_dir_does_not_raise(tmp_path: Path) -> None:
     blocker = tmp_path / "runs"
     blocker.write_text("a file where the runs directory should be", encoding="utf-8")
     assert _resolved_pacing_policy(blocker, _profile(cartridges)).weekly_hard_stop_fraction == 0.98
+
+
+def test_the_dash_feed_reads_the_cartridge_weekly_stop_with_no_file(tmp_path: Path, monkeypatch) -> None:
+    cartridges, runs = tmp_path / "cartridges", tmp_path / "runs"
+    _cartridge(cartridges, "team", "policy:\n  pacing:\n    weekly_hard_stop_fraction: 0.98\n")
+    profile = tmp_path / "profile.yaml"
+    profile.write_text(f"team: team\ncartridges_dir: {cartridges}\n", encoding="utf-8")
+    monkeypatch.setenv("AGENT_TOOLS_PROFILE", str(profile))
+    assert dash_feed_sections._hard_stop_fraction(runs) == 0.98
+    assert dash_feed_sections._pacing_policy(runs).weekly_hard_stop_fraction == 0.98
+
+
+def test_the_lane_cap_reads_the_file_through_pacing_file(tmp_path: Path) -> None:
+    (tmp_path / "policy.pacing.json").write_text(json.dumps({"max_in_flight": 2}), encoding="utf-8")
+    assert chair_capacity.chair_max_in_flight(tmp_path, {}) == 2
+    (tmp_path / "policy.pacing.json").write_text(json.dumps({"max_in_flight": True}), encoding="utf-8")
+    assert chair_capacity.chair_max_in_flight(tmp_path, {}) == chair_capacity.DEFAULT_MAX_IN_FLIGHT

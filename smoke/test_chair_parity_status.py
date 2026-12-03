@@ -117,14 +117,27 @@ def test_parity_refuses_the_live_store_under_another_port_or_query_string(sandbo
         forward.server_close()
 
 
+def _declare_weekly_stop(sandbox, fraction: float) -> None:
+    """A team cartridge declaring `policy.pacing.weekly_hard_stop_fraction`, named by the profile, and no policy.pacing.json."""
+    cartridges = sandbox.home / "cartridges"
+    (cartridges / "smoke").mkdir(parents=True)
+    (cartridges / "smoke" / "cartridge.yaml").write_text(
+        f"policy:\n  pacing:\n    weekly_hard_stop_fraction: {fraction}\n", encoding="utf-8",
+    )
+    profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8") + f"cartridges_dir: {cartridges}\n", encoding="utf-8")
+    assert not (sandbox.workspace / "runs" / "policy.pacing.json").exists()
+
+
 def test_status_names_every_lease_and_says_which_listed_kind_has_no_worker(sandbox):
     _list(sandbox, ", ".join(KINDS))
+    _declare_weekly_stop(sandbox, 0.98)
     none = sandbox.cox("chair", "status")
     assert none.returncode == 1, none.stdout + none.stderr
     assert "chair.queues: housekeeping, watch, quarantine, decompose, launch" in none.stdout
     assert all(f"chair:{kind} (listed): no lease row" in none.stdout for kind in KINDS), none.stdout
     assert "NOT RUNNING: housekeeping, watch, quarantine, decompose, launch" in none.stdout
-    assert any(l.startswith("weekly stop: ") and l.endswith((" (cartridge)", " (file)", " (default)")) for l in none.stdout.splitlines()), none.stdout
+    assert "weekly stop: 98% (cartridge)" in none.stdout.splitlines(), none.stdout
 
     argv = [str(sandbox.install.cox), "chair", "worker", "--kind", "housekeeping", "--settle", "0"]
     worker = subprocess.Popen(argv, env=sandbox.env, cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

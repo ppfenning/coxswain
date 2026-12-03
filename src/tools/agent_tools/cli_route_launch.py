@@ -268,7 +268,7 @@ def _route_launch(a: argparse.Namespace) -> int:
     usage_code, usage_lines = route.launch_gate(
         _usage_assessment(
             runs_dir, profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-            profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+            profile.get("monthly_budget_usd"), profile.get("budget_timezone"), profile=profile,
         ), a.force
     )
     for line in usage_lines:

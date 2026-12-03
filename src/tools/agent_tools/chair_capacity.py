@@ -114,10 +114,5 @@ def chair_max_in_flight(runs_dir: Path, profile: Mapping[str, object]) -> int:
     from_cartridge = _first_along_extends(*target, chair_cap.cap_from_cartridge) if target else None
     if from_cartridge is not None:
         return from_cartridge
-    text = _read_text_or_none(Path(runs_dir) / "policy.pacing.json")
-    try:
-        raw: object = json.loads(text) if text is not None else {}
-    except json.JSONDecodeError:
-        raw = {}
-    value = raw.get("max_in_flight") if is_mapping(raw) else None
+    value = pacing_file(runs_dir).get("max_in_flight")
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else DEFAULT_MAX_IN_FLIGHT

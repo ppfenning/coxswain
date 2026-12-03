@@ -112,7 +112,7 @@ def _route_context(a: argparse.Namespace) -> int:
         _usage_assessment(
             Path(profile["workspace_dir"]).expanduser() / "runs",
             profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-            profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+            profile.get("monthly_budget_usd"), profile.get("budget_timezone"), profile=profile,
         ).reason
         if not reason and profile is not None else None
     )
