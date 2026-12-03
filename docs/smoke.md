@@ -337,8 +337,16 @@ The value is a number from 1 to 10. Unset or empty means 1. A value outside that
 value that is not a number leave the timeouts unscaled, and the lane logs one line that names the value. A factor other
 than 1 is logged too. Each timeout is multiplied and rounded up to a whole second. The factor reaches the lane
 through the worker's environment, so set it where the worker's other variables are set and restart the worker. It
-scales only the phase smoke. Task checks and the lander's gates keep their own timeouts. The reuse of an earlier smoke
+scales the phase smoke and the task checks. The lander's gates keep their own timeouts. The reuse of an earlier smoke
 row compares the commands only, so a scaled run still matches a row an unscaled one wrote.
+
+A task check that runs the whole smoke suite, with no file or node of it named, takes the phase smoke's timeout. The
+lane finds the first check of the phase level that runs the same suite, and the task check gets the larger of its own
+timeout, or the 600 second default, and that check's. The worker's factor then multiplies the result, so a suite
+that has 2400 seconds in the phase smoke has 7200 seconds as a task check at a factor of 3. A marker expression or
+a report flag does not make a command narrower. When no check of the phase level runs the suite, the task check keeps
+its own timeout. The task's `checks:timeouts` evidence row names each check given the suite's timeout and the seconds
+it got, and the lane copies that row to the run log.
 
 To see where a slow host spends its time, run the smoke suite there with the slowest tests listed:
 
