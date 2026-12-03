@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_tools.cli_doctor import _execute_step
 from agent_tools.file_modes import UNIT_MODE, write_text_at_mode
 
 
@@ -35,3 +36,14 @@ def test_a_rewrite_of_an_owner_only_file_ends_at_the_unit_mode(tmp_path: Path) -
     path.chmod(0o600)
     _written_under(0o077, path)
     assert _mode(path) == 0o644
+
+
+def test_a_doctor_write_step_on_a_service_path_is_the_unit_mode_under_umask_002(tmp_path: Path) -> None:
+    path = tmp_path / "u" / "x.service"
+    previous = os.umask(0o002)
+    try:
+        _execute_step({"op": "write", "path": str(path), "text": "t\n"})
+    finally:
+        os.umask(previous)
+    assert _mode(path) == 0o644
+    assert path.read_text(encoding="utf-8") == "t\n"

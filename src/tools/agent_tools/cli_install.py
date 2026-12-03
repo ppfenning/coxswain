@@ -571,7 +571,7 @@ def _edge_refresh_units() -> str | None:
         if refreshed == text:
             continue
         try:
-            path.write_text(refreshed, encoding="utf-8")
+            write_text_at_mode(path, refreshed, UNIT_MODE)
         except OSError as exc:
             return f"could not refresh {path}: {exc}"
         killed += [path.name] * (with_kill != text)
