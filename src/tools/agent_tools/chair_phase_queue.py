@@ -66,6 +66,7 @@ from agent_tools.queue_rows import launchable_by_tick
 from core.intake import URGENT_KINDS
 from harness import initiative_review, phase_pick, review_loop
 
+BAND_PINNED = -1  # an initiative an operator pinned: claimed before every other band
 BAND_URGENT = 0  # an initiative whose intake was filed as a hotfix or a bug
 BAND = 1  # every other phase
 _SEQ_STRIDE = 1000  # phases per initiative the docket order (`rows`, before `order`) leaves room for
@@ -146,22 +147,30 @@ def band_of(kind: str) -> int:
     return BAND_URGENT if kind.strip().lower() in URGENT_KINDS else BAND
 
 
+def _band(initiative: str, kinds: Mapping[str, str], pinned: Collection[str]) -> int:
+    return BAND_PINNED if initiative in pinned else band_of(kinds.get(initiative, ""))
+
+
 def order(phases: Sequence[Key], releases: Mapping[str, str], kinds: Mapping[str, str],
           first_seen: Mapping[str, str], priorities: Mapping[str, int] | None = None,
-          taken: Collection[tuple[int, int]] = ()) -> dict[Key, tuple[int, int]]:
+          taken: Collection[tuple[int, int]] = (),
+          pinned: Collection[str] = ()) -> dict[Key, tuple[int, int]]:
     """Pure. The `(band, seq)` each ready phase is claimed by, lowest first (`phase_pick.choices`).
 
     `phases` are the ready phases in docket order, each initiative's in its own phase order; `releases` maps an
     initiative to its `target_release` ("" or absent: none), `kinds` to its intake's `kind`, `first_seen` to the
     store's stamp of the first time a phase of it was queued, and `priorities` to its explicit priority (absent: 0).
+    `pinned` names the initiatives an operator pinned.
 
-    1. band 0 for an initiative whose intake kind is a hotfix or a bug, else 1;
+    1. band -1 for a pinned initiative, whatever its intake kind; else band 0 for an initiative whose intake kind is
+       a hotfix or a bug, else 1;
     2. inside a band, explicit priority first, higher first (`cox route priority`, the docket's), so an operator's
        `--top` still reorders phase work; then first in first out by `first_seen`; then docket place, then id, so a
        tie is stable;
     3. the initiatives of one band that share a `target_release` follow one another from the first one's position in
-       that order, so a release's work is claimed together; an urgent initiative is never moved into band 1 to join
-       its release. A release whose first member was queued long ago pulls its newly filed members forward with it;
+       that order, so a release's work is claimed together; a pinned or urgent initiative is never moved into
+       another band to join its release, and its mates are not moved into its band. A release whose first member
+       was queued long ago pulls its newly filed members forward with it;
     4. each phase is its own row with its own seq: nothing groups or serialises by repository, so a worker that meets
        only a later row's requirements takes that row at once (`phase_pick.choices` pages past what it cannot meet).
     Seqs count from 0 inside each band, one per phase, in claim order, skipping each `(band, seq)` in `taken`: the
@@ -179,8 +188,8 @@ def order(phases: Sequence[Key], releases: Mapping[str, str], kinds: Mapping[str
         return (-rank.get(initiative, 0), first_seen.get(initiative) or _UNSEEN, place[initiative], initiative)
 
     out: dict[Key, tuple[int, int]] = {}
-    for band in (BAND_URGENT, BAND):
-        members = sorted((i for i in place if band_of(kinds.get(i, "")) == band), key=line)
+    for band in (BAND_PINNED, BAND_URGENT, BAND):
+        members = sorted((i for i in place if _band(i, kinds, pinned) == band), key=line)
         arranged: list[str] = []
         for initiative in members:
             if initiative not in arranged:
@@ -212,7 +221,7 @@ def _place_of(row: Row) -> tuple[int, int] | None:
 
 def placements(wanted: Sequence[Row], stored: Sequence[Row], releases: Mapping[str, str], kinds: Mapping[str, str],
                now: str, priorities: Mapping[str, int] | None = None,
-               leaving: Collection[Key] = ()) -> dict[Key, tuple[int, int]]:
+               leaving: Collection[Key] = (), pinned: Collection[str] = ()) -> dict[Key, tuple[int, int]]:
     """Pure. One order pass over every row a worker could claim, so no two of them share a `(band, seq)`.
 
     Placed by `order`: each `wanted` row, and each stored waiting, ready or `built` row nobody wants this pass (a
@@ -226,10 +235,10 @@ def placements(wanted: Sequence[Row], stored: Sequence[Row], releases: Mapping[s
     wanted_keys = [_key(w) for w in wanted]
     skip = {*wanted_keys, *leaving}
     extra = sorted((r for r in stored if r.get("state") in _RENUMBERED and _key(r) not in skip),
-                   key=lambda r: (*(_place_of(r) or (BAND, 0)), _key(r)))
+                   key=lambda r: (*(_place_of(r) or (BAND_PINNED if _key(r)[0] in pinned else BAND, 0)), _key(r)))
     keys = [k for k in [*wanted_keys, *map(_key, extra)] if k not in claimed and by_key.get(k, {}).get("state") != "claimed"]
     seen = {**{k[0]: now for k in keys}, **first_queued(stored)}
-    return {**order(keys, releases, kinds, seen, priorities, set(claimed.values())), **claimed}
+    return {**order(keys, releases, kinds, seen, priorities, set(claimed.values()), pinned), **claimed}
 
 
 def ordered(wanted: Sequence[Row], placed: Mapping[Key, tuple[int, int]]) -> list[dict[str, object]]:
@@ -421,7 +430,7 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     leaving = {_key(r) for r in queue["rows"] if phase_pick.exhausted(r, now) or (
         r.get("state") in ("waiting", "ready") and withheld(_key(r), held, held_phases, closed, stopped))}
     placed = placements(wanted, queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
-                        queue.get("priorities") or {}, leaving)
+                        queue.get("priorities") or {}, leaving, queue.get("pinned") or [])
     wanted = ordered(wanted, placed)
     found = [*changes(wanted, queue["rows"], now, held, held_phases, closed, stopped, placed), *quarantine, *reviews]
     out: list[Action] = []

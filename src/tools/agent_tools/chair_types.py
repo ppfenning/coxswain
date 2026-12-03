@@ -634,6 +634,7 @@ class PhaseQueueFacts(TypedDict):
     # initiative to its explicit priority (`work_items.priority`, higher first): the docket's, `cox route priority`
     priorities: NotRequired[dict[str, int]]
     kinds: NotRequired[dict[str, str]]  # initiative to its intake's `kind` (`core.intake.KINDS`): a hotfix or bug goes first
+    pinned: NotRequired[list[str]]  # initiatives with an open task row pinned true: claimed before every band
 
 
 class Facts(TypedDict):

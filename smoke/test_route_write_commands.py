@@ -76,6 +76,19 @@ def test_route_requeue_gives_a_declined_initiatives_intake_back_to_the_queue(san
     assert "already requeued" in again, again
 
 
+def test_route_priority_pin_marks_the_file_the_store_row_and_the_listing_until_unpinned(sandbox):
+    ticket = _draft(sandbox, task={**TASK, "state": "ready"})
+    profile = sandbox.workspace.parent / "home" / ".config" / "agent-tools" / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8") + f"cartridges_dir: {sandbox.workspace / 'cartridges'}\n", encoding="utf-8")
+    out = _ok(sandbox.cox("route", "priority", "ship", "--pin"))
+    assert "ship: pinned on 1 item(s)" in out, out
+    assert _state(ticket)["pinned"] == "true"
+    assert str(sandbox.store_row("ship", "t1")["extra"]["pinned"]).lower() == "true"
+    assert any(line.endswith("ship  1  [pinned]") for line in _ok(sandbox.cox("route", "priority")).splitlines())
+    _ok(sandbox.cox("route", "priority", "ship", "--unpin"))
+    assert not any("[pinned]" in line for line in _ok(sandbox.cox("route", "priority")).splitlines())
+
+
 TRACKER = '''import json
 from pathlib import Path
 
