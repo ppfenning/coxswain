@@ -837,7 +837,14 @@ def test_needs_chair_passes_through_at_the_hard_stop():
 
 def test_needs_chair_passes_through_under_go_degraded():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5},
+        limits={
+            "hard_stop": False,
+            "weekly_fraction": 0.5,
+            "hard_stop_fraction": 0.9,
+            "launch_cap": 5,
+            "tier_ceiling": "standard",
+            "effort_ceiling": "high",
+        },
         quarantines=[_SCOPE_QUARANTINE],
     )
     assert plan_tick(facts) == _NEEDS_CHAIR
