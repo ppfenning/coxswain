@@ -25,7 +25,7 @@ from typing import Literal, TypedDict, Unpack, cast
 from core.jsontypes import conform, is_mapping
 
 PHASE_STATES = ("waiting", "open", "built", "queued", "merged", "conflicted", "blocked")
-INITIATIVE_STATES = ("draft", "building", "assembled", "pr_open", "landed", "conflicted", "blocked")
+INITIATIVE_STATES = ("draft", "building", "assembled", "pr_open", "landed", "conflicted", "blocked", "retired")
 WAVE_STATES = ("open", "green")
 EPIC_STATES = ("open", "integrating", "complete", "landed")
 
@@ -49,12 +49,13 @@ PHASE_MOVES: dict[str, frozenset[str]] = {
 }
 INITIATIVE_MOVES: dict[str, frozenset[str]] = {
     "draft": frozenset({"building"}),
-    "building": frozenset({"assembled", "conflicted", "blocked"}),
-    "assembled": frozenset({"pr_open", "conflicted", "building", "landed"}),
+    "building": frozenset({"assembled", "conflicted", "blocked", "retired"}),
+    "assembled": frozenset({"pr_open", "conflicted", "building", "landed", "retired"}),
     "pr_open": frozenset({"landed", "conflicted", "building"}),
-    "conflicted": frozenset({"building", "assembled"}),
-    "blocked": frozenset({"building", "assembled"}),
+    "conflicted": frozenset({"building", "assembled", "retired"}),
+    "blocked": frozenset({"building", "assembled", "retired"}),
     "landed": frozenset(),
+    "retired": frozenset(),
 }
 
 
@@ -117,6 +118,14 @@ class Hold(TypedDict, total=False):
     review: dict[str, object]  # a merge hold set over a review hold: that review hold, kept beside it (as `drift` is)
 
 
+class Retirement(TypedDict, total=False):
+    """Why an operator retired an initiative, who did, and when."""
+
+    reason: str
+    by: str
+    at: str
+
+
 class ReviewTip(TypedDict, total=False):
     """D2: the initiative branch's tip the pull-request gate last judged, and how many times in a row the tip moved
     between a passing suite and the pull request (`lander_review.refresh_step`)."""
@@ -148,6 +157,7 @@ class LandingRecord(TypedDict, total=False):
     held: Hold | None  # set by the lander's reconcile; absent or None means not held
     retried: Hold | None  # a merge hold the sweep lifted to try again: its count, which the next hold counts on
     review_tip: ReviewTip  # D2: the tip the gate last judged; the chair re-queues a review that judged another
+    retired: Retirement | None  # set with state `retired`: the operator's reason, who retired it, and when
     lane_model: str  # `phase` (the new model) when stamped so at creation; absent, or anything else, is the old model
 
 
@@ -425,8 +435,10 @@ def _gained_work(entry: PhaseEntry, own: Sequence[Mapping[str, object]]) -> bool
 
 
 def phase_states(record: LandingRecord | None, tasks: Sequence[Mapping[str, object]]) -> dict[str, str]:
-    """Every phase's state, in merge order."""
+    """Every phase's state, in merge order. A retired record's phases stay as stored: nothing derives from its tasks."""
     parents = phase_parents(tasks)
+    if (record or {}).get("state") == "retired":
+        return {phase: str(_stored(record, phase).get("state") or "open") for phase in sorted(parents, key=natural_key)}
     return {phase: phase_state(record, phase, tasks, parents) for phase in sorted(parents, key=natural_key)}
 
 
@@ -457,11 +469,14 @@ def mergeable_phases(record: LandingRecord | None, tasks: Sequence[Mapping[str, 
 def initiative_state(record: LandingRecord | None, tasks: Sequence[Mapping[str, object]]) -> str:
     """The initiative's state: a stored `landed` or `pr_open` stands; else blocked, conflicted, assembled or building.
 
-    No task at all is `draft`. Every task done or dropped is `landed`, whatever the record says."""
+    A stored `retired` stands over everything. No task at all is `draft`. Every task done or dropped is `landed`,
+    whatever the record says."""
     rows = list(tasks)
+    stored = str((record or {}).get("state") or "")
+    if stored == "retired":
+        return "retired"
     if not rows:
         return "draft"
-    stored = str((record or {}).get("state") or "")
     if stored == "landed" or all(str(t.get("state")) in LANDED_TASK_STATES for t in rows):
         return "landed"
     states = phase_states(record, rows)

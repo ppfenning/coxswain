@@ -357,8 +357,8 @@ def published(record: lr.LandingRecord) -> bool:
 
 
 def live(record: lr.LandingRecord) -> bool:
-    """Pure. A record the lander still works: not landed, and landing as an initiative (not per task, not an epic)."""
-    return record.get("state") != "landed" and record.get("land_at") not in ("task", "epic")
+    """Pure. A record the lander still works: not landed, not retired, and landing as an initiative (not per task, not an epic)."""
+    return record.get("state") not in ("landed", "retired") and record.get("land_at") not in ("task", "epic")
 
 
 def parent_ref_of(repo: Path, parent: str) -> str:
