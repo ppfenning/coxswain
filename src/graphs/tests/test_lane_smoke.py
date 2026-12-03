@@ -1,6 +1,6 @@
 """L2: what one run of a phase's level gate means (`lane_smoke`), pure, no mocks."""
 
-from harness import lane_smoke
+from harness import epic_build, lane_smoke
 
 PASS = {"name": "smoke", "cmd": "pytest -q smoke", "passed": True, "outcome": "passed", "exit_code": 0,
         "counts": {"passed": 12, "skipped": 2}}
@@ -125,3 +125,78 @@ def test_a_factor_of_one_returns_equal_entries_and_the_argument_is_never_changed
     scaled = lane_smoke.scale_timeouts(checks, 2.0)
     assert scaled is not checks and scaled[0] is not own
     assert checks == [{"name": "smoke", "cmd": "pytest -q smoke", "timeout": 120}, {"name": "unit", "cmd": "pytest -q"}]
+
+
+def test_the_whole_smoke_command_is_recognised_with_a_marker_and_either_slash():
+    assert lane_smoke.runs_whole_smoke('pytest -q -rfEs smoke -m "not forge"')
+    assert lane_smoke.runs_whole_smoke('pytest -q -m "not forge" smoke/')
+    assert lane_smoke.runs_whole_smoke("./bin/pytest -q -rs smoke")
+
+
+def test_the_whole_smoke_command_is_recognised_behind_python_dash_m_or_uv_run():
+    assert lane_smoke.runs_whole_smoke("python -m pytest -q smoke")
+    assert lane_smoke.runs_whole_smoke('python3 -m pytest -q -rs smoke -m "not forge"')
+    assert lane_smoke.runs_whole_smoke("python3.12 -m pytest -q smoke/")
+    assert lane_smoke.runs_whole_smoke("uv run pytest -q smoke")
+    assert lane_smoke.runs_whole_smoke("uv run --frozen pytest -q smoke")
+    assert not lane_smoke.runs_whole_smoke("uv run --frozen pytest -q smoke/test_x.py")
+    assert not lane_smoke.runs_whole_smoke("python -m pytest -q smoke/test_x.py")
+    assert not lane_smoke.runs_whole_smoke("python -m pytest -q src/graphs")
+    assert not lane_smoke.runs_whole_smoke("python -m pip install smoke")
+    assert not lane_smoke.runs_whole_smoke("uv run ruff check smoke")
+
+
+def test_the_whole_smoke_command_is_not_recognised_for_a_file_a_node_or_another_directory():
+    assert not lane_smoke.runs_whole_smoke("pytest -q smoke/test_x.py")
+    assert not lane_smoke.runs_whole_smoke("pytest -q smoke/test_x.py::test_a")
+    assert not lane_smoke.runs_whole_smoke("pytest -q smoke smoke/test_x.py")
+    assert not lane_smoke.runs_whole_smoke("pytest -q src/graphs")
+    assert not lane_smoke.runs_whole_smoke("pytest -q -m smoke")  # `smoke` is a marker here, not the directory
+    assert not lane_smoke.runs_whole_smoke("cd src/graphs && pytest -q smoke")
+
+
+def test_a_whole_smoke_task_check_takes_the_phase_smokes_timeout_unless_its_own_is_larger():
+    level = [{"name": "smoke", "cmd": 'pytest -q -rfEs smoke -m "not forge"', "timeout": 2400}]
+    bare = {"name": "smoke", "cmd": "pytest -q -rs smoke"}
+    small = {"name": "smoke90", "cmd": "pytest -q smoke", "timeout": 90}
+    large = {"name": "smoke5000", "cmd": "pytest -q smoke", "timeout": 5000}
+    narrowed = {"name": "one", "cmd": "pytest -q smoke/test_x.py"}
+    unit = {"name": "unit", "cmd": "cd src/graphs && pytest -q"}
+    assert lane_smoke.with_suite_timeout([bare, small, large, narrowed, unit], level) == [
+        {**bare, "timeout": 2400}, {**small, "timeout": 2400}, large, narrowed, unit]
+
+
+def test_with_no_whole_smoke_level_check_the_task_checks_are_unchanged():
+    bare = {"name": "smoke", "cmd": "pytest -q -rs smoke"}
+    other = [{"name": "unit", "cmd": "pytest -q", "timeout": 2400}, {"name": "one", "cmd": "pytest smoke/test_x.py"}]
+    assert lane_smoke.with_suite_timeout([bare], []) == [bare]
+    assert lane_smoke.with_suite_timeout([bare], other) == [bare]
+    assert lane_smoke.with_suite_timeout([bare], [{"name": "smoke", "cmd": "pytest smoke"}]) == [bare]  # no mark: 600
+
+
+def test_a_grant_names_the_check_and_the_seconds_it_got_after_the_factor():
+    bare = {"name": "smoke", "cmd": "pytest -q smoke"}
+    large = {"name": "big", "cmd": "pytest -q smoke", "timeout": 5000}
+    level = [{"name": "smoke", "cmd": "pytest -q smoke", "timeout": 2400}]
+    granted = lane_smoke.with_suite_timeout([bare, large], level)
+    assert lane_smoke.suite_timeout_grants([bare, large], granted, lane_smoke.scale_timeouts(granted, 1.0)) == [
+        ("smoke", 2400)]
+    assert lane_smoke.suite_timeout_grants([bare, large], granted, lane_smoke.scale_timeouts(granted, 3.0)) == [
+        ("smoke", 7200)]
+
+
+def test_a_factor_other_than_one_or_a_problem_earns_one_timeouts_row_and_a_plain_factor_none():
+    assert epic_build.timeout_scale_rows(1.0, "") == []
+    assert epic_build.timeout_scale_rows(3.0, "") == [
+        {"check": "checks:timeouts", "output": "the task checks' timeouts are scaled by 3"}
+    ]
+    (row,) = epic_build.timeout_scale_rows(1.0, "COX_SMOKE_TIMEOUT_SCALE='x' is not a number")
+    assert row["check"] == "checks:timeouts" and "scaled by 1: COX_SMOKE_TIMEOUT_SCALE='x'" in str(row["output"])
+
+
+def test_a_check_given_the_smoke_suites_timeout_is_named_in_the_timeouts_row_with_its_seconds():
+    assert epic_build.timeout_scale_rows(1.0, "", [("smoke", 2400)]) == [
+        {"check": "checks:timeouts", "output": "check 'smoke' took the smoke suite's timeout and got 2400 seconds"}]
+    (row,) = epic_build.timeout_scale_rows(3.0, "", [("smoke", 7200)])
+    assert row["output"] == ("the task checks' timeouts are scaled by 3; "
+                             "check 'smoke' took the smoke suite's timeout and got 7200 seconds")
