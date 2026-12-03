@@ -63,7 +63,8 @@ def test_the_pull_runs_before_the_cli_reference_and_the_deploy():
 
 def test_every_ci_pytest_step_runs_in_parallel():
     steps = _pytest_steps(yaml.safe_load(CI.read_text()))
-    assert len(steps) == 10  # unit (one step per suite, through the matrix), smoke x2, py315 x4, extras x3
+    # unit (one step per suite, through the matrix), unit-macos (the same, advisory), smoke x2, py315 x4, extras x3
+    assert len(steps) == 11
     missing = _missing_xdist(steps)
     assert not missing, "pytest steps without -n auto:\n" + "\n".join(missing)
 
@@ -77,6 +78,24 @@ def test_every_unit_pytest_step_is_named_after_its_suite():
     suites = {entry["suite"]: entry["dir"] for entry in job["strategy"]["matrix"]["include"]}
     assert suites == {"root": ".", "tools": "src/tools", "graphs": "src/graphs", "cartridges": "src/cartridges"}
     assert all(re.fullmatch(r"pytest (root|tools|graphs|cartridges)", f"pytest {suite}") for suite in suites)
+
+
+def test_the_advisory_macos_unit_job_mirrors_unit_and_is_not_required():
+    """`unit-macos` runs unit's four suites on a hosted macOS runner and stays out of the required `test` check."""
+    ci = yaml.safe_load(CI.read_text())
+    macos, unit = ci["jobs"]["unit-macos"], ci["jobs"]["unit"]
+    assert macos["runs-on"] == "macos-latest"
+    assert macos["strategy"]["fail-fast"] is False
+
+    def suites(job: dict) -> dict[str, str]:
+        return {entry["suite"]: entry["dir"] for entry in job["strategy"]["matrix"]["include"]}
+
+    assert suites(macos) == suites(unit)
+    (step,) = [step for step in macos["steps"] if step.get("run", "").startswith("uv run pytest")]
+    assert "-n auto" in step["run"] and step["working-directory"] == "${{ matrix.dir }}"
+    assert step["env"] == {"COX_EXTRAS_GUARD": "unit"}
+    assert not step["name"].startswith("pytest ")  # the land's rerun rule reads only unit's `pytest <suite>` steps
+    assert "unit-macos" not in ci["jobs"]["test"]["needs"]
 
 
 def test_the_smoke_jobs_run_against_their_own_postgres_behind_the_required_check():
