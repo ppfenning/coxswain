@@ -5,6 +5,8 @@ The plan is a dry run, so nothing moves; what is asserted is what the command pr
 
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
 
@@ -31,6 +33,15 @@ def test_setup_migrate_plans_a_profile_naming_a_repos_checkout_into_the_install_
         "lane_hosts:\n  - name: host-a\n    ssh: ssh-a\n    workspace_dir: /old/ws\n",
         encoding="utf-8",
     )
+    # the cox uv tool is editable from the repos checkout: the opposite of what the doctor asks for
+    tool_dir = sandbox.home / "uvtools"
+    (tool_dir / "coxswain").mkdir(parents=True)
+    (tool_dir / "coxswain" / "uv-receipt.toml").write_text(
+        f'[tool]\nrequirements = [{{ name = "coxswain", editable = "{repos}", extras = ["postgres"] }}]\n',
+        encoding="utf-8",
+    )
+    sandbox.env["UV_TOOL_DIR"] = str(tool_dir)
+    sandbox.env["PATH"] = os.pathsep.join([sandbox.env["PATH"], str(Path(shutil.which("uv") or "uv").parent)])  # `uv tool dir`
     done = sandbox.cox("setup", "migrate", "--dry-run", "--to", "v0.47.0")
     assert done.returncode == 0, done.stdout + done.stderr
     lines = done.stdout.splitlines()
@@ -44,3 +55,5 @@ def test_setup_migrate_plans_a_profile_naming_a_repos_checkout_into_the_install_
             for line in lines
         ), done.stdout
     assert not [line for line in lines if " -> " in line and str(repos) in line.split(" -> ")[-1]], done.stdout
+    installs = [line for line in lines if "uv tool install" in line]
+    assert len(installs) == 1 and str(checkout) in installs[0] and str(repos) not in installs[0], done.stdout

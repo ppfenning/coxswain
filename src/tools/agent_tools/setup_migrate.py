@@ -290,15 +290,25 @@ _FOREIGN_KEYS = ("skills_roots", "harness_dir")
 def _foreign_pairs(settings: Mapping[str, Any], user_home: str, checkout: str) -> tuple[tuple[str, str], ...]:
     """`(X/<sub>, checkout/<sub>)` where X is the profile's own `umbrella_dir`, when it is not `checkout`, and a
     profile path lies in X/<sub>; `<sub>` is the first component subdirectory the path names. A path under any other
-    tree, such as a team's own `crew` folder, is not a coxswain checkout and is not paired."""
+    tree, such as a team's own `crew` folder, is not a coxswain checkout and is not paired. When `umbrella_dir` is
+    missing, relative or already `checkout`, X is the folder above the first `src/<component>` a path names, so a
+    profile whose `skills_roots` or `harness_dir` still name an old checkout is moved all the same; `crew` alone does
+    not name one then."""
     umbrella = _expand_all(settings.get("umbrella_dir"), user_home)
-    if not isinstance(umbrella, str) or not umbrella.startswith("/") or posixpath.normpath(umbrella) == checkout:
-        return ()
-    root = posixpath.normpath(umbrella)
     expanded = [_expand_all(settings.get(key), user_home) for key in _FOREIGN_KEYS]
     values = [item for value in expanded for item in (value if isinstance(value, list) else [value])]
-    found = [(m.start(), m.group(1), v) for v in values if isinstance(v, str) and (m := _COMPONENT_DIR.search(v))]
-    pairs = [(f"{root}/{sub}", f"{checkout}/{sub}") for at, sub, v in found if v[:at] == root]
+    found = [
+        (m.start(), m.group(1), v) for v in values if isinstance(v, str) and v.startswith("/") and (m := _COMPONENT_DIR.search(v))
+    ]
+    if isinstance(umbrella, str) and umbrella.startswith("/") and posixpath.normpath(umbrella) != checkout:
+        root = posixpath.normpath(umbrella)
+        pairs = [(f"{root}/{sub}", f"{checkout}/{sub}") for at, sub, v in found if v[:at] == root]
+    else:
+        pairs = [
+            (f"{posixpath.normpath(v[:at])}/{sub}", f"{checkout}/{sub}")
+            for at, sub, v in found
+            if sub != SUBDIRS[CREW] and v[:at] and posixpath.normpath(v[:at]) != checkout
+        ]
     return tuple(dict.fromkeys(pairs))
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import repo_path_migrate, setup_install, setup_migrate
+from agent_tools import doctor, repo_path_migrate, setup_install, setup_migrate
 from agent_tools.home import Locations
 from agent_tools.setup_migrate import (
     CHECKOUTS,
@@ -165,6 +165,13 @@ def test_a_home_install_checkout_keeps_the_home_even_with_a_folder_and_umbrella(
 
 
 REPOS = "/u/repos/coxswain"
+REPOS_BINS = {**NEW_BINS, "coxswain": {"installed": True, "editable": REPOS, "extras": ["postgres"]}}
+NOT_MIGRATED = "not migrated: run cox setup migrate"
+
+
+def naming_repos(steps) -> list[dict]:
+    """Steps that still name the repos checkout in anything but `old`, the value a rewrite replaces."""
+    return [s for s in steps if REPOS in json.dumps({k: v for k, v in s.items() if k != "old"})]
 
 
 def test_foreign_pairs_pair_each_foreign_checkout_subdirectory_with_the_install_checkout():
@@ -191,15 +198,53 @@ def test_a_profile_naming_a_repos_checkout_is_rewritten_into_the_install_checkou
         "harness_dir": f"{REPOS}/src/graphs",
         "umbrella_dir": REPOS,
     }
-    steps = migrate_plan(layout_047(settings=settings), LOCS)
+    steps = migrate_plan(layout_047(settings=settings, install_bins=REPOS_BINS), LOCS)
     rewrites = {s["key"]: s["new"] for s in steps if s["op"] == "rewrite_profile_key"}
     assert rewrites == {
         "skills_roots": [f"{SRC_CART}/skills-plugins"],
         "harness_dir": f"{CO}/src/graphs",
         "umbrella_dir": CO,
     }
-    named = [s for s in steps if REPOS in json.dumps([s.get(k) for k in ("path", "target", "new", "src", "dst")])]
-    assert named == []
+    [tool] = [s for s in steps if s["op"] == "run" and s["argv"][:3] == ["uv", "tool", "install"]]
+    assert tool["argv"][-1].startswith(CO) and REPOS not in tool["argv"][-1]
+    assert naming_repos(steps) == []
+
+
+@pytest.mark.parametrize("umbrella", [None, "relative/coxswain", CO])
+def test_a_profile_naming_a_repos_checkout_is_rewritten_whatever_its_umbrella_dir_says(umbrella):
+    settings = {"skills_roots": [f"{REPOS}/src/cartridges/skills-plugins"], "harness_dir": f"{REPOS}/src/graphs"}
+    if umbrella is not None:
+        settings["umbrella_dir"] = umbrella
+    steps = migrate_plan(layout_047(settings=settings), LOCS)
+    rewrites = {s["key"]: s["new"] for s in steps if s["op"] == "rewrite_profile_key"}
+    assert rewrites["skills_roots"] == [f"{SRC_CART}/skills-plugins"]
+    assert rewrites["harness_dir"] == f"{CO}/src/graphs"
+    assert naming_repos(steps) == []
+
+
+def test_foreign_pairs_without_a_usable_umbrella_dir_name_the_folder_above_the_component():
+    settings = {"skills_roots": [f"{REPOS}/src/cartridges/skills-plugins", "/opt/team/crew/seats"],
+                "harness_dir": f"{REPOS}/src/graphs"}
+    expected = ((f"{REPOS}/src/cartridges", f"{CO}/src/cartridges"), (f"{REPOS}/src/graphs", f"{CO}/src/graphs"))
+    assert setup_migrate._foreign_pairs(settings, "/u", CO) == expected
+    assert setup_migrate._foreign_pairs({**settings, "umbrella_dir": CO}, "/u", CO) == expected
+    assert setup_migrate._foreign_pairs({"skills_roots": ["/opt/team/crew/seats"]}, "/u", CO) == ()
+
+
+def test_the_plan_for_a_repos_checkout_profile_is_what_the_doctor_asks_for():
+    """The doctor warns 'not migrated' and 'outside the install checkout'; the plan is not a skip and lands on CO."""
+    steps = migrate_plan(layout_047(settings={"harness_dir": f"{REPOS}/src/graphs", "umbrella_dir": REPOS},
+                                    install_bins=REPOS_BINS, home_record=None), LOCS)
+    assert [s["op"] for s in steps] != ["skip"]
+    unmigrated = doctor.home_rows(LOCS, None, True, True, None, False, home_record=None)
+    assert NOT_MIGRATED in [row["detail"] for row in unmigrated if row["check"] == "old layout"]
+    assert any(s["op"] == "rewrite_setting" and s["key"] == "home_record" for s in steps)
+    outside = doctor.running_install_row(CO, "py", REPOS)
+    assert outside["warn"] and "outside the install checkout" in outside["detail"]
+    [tool] = [s for s in steps if s["op"] == "run" and s["argv"][:3] == ["uv", "tool", "install"]]
+    target = tool["argv"][-1].split("[")[0]
+    after = doctor.running_install_row(CO, "py", target)
+    assert after["ok"] and "warn" not in after
 
 
 def test_a_root_install_retires_beside_itself_and_writes_no_home_record():

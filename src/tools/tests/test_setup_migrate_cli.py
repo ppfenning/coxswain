@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import chair_read_lease, cli, store_cli
+from agent_tools import chair_read_lease, cli, doctor, store_cli
 from agent_tools.setup_migrate_hosts import ObservedHost
 
 ORIGINAL_TOOL_DIR = cli._migrate_tool_dir
@@ -54,6 +54,7 @@ def _coxswain_origin(tmp_path):
 
 FAKE_UV = """#!/bin/sh
 case "$*" in *--check*) exit 0;; esac
+if [ "$1 $2" = "tool dir" ]; then echo "$FAKE_UV_TOOL_DIR"; exit 0; fi
 echo "$*" >> {log}
 if [ "$1" = sync ]; then
   d="$(pwd)/.venv/lib/python3.14/site-packages/coxswain-0.dist-info"
@@ -241,9 +242,21 @@ def repos_profile(layout, repos) -> None:
     (layout.user / ".config" / "agent-tools" / "home").unlink()
 
 
-def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys):
+def repos_tool(layout, repos, tmp_path, monkeypatch) -> None:
+    """The `coxswain` uv tool editable from `repos`, read through the fake `uv tool dir` on PATH. The fixture's
+    None override of `_migrate_tool_dir` is put back so the real observer runs: with it, no receipt is ever seen."""
+    tool_dir = tmp_path / "uvtools"
+    (tool_dir / "coxswain").mkdir(parents=True)
+    requirement = f'{{ name = "coxswain", editable = "{repos}", extras = ["postgres"] }}'
+    (tool_dir / "coxswain" / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{requirement}]\n")
+    monkeypatch.setenv("FAKE_UV_TOOL_DIR", str(tool_dir))
+    monkeypatch.setattr(cli, "_migrate_tool_dir", ORIGINAL_TOOL_DIR)
+
+
+def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys, monkeypatch):
     repos = tmp_path / "repos" / "coxswain"
     repos_profile(layout, repos)
+    repos_tool(layout, repos, tmp_path, monkeypatch)
     assert run(dry_run=True) == 0
     out = capsys.readouterr().out
     assert "already final" not in out and "rewrite_setting home_record" in out
@@ -252,7 +265,34 @@ def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_chec
         assert any(f"rewrite_profile_key {key} " in line and "-> " in line and str(layout.checkout) in line.split(" -> ")[-1]
                    for line in out.splitlines())
     assert not [line for line in out.splitlines() if str(repos) in line.split(" -> ")[-1]]
-    assert not [line for line in out.splitlines() if " tool " in line and str(repos) in line]
+    installs = [line for line in out.splitlines() if "uv tool install" in line]
+    assert len(installs) == 1 and str(layout.checkout) in installs[0] and str(repos) not in installs[0]
+    # the doctor's two verdicts on this machine: the interpreter is outside the install checkout and nothing is migrated
+    running = doctor.running_install_row(str(layout.checkout), "py", str(repos))
+    assert running["warn"] and "outside the install checkout" in running["detail"]
+    assert layout.profile.read_text().count(str(repos)) == 3  # the dry run changed nothing
+
+
+def test_applying_a_repos_checkout_profile_leaves_no_key_naming_the_repos_checkout(layout, tmp_path, monkeypatch):
+    repos = tmp_path / "repos" / "coxswain"
+    repos_profile(layout, repos)
+    assert run(apply=True) == 0
+    text = layout.profile.read_text()
+    assert str(repos) not in text
+    for key in ("harness_dir", "umbrella_dir"):
+        assert f"{key}: {layout.checkout}" in text
+
+
+def test_a_home_install_checkout_wins_over_a_root_install_the_profile_names(layout, tmp_path, capsys):
+    root = tmp_path / "rootinstall"
+    (root / "coxswain").mkdir(parents=True)
+    layout.profile.write_text(layout.profile.read_text().replace(
+        f"harness_dir: {layout.installs}/coxswain-graphs", f"harness_dir: {root}/coxswain-graphs"))
+    assert run(dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert f"checkout {layout.checkout} at {TAG}" in out
+    assert str(root) not in "".join(line.split(" -> ")[-1] for line in out.splitlines() if " -> " in line)
+    assert not [line for line in out.splitlines() if line.startswith(("checkout", "1. checkout")) and str(root) in line]
 
 
 def test_dry_run_behaves_like_the_bare_command(layout, capsys):
