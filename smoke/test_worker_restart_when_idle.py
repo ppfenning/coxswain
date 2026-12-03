@@ -8,6 +8,7 @@ store shows it: active, on the success path and on the timeout path.
 from __future__ import annotations
 
 import json
+import socket
 import stat
 import threading
 from dataclasses import replace
@@ -15,7 +16,8 @@ from pathlib import Path
 
 import psycopg
 
-HOST = "lane-a"
+HOST = socket.gethostname()  # `cox worker restart` drains this machine's own host
+UNIT = "worker-unit"
 LATER = "2099-01-01T00:00:00Z"
 
 
@@ -72,7 +74,7 @@ def test_restart_waits_for_the_lane_to_end_then_restarts_and_leaves_the_host_act
     ender = threading.Timer(1.5, _end_lane, (sandbox, "ship"))
     ender.start()
     try:
-        done = machine.cox("worker", "restart", HOST, "--when-idle", "--timeout", "60")
+        done = machine.cox("worker", "restart", "--unit", UNIT, "--when-idle", "--timeout", "60")
     finally:
         ender.join()
     assert done.returncode == 0, done.stdout + done.stderr
@@ -80,7 +82,8 @@ def test_restart_waits_for_the_lane_to_end_then_restarts_and_leaves_the_host_act
     assert steps[0] == "drain" and steps[-2:] == ["restart", "activate"], done.stdout
     assert set(steps[1:-2]) == {"wait"} and f"wait {HOST}: 1 claim left" in done.stdout, done.stdout
     assert done.stdout.splitlines()[-3] == f"wait {HOST}: no claims left", done.stdout
-    assert len(record.read_text(encoding="utf-8").splitlines()) == 1, "the service manager ran once, after the lane ended"
+    ran = record.read_text(encoding="utf-8").splitlines()
+    assert len(ran) == 1 and UNIT in ran[0], f"the service manager ran once, on the named unit, after the lane ended: {ran}"
     assert _rows(sandbox)[HOST]["state"] == "active"
 
 
@@ -88,7 +91,7 @@ def test_restart_times_out_on_a_lane_that_never_ends_and_leaves_the_host_active_
     machine, record = _stand_in(sandbox, tmp_path)
     _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))
     _lane_in_flight(sandbox, "stuck")
-    done = machine.cox("worker", "restart", HOST, "--when-idle", "--timeout", "1")
+    done = machine.cox("worker", "restart", "--unit", UNIT, "--when-idle", "--timeout", "1")
     assert done.returncode == 1, done.stdout + done.stderr
     lines = done.stdout.splitlines()
     assert lines[0].startswith("drain ") and lines[-2].startswith(f"timeout {HOST}: 1 claim still held"), done.stdout
@@ -102,7 +105,22 @@ def test_restart_without_when_idle_refuses_and_leaves_the_host_row_alone(sandbox
     machine, record = _stand_in(sandbox, tmp_path)
     _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))
     before = _rows(sandbox)[HOST]
-    done = machine.cox("worker", "restart", HOST)
+    done = machine.cox("worker", "restart", "--unit", UNIT)
     assert done.returncode == 1 and "--when-idle" in done.stdout, done.stdout + done.stderr
     assert not record.exists()
     assert _rows(sandbox)[HOST] == before
+
+
+def test_worker_status_shows_a_drained_host_as_draining_with_its_live_lane(sandbox, tmp_path):
+    machine, _ = _stand_in(sandbox, tmp_path)
+    _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))
+    _lane_in_flight(sandbox, "ship")
+    _ok(machine.cox("host", "drain", HOST))
+    _sql(
+        sandbox.store_url,
+        "INSERT INTO workers (name, capabilities_json, lanes, threads, state, version, doctor_json, doctor_at, started_at, beat_at) "
+        "VALUES (%s, '[]', 2, 1, 'up', 'smoke', '[]', '', %s, %s)",
+        HOST, LATER, LATER,
+    )
+    done = _ok(machine.cox("worker", "status"))
+    assert f"worker {HOST}: draining, 1 lane(s) left" in done.stdout, done.stdout

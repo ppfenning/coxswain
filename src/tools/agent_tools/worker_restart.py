@@ -6,9 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Literal, Protocol
 
-STEPS: tuple[str, ...] = ("drain", "wait", "restart", "activate")
 POLL_S = 5.0  # longer than run_store.LEASE_SNAPSHOT_S, so every poll reads the lease table afresh
-WORKER_UNIT = "coxswain-worker"  # the systemd user unit is `<this>.service`, the launchd agent's label is `<this>`
 
 Decision = Literal["wait", "restart", "give_up"]
 
@@ -51,14 +49,6 @@ def wait_line(host: str, remaining: int) -> str:
 
 def timeout_line(host: str, remaining: int, timeout_s: float) -> str:
     return f"timeout {host}: {remaining} claim{'s' if remaining != 1 else ''} still held after {timeout_s:g}s; not restarted"
-
-
-def restart_failed_line(host: str, code: int) -> str:
-    return f"restart {host}: failed with exit {code}"
-
-
-def refusal_line() -> str:
-    return "refused: a plain restart kills the worker's lanes and every phase it holds loses an attempt; pass --when-idle to drain first"
 
 
 def unsupported_line(platform: str) -> str:

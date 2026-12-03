@@ -51,19 +51,21 @@ def _worker_restart(
     run: Callable[[list[str]], int] = _run_argv,
     platform: str = sys.platform,
 ) -> int:
-    """Without `--when-idle` nothing is written. Otherwise: drain, poll until no live lane is on the host, restart, activate.
-    A timeout or a failed restart activates the host again and exits 1; a timeout restarts nothing."""
+    """Without `--when-idle` nothing is written. Otherwise this machine's host: drain, poll until no live lane is on it,
+    restart `--unit`, activate. A timeout or a failed restart activates it again and exits 1, or 2 when that fails too
+    and the host stays draining; a timeout restarts nothing."""
     if not a.when_idle:
-        print(worker_restart.refusal_line())
+        print("refused: a plain restart kills the worker's lanes and every phase it holds loses an attempt; "
+              "pass --when-idle to drain first")
         return 1
-    argv = worker_restart.restart_argv(platform, worker_restart.WORKER_UNIT, os.getuid())
+    argv = worker_restart.restart_argv(platform, a.unit, os.getuid())
     if not argv:
         print(worker_restart.unsupported_line(platform))
         return 1
     _, runs_dir, rc = _leader_runs_dir_or_refuse(a)
     if rc is not None:
         return rc
-    name, local = a.name or socket.gethostname(), socket.gethostname()
+    name = socket.gethostname()  # only this machine's service manager is reachable, so only this host can be restarted
     code = _set_state(a, name, "draining")
     if code != 0:
         return code
@@ -72,21 +74,25 @@ def _worker_restart(
     while True:
         rows = run_store.hosts(runs_dir)
         remaining = worker_restart.claims_held(
-            name, local, run_store.live_lanes(runs_dir, _now_iso()), next((r for r in rows if r.get("name") == name), None),
+            name, name, run_store.live_lanes(runs_dir, _now_iso()), next((r for r in rows if r.get("name") == name), None),
         )
         print(worker_restart.wait_line(name, remaining))
         decision = worker_restart.wait_decision(remaining, clock() - started, a.timeout)
         if decision != "wait":
             break
         sleep(worker_restart.POLL_S)
+    failed = 0
     if decision == "give_up":
         print(worker_restart.timeout_line(name, remaining, a.timeout))
-        _activate_again(a, name)
-        return 1
-    print(worker_restart.step_line("restart", name, " ".join(argv)))
-    exit_code = run(argv)
-    if exit_code != 0:
-        print(worker_restart.restart_failed_line(name, exit_code))
-        _activate_again(a, name)
-        return 1
-    return _activate_again(a, name)
+        failed = 1
+    else:
+        print(worker_restart.step_line("restart", name, " ".join(argv)))
+        exit_code = run(argv)
+        if exit_code != 0:
+            print(worker_restart.step_line("restart", name, f"failed with exit {exit_code}"))
+            failed = 1
+    again = _activate_again(a, name)
+    if again != 0:
+        print(f"{name} is still draining: run `cox host activate {name}` once the store answers")
+        return 2
+    return failed

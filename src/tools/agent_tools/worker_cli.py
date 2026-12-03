@@ -20,7 +20,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
-from agent_tools import worker, worker_ports
+from agent_tools import run_store, worker, worker_ports, worker_restart
+from agent_tools.cli_common import _now_iso
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
 
 
@@ -53,8 +54,21 @@ def _held(row: Mapping[str, object], now: str) -> str:
     return f"lapsed at {claim.get('lease_until')}{ago} ({was}){run}{marked}, claimable"
 
 
-def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
-    """Pure. One line per queued phase, then one per worker, as of the store's `now`."""
+def draining_claims(
+    workers: Sequence[Mapping[str, object]], hosts: Sequence[Mapping[str, object]], lanes: Sequence[run_store.Lane], local: str,
+) -> dict[str, int]:
+    """Pure. For each worker whose host row is `draining`, the live lanes still on that host (`worker_restart.claims_held`)."""
+    rows = {str(h.get("name")): h for h in hosts}
+    names = (str(w.get("name")) for w in workers)
+    return {n: worker_restart.claims_held(n, local, lanes, rows[n]) for n in names if n in rows and rows[n].get("state") == "draining"}
+
+
+def status_lines(
+    phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str,
+    draining: Mapping[str, int] | None = None,
+) -> list[str]:
+    """Pure. One line per queued phase, then one per worker, as of the store's `now`. A worker in `draining` (name to the
+    live lanes still on its host) shows `draining` and those lanes in place of its row state and lane limit."""
     lines: list[str] = []
     for row in phases:
         state = str(row.get("state"))
@@ -75,7 +89,9 @@ def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mappi
     lines.append("")
     for row in workers:
         caps = row.get("capabilities_json")
-        lines.append(f"worker {row.get('name')}: {row.get('state')}, {row.get('lanes')} lane(s), "
+        held = (draining or {}).get(str(row.get("name")))
+        shown = f"{row.get('state')}, {row.get('lanes')} lane(s)" if held is None else f"draining, {held} lane(s) left"
+        lines.append(f"worker {row.get('name')}: {shown}, "
                      f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {row.get('beat_at')}"
                      + (f", machine {row.get('machine_id')}" if row.get("machine_id") else ""))
     if not workers:
@@ -154,7 +170,9 @@ def cmd_status(a: argparse.Namespace) -> int:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
         print(json.dumps({"now": now, "phases": shown, "workers": workers}, indent=2, default=str))
     else:
-        print("\n".join(status_lines(phases, workers, now)))
+        runs_dir = ws / "runs"
+        draining = draining_claims(workers, run_store.hosts(runs_dir), run_store.live_lanes(runs_dir, _now_iso()), socket.gethostname())
+        print("\n".join(status_lines(phases, workers, now, draining)))
     return 0
 
 
