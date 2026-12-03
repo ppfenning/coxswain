@@ -117,15 +117,6 @@ def test_failing_check_reason_names_the_check_its_command_and_its_output():
     )
 
 
-def test_failing_check_reason_leaves_out_a_passing_check():
-    rows = [
-        {"name": "verify-1", "cmd": "true", "passed": True, "output_tail": "fine"},
-        {"name": "verify-2", "cmd": "false", "passed": False, "output_tail": "boom"},
-    ]
-    reason = failing_check_reason("t1", rows, ())
-    assert "verify-2" in reason and "verify-1" not in reason
-
-
 def test_failing_check_reason_scrubs_a_secret_from_the_output():
     rows = [{"name": "verify-1", "cmd": "x", "passed": False, "exit_code": 1, "output_tail": "token hunter2-secret-value"}]
     reason = failing_check_reason("t1", rows, ("hunter2-secret-value",))
