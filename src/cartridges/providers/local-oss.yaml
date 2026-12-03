@@ -25,10 +25,9 @@ tiers:
   standard:  anthropic/claude-standard
   deep:      anthropic/claude-deep
 
-# Dollar guides, not stops. Each figure goes into the node's prompt and the
-# ledger, and a build checkpoints at its guide at 1.0x and 2.0x. No node call
-# is ended because it reached a dollar figure. The role figures match
-# claude-code.yaml for the roles both profiles carry.
+# Dollar ceilings per node session; the runner still sends each as a hard
+# `--max-budget-usd` slice. Making them guides is the target of the initiative
+# no-node-call-is-killed-at-a-dollar-cap-budgets and lands with the runner change.
 budget_usd:
   cheap:     0.05
   standard:  0.35
