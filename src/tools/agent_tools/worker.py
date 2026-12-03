@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from agent_tools import lane_prereqs, machine_refusal
-from harness import initiative_review, phase_pick
+from harness import initiative_review, network_fault, phase_pick
 
 if TYPE_CHECKING:
     from harness.store_phases import Claim
@@ -122,11 +122,14 @@ def launch_verdict(returncode: int, output: str, attempts: int,
     one did. This machine's refusal (`machine_refusal.of`: a dirty or missing checkout, a guard of the machine's)
     gives the claim back at once with its attempt refunded, `machine_refusal.REFUNDS` times an episode (counted on the
     claim's `prior` reason; past them it counts), and the worker sets the repository aside; a gate's
-    (`refused`) gives it back refunded after the backoff; anything else is a failed launch, a counted attempt."""
+    (`refused`) gives it back refunded after the backoff, and so does output that reports a network error (no
+    repository is set aside); anything else is a failed launch, a counted attempt."""
     last = next((line for line in reversed(output.splitlines()) if line.strip()), "")
     found = machine_refusal.of(returncode, output)
     if found is not None:
         return machine_refusal.verdict(found, attempts, prior), found
+    if network_fault.is_network_error(output):
+        return phase_pick.refusal(f"the launch hit a network error: {last}", attempts), None
     if refused(returncode, output):
         return phase_pick.refusal(f"the launch was refused: {last}", attempts), None
     return phase_pick.verdict([], attempts, launch_error=f"the launch exited {returncode}: {last}"), None

@@ -126,6 +126,26 @@ def test_a_gate_s_refusal_is_told_apart_from_a_failed_launch():
     assert not worker.refused(1, "routing: launch failed: is already running")
 
 
+NETWORK_EXIT = ("routing: git fetch origin in the coxswain checkout exited 128: "
+                "fatal: unable to access the forge: Could not resolve host\n")
+
+
+def test_a_launch_that_exits_on_a_network_error_is_a_refunded_retry_that_sets_no_repository_aside():
+    found, refusal = worker.launch_verdict(2, NETWORK_EXIT, 2)
+    gate, _ = worker.launch_verdict(2, "routing: usage stop: weekly ceiling", 2)
+    assert refusal is None
+    assert found.kind == "retry" and found.refund is True, found
+    assert found.reason == f"the launch hit a network error: {NETWORK_EXIT.strip()}", found
+    assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
+
+
+def test_a_launch_that_exits_2_for_another_reason_is_still_a_counted_retry():
+    found, refusal = worker.launch_verdict(2, "routing: ship has no phase p9; phases: p1\n", 1)
+    assert refusal is None
+    assert found.kind == "retry" and found.refund is False, found
+    assert found.reason == "the launch exited 2: routing: ship has no phase p9; phases: p1", found
+
+
 # The heartbeat pass, driven by an injected clock: no sleep, no thread. A store that does not answer is a heartbeat
 # that raises, as a bounded statement that timed out does.
 
