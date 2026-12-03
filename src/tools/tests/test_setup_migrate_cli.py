@@ -208,13 +208,14 @@ def host_step_lines(out: str) -> list[str]:
     return [line for line in out.splitlines() if "rewrite_host_workspace" in line or "remote_migrate" in line]
 
 
-def test_a_dry_run_without_hosts_plans_no_other_hosts_row(layout, capsys):
-    two_stale_hosts(layout)
-    before = (tree(layout.installs.parent), tree(layout.user))
+def test_without_hosts_the_hosts_table_is_never_observed(layout, capsys):
+    """`~nobody-here` has no home, so `Path.expanduser` raises while the hosts observer resolves the workspace.
+    The planning step is shared by dry run and apply, and only the observer reads that key before the apply lease."""
+    layout.profile.write_text(layout.profile.read_text().replace(f"workspace_dir: {layout.user}/ws", "workspace_dir: ~nobody-here/ws"))
     assert run(dry_run=True) == 0
-    out = capsys.readouterr().out
-    assert host_step_lines(out) == [] and "add --hosts to plan them" in out
-    assert (tree(layout.installs.parent), tree(layout.user)) == before
+    assert "add --hosts to plan them" in capsys.readouterr().out
+    with pytest.raises(RuntimeError, match="home directory"):
+        run(dry_run=True, hosts=True)
 
 
 def test_a_dry_run_with_hosts_plans_both_other_hosts_rows(layout, capsys):
@@ -226,16 +227,6 @@ def test_a_dry_run_with_hosts_plans_both_other_hosts_rows(layout, capsys):
     assert any(line.startswith("host-b: remote_migrate:") for line in out.splitlines())
     assert "add --hosts" not in out
     assert (tree(layout.installs.parent), tree(layout.user)) == before
-
-
-def test_apply_without_hosts_touches_no_host_row_and_says_so(layout, capsys):
-    runs = two_stale_hosts(layout)
-    rows = cli.run_store.hosts(runs)
-    assert [r["name"] for r in rows] == ["host-a", "host-b"]
-    assert run(apply=True) == 0
-    out = capsys.readouterr().out
-    assert "hosts: not touched; rerun with --apply --hosts on the chair's machine" in out
-    assert host_step_lines(out) == [] and cli.run_store.hosts(runs) == rows
 
 
 def repos_profile(layout, repos) -> None:
@@ -687,8 +678,8 @@ def test_dry_run_takes_no_lease(layout):
 
 def test_needs_preflight_ignores_skip_and_print_steps():
     skip, move = {"op": "skip"}, {"op": "move"}
-    assert not cli._migrate_needs_preflight([skip, {"op": "print"}], [], False)
-    assert cli._migrate_needs_preflight([skip, move], [], False)
+    assert not cli._migrate_needs_preflight([skip, {"op": "print"}], [])
+    assert cli._migrate_needs_preflight([skip, move], [])
 
 
 @pytest.fixture

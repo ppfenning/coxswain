@@ -468,10 +468,10 @@ def _migrate_run_host_step(step, locs) -> tuple[bool, str]:
     return False, f"unknown host step op: {step.op!r}"
 
 
-def _migrate_needs_preflight(plan, host_plan, hosts: bool) -> bool:
-    """Pure. True when a local step, or a host step under --hosts, does anything beyond skip and print."""
+def _migrate_needs_preflight(plan, host_plan) -> bool:
+    """Pure. True when a local step or a planned host step does anything beyond skip and print."""
     local = (step["op"] for step in plan)
-    remote = (step.op for group in host_plan for step in group) if hosts else ()
+    remote = (step.op for group in host_plan for step in group)
     return any(op not in ("skip", "print") for op in (*local, *remote))
 
 
@@ -758,7 +758,7 @@ def _setup_migrate(a: argparse.Namespace) -> int:
         stopped = run_steps(pre_lease, 1)
         if stopped is not None:
             return stopped
-        if _migrate_needs_preflight(plan, host_plan, a.hosts):
+        if _migrate_needs_preflight(plan, host_plan):
             leased = (*(n for n in setup_migrate.RETIRED if observed["components"].get(n) == "dir"), setup_migrate.UMBRELLA)
             taken = _migrate_acquire(runs_dir, [str(Path(locs.installs) / name) for name in leased], holder)
             lanes, chair_lease, host_rows = _migrate_read_holders(runs_dir, socket.gethostname())
@@ -778,7 +778,7 @@ def _setup_migrate(a: argparse.Namespace) -> int:
         failed = 0
         if not a.hosts:
             print("hosts: not touched; rerun with --apply --hosts on the chair's machine")
-        for group in host_plan if a.hosts else ():
+        for group in host_plan:
             for number, step in enumerate(group, 1):
                 done, text = _migrate_run_host_step(step, locs)
                 if not done:
