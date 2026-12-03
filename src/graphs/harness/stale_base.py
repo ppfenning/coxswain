@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Literal
 
 from graphs.delivery.repo_layout import foreign_repo
 
@@ -48,6 +49,22 @@ def is_patch_empty(failure: str) -> bool:
 def stale_base_reason(task: str, missing: Iterable[str]) -> str:
     """The quarantine reason: every missing path, sorted, and why the build produced nothing."""
     return f"{task}: the build base predates files the ticket needs: {', '.join(sorted(set(missing)))}"
+
+
+SettleVerdict = Literal["satisfied", "failed"]
+
+
+def settle_verdict(rows: Sequence[Mapping[str, object]]) -> tuple[SettleVerdict, str | None]:
+    """`satisfied` when every check row passed, else `failed` naming the first failing check."""
+    if not rows:
+        return "failed", "no check ran"
+    failing = next((r for r in rows if not r.get("passed")), None)
+    return ("satisfied", None) if failing is None else ("failed", str(failing.get("name")))
+
+
+def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
+    """The reason a task is dropped as already satisfied: no change was built and these checks pass."""
+    return f"{task}: the build produced no change and its checks pass: {', '.join(str(r.get('name')) for r in rows)}"
 
 
 # Must equal `harness.cause_rule._WRONG_REPOSITORY_PREFIX`, which imports nothing from here.

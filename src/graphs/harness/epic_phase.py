@@ -55,6 +55,7 @@ from harness.epic_build import (
     refix_task,
     run_level_checks,
     run_level_integration,
+    task_checks,
     task_outcome,
     unapproved,
     verify_of,
@@ -136,6 +137,7 @@ from harness.epic_triage import (
     read_queue_rows,
     record_triage,
     row_extra,
+    settle_task,
     stale_base_missing,
     ticket_amend_ramp,
     triage_failure_hold,
@@ -147,7 +149,14 @@ from harness.gate import apply_arm_for, gate
 from harness.handoff import plan_context
 from harness.invoke import Invocation, invoke_graphs
 from harness.resume import load_result, reusable
-from harness.stale_base import is_patch_empty, stale_base_reason, wrong_repository, wrong_repository_reason
+from harness.stale_base import (
+    is_patch_empty,
+    settle_verdict,
+    settled_reason,
+    stale_base_reason,
+    wrong_repository,
+    wrong_repository_reason,
+)
 from harness.store_steps import with_checks
 from harness.surface_heal import malformed_surfaces, notes_out_of_surfaces
 from harness.ticket_check import check_ticket, ticket_lookups
@@ -903,10 +912,26 @@ def run_phase_tasks(
             stale_reason = (
                 wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
             )
+            # A build with nothing to change whose own checks pass on the phase branch is settled, not quarantined.
+            verify = verify_of(by_id, failed) if empty and not missing else []
+            reason = stale_reason if missing else failure
+            if verify:
+                _, rows = task_checks(
+                    ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
+                )
+                outcome, failing = settle_verdict(rows)
+                if outcome == "satisfied":
+                    settled = settled_reason(failed, rows)
+                    if (why := settle_task(ctx, by_id[failed], settled)) is None:
+                        epic_log.info("settled %s: %s", failed, settled)
+                        continue
+                    epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
+                else:
+                    reason = f"{failed}: the build produced no change and check {failing} fails"
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
-                    reason=stale_reason if missing else failure,
+                    reason=reason,
                     kind="stale_base" if missing else invoke_failure_kind(failure),
                 )
             )
