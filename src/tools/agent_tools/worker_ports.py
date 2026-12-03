@@ -27,6 +27,7 @@ from agent_tools import (
     bounded_run,
     chair,
     epic,
+    forge_probe,
     lane_prereqs,
     machine_refusal,
     repo_path,
@@ -235,6 +236,7 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
     launchers: dict[int, subprocess.Popen[bytes]] = {}
     launchers_lock = threading.Lock()  # the main loop polls a launch while the heartbeat thread may stop it
     aside: dict[str, machine_refusal.SetAside] = {}  # repositories this machine refused to launch: the main loop's
+    forge: list[forge_probe.State] = [forge_probe.State()]  # the last forge probe, one entry; the main loop's alone
 
     def caps() -> list[str]:
         if taken:
@@ -249,7 +251,7 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
         found = sorted({*worker.capabilities(detected(), declared, rows), *worker.repo_tokens(queued, present)})
         if found != registered or not written:  # the first pass registers, whatever it advertises
             doctor_json: Json = {"lane": [{"check": str(r.get("check")), "ok": r.get("ok") is True} for r in rows]}
-            done = store.call(lambda c: store_phases.register(c, name, found, capacity(), "up", version, doctor_json,
+            done = store.call(lambda c: store_phases.register(c, name, found, lanes_here(), "up", version, doctor_json,
                                                               machine_id=machine_id))
             registered_or_refused(done, name, machine_id, log)
             registered[:], written[:] = found, [True]
@@ -285,7 +287,7 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
             told = courier_adapter.send(f"coxswain://initiative/{claim.initiative}", "chair", note)
             log(f"worker: the chair {'was' if told else 'could not be'} told: {note}")
 
-    def capacity() -> int:
+    def lanes_here() -> int:
         from harness.store_hosts import host_list
 
         row = next((h for h in store.call(host_list) if h["name"] == name), None)
@@ -294,6 +296,29 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
         if lanes is not None:
             return lanes
         return int(row["capacity"]) if row is not None and isinstance(row["capacity"], int) else 1
+
+    def forge_open() -> bool:
+        """Whether this worker may claim: the forge answered its last probe, or failed it for a reason that is not the
+        network. Probes at most once per `forge_probe.interval_of` and logs once for each change of what it says."""
+        before = forge[0]
+        after = forge_probe.step(before, time.monotonic(), forge_probe.interval_of(os.environ), forge_probe.run_probe)
+        forge[0] = after
+        was, now = forge_probe.claiming_allowed(before), forge_probe.claiming_allowed(after)
+        last = after.last
+        if last is None or after is before:
+            return now
+        if was and not now:
+            log(f"worker: {name} stops claiming, the forge is unreachable: {last.detail}")
+        elif now and not was:
+            log(f"worker: {name} claims again, the forge answered: {last.detail}")
+        elif not last.ok and (before.last is None or before.last.detail != last.detail):
+            log(f"worker: {name} forge probe failed but not for the network, claiming allowed: {last.detail}")
+        return now
+
+    def capacity() -> int:
+        """The lanes this worker may claim on: `lanes_here`, and 0 while the forge is unreachable."""
+        here = lanes_here()
+        return here if here == 0 or forge_open() else 0
 
     def old_runs() -> int:
         claimed = {str(r.get("run_id") or "") for r in store.call(store_phases.live_claims)}
