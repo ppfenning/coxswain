@@ -267,6 +267,30 @@ def test_a_task_whose_last_build_s_handoff_was_refused_is_built_again_with_the_r
         conn.close()
 
 
+def test_a_rectify_task_s_plan_and_build_name_the_marker_ranges_and_an_ordinary_task_s_do_not(tmp_path, lane_store):
+    conn = open_store(lane_store, AT)
+    try:
+        claim, log = _claim(conn), []
+        runner = ScriptedRunner({"plan": PLAN, "build": BUILD, "handoff": COMPLETE})
+        lane = _lane(tmp_path, lane_store, conn, claim, "ship-p1-1", runner, log)
+        _base(tmp_path)
+        app = tmp_path / "app"
+        (app / "merged.py").write_text("a = 1\n<<<<<<< ours\nb = 2\n=======\nb = 3\n>>>>>>> theirs\n", encoding="utf-8")
+        for args in (["add", "merged.py"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "merge"]):
+            subprocess.run(["git", *args], cwd=app, check=True, capture_output=True)
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=app, check=True, capture_output=True, text=True).stdout.strip()
+        lane.items["p1-rectify"] = {**lane.items["t1"], "id": "p1-rectify"}
+        phase_lane._build(lane, "p1-rectify", base)
+        for role in ("plan", "build"):
+            assert "- merged.py: 2-6" in next(c["prompt"] for c in runner.calls if c["role"] == role)
+
+        ordinary = ScriptedRunner({"plan": PLAN, "build": BUILD, "handoff": COMPLETE})
+        phase_lane._build(_lane(tmp_path, lane_store, conn, claim, "ship-p1-2", ordinary, log), "t1", base)
+        assert all("merged.py" not in c["prompt"] for c in ordinary.calls)
+    finally:
+        conn.close()
+
+
 def test_a_task_its_checks_refused_is_built_again_with_the_check_s_errors(tmp_path, lane_store):
     conn = open_store(lane_store, AT)
     try:

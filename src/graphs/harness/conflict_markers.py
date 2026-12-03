@@ -43,12 +43,44 @@ def is_rectify_task(task: str) -> bool:
     return _RECTIFY.search(task) is not None
 
 
+def marker_ranges(found: Sequence[tuple[str, int]]) -> list[str]:
+    """Pure. One `path: first-last` per file of `marker_lines` output, paths sorted; one marker line reads `n-n`."""
+    spans: dict[str, list[int]] = {}
+    for path, number in found:
+        spans.setdefault(path, []).append(number)
+    return [f"{path}: {min(spans[path])}-{max(spans[path])}" for path in sorted(spans)]
+
+
+def rectify_listing(task: str, ranges: Sequence[str]) -> str:
+    """Pure. The prompt block naming each conflicted file and its marker line range; '' for a task that is not a
+    rectify task, or when `ranges` is empty."""
+    if not ranges or not is_rectify_task(task):
+        return ""
+    return "\n".join([
+        "## Conflict markers to remove",
+        "The tree holds a merge committed with its conflict markers. Resolve each block, and leave no `<<<<<<<`,"
+        " `|||||||`, `=======` or `>>>>>>>` line in any file. Marker lines, first-last:",
+        *(f"- {line}" for line in ranges),
+    ])
+
+
+def rectify_note(task: str, worktree: Path) -> str:
+    """Edge. `rectify_listing` of the markers `worktree` holds, for `task`'s plan and build prompts; '' for any task
+    that is not a rectify task, with no git command run."""
+    if not is_rectify_task(task):
+        return ""
+    return rectify_listing(task, marker_ranges(marker_lines(changed_files(worktree, ""))))
+
+
 def changed_files(worktree: Path, patch: str) -> dict[str, str]:
-    """Edge. Path to text of every file `worktree`'s HEAD changes against its first parent, and every file `patch`
-    touched, that is still a readable regular file there. Reused by the rectify prompt for the same listing."""
+    """Edge. Path to text of every readable regular file in `worktree` that still holds a marker line (`git grep`
+    over the whole tree), that HEAD changes against its first parent, or that `patch` touched."""
     ok, out = git_raw("diff", "--name-only", "--diff-filter=d", "HEAD^1", "HEAD", cwd=worktree)
     committed: list[str] = out.splitlines() if ok else []
-    paths: list[str] = sorted(set(committed) | set(touched_paths(patch)))
+    # Candidates only: `marker_lines` applies the exact rule. A file the patch did not touch can still hold markers.
+    ok, out = git_raw("grep", "-l", "-z", "-I", "-E", r"^(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>)", cwd=worktree)
+    marked: list[str] = [p for p in out.split("\0") if p] if ok else []
+    paths: list[str] = sorted(set(committed) | set(marked) | set(touched_paths(patch)))
     found: dict[str, str] = {}
     for path in paths:
         target = worktree / path

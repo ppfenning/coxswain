@@ -69,3 +69,34 @@ def test_the_edge_reads_what_head_changes_against_its_first_parent_and_what_the_
     _git(repo, "commit", "-q", "-m", "change")
     patch = "diff --git a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n@@ -1 +1 @@\n-x\n+keep\n"
     assert conflict_markers.changed_files(repo, patch) == {"keep.txt": "keep\n", "shared.txt": CONFLICT}
+
+
+def test_ranges_group_marker_lines_into_one_first_last_per_file_sorted():
+    found = [("a.py", 5), ("a.py", 9), ("b.py", 2), ("a.py", 7)]
+    assert conflict_markers.marker_ranges(found) == ["a.py: 5-9", "b.py: 2-2"]
+    assert conflict_markers.marker_ranges([]) == []
+
+
+def test_the_listing_names_each_range_for_a_rectify_task_and_is_empty_for_any_other():
+    listing = conflict_markers.rectify_listing("p1-rectify", ["a.py: 5-9", "b.py: 2-2"])
+    assert "- a.py: 5-9\n- b.py: 2-2" in listing
+    assert conflict_markers.rectify_listing("p1-t1", ["a.py: 5-9"]) == ""
+    assert conflict_markers.rectify_listing("p1-rectify", []) == ""
+
+
+def test_a_file_the_patch_does_not_touch_still_holds_the_gate_and_is_listed_in_the_prompt(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "one.txt").write_text(CONFLICT)
+    (repo / "two.txt").write_text(CONFLICT)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "merge with its markers")
+    (repo / "one.txt").write_text("resolved\n")  # the build resolved one file only
+    _git(repo, "commit", "-q", "-am", "resolve one")
+    patch = "diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -1 +1 @@\n-x\n+resolved\n"
+    left = conflict_markers.marker_lines(conflict_markers.changed_files(repo, patch))
+    assert conflict_markers.refusal(left) == "markers remain in two.txt:2 (and 2 more)"
+    note = conflict_markers.rectify_note("p1-rectify", repo)
+    assert "- two.txt: 2-8" in note and "one.txt" not in note
+    assert conflict_markers.rectify_note("p1-t1", repo) == ""
