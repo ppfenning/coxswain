@@ -22,13 +22,16 @@ the same tip finishes it `failed`.
 from __future__ import annotations
 
 import math
+import posixpath
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from harness.checks import DEFAULT_CHECK_TIMEOUT_S, check_timeout, is_harness_fault, quarantine_reason
 
-__all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "scale_of", "scale_timeouts", "skips_only"]
+__all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "runs_whole_smoke", "scale_of",
+           "scale_timeouts", "skips_only", "with_suite_timeout"]
 
 SCALE_VAR = "COX_SMOKE_TIMEOUT_SCALE"  # a worker's own factor on every phase smoke check's timeout
 _SCALE_LOW, _SCALE_HIGH = 1.0, 10.0
@@ -113,6 +116,27 @@ def scale_of(raw: str | None) -> tuple[float, str]:
     if _SCALE_LOW <= factor <= _SCALE_HIGH:  # false for nan
         return factor, ""
     return 1.0, f"{SCALE_VAR}={text!r} is not a number from {_SCALE_LOW:g} to {_SCALE_HIGH:g}, so no timeout is scaled"
+
+
+def runs_whole_smoke(cmd: str) -> bool:
+    """Whether `cmd` is one `pytest` run of the whole `smoke` directory: no `&&`, no path or node id under it."""
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return False
+    if not words or posixpath.basename(words[0]) != "pytest" or "&&" in words:
+        return False
+    narrowed = any(w.startswith("smoke/") and w != "smoke/" for w in words[1:])
+    return not narrowed and any(w in ("smoke", "smoke/") for w in words[1:])
+
+
+def with_suite_timeout(checks: Sequence[Mapping[str, object]],
+                       level_checks: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    """New check entries in which a whole-smoke check with no `timeout` of its own takes the largest timeout a
+    whole-smoke check of `level_checks` (the phase smoke) carries. Without one, or with a mark, an entry is unchanged."""
+    suite = [check_timeout(c, DEFAULT_CHECK_TIMEOUT_S) for c in level_checks if runs_whole_smoke(str(c.get("cmd", "")))]
+    return [{**check, "timeout": max(suite)} if suite and "timeout" not in check
+            and runs_whole_smoke(str(check.get("cmd", ""))) else dict(check) for check in checks]
 
 
 def scale_timeouts(checks: Sequence[Mapping[str, object]], factor: float) -> list[dict[str, object]]:

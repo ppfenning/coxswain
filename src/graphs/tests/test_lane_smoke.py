@@ -127,12 +127,15 @@ def test_a_factor_of_one_returns_equal_entries_and_the_argument_is_never_changed
     assert checks == [{"name": "smoke", "cmd": "pytest -q smoke", "timeout": 120}, {"name": "unit", "cmd": "pytest -q"}]
 
 
-def test_a_task_check_without_a_timeout_gets_600_times_the_factor_and_one_with_its_own_gets_that_times_it():
-    own, bare = {"name": "a", "cmd": "a", "timeout": 30}, {"name": "b", "cmd": "b"}
-    checks = [own, bare]
-    scaled = lane_smoke.scale_timeouts(checks, 3.0)
-    assert [(c["name"], c["cmd"], c["timeout"]) for c in scaled] == [("a", "a", 90), ("b", "b", 1800)]
-    assert checks == [{"name": "a", "cmd": "a", "timeout": 30}, {"name": "b", "cmd": "b"}]
+def test_a_whole_smoke_task_check_without_a_mark_takes_the_phase_smokes_timeout():
+    level = [{"name": "smoke", "cmd": 'pytest -q -rfEs smoke -m "not forge"', "timeout": 2400}]
+    bare = {"name": "smoke", "cmd": "pytest -q -rs smoke"}
+    marked = {"name": "smoke90", "cmd": "pytest -q smoke", "timeout": 90}
+    narrowed = {"name": "one", "cmd": "pytest -q smoke/test_x.py"}
+    unit = {"name": "unit", "cmd": "cd src/graphs && pytest -q"}
+    assert lane_smoke.with_suite_timeout([bare, marked, narrowed, unit], level) == [
+        {**bare, "timeout": 2400}, marked, narrowed, unit]
+    assert lane_smoke.with_suite_timeout([bare], []) == [bare]
 
 
 def test_a_factor_other_than_one_or_a_problem_earns_one_timeouts_row_and_a_plain_factor_none():

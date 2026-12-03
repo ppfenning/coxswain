@@ -121,15 +121,16 @@ def _scaled_gate_checks(
     checks: Sequence[Mapping[str, object]],
     *,
     env: Mapping[str, str] | None,
+    level_checks: Sequence[Mapping[str, object]],
     log_dir: Path,
     log_prefix: str,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     """`_gate_checks` with the worker's `lane_smoke.SCALE_VAR` factor on each timeout: (results, `checks:timeouts` rows).
+    A whole-smoke check with no mark first takes the phase smoke's timeout (`level_checks`).
     Results keep the unscaled names and commands, and the reuse ledger keys on them."""
     factor, problem = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
-    results = _gate_checks(
-        worktree, lane_smoke.scale_timeouts(checks, factor), env=env, log_dir=log_dir, log_prefix=log_prefix
-    )
+    timed = lane_smoke.scale_timeouts(lane_smoke.with_suite_timeout(checks, level_checks), factor)
+    results = _gate_checks(worktree, timed, env=env, log_dir=log_dir, log_prefix=log_prefix)
     return results, timeout_scale_rows(factor, problem)
 
 
@@ -446,7 +447,9 @@ def _build_task_checked(
 
     if ctx.checks:
         scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
-        results, timeout_rows = _scaled_gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, task))
+        results, timeout_rows = _scaled_gate_checks(
+            worktree, scoped, env=env, level_checks=ctx.level_checks, **_checks_log(ctx, phase, task)
+        )
         record["checks"] = results
         record["evidence"].extend(dict(row) for row in checks_evidence(results))
         record["evidence"].extend(timeout_rows)
@@ -482,7 +485,13 @@ def task_checks(
     try:
         env = _lane_checks_env(ctx, phase, label)
         scoped = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)[0] if ctx.checks else []
-        results = _scaled_gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, label))[0] if scoped else []
+        results = (
+            _scaled_gate_checks(
+                worktree, scoped, env=env, level_checks=ctx.level_checks, **_checks_log(ctx, phase, label)
+            )[0]
+            if scoped
+            else []
+        )
         commands = [{"name": f"verify-{i}", "cmd": cmd} for i, cmd in enumerate(verify, 1)]
         return results, list(run_checks(worktree, commands, env=env)) if commands else []
     finally:
@@ -610,7 +619,8 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
     scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
     try:
         results, timeout_rows = _scaled_gate_checks(
-            worktree, scoped, env=_lane_checks_env(ctx, phase, task), **_checks_log(ctx, phase, task)
+            worktree, scoped, env=_lane_checks_env(ctx, phase, task), level_checks=ctx.level_checks,
+            **_checks_log(ctx, phase, task)
         )
     finally:
         _remove_scratch(ctx, phase, task)

@@ -18,6 +18,7 @@ lane_machine = lanes.lane_machine  # the machine these tests request, as a fixtu
 
 SLEEP_S, MARK_S = 4, 2  # the check needs more than its mark and less than the mark times 3
 CHECK = f"sleep {SLEEP_S}"
+SUITE = "./bin/pytest -q -rs smoke"  # a whole-smoke command; the repository's `bin/pytest` stands in for the suite
 
 
 def _slow_task_level(sandbox, repo, launchable) -> None:
@@ -28,11 +29,11 @@ def _slow_task_level(sandbox, repo, launchable) -> None:
     launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
 
 
-def _slow_results(sandbox, run_id: str) -> list[dict]:
-    """The slow check's result in each stored task `checks` step of the run, named by its unscaled command."""
+def _slow_results(sandbox, run_id: str, name: str = CHECK) -> list[dict]:
+    """The named check's result in each stored task `checks` step of the run, named by its unscaled command."""
     rows = _owner(sandbox, "SELECT result_json::text FROM step_results WHERE run_id = %s AND kind = 'checks' "
                            "ORDER BY step", args=(run_id,))[0]
-    return [c for (text,) in rows for c in json.loads(text)["checks"] if c["name"] == CHECK]
+    return [c for (text,) in rows for c in json.loads(text)["checks"] if c["name"] == name]
 
 
 def test_a_task_check_slower_than_its_timeout_mark_quarantines_the_task_with_no_scale_set(lane_machine):
@@ -59,3 +60,27 @@ def test_the_same_task_check_passes_when_the_worker_scales_its_timeouts_by_three
     log = _run_log(sandbox, row["run_id"])
     assert "timed out" not in log and "not rolled up" not in log, log
     assert (row["state"], row["outcome"]) == ("finished", "approved"), row
+
+
+def test_a_whole_smoke_task_check_with_no_mark_takes_the_phase_smokes_timeout_not_600(lane_machine):
+    """The task level lists a whole-smoke command with no mark; the phase level lists it under a lowered mark of 2
+    seconds. The stand-in suite sleeps 4 seconds, so the 600 s default would let it pass; the phase smoke's own
+    timeout kills it, with no scale set."""
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    shim = repo.path / "bin" / "pytest"
+    shim.parent.mkdir()
+    shim.write_text(f"#!/bin/sh\nsleep {SLEEP_S}\n", encoding="utf-8")
+    shim.chmod(0o755)
+    (repo.path / ".agent-checks").write_text(
+        f"# level: task\n{SUITE}\n# level: phase\n{SUITE} # timeout: {MARK_S}\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks", "bin/pytest")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "the task and phase levels")
+    sandbox.git(repo.path, "push", "--quiet", "origin", f"main:refs/heads/{lanes.INIT}")  # the lane's tree has the shim
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    Worker(sandbox, {k: v for k, v in env.items() if k != SCALE_VAR}, "once", "--name", name).finished()
+
+    run_id = _row(sandbox)["run_id"]
+    suite = _slow_results(sandbox, run_id, SUITE)
+    assert suite and all((r["passed"], r["outcome"]) == (False, "timed_out") for r in suite), suite
+    log = _run_log(sandbox, run_id)
+    assert f"timed out after {MARK_S}s" in log and "timed out after 600s" not in log, log
