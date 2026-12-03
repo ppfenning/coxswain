@@ -408,19 +408,19 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
         return [
             "cox", "route", "launch", "decompose", "--idea", idea, "--initiative-id", initiative_id, *task_ids, "--no-claim", *tag,
             *(["--on", decompose_host] if decompose_host else []),
-            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling")),
+            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling"), fit=True),
         ] if idea and initiative_id else None
     if kind == "rescue":
         return [
             "cox", "route", "launch", "rescue", "--initiative", f"work/{initiative}", "--task", task, "--no-claim", *tag,
-            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling")),
+            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling"), fit=True),
         ] if initiative and task else None
     if kind in LAUNCH_KINDS:
         host = action.get("host", "")
         return [
             "cox", "route", "launch", "epic", "--initiative", f"work/{initiative}", "--no-claim", *tag,
             *(["--repo", repo] if repo else []), *(["--on", host] if host else []),
-            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling")),
+            *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling"), fit=True),
         ] if initiative else None
     if kind == "pull":
         return ["cox", "route", "pull"]

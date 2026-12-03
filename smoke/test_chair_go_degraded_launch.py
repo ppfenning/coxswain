@@ -92,9 +92,11 @@ def _tick_applied(launchable, offered: int) -> tuple[dict, str]:
     return json.loads((runs / "ship-1.ceiling.json").read_text(encoding="utf-8"))["applied"], why
 
 
-def test_a_go_degraded_tick_launches_on_a_provider_profile_that_declares_no_tiers(launchable, repo):
+def test_a_go_degraded_tick_on_a_provider_profile_that_declares_no_tiers_launches_undegraded_and_records_it(launchable, repo):
     applied, why = _tick_applied(launchable, 0)
-    assert applied == {"tier": None, "effort": None}, why
+    assert applied == {"tier": None, "effort": None}, why  # nothing degrades: the run uses the profile's default model
+    record = json.loads((launchable.sandbox.workspace / "runs" / "ship-1.ceiling.json").read_text(encoding="utf-8"))
+    assert "ceiling not applied as asked" in record["unapplied"], why
 
 
 def test_a_go_degraded_tick_launches_at_the_top_of_a_profile_below_the_verdicts_ceiling(launchable, repo):

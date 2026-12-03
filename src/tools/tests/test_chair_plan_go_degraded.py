@@ -66,11 +66,13 @@ def test_go_degraded_launches_carry_the_verdicts_ceilings_and_go_launches_carry_
     assert all(_CEILING_KEYS.isdisjoint(a) for a in _launches("go"))
 
 
-def test_a_go_degraded_verdict_without_ceilings_plans_launches_that_carry_neither():
+def test_a_phase_model_initiative_is_never_launched_by_the_tick_so_it_gets_no_ceilings():
+    # Out of scope: the phase worker claims it, so it never passes through _with_ceilings.
     facts = _facts("go_degraded")
-    facts["limits"] = {k: v for k, v in facts["limits"].items() if k not in _CEILING_KEYS}  # type: ignore[assignment]
+    facts["initiatives"] = [{**_initiative("a"), "lane_model": "phase"}, _initiative("b")]
     launches = [a for a in plan_tick(facts, _NOW) if a["kind"] == "launch_epic"]
-    assert len(launches) == _LANES and all(_CEILING_KEYS.isdisjoint(a) for a in launches)
+    assert [a["initiative"] for a in launches] == ["b"]
+    assert launches[0]["tier_ceiling"] == "standard"
 
 
 @pytest.mark.parametrize("action", [{"kind": "launch_epic", "initiative": "x"}, {"kind": "rescue", "initiative": "x", "task_id": "t"}])

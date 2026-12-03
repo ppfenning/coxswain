@@ -354,6 +354,33 @@ def test_on_dry_run_passes_the_ceilings_to_the_host_launch_command(tmp_path, cap
     assert len(launch) == 1 and "--no-claim --tier-ceiling standard --effort-ceiling low" in launch[0]
 
 
+def test_on_refuses_an_operator_ceiling_a_profile_without_tiers_cannot_apply(tmp_path, monkeypatch, capsys):
+    ws, _, argv = _setup(tmp_path)
+    profile = tmp_path / "profile.yaml"
+    provider = tmp_path / "provider.yaml"
+    provider.write_text("command: claude\n")
+    profile.write_text(profile.read_text().replace("/opt/providers/acme.yaml", str(provider)))
+    calls = []
+    _fake_edge(monkeypatch, calls)
+    rc = main([*argv, "--on", "box", "--tier-ceiling", "standard"])
+    assert rc == 2
+    assert "unset" in capsys.readouterr().out
+    assert calls == []
+    assert not list((ws / "runs").glob("*.ceiling.json")) and not list((ws / "runs").glob("*.pid"))
+
+
+def test_on_dry_run_fits_a_ceiling_on_the_host_only_under_fit_ceilings(tmp_path, capsys):
+    ws, _, argv = _setup(tmp_path)
+    profile = tmp_path / "profile.yaml"
+    provider = _write_provider_profile(tmp_path, tier="deep", effort="high")
+    profile.write_text(profile.read_text().replace("/opt/providers/acme.yaml", str(provider)))
+    lines = []
+    for extra in ([], ["--fit-ceilings"]):
+        assert main([*argv, "--on", "box", "--no-claim", "--dry-run", "--tier-ceiling", "standard", *extra]) == 0
+        lines.append(next(x for x in capsys.readouterr().out.splitlines() if "route launch epic" in x))
+    assert "--fit-ceilings" not in lines[0] and "--fit-ceilings" in lines[1]
+
+
 @pytest.mark.parametrize("flag", [["--base", "main"], ["--fix-attempts", "1"]])
 def test_on_refuses_an_option_the_remote_launch_would_drop(tmp_path, monkeypatch, capsys, flag):
     ws, _, argv = _setup(tmp_path)

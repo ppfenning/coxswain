@@ -39,6 +39,7 @@ from agent_tools.route_plan import run_under_claim as run_under_claim
 from agent_tools.route_plan import set_initiative_priority as set_initiative_priority
 from agent_tools.route_plan import set_intake_priority as set_intake_priority
 from agent_tools.route_plan import should_export_board as should_export_board
+from agent_tools.route_plan import unapplied_note as unapplied_note
 from agent_tools.route_plan import write_filed_item as write_filed_item
 from agent_tools.route_profile import _JSON_KEYS as _JSON_KEYS
 from agent_tools.route_profile import _SPEND_KEYS as _SPEND_KEYS
@@ -136,6 +137,7 @@ __all__ = [
     "status_entries",
     "status_rows",
     "surface_candidates",
+    "unapplied_note",
     "unknown_keys",
     "work_item",
     "write_filed_item",
