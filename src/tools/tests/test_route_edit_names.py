@@ -1,6 +1,7 @@
 """`route edit` under a names rule. `names_gate` takes literals. `apply_edit` runs against the sqlite store double of
-`board_store` and files in `tmp_path`. The refusals of a body, title and note run through the real command in
-smoke/test_route_edit_names.py; the cases here are the ones that file does not reach."""
+`board_store` and files in `tmp_path`. The refusals of a body, title and note, on a dry run too, run through the real
+command in smoke/test_route_edit_names.py; the cases here are the ones that file does not reach: a body file, the
+replacement on each kind of target and the order in which options and the body file speak."""
 
 import pytest
 
@@ -83,21 +84,9 @@ def test_a_body_file_naming_a_denied_host_is_refused(tmp_path, workspace):
     assert workspace["intake"].read_text(encoding="utf-8") == INTAKE
 
 
-def test_a_denied_name_is_refused_on_a_dry_run_too(tmp_path, workspace):
-    result = route_edit.apply_edit(tmp_path, tmp_path, "fix-it", body="acme-box", dry_run=True, live_runs=(), deny=DENY)
-    assert result.code == route_edit.REFUSED
-    assert workspace["intake"].read_text(encoding="utf-8") == INTAKE
-
-
 def test_a_pattern_that_does_not_compile_refuses_the_edit_even_with_the_flag(tmp_path, workspace):
     result = route_edit.apply_edit(tmp_path, tmp_path, "fix-it", body="x", live_runs=(), deny="acme(", placeholder_names=True)
     assert result.code == route_edit.REFUSED and "not a usable regex" in result.text
-
-
-def test_a_note_naming_a_denied_host_is_refused_as_the_note(tmp_path, workspace):
-    result = route_edit.apply_edit(tmp_path, tmp_path, "t1", initiative="ship", note="seen on acme-box", live_runs=(), deny=DENY)
-    assert result.code == route_edit.REFUSED and result.text.startswith("refusing: the note names acme-box,")
-    assert workspace["ticket"].read_text(encoding="utf-8") == TICKET
 
 
 def test_placeholder_names_replaces_a_body_file_on_an_intake(tmp_path, workspace):

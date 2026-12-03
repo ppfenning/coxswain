@@ -606,20 +606,8 @@ def names_gate(deny: str, replace: bool, title: str | None, body: str | None, no
 
     An empty `deny` changes nothing. A hit is the one refusal line, or with `replace` every given text rewritten so the
     same name takes the same placeholder in all three. A pattern that does not compile is refused whatever `replace` says."""
-    labelled = [(label, text) for label, text in (("title", title), ("body", body), ("note", note)) if text is not None]
-    given = [text for _, text in labelled]
-    if not deny or not given:
-        return NamesGate(title, body, note, [], None)
-    joined = "\n".join(given)
-    if not replace:
-        labels = [label for label, _ in labelled]
-        subject = "the " + (f"{', '.join(labels[:-1])} or {labels[-1]}" if len(labels) > 1 else labels[0])
-        return NamesGate(title, body, note, [], route_names.gate(deny, joined, "", False, subject=subject)[3])
-    if unusable := route_names.bad_pattern(deny):
-        return NamesGate(title, body, note, [], unusable)
-    found = [None if text is None else route_names.replace_names(deny, text, joined) for text in (title, body, note)]
-    swapped = [None if hit is None else hit[0] for hit in found]
-    return NamesGate(swapped[0], swapped[1], swapped[2], next(hit[2] for hit in found if hit is not None), None)
+    texts, pairs, refusal = route_names.gate(deny, (("title", title), ("body", body), ("note", note)), replace)
+    return NamesGate(texts[0], texts[1], texts[2], pairs, refusal)
 
 
 def _with_names(result: EditResult, pairs: Sequence[tuple[str, str]]) -> EditResult:

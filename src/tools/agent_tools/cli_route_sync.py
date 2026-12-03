@@ -178,16 +178,26 @@ def _intake_with_repo(intake_text: str, repo: str) -> str:
 _DENY_ENV = "COXSWAIN_CLEAN_DENY"
 
 
+def _deny_pattern() -> str:
+    """Edge. The deny pattern from the environment; with it unset, a notice on stderr says the names rule is off."""
+    deny = os.environ.get(_DENY_ENV, "")
+    if notice := route_names.skipped_notice(deny):
+        print(notice, file=sys.stderr)
+    return deny
+
+
 def _names_filing(title: str, body: str, replace: bool = False, flag_offered: bool = True) -> tuple[str, str] | None:
     """Edge. The title and body to file once the names rule of `.github/check_clean.py` has been applied, or None after
-    printing the refusal. With `replace` each denied name is replaced and one line per replacement printed."""
-    new_title, new_body, pairs, refusal = route_names.gate(os.environ.get(_DENY_ENV, ""), title, body, replace, flag_offered)
+    printing the refusal. With `replace` each denied name is replaced and one line per replacement printed. With the
+    variable unset the rule is off, and a notice on stderr says so."""
+    deny = _deny_pattern()
+    (new_title, new_body), pairs, refusal = route_names.gate(deny, (("title", title), ("body", body)), replace, flag_offered)
     if refusal:
         print(f"routing: {refusal}")
         return None
     for name, placeholder in pairs:
         print(f"{placeholder} for {name}")
-    return new_title, new_body
+    return new_title or "", new_body or ""
 
 
 def _route_file_from_intake(a: argparse.Namespace, ws: Path, profile: dict) -> int:

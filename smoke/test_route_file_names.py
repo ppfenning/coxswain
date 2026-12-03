@@ -1,8 +1,8 @@
-"""`cox route file` and `cox route edit` under a names rule: the installed command, run with COXSWAIN_CLEAN_DENY set to a made-up pattern.
+"""`cox route file` under a names rule: the installed command, run with COXSWAIN_CLEAN_DENY set to a made-up pattern.
 
 The unit tests of `route_names` pass strings. Here the environment variable, the flag and the written intake must agree:
-a denied name is refused with nothing written, `--placeholder-names` files host-a and host-b in its place, an edit
-body or note naming one is refused, and with the variable unset filing is as it was.
+a denied name is refused with nothing written, `--placeholder-names` files host-a and host-b in its place, and with the
+variable unset filing is as it was and says the rule is off. The edit command is covered in test_route_edit_names.py.
 """
 
 from dataclasses import replace
@@ -43,26 +43,6 @@ def test_placeholder_names_files_host_a_and_host_b_in_their_place(launchable, re
     assert "acme-box" not in text and "globex-node" not in text, text
 
 
-def _edit_refused(launchable, repo, tmp_path, *option):
-    """Files BODY with the variable unset, then runs `route edit` with `option` under DENY: the refusal and the intake text."""
-    sandbox = launchable.sandbox
-    assert _file(launchable, repo, tmp_path, "edited", deny="").returncode == 0
-    [written] = _intakes(launchable)
-    before = written.read_text(encoding="utf-8")
-    done = replace(sandbox, env={**sandbox.env, "COXSWAIN_CLEAN_DENY": DENY}).cox("route", "edit", written.stem, *option)
-    assert done.returncode == 2, done.stdout + done.stderr
-    assert "acme-box, globex-node" in done.stdout and "pass --placeholder-names" in done.stdout, done.stdout  # edit offers the flag too
-    assert written.read_text(encoding="utf-8") == before
-
-
-def test_edit_body_naming_a_denied_name_is_refused_and_changes_nothing(launchable, repo, tmp_path):
-    _edit_refused(launchable, repo, tmp_path, "--body", "now seen on globex-node and acme-box")
-
-
-def test_edit_note_naming_a_denied_name_is_refused_and_changes_nothing(launchable, repo, tmp_path):
-    _edit_refused(launchable, repo, tmp_path, "--note", "also seen on globex-node and acme-box")
-
-
 def test_a_bad_pattern_files_nothing_even_with_the_flag(launchable, repo, tmp_path):
     done = _file(launchable, repo, tmp_path, "fifth", "--placeholder-names", deny="acme(")
     assert done.returncode == 2 and "not a usable regex" in done.stdout, done.stdout
@@ -72,5 +52,6 @@ def test_a_bad_pattern_files_nothing_even_with_the_flag(launchable, repo, tmp_pa
 def test_with_the_variable_unset_the_name_is_filed_as_written(launchable, repo, tmp_path):
     done = _file(launchable, repo, tmp_path, "sixth", deny="")
     assert done.returncode == 0, done.stdout + done.stderr
+    assert "names rule skipped: COXSWAIN_CLEAN_DENY is not set" in done.stderr, done.stderr
     [written] = _intakes(launchable)
     assert "acme-box" in written.read_text(encoding="utf-8")

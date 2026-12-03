@@ -87,4 +87,5 @@ def test_with_the_variable_unset_the_edit_keeps_the_name_as_written(sandbox):
     ticket, _ = _imported(sandbox)
     done = sandbox.cox("route", "edit", "t1", "--body", NAMED)
     assert done.returncode == 0, done.stdout + done.stderr
+    assert "names rule skipped: COXSWAIN_CLEAN_DENY is not set" in done.stderr, done.stderr
     assert NAMED in ticket.read_text(encoding="utf-8")
