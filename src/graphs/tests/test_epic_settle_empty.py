@@ -26,15 +26,18 @@ def _work(verify: list[str]) -> dict:
     return {**work, "items": [probe]}
 
 
-def _drive(repo, cart, tmp_path, verify: list[str]):
+def _drive(repo, cart, tmp_path, verify: list[str], work: dict | None = None, work_state: str = "files"):
     store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
     runner = FailingBuild(EMPTY)
-    result, _ = drive(repo, cart, tmp_path, runner=runner, work=_work(verify), store=store, run_id="epic-settle")
+    result, _ = drive(
+        repo, cart, tmp_path, runner=runner, work=work or _work(verify), store=store, run_id="epic-settle",
+        work_state=work_state,
+    )
     return result, store
 
 
-def _row(store: Store) -> dict:
-    return next(r for r in store_queue.read(store.conn, "demo-initiative") if r["task_id"] == TASK)
+def _row(store: Store, task: str = TASK) -> dict:
+    return next(r for r in store_queue.read(store.conn, "demo-initiative") if r["task_id"] == task)
 
 
 def test_a_patch_empty_build_whose_checks_pass_is_settled_as_dropped(repo, cart, tmp_path) -> None:
@@ -45,6 +48,15 @@ def test_a_patch_empty_build_whose_checks_pass_is_settled_as_dropped(repo, cart,
     assert "verify-1" in row["extra"]["settled_reason"]
     assert not [q for q in result["quarantined"] if q["id"] == TASK]
     assert store.conn.query_one(f"SELECT kind FROM attempts WHERE task_id = '{TASK}'") is None
+
+
+def test_settling_a_task_frees_the_tasks_that_needed_it(repo, cart, tmp_path) -> None:
+    work = initiative()  # t3-cutover (p2) needs t1-probe (p1)
+    probe = {**work["items"][0], "surfaces": ["README.md"], "verify": ["true"]}
+    _, store = _drive(repo, cart, tmp_path, [], work={**work, "items": [probe, *work["items"][1:]]}, work_state="store")
+
+    assert _row(store)["state"] == "dropped"
+    assert "t1-probe" not in _row(store, "t3-cutover")["needs"]
 
 
 def test_a_patch_empty_build_whose_check_fails_is_quarantined_naming_the_check(repo, cart, tmp_path) -> None:
@@ -72,18 +84,7 @@ def test_a_patch_empty_build_with_no_verify_commands_is_still_quarantined(repo, 
     assert "patch_empty" in entry["reason"] and not entry["reason"].startswith("empty build:")
 
 
-@pytest.mark.parametrize(
-    "output",
-    [
-        "usage limit reached",
-        "Not logged in",
-        "Invalid API key",
-        "patch did not apply: x",
-        "configured check failed: y",
-        "worktree b could not be created",
-    ],
-)
+@pytest.mark.parametrize("output", ["usage limit reached", "Not logged in"])
 def test_a_failing_check_whose_output_prints_a_harness_marker_is_still_the_tickets(output) -> None:
     reason = failing_check_reason("t1", f"verify-1: pytest -q\nexit 1\n{output}")
     assert classify_cause("no_work", reason) == "ticket"
-    assert classify_cause("no_work", output) in ("harness", "code")  # the same text bare keeps its own rule

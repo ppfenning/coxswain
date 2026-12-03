@@ -386,17 +386,28 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
     return None
 
 
-def settle_task(ctx: Ctx, item: EpicItem, reason: str) -> str | None:
+def settle_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str) -> str | None:
     """Drop a task whose build needs no change, keeping `reason` on its row; None when written, else why not.
 
-    `dropped` already satisfies the needs of dependents, so none is rewritten here. A refused reason write moves the
-    task back to the state it held, so it is never left dropped without its reason."""
+    The work store refuses a not-done task that needs a dropped one (`validate_dag`), so every dependent stops needing
+    this task first, as in `drop_task`. A refused move or reason write puts the needs and the state back, so the task
+    is never left dropped without its reason."""
+    task = str(item["id"])
     previous = str(item.get("state") or "")
-    if (why := _move_task(ctx, item, "dropped")) is not None:
+    with ctx.items_lock:
+        by_id = {str(i["id"]): i for i in items}
+        snapshot = [dict(i) for i in items]
+    before, why = _move_needs(ctx, by_id, dropped_needs(snapshot, task))
+    if why is not None:
         return why
-    why = _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), "settled_reason": reason}})
-    if why is not None and previous and (undone := _move_task(ctx, item, previous)) is not None:
-        epic_log.warning("%s left dropped, its settled reason was refused and the move back failed: %s", item["id"], undone)
+    if (why := _move_task(ctx, item, "dropped")) is not None:
+        _restore_needs(ctx, by_id, before)
+        return why
+    why = _update_row(ctx, task, lambda row: {"extra": {**row_extra(row), "settled_reason": reason}})
+    if why is not None:
+        _restore_needs(ctx, by_id, before)
+        if previous and (undone := _move_task(ctx, item, previous)) is not None:
+            epic_log.warning("%s left dropped, its settled reason was refused and the move back failed: %s", task, undone)
     return why
 
 
