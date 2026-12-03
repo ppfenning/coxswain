@@ -712,14 +712,19 @@ def priority_target(rows: Sequence[open_queue_priority.Row], initiative: str, fl
     return target.value, [f"{initiative}: open {edge} elsewhere is {target.measured}, setting priority {target.value}"]
 
 
+def listing_lines(stored: Sequence[Mapping]) -> list[str]:
+    """Pure: the open-queue listing lines, pinned initiatives first and marked, empty when nothing is open."""
+    rows = priority_rows(stored)
+    return open_queue_priority.format_listing(open_queue_priority.open_queue(rows), open_queue_priority.pinned_ids(rows))
+
+
 def list_open_queue(runs_dir: Path) -> int:
-    """Edge: print the open queue, highest priority first, one line per initiative. Reads the store, writes nothing."""
-    rows = priority_rows(run_store.read_queue(runs_dir))
-    entries = open_queue_priority.open_queue(rows)
-    if not entries:
+    """Edge: print the open queue, pinned first then highest priority, one line per initiative. Reads the store, writes nothing."""
+    lines = listing_lines(run_store.read_queue(runs_dir))
+    if not lines:
         print("routing: the open queue is empty")
         return 0
-    for line in open_queue_priority.format_listing(entries, open_queue_priority.pinned_ids(rows)):
+    for line in lines:
         print(line)
     return 0
 

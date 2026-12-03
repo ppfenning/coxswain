@@ -43,9 +43,10 @@ def open_rows(rows: Iterable[Row]) -> list[Row]:
 
 
 def open_queue(rows: Iterable[Row]) -> list[tuple[int, str, int]]:
-    """One (highest open priority, initiative_id, open_count) per initiative, priority descending then id ascending."""
+    """One (highest open priority, initiative_id, open_count) per initiative: pinned first, then priority descending, then id."""
     opened = open_rows(rows)
     ids = {r.initiative_id for r in opened}
+    pinned = pinned_ids(opened)
     entries = [
         (
             max(r.priority for r in opened if r.initiative_id == i),
@@ -54,7 +55,7 @@ def open_queue(rows: Iterable[Row]) -> list[tuple[int, str, int]]:
         )
         for i in ids
     ]
-    return sorted(entries, key=lambda e: (-e[0], e[1]))
+    return sorted(entries, key=lambda e: (e[1] not in pinned, -e[0], e[1]))
 
 
 def _current(rows: Iterable[Row], initiative_id: str) -> int:

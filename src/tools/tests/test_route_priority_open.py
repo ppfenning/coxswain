@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent_tools import open_queue_priority, route, run_store
+from agent_tools import open_queue_priority, route, route_plan, run_store
 from agent_tools.cli import main
 
 
@@ -66,6 +66,17 @@ def test_priority_rows_keep_tasks_and_intakes_and_read_extra_when_no_column():
         open_queue_priority.Row("b", "intake", "queued", 6),
         open_queue_priority.Row("c", "task", "ready", 0),
     ]
+
+
+def test_the_printed_listing_puts_a_pinned_low_priority_initiative_first_with_the_mark():
+    stored = [
+        {"kind": "task", "initiative": "low", "state": "ready", "priority": 1, "extra": {"pinned": True}},
+        {"kind": "task", "initiative": "high", "state": "ready", "priority": 5, "extra": {}},
+        {"kind": "task", "initiative": "gone", "state": "done", "priority": 9, "extra": {"pinned": True}},
+    ]
+    assert route_plan.listing_lines(stored) == ["1  low  1  [pinned]", "5  high  1"]
+    assert route_plan.listing_lines([{**stored[0], "extra": {}}, stored[1]]) == ["5  high  1", "1  low  1"]
+    assert route_plan.listing_lines([stored[2]]) == []
 
 
 def test_priority_target_quotes_the_measure_and_the_new_value():
