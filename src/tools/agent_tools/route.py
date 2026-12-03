@@ -1,7 +1,8 @@
 """Pure core for the routing layer: profile parsing and naming, plus the one thin edge `cox route file`
-writes a file through. Every function here but `write_filed_item`, `set_initiative_priority` and
-`list_open_queue` takes plain arguments and returns plain values, with no file reads and no env access.
-`set_initiative_priority` is a second edge that writes through `write_filed_item`, and `list_open_queue` an edge
+writes a file through. Every function here but `write_filed_item`, `set_initiative_priority`,
+`set_initiative_pin` and `list_open_queue` takes plain arguments and returns plain values, with no file reads
+and no env access. `set_initiative_priority` and `set_initiative_pin` are further edges that write through
+`write_filed_item`, and `list_open_queue` an edge
 that only reads the store. `write_filed_item` is the exception the name says it is: it
 decides through two pure helpers (`_unrecorded_row_warning`, `_filed_write_error`) what to print, and does
 no more I/O than the one store call and the one file write the ticket asks it to order."""
@@ -29,12 +30,14 @@ from agent_tools.route_plan import launch_input as launch_input
 from agent_tools.route_plan import list_open_queue as list_open_queue
 from agent_tools.route_plan import next_priority as next_priority
 from agent_tools.route_plan import overlay as overlay
+from agent_tools.route_plan import pin_text as pin_text
 from agent_tools.route_plan import priority_rows as priority_rows
 from agent_tools.route_plan import priority_target as priority_target
 from agent_tools.route_plan import priority_text as priority_text
 from agent_tools.route_plan import ready_tasks as ready_tasks
 from agent_tools.route_plan import render_context as render_context
 from agent_tools.route_plan import run_under_claim as run_under_claim
+from agent_tools.route_plan import set_initiative_pin as set_initiative_pin
 from agent_tools.route_plan import set_initiative_priority as set_initiative_priority
 from agent_tools.route_plan import set_intake_priority as set_intake_priority
 from agent_tools.route_plan import should_export_board as should_export_board
@@ -116,6 +119,7 @@ __all__ = [
     "parse_pid",
     "parse_profile",
     "phase_lane_initiatives",
+    "pin_text",
     "priority_rows",
     "priority_target",
     "priority_text",
@@ -126,6 +130,7 @@ __all__ = [
     "review_argv",
     "run_entries",
     "run_under_claim",
+    "set_initiative_pin",
     "set_initiative_priority",
     "set_intake_priority",
     "should_export_board",

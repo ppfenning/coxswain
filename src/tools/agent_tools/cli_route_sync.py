@@ -389,13 +389,16 @@ def _route_priority(a: argparse.Namespace) -> int:
         return rc
     ws = Path(profile["workspace_dir"]).expanduser()
     named = [name for name in ("up", "down", "top", "bottom") if getattr(a, name)]
-    if a.set is None and not named:
+    pin = a.pin or a.unpin
+    if a.set is None and not named and not pin:
         return route.list_open_queue(ws / "runs")
     if not a.initiative:
-        print("routing: an initiative or queued intake is required with --set, --up, --down, --top or --bottom")
+        print("routing: an initiative or queued intake is required with --set, --up, --down, --top, --bottom, --pin or --unpin")
         return 2
-    flag = a.set if a.set is not None else named[0]
     runs_dir = ws / "runs"
+    if pin:
+        return route.set_initiative_pin(runs_dir, ws, _initiative_token(runs_dir, a.initiative), bool(a.pin))
+    flag = a.set if a.set is not None else named[0]
     queue = run_store.read_queue(runs_dir)
     target = route_guard.resolve_target(queue, a.initiative)
     if isinstance(target, route_guard.QueuedIntake):

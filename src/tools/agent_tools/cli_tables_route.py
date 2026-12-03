@@ -154,7 +154,7 @@ ROUTE_COMMANDS = [
         "agent_tools.cli:_route_file", False, (),
     ),
     commands.Command(
-        "priority", "route", "move an initiative or a queued intake up or down the launch order",
+        "priority", "route", "move an initiative or a queued intake up or down the launch order, or pin an initiative",
         (
             commands.Arg(("initiative",), {"nargs": "?", "help": "an initiative or a queued intake; required with a flag, omit it to list the open queue"}),
             commands.Arg(("--profile",)),
@@ -163,9 +163,11 @@ ROUTE_COMMANDS = [
             commands.Arg(("--down",), {"action": "store_true", "help": "pass the nearest lower open initiative"}),
             commands.Arg(("--top",), {"action": "store_true", "help": "one above every other open initiative"}),
             commands.Arg(("--bottom",), {"action": "store_true", "help": "one below every other open initiative"}),
+            commands.Arg(("--pin",), {"action": "store_true", "help": "pin the initiative ahead of the bug queue: pinned: true on every item"}),
+            commands.Arg(("--unpin",), {"action": "store_true", "help": "clear the pin: pinned: false on every item"}),
         ),
         "agent_tools.cli:_route_priority", False, (),
-        exclusive=("--set", "--up", "--down", "--top", "--bottom"),
+        exclusive=("--set", "--up", "--down", "--top", "--bottom", "--pin", "--unpin"),
     ),
     commands.Command(
         "schedule", "route", "project the whole queue as one schedule",

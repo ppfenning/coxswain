@@ -661,6 +661,18 @@ def priority_text(original: str, value: int) -> str:
     return f"{opening}{header}{original[close_index:]}"
 
 
+def pin_text(original: str, pinned: bool) -> str:
+    """Pure: `original` with its `pinned:` key set to lowercase `true` or `false`; every other header line stays byte for byte."""
+    opening, closing = "---\n", "\n---\n"
+    value = "true" if pinned else "false"
+    close_index = original.find(closing, len(opening)) if original.startswith(opening) else -1
+    if close_index == -1:
+        return f"{opening}pinned: {value}\n---\n{original}"
+    header_lines = original[len(opening):close_index].split("\n")
+    header = "\n".join(_with_header_fields(header_lines, [("pinned", value)]))
+    return f"{opening}{header}{original[close_index:]}"
+
+
 def _row_priority(row: Mapping) -> int:
     """A row's top-level `priority`, else the copy in `extra`; a missing or non-integer one reads as 0."""
     extra = row.get("extra")
@@ -796,4 +808,31 @@ def set_initiative_priority(runs_dir: Path, ws: Path, initiative: str, flag: int
         if write_filed_item(runs_dir, path, "task", parts, priority_text(text, value), priority=value) != 0:
             return 1
     print(f"{initiative}: priority {value} on {len(paths)} item(s)")
+    return 0
+
+
+def set_initiative_pin(runs_dir: Path, ws: Path, initiative: str, pinned: bool) -> int:
+    """Edge: `pinned: true` or `pinned: false` on every `work/<initiative>/<phase>/*.md` under `ws`, the store
+    first and the file second through `write_filed_item`; the item's priority is not sent and not touched. An
+    unknown initiative, or a queued intake that has no initiative yet, prints one line and returns 2. Stops at the
+    first file that fails to write. Returns 0, or non-zero after printing one line."""
+    root = ws / "work" / initiative
+    safe = Path(initiative).name == initiative
+    paths = sorted(root.glob("*/*.md")) if safe else []
+    if not paths:
+        if safe and _queued_intake_row(runs_dir, initiative) is not None:
+            print(f"routing: {initiative} is a queued intake; decompose it into an initiative before pinning")
+        else:
+            print(f"routing: unknown initiative {initiative}")
+        return 2
+    try:
+        texts = [p.read_text(encoding="utf-8") for p in paths]
+    except OSError as exc:
+        print(f"routing: cannot read the items of {initiative}: {exc}")
+        return 1
+    for path, text in zip(paths, texts, strict=True):
+        parts = path.relative_to(ws / "work").parts
+        if write_filed_item(runs_dir, path, "task", parts, pin_text(text, pinned)) != 0:
+            return 1
+    print(f"{initiative}: {'pinned' if pinned else 'unpinned'} on {len(paths)} item(s)")
     return 0
