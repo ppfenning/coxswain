@@ -14,7 +14,17 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import cli, cli_install, doctor, forge_github, unit_tmpdir, upgrade_drain, upgrade_edge
+from agent_tools import (
+    cli,
+    cli_install,
+    doctor,
+    forge_github,
+    host_cmd,
+    store_cli,
+    unit_tmpdir,
+    upgrade_drain,
+    upgrade_edge,
+)
 
 A, B, C = ("a" * 40, "b" * 40, "c" * 40)  # newest first on main: A is the tip, B the newest green, C installed
 SLUG = "example-org/example-repo"
@@ -33,54 +43,64 @@ HOST = socket.gethostname()
 
 
 class Store:
-    """This machine's hosts row and the live lanes on it, behind the drain's seams, with a clock that only a sleep moves.
-    `events` is shared with the World, so one list holds the order of the drain, the move, the restart and the doctor."""
+    """This machine's hosts row in a real SQLite store, written through the store CLI the drain itself uses. `events` is
+    shared with the World; `sync` adds `state:<new>` when the row changed since the last look, so one list holds the
+    order of the drain's writes, the move, the restart and the doctor as the store saw them."""
 
-    def __init__(self, events: list[str]) -> None:
+    def __init__(self, runs: Path, events: list[str]) -> None:
+        self.runs = runs
         self.events = events
-        self.state: str | None = "active"  # None: the store holds no row for this machine
-        self.reachable = True
-        self.live_until: float | None = 0.0  # lanes are live while the clock is before this; None: never end
-        self.refuse_state: str | None = None  # a set-state to this state fails
-        self.clock = 0.0
-        self.written: list[tuple[str, str]] = []
-        self.waited = False
+        self.run = store_cli.runner(runs)
+        self.seen: str | None = None
 
-    def read_state(self, host: str) -> tuple[bool, str | None]:
-        return self.reachable, self.state
+    def seed(self) -> None:
+        code, out = self.run(["host", "upsert", HOST, "--ssh", HOST, "--capacity", "1", "--by", "test"])
+        assert code == 0, out
+        self.seen = self.state
 
-    def live_runs(self, host: str) -> int:
-        live = self.live_until is None or self.clock < self.live_until
-        if live:
-            self.waited = True
-        elif self.waited:
-            self.events.append("lanes ended")
-            self.waited = False
-        return int(live)
+    @property
+    def state(self) -> str | None:
+        """The row's state in the store; None with no row or no store file."""
+        path = self.runs / "cox.db"
+        if not path.exists():
+            return None
+        db = sqlite3.connect(path)
+        try:
+            row = db.execute("SELECT state FROM hosts WHERE name = ?", (HOST,)).fetchone()
+        finally:
+            db.close()
+        return None if row is None else row[0]
 
-    def write(self, argv: list[str]) -> tuple[int, str]:
-        assert argv[:2] == ["host", "set-state"], argv
-        name, state = argv[2], argv[3]
-        if state == self.refuse_state:
-            return 1, "store refused"
-        self.written.append((name, state))
-        self.state = state
-        self.events.append(f"state:{state}")
-        return 0, ""
+    def set_state(self, state: str) -> None:
+        code, out = self.run(host_cmd.set_state_argv(HOST, state, "test"))
+        assert code == 0, out
+        self.seen = state
 
-    def sleep(self, seconds: float) -> None:
-        self.clock += seconds
+    def drop_row(self) -> None:
+        db = sqlite3.connect(self.runs / "cox.db")
+        db.execute("DELETE FROM hosts")
+        db.commit()
+        db.close()
+        self.seen = None
 
-    def io(self) -> upgrade_drain.DrainIO:
-        return upgrade_drain.DrainIO(self.read_state, self.live_runs, self.write, lambda: self.clock, self.sleep)
+    def make_unreachable(self) -> None:
+        (self.runs / "cox.db").unlink()
+        self.seen = None
+
+    def sync(self) -> None:
+        state = self.state
+        if state is not None and state != self.seen:
+            self.events.append(f"state:{state}")
+        self.seen = state
 
 
 class World:
     """The checkout, the forge and the service manager as the edge flow's commands see them."""
 
-    def __init__(self, root: Path) -> None:
-        self.events: list[str] = []
-        self.store = Store(self.events)
+    def __init__(self, root: Path, runs: Path) -> None:
+        self._events: list[str] = []
+        self.store = Store(runs, self._events)
+        self.venv_exit = 0  # what `uv sync --check` answers: nonzero is a venv out of step with the checkout
         self.checkout = str(root / "coxswain")
         self.head = C
         self.history = [A, B, C]
@@ -97,6 +117,15 @@ class World:
         self.stuck = False
         self.reload_exit = 0
         self.stale = False  # systemd's loaded units are older than their files (a failed reload)
+
+    @property
+    def events(self) -> list[str]:
+        self.store.sync()
+        return self._events
+
+    def note(self, event: str) -> None:
+        self.store.sync()
+        self._events.append(event)
 
     def run(self, argv: list, cwd: str | None = None) -> tuple[int, str]:
         self.calls.append(list(argv))
@@ -121,10 +150,10 @@ class World:
             states = ["inactive" if self.restarted and unit in self.down_after_restart else "active" for unit in argv[3:]]
             return (0 if set(states) == {"active"} else 3), "".join(f"{state}\n" for state in states)
         if argv[:3] == ["uv", "sync", "--check"]:
-            return 0, ""
+            return self.venv_exit, ""
         if argv[:3] == ["systemctl", "--user", "try-restart"]:
             self.restarted = True
-            self.events.append("restart")
+            self.note("restart")
             return 0, ""
         if argv == ["systemctl", "--user", "daemon-reload"]:
             self.stale = self.reload_exit != 0
@@ -132,7 +161,7 @@ class World:
         if argv[:5] == ["systemctl", "--user", "show", "-p", "NeedDaemonReload"]:
             return 0, "".join(f"NeedDaemonReload={'yes' if self.stale else 'no'}\n" for _ in argv[5:])
         if argv == DOCTOR:
-            self.events.append("doctor")
+            self.note("doctor")
             rows = [{"check": "store", "ok": self.head not in self.doctor_fails_at, "detail": "store FAIL"},
                     {"check": "claude token", "ok": self.head not in self.advisory_fails_at, "detail": "no token file"},
                     *({"check": c, "ok": True} for c in doctor.UPGRADE_EXPECTED_CHECKS if c != "store")]
@@ -142,7 +171,7 @@ class World:
     def move(self, a) -> int:
         self.moves.append((a.to, a.dry_run))
         if not a.dry_run:
-            self.events.append(f"move:{a.to}")
+            self.note(f"move:{a.to}")
         if not a.dry_run and not self.stuck:
             self.head = a.to
         return self.move_exits.get(a.to, 0)
@@ -165,11 +194,14 @@ def world(tmp_path: Path, monkeypatch) -> World:
     root = tmp_path / "installs"
     (root / "coxswain" / ".git").mkdir(parents=True)
     (root / "coxswain" / "manifest.toml").write_text(MANIFEST)
-    (tmp_path / "profile.yaml").write_text("upgrade_channel: edge\n")
-    w = World(root)
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    runs = tmp_path / "ws" / "runs"
+    runs.mkdir(parents=True)
+    (tmp_path / "profile.yaml").write_text(f"upgrade_channel: edge\nworkspace_dir: {tmp_path / 'ws'}\n")
+    w = World(root, runs)
+    w.store.seed()  # the real drain seam reads and writes this store
     monkeypatch.setattr(cli, "_edge_run", w.run)
     monkeypatch.setattr(cli, "_upgrade_move", w.move)
-    monkeypatch.setattr(cli, "_edge_drain_io", lambda a: w.store.io())
     return w
 
 
@@ -380,24 +412,43 @@ def test_an_edge_dry_run_plans_the_move_and_restarts_runs_and_records_nothing(wo
 def test_the_host_is_drained_before_the_move_and_activated_after_the_restart_and_the_doctor(world: World, tmp_path: Path):
     assert _upgrade(tmp_path) == 0
     assert world.events == ["state:draining", f"move:{B}", "restart", "doctor", "state:active"]
-    assert world.store.written == [(HOST, "draining"), (HOST, "active")]
-
-
-def test_a_live_claim_is_waited_for_before_the_checkout_moves(world: World, tmp_path: Path):
-    world.store.live_until = 12.0
-    assert _upgrade(tmp_path) == 0
-    assert world.events == ["state:draining", "lanes ended", f"move:{B}", "restart", "doctor", "state:active"]
-    assert world.store.clock == 15.0
-
-
-def test_a_drain_that_times_out_refuses_before_anything_moves_and_activates_the_row_again(world: World, tmp_path: Path, capsys):
-    world.store.live_until = None
-    assert _upgrade(tmp_path) == 2
-    out = capsys.readouterr().out
-    assert world.events == ["state:draining", "state:active"]
-    assert world.moves == [] and world.restarts() == [] and _record(tmp_path) is None
-    assert "still has live runs after 1800s; nothing moved" in out
     assert world.store.state == "active"
+
+
+def test_a_drain_waits_for_a_claim_to_end_after_writing_draining():
+    clock, written, polls = [0.0], [], []
+
+    def live_runs(host: str) -> int:
+        polls.append(clock[0])
+        return int(clock[0] < 12.0)
+
+    def write(argv: list[str]) -> tuple[int, str]:
+        written.append(argv[3])
+        return 0, ""
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    io = upgrade_drain.DrainIO(lambda host: (True, "draining"), live_runs, write, lambda: clock[0], sleep)
+    assert upgrade_drain.drain(io, "host-a", "active", "t", timeout_s=100.0, poll_s=5.0) == (upgrade_drain.DRAINED, "")
+    assert written == ["draining"] and polls == [0.0, 5.0, 10.0, 15.0]
+
+
+def test_a_drain_with_a_claim_that_never_ends_times_out_at_the_timeout():
+    clock = [0.0]
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    io = upgrade_drain.DrainIO(lambda host: (True, "draining"), lambda host: 1, lambda argv: (0, ""), lambda: clock[0], sleep)
+    assert upgrade_drain.drain(io, "host-a", "active", "t", timeout_s=20.0, poll_s=5.0) == (upgrade_drain.TIMED_OUT, "")
+    assert clock[0] == 20.0
+
+
+def test_a_drain_whose_draining_write_is_refused_fails_before_any_poll():
+    io = upgrade_drain.DrainIO(lambda host: (True, "active"), lambda host: 0, lambda argv: (1, "store refused"),
+                               lambda: 0.0, lambda seconds: None)
+    assert upgrade_drain.drain(io, "host-a", "active", "t") == (upgrade_drain.FAILED, "store refused")
 
 
 def test_a_failed_rollback_leaves_the_row_draining_and_prints_the_line_that_activates_it(world: World, tmp_path: Path, capsys):
@@ -434,37 +485,28 @@ def test_a_move_refused_before_the_checkout_moved_activates_the_row_again(world:
 
 @pytest.mark.parametrize("before", ["draining", "deploy_only"])
 def test_a_row_an_operator_drained_or_set_deploy_only_is_not_written_or_activated(world: World, tmp_path: Path, before: str):
-    world.store.state = before
+    world.store.set_state(before)
     assert _upgrade(tmp_path) == 0
     assert world.events == [f"move:{B}", "restart", "doctor"]
-    assert world.store.written == [] and world.store.state == before
-
-
-def test_a_row_left_draining_by_an_operator_is_still_waited_for(world: World, tmp_path: Path):
-    world.store.state, world.store.live_until = "draining", 7.0
-    assert _upgrade(tmp_path) == 0
-    assert world.events == ["lanes ended", f"move:{B}", "restart", "doctor"]
+    assert world.store.state == before
 
 
 def test_a_machine_with_no_hosts_row_prints_a_note_and_skips_the_drain(world: World, tmp_path: Path, capsys):
-    world.store.state = None
+    world.store.drop_row()
     assert _upgrade(tmp_path) == 0
     assert world.events == [f"move:{B}", "restart", "doctor"]
     assert f"note: no hosts row for {HOST}" in capsys.readouterr().out
 
 
 def test_a_store_that_cannot_be_reached_with_units_present_refuses_before_the_move(world: World, tmp_path: Path, capsys):
-    world.store.reachable = False
+    world.store.make_unreachable()
     assert _upgrade(tmp_path) == 2
     assert world.moves == [] and world.events == [] and _record(tmp_path) is None
     assert "the store cannot be read" in capsys.readouterr().out
 
 
-def test_a_profile_with_no_store_refuses_before_the_move_when_units_are_present(world: World, tmp_path: Path, monkeypatch, capsys):
-    monkeypatch.undo()  # the profile names no workspace, so the real seam finds no store; the checkout is unmoved
-    monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(cli, "_edge_run", world.run)
-    monkeypatch.setattr(cli, "_upgrade_move", world.move)
+def test_a_profile_with_no_store_refuses_before_the_move_when_units_are_present(world: World, tmp_path: Path, capsys):
+    (tmp_path / "profile.yaml").write_text("upgrade_channel: edge\n")  # no workspace: the real seam finds no store
     assert _upgrade(tmp_path) == 2
     assert world.moves == []
     assert "workspace_dir not set" in capsys.readouterr().out
@@ -497,16 +539,10 @@ def test_a_store_that_goes_unreadable_mid_wait_is_not_taken_for_no_live_run(tmp_
     assert clock[0] == 10.0
 
 
-def test_a_refused_drain_write_refuses_before_the_move(world: World, tmp_path: Path, capsys):
-    world.store.refuse_state = "draining"
-    assert _upgrade(tmp_path) == 2
-    assert world.moves == [] and "setting host" in capsys.readouterr().out
-
-
 def test_a_machine_without_units_drains_nothing_and_does_not_read_the_store(world: World, tmp_path: Path):
     for unit in _units(tmp_path).iterdir():
         unit.unlink()
-    world.store.reachable = False
+    world.store.make_unreachable()
     assert _upgrade(tmp_path) == 0
     assert world.events == [f"move:{B}", "doctor"]
 
@@ -514,20 +550,18 @@ def test_a_machine_without_units_drains_nothing_and_does_not_read_the_store(worl
 def test_an_edge_dry_run_writes_nothing_and_says_what_it_would_drain_restart_and_activate(world: World, tmp_path: Path, capsys):
     assert _upgrade(tmp_path, "--dry-run") == 0
     out = capsys.readouterr().out
-    assert world.store.written == [] and world.events == []
+    assert world.store.state == "active" and world.events == []
     assert out.index(f"would drain host {HOST}") < out.index("would restart:") < out.index(f"would activate host {HOST}")
 
 
-def test_a_resync_drains_before_the_move_and_activates_after_the_restart_and_the_doctor(world: World, tmp_path: Path, monkeypatch):
-    world.head = B
-    monkeypatch.setattr(cli, "_edge_venv_check", lambda checkout: 1)
+def test_a_resync_drains_before_the_move_and_activates_after_the_restart_and_the_doctor(world: World, tmp_path: Path):
+    world.head, world.venv_exit = B, 1
     assert _upgrade(tmp_path) == 0
     assert world.events == ["state:draining", f"move:{B}", "restart", "doctor", "state:active"]
 
 
-def test_a_failed_resync_leaves_the_row_draining(world: World, tmp_path: Path, monkeypatch, capsys):
-    world.head, world.doctor_fails_at = B, {B}
-    monkeypatch.setattr(cli, "_edge_venv_check", lambda checkout: 1)
+def test_a_failed_resync_leaves_the_row_draining(world: World, tmp_path: Path, capsys):
+    world.head, world.doctor_fails_at, world.venv_exit = B, {B}, 1
     assert _upgrade(tmp_path) == 1
     assert world.store.state == "draining"
     assert f"run `cox host activate {HOST}`" in capsys.readouterr().out

@@ -691,12 +691,18 @@ def _edge_drain_io(a: argparse.Namespace) -> DrainIO | None:
             return False, None
         if opened is None:
             return False, None
-        opened[0].close()
-        row = next((r for r in run_store.hosts(runs_dir) if r.get("name") == host), None)
-        return True, None if row is None else str(row["state"])
+        conn, token = opened
+        try:
+            found = conn.execute(f"SELECT state FROM hosts WHERE name = {token}", (host,)).fetchone()
+        except run_store.db_error_types():
+            return True, None  # no hosts table reads as no row, as `run_store.hosts` read it
+        finally:
+            conn.close()
+        return True, None if found is None else str(found["state"])
 
     def live_runs(host: str) -> int | None:
-        # `live_lanes` reads an unreadable store as no lanes; probe the leases first so that never passes for a drained host.
+        # `live_lanes` reads an unreadable store as no lanes and has no connection to share, so the probe is its own open:
+        # an unreadable leases table must never pass for a drained host.
         try:
             opened = run_store.open_store(runs_dir)
             if opened is None:

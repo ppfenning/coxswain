@@ -88,7 +88,7 @@ def line_left_draining(host: str) -> str:
 
 @dataclass(frozen=True)
 class DrainIO:
-    """The edge's four seams, so the loop below runs on literals."""
+    """The edge's five seams, so the loop below runs on literals."""
 
     read_state: Callable[[str], tuple[bool, str | None]]  # (store reachable, the row's state, None with no row)
     live_runs: Callable[[str], int | None]  # None when the lanes could not be read: never counted as no live run

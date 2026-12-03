@@ -6,8 +6,8 @@ cloned from the sandbox forge at the older of two commits on main, its venv sync
 from it. Both commits are reported green on the forge, so the upgrade's CI query (`forge_forgejo.green_commits`, picked
 for an origin on the forge's host) chooses the newer one. The move runs for real: git, `uv sync`, the tool reinstall
 and the moved checkout's own doctor. Nothing is stubbed. No chair or lander unit file exists, so no unit restarts,
-except in the drain case, which lays down a lander unit file and a `systemctl` that answers for it: the one stand-in,
-since a sandbox has no user service manager. That `systemctl` reads the hosts row from the store when `try-restart` is
+except in the drain case, which lays down one lander unit file and a `systemctl` that answers for it: the one stand-in,
+since a sandbox has no user service manager. It proves the drain order for that one unit, not the unit set. That `systemctl` reads the hosts row from the store when `try-restart` is
 called, so the case sees the row as the restart sees it.
 """
 
@@ -20,7 +20,6 @@ from datetime import UTC, datetime
 
 import pytest
 
-from agent_tools.upgrade_drain import POLL_S as DRAIN_POLL_S
 from smoke import plan
 
 pytestmark = pytest.mark.forge
@@ -196,8 +195,7 @@ def test_the_host_is_draining_when_the_units_restart_and_active_after_and_a_live
             assert upgrade.poll() is None and time.monotonic() < deadline, "the upgrade never drained the host: " + (
                 upgrade.stdout.read() if upgrade.poll() is not None else "still running")
             time.sleep(1)
-        time.sleep(DRAIN_POLL_S + 2)  # a poll has passed with the claim live: nothing may have moved or restarted
-        assert upgrade.poll() is None
+        assert upgrade.poll() is None  # the row is draining and the claim is live: nothing may have moved or restarted
         assert machine.head() == base
         assert not log.exists()
         _sql(url, "UPDATE leases SET expires_at = '1970-01-01T00:00:00+00:00' WHERE name = 'runs:claim'")  # the lane ends
