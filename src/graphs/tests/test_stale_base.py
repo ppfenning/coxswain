@@ -109,20 +109,8 @@ def test_settled_reason_names_the_task_and_the_passing_checks():
     )
 
 
-def test_failing_check_reason_names_the_check_its_command_and_its_output():
-    rows = [{"name": "verify-1", "cmd": "pytest -q", "passed": False, "exit_code": 1, "output_tail": "1 failed"}]
-    assert failing_check_reason("t1", rows, ()) == (
-        "t1: the build produced no change and the check fails on the branch as it stands:\n"
+def test_failing_check_reason_carries_the_prefix_the_task_and_the_feedback():
+    assert failing_check_reason("t1", "verify-1: pytest -q\nexit 1\n1 failed") == (
+        "empty build: t1: the build produced no change and the check fails on the branch as it stands:\n"
         "verify-1: pytest -q\nexit 1\n1 failed"
     )
-
-
-def test_failing_check_reason_scrubs_a_secret_from_the_output():
-    rows = [{"name": "verify-1", "cmd": "x", "passed": False, "exit_code": 1, "output_tail": "token hunter2-secret-value"}]
-    reason = failing_check_reason("t1", rows, ("hunter2-secret-value",))
-    assert "hunter2-secret-value" not in reason
-    assert "verify-1" in reason and "patch_empty" not in reason
-
-
-def test_failing_check_reason_with_no_rows_says_no_check_ran():
-    assert failing_check_reason("t1", [], ()) == "t1: the build produced no change and no check ran"

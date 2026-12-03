@@ -17,7 +17,7 @@ from core.phase_hold import phase_holds
 from graphs._contract import proposal
 from graphs.delivery.repo_layout import repo_key
 from harness import rescue_select
-from harness.artifacts import tail_secrets
+from harness.artifacts import scrub, tail_secrets
 from harness.base_check import stale_base_stop
 from harness.base_sync import fetch_origin, merge_in
 from harness.cause_rule import is_auth_failure
@@ -915,6 +915,8 @@ def run_phase_tasks(
                 wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
             )
             # A build with nothing to change whose own checks pass on the phase branch is settled, not quarantined.
+            # With no verify command, or no check row back, nothing shows the branch satisfies the task, so the raw
+            # `patch_empty` failure stands: deliberate, there is no check to name.
             verify = verify_of(by_id, failed) if empty and not missing else []
             reason = stale_reason if missing else failure
             if verify:
@@ -928,8 +930,8 @@ def run_phase_tasks(
                         epic_log.info("settled %s: %s", failed, settled)
                         continue
                     epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
-                else:
-                    reason = failing_check_reason(failed, rows, tail_secrets(ctx.artifacts))
+                elif rows:
+                    reason = failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,

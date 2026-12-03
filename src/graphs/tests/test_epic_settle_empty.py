@@ -6,7 +6,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from harness import store_queue
+from harness.cause_rule import classify_cause
+from harness.stale_base import failing_check_reason
 from harness.store_migrate import open_store
 from harness.store_write import Store
 from tests.test_epic_driver import cart, drive, initiative, repo  # noqa: F401 -- cart and repo are fixtures
@@ -51,6 +55,8 @@ def test_a_patch_empty_build_whose_check_fails_is_quarantined_naming_the_check(r
     assert "verify-1" in entry["reason"]
     assert "marker-xyz" in entry["reason"]
     assert "patch_empty" not in entry["reason"]
+    assert entry["reason"].startswith("empty build:")
+    assert classify_cause(entry["kind"], entry["reason"]) == "ticket"
     assert "settled_reason" not in (_row(store).get("extra") or {})
     attempt = store.conn.query_one(f"SELECT kind, reason FROM attempts WHERE task_id = '{TASK}'")
     assert attempt[0] == "no_work"
@@ -62,4 +68,22 @@ def test_a_patch_empty_build_with_no_verify_commands_is_still_quarantined(repo, 
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "no_work"
-    assert "patch_empty" in entry["reason"]
+    # Deliberate: with no verify command nothing shows the branch satisfies the task, so the raw failure stands.
+    assert "patch_empty" in entry["reason"] and not entry["reason"].startswith("empty build:")
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "usage limit reached",
+        "Not logged in",
+        "Invalid API key",
+        "patch did not apply: x",
+        "configured check failed: y",
+        "worktree b could not be created",
+    ],
+)
+def test_a_failing_check_whose_output_prints_a_harness_marker_is_still_the_tickets(output) -> None:
+    reason = failing_check_reason("t1", f"verify-1: pytest -q\nexit 1\n{output}")
+    assert classify_cause("no_work", reason) == "ticket"
+    assert classify_cause("no_work", output) in ("harness", "code")  # the same text bare keeps its own rule

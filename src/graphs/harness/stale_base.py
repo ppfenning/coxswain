@@ -7,8 +7,6 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Literal
 
 from graphs.delivery.repo_layout import foreign_repo
-from harness.artifacts import scrub
-from harness.checks import check_feedback
 
 _NEW_MARKER = "(new)"
 
@@ -66,12 +64,13 @@ def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
     return f"{task}: the build produced no change and its checks pass: {', '.join(str(r.get('name')) for r in rows)}"
 
 
-def failing_check_reason(task: str, rows: Sequence[Mapping[str, object]], secrets: Sequence[str]) -> str:
-    """The quarantine reason for an empty build whose own checks fail, with `secrets` scrubbed from the output."""
-    head = f"{task}: the build produced no change and"
-    if not rows:
-        return f"{head} no check ran"
-    return scrub(f"{head} the check fails on the branch as it stands:\n{check_feedback(rows)}", secrets)
+# Must equal `harness.cause_rule._EMPTY_BUILD_PREFIX`: the check's own output follows, and must not be read as a harness fault.
+EMPTY_BUILD_PREFIX = "empty build:"
+
+
+def failing_check_reason(task: str, feedback: str) -> str:
+    """The quarantine reason for an empty build whose own checks fail; `feedback` is the failing check's scrubbed output."""
+    return f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the check fails on the branch as it stands:\n{feedback}"
 
 
 # Must equal `harness.cause_rule._WRONG_REPOSITORY_PREFIX`, which imports nothing from here.
