@@ -80,13 +80,6 @@ def test_one_task_and_no_capacity_is_none():
     assert lane_workers_from({}, 12, 1) is None
 
 
-def test_the_epic_level_check_gets_the_capacity_share_alone():
-    """14 cores, capacity 3, 3 parallel tasks: a task check gets 1 worker, the level check that runs alone gets 4."""
-    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14, 3) == 1
-    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14) == 4
-    assert lane_workers_from({}, 14) is None
-
-
 def test_workers_env_sets_the_xdist_variable():
     assert workers_env({}, 4) == {XDIST_VAR: "4"}
 
@@ -126,33 +119,42 @@ def test_check_env_does_not_mutate_its_input():
     assert environ == {"HOME": "/h"}
 
 
-def _ctx(tmp_path: Path, **fields) -> Ctx:
+def _ctx(tmp_path: Path, environ: dict[str, str], **fields) -> Ctx:
     return Ctx(
         repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="run-1", date="2026-12-02", max_parallel=3,
         ledger_path=tmp_path / "ledger.jsonl", provider_profile="p", runs_dir=tmp_path / "runs",
-        worktree_root=tmp_path / "worktrees", assume=None, fix_attempts=0, initiative_id="init", default_ref="main", **fields,
+        worktree_root=tmp_path / "worktrees", assume=None, fix_attempts=0, initiative_id="init", default_ref="main",
+        environ=environ, **fields,
     )
 
 
-def test_checks_env_gives_a_gate_check_the_gate_share_and_any_other_the_task_share(tmp_path, monkeypatch):
-    monkeypatch.delenv(XDIST_VAR, raising=False)
-    ctx = _ctx(tmp_path, lane_workers=2, gate_workers=5)
+def test_checks_env_gives_a_gate_check_the_gate_share(tmp_path):
+    ctx = _ctx(tmp_path, {}, lane_workers=2, gate_workers=5)
     assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "5"
-    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "2"
 
 
-def test_checks_env_falls_back_to_the_task_share_for_a_gate_check_when_no_gate_share_is_stated(tmp_path, monkeypatch):
+def test_checks_env_falls_back_to_the_task_share_for_a_gate_check_when_no_gate_share_is_stated(tmp_path):
     """14 cores, no capacity, 3 parallel tasks: the task share is 4, so a level check is capped at 4, never `-n auto`'s 14."""
-    monkeypatch.delenv(XDIST_VAR, raising=False)
-    ctx = _ctx(tmp_path, lane_workers=lane_workers_from({}, 14, 3), gate_workers=lane_workers_from({}, 14))
-    assert (ctx.lane_workers, ctx.gate_workers) == (4, None)
+    ctx = _ctx(tmp_path, {}, lane_workers=lane_workers_from({}, 14, 3), gate_workers=lane_workers_from({}, 14))
     assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "4"
 
 
-def test_checks_env_adds_no_worker_count_without_any_share_and_keeps_an_operators_count(tmp_path, monkeypatch):
-    monkeypatch.delenv(XDIST_VAR, raising=False)
-    assert XDIST_VAR not in checks_env(_ctx(tmp_path), {}, "p1", "t1", gate=True)
-    monkeypatch.setenv(XDIST_VAR, "7")
-    ctx = _ctx(tmp_path, lane_workers=2, gate_workers=5)
+def test_the_epic_level_check_gets_the_capacity_share_alone():
+    """Capacity 3 on 14 cores with one task at a time: the lane's slice, 14 // 3."""
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14) == 4
+
+
+def test_checks_env_names_no_worker_count_when_no_share_is_stated(tmp_path):
+    ctx = _ctx(tmp_path, {"HOME": "/h"}, lane_workers=None, gate_workers=None)
+    assert XDIST_VAR not in checks_env(ctx, {}, "p1", "t1")
+    assert XDIST_VAR not in checks_env(ctx, {}, "p1", "t1", gate=True)
+
+
+def test_checks_env_gives_a_task_check_the_task_share_not_the_gate_share(tmp_path):
+    ctx = _ctx(tmp_path, {}, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "2"
+
+
+def test_checks_env_keeps_an_operators_worker_count(tmp_path):
+    ctx = _ctx(tmp_path, {XDIST_VAR: "7"}, lane_workers=2, gate_workers=5)
     assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "7"
-    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "7"

@@ -133,6 +133,8 @@ class Ctx:
     fix_attempts: int | None
     initiative_id: str
     default_ref: str
+    # The environment checks start from, read once at the entry point; required, so no check gets a bare child environment.
+    environ: Mapping[str, str] = field(compare=False, repr=False)
     land_at: str = "initiative"
     # The initiative's one branch, from its landing record: set once the run has started the record. Every phase is
     # cut from it, each phase merges back into it when built, and its tip is what the one pull request opens from.

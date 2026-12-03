@@ -781,7 +781,7 @@ def _run_phase_lane(
         check_levels=True,  # the phase model: each `.agent-checks` level at its own gate (the smoke is `_smoke`'s)
         store=store, test_database=cast("Mapping[str, str] | None", test_database_setting(cartridge)),
         # a task check's workers split the cores over every task build this machine runs at once; a gate check's over the lanes
-        lane_workers=task_workers, gate_workers=gate_workers,
+        lane_workers=task_workers, gate_workers=gate_workers, environ=os.environ,
         pool=_pool_setting(enabled=not getattr(args, "no_pool", False), keep=getattr(args, "pool_keep", DEFAULT_POOL_KEEP),
                            worktree_root=worktree_root, landing_areas=cartridge.get("landing_areas")),
         artifacts=artifacts,
@@ -891,6 +891,8 @@ def _run_graph(
             epoch=epoch,
             lease_name=lease_name,
             work_state=work_state,
+            cores=os.cpu_count() or 1,
+            environ=os.environ,
             base=getattr(args, "base", None),
             **({"only_phases": frozenset(args.phase)} if getattr(args, "phase", None) else {}),
         )

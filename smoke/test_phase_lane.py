@@ -556,5 +556,5 @@ def test_a_lane_with_three_task_threads_spawns_each_task_check_with_a_ninth_of_t
 
     share = max(1, cores // 9)  # 9 task threads over 3 lanes: 3 tasks at once per lane, a ninth of the cores each
     seen = {tuple(line.split()) for line in (marks / "task-workers").read_text(encoding="utf-8").splitlines()}
+    assert 3 * share <= max(cores, 3), (share, cores)  # three tasks at once never ask for more workers than the cores
     assert seen == {("t1", str(share)), ("t2", str(share)), ("t3", str(share))}, seen
-    assert 3 * share <= max(cores, 3), (cores, share)

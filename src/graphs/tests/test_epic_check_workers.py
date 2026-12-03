@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from dataclasses import replace
 
@@ -26,27 +25,16 @@ from harness.resume import load_result
 from tests.test_epic_rescue import PHASE, TASK, _rescue, _setup
 
 PRINT = f'echo "workers=[${XDIST_VAR}]"'
+CORES = 20
+PATH = {"PATH": "/usr/bin:/bin"}  # the one variable a spawned shell needs; nothing of the test runner's own environment
 
 # 3 parallel tasks (`drive`'s default) on 20 cores: a stated capacity of 2 gives a task check 20 // 6 = 3 workers and a
 # check that runs alone 20 // 2 = 10; with none stated a task check gets 20 // 3 = 6, and so does a gate check.
 BOTH = pytest.mark.parametrize(
-    ("capacity", "workers", "gate"),
-    [("2", "3", "10"), (None, "6", "6")],
+    ("environ", "workers", "gate"),
+    [({**PATH, LANE_CAPACITY_VAR: "2"}, "3", "10"), (PATH, "6", "6")],
     ids=["capacity-2-with-3-parallel-on-20-cores", "no-capacity-3-parallel-on-20-cores"],
 )
-
-
-@pytest.fixture(autouse=True)
-def twenty_cores(monkeypatch) -> None:
-    monkeypatch.setattr(os, "cpu_count", lambda: 20)  # the machine's core count, not one of the code's own seams
-    monkeypatch.delenv(LANE_CAPACITY_VAR, raising=False)
-    monkeypatch.delenv(XDIST_VAR, raising=False)
-    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)  # a lane started by an older harness exports its own --basetemp
-
-
-def _stated(monkeypatch, capacity: str | None) -> None:
-    if capacity is not None:
-        monkeypatch.setenv(LANE_CAPACITY_VAR, capacity)
 
 
 def _states_workers(result: dict, workers: str) -> None:
@@ -61,12 +49,11 @@ def _work() -> dict:
 
 
 @BOTH
-def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, monkeypatch, capacity, workers, gate) -> None:  # noqa: F811
-    _stated(monkeypatch, capacity)
+def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, environ, workers, gate) -> None:  # noqa: F811
     fixed = tmp_path / "lint-fix.out"
     cart["landing_areas"]["checks"] = [{"name": "probe", "cmd": PRINT, "fix": f'echo "[${XDIST_VAR}]" > {fixed}'}]
     cart["landing_areas"]["level_checks"] = [{"name": "level", "cmd": PRINT}]
-    result, _ = drive(repo, cart, tmp_path, work=_work())
+    result, _ = drive(repo, cart, tmp_path, work=_work(), cores=CORES, environ=environ)
 
     printed = f"workers=[{workers}]"
     for task in result["tasks"]:
@@ -85,14 +72,13 @@ def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, mo
 
 
 @BOTH
-def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, monkeypatch, capacity, workers, gate) -> None:  # noqa: F811
+def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, environ, workers, gate) -> None:  # noqa: F811
     """The floor's checks run in a scratch worktree named `after`, and nothing captures their output but a file."""
-    _stated(monkeypatch, capacity)
     seen = tmp_path / "seen.log"
     cmd = f'echo "$(pwd -P) [${XDIST_VAR}]" >> {seen}; {sys.executable} check.py'
     cart["landing_areas"]["checks"] = [{"name": "lint", "cmd": cmd}]
     runner = Runner(_trim_patches(), style={_TRIM_PHASE: _DELETE_BENCH_TXT})
-    result, _ = drive(repo, _with_style(cart), tmp_path, runner=runner, work=initiative(two_phases=False))
+    result, _ = drive(repo, _with_style(cart), tmp_path, runner=runner, work=initiative(two_phases=False), cores=CORES, environ=environ)
 
     assert result["phases"][0]["trim"] == "trim: 1 lines removed"
     floor = [line for line in seen.read_text().splitlines() if line.split()[0].endswith("/after")]
@@ -100,13 +86,12 @@ def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, monkeypatch, c
 
 
 @BOTH
-def test_the_merge_checks_carry_the_cap(repo, cart, tmp_path, monkeypatch, capacity, workers, gate) -> None:  # noqa: F811
+def test_the_merge_checks_carry_the_cap(repo, cart, tmp_path, environ, workers, gate) -> None:  # noqa: F811
     """The merged tree's level checks are spawned as a task check is, with the task share."""
-    _stated(monkeypatch, capacity)
     seen = tmp_path / "merge-seen.out"
     cart["landing_areas"]["level_checks"] = [{"name": "level", "cmd": f'echo "[${XDIST_VAR}]" > {seen}'}]
     ctx, _, _ = _setup(repo, cart, tmp_path, new_file_patch("t1-probe.txt"))
-    ctx = replace(ctx, lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1, 3), gate_workers=lane_workers_from(os.environ, os.cpu_count() or 1))
+    ctx = replace(ctx, lane_workers=lane_workers_from(environ, CORES, 3), gate_workers=lane_workers_from(environ, CORES), environ=environ)
 
     merge = _merge_checks(ctx, PHASE)
     assert merge is not None
@@ -115,12 +100,11 @@ def test_the_merge_checks_carry_the_cap(repo, cart, tmp_path, monkeypatch, capac
 
 
 @BOTH
-def test_the_rescue_checks_carry_the_cap(repo, cart, tmp_path, monkeypatch, capacity, workers, gate) -> None:  # noqa: F811
-    _stated(monkeypatch, capacity)
+def test_the_rescue_checks_carry_the_cap(repo, cart, tmp_path, environ, workers, gate) -> None:  # noqa: F811
     cart["landing_areas"]["checks"] = [{"name": "probe", "cmd": PRINT}]
     ctx, item, _ = _setup(repo, cart, tmp_path, new_file_patch("t1-probe.txt"))
     # `rescue_task` skips `drive`, so derive the field as `run_epic` does, for 3 parallel tasks.
-    ctx = replace(ctx, lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1, 3))
+    ctx = replace(ctx, lane_workers=lane_workers_from(environ, CORES, 3), environ=environ)
 
     assert _rescue(ctx, item, Runner({}))["status"] == "approved"
     (row,) = load_result(ctx.runs_dir, "rescue-1", PHASE, TASK)["evidence"]

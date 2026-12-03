@@ -368,6 +368,8 @@ class LimitStopBuild(Runner):
 
 
 STORE_OPENED_AT = "2026-09-01T00:00:00+00:00"
+# The environment a driven run starts its checks from: a literal, so no test reads the process environment by accident.
+CHECKS_ENVIRON = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
 
 SPECS = {
     "lifecycle": GraphSpec(name="lifecycle", graph_name="lifecycle-propose", run=lifecycle_propose.run),
@@ -382,6 +384,7 @@ def drive(
     runner = runner or Runner(patches if patches is not None else {t: new_file_patch(f"{t}.txt") for t in TASK_IDS})
     if "store" not in extra:
         extra["store"] = Store(open_store("sqlite:///:memory:", STORE_OPENED_AT))
+    extra = {"cores": 1, "environ": CHECKS_ENVIRON, **extra}
     result = run_epic(
         initiative=work if work is not None else initiative(),
         repo=repo,
@@ -2344,7 +2347,7 @@ def _budget_ctx(repo, cart, store=None, *, date="2026-09-28"):
         repo=repo, cartridge=cart, runner=None, specs={}, run_id="r", date=date,
         max_parallel=1, ledger_path=Path("/tmp/ledger.jsonl"), provider_profile="p",
         runs_dir=Path("/tmp/runs"), worktree_root=Path("/tmp/worktrees"), assume=None,
-        fix_attempts=None, initiative_id="i", default_ref="HEAD", store=store,
+        fix_attempts=None, initiative_id="i", default_ref="HEAD", environ={}, store=store,
     )
 
 
@@ -2398,7 +2401,7 @@ def test_a_repo_without_the_file_gets_only_the_cartridges_checks(repo, cart) -> 
         repo=repo, cartridge=cart, runner=None, specs={}, run_id="r", date="d",
         max_parallel=1, ledger_path=Path("/tmp/ledger.jsonl"), provider_profile="p",
         runs_dir=Path("/tmp/runs"), worktree_root=Path("/tmp/worktrees"), assume=None,
-        fix_attempts=None, initiative_id="i", default_ref="HEAD",
+        fix_attempts=None, initiative_id="i", default_ref="HEAD", environ={},
     )
     assert ctx.checks == cart["landing_areas"]["checks"]
 
@@ -2482,7 +2485,7 @@ def test_open_phase_worktree_prunes_a_stale_registration_before_opening(repo, ca
         repo=repo, cartridge=cart, runner=None, specs={}, run_id="r", date="d",
         max_parallel=1, ledger_path=tmp_path / "ledger.jsonl", provider_profile="p",
         runs_dir=tmp_path / "runs", worktree_root=tmp_path / "worktrees", assume=None,
-        fix_attempts=None, initiative_id="demo-initiative", default_ref="main",
+        fix_attempts=None, initiative_id="demo-initiative", default_ref="main", environ={},
     )
     ok, detail, _ = open_phase_worktree(ctx, "p1-foundations", "main")
     assert ok, detail

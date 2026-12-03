@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 import types
 from collections.abc import Mapping, Sequence
@@ -762,8 +761,10 @@ def scratch_dir(ctx: Ctx, phase: str, task: str) -> Path:
     return lane_scratch_dir(run_scratch(ctx), phase, task)
 
 
-def checks_env(ctx: Ctx, lane: Mapping[str, str], phase: str, task: str, *, gate: bool = False) -> dict[str, str]:
-    """The process environment with the worker count, the lane variable and a made temp directory (TMPDIR) over it.
+def checks_env(
+    ctx: Ctx, lane: Mapping[str, str], phase: str, task: str, *, gate: bool = False
+) -> dict[str, str]:
+    """`ctx.environ` with the worker count, the lane variable and a made temp directory (TMPDIR) over it.
 
     A gate check (level, smoke, suite) takes `ctx.gate_workers` when the lane states one, else the task share, so a gate
     check never gets more workers than a task check when no capacity is stated and `-n auto` would take every core;
@@ -771,8 +772,8 @@ def checks_env(ctx: Ctx, lane: Mapping[str, str], phase: str, task: str, *, gate
     scratch = scratch_dir(ctx, phase, task)
     scratch.mkdir(parents=True, exist_ok=True)
     count = ctx.gate_workers if gate and ctx.gate_workers is not None else ctx.lane_workers
-    workers = {} if count is None else workers_env(os.environ, count)
-    return {**os.environ, **workers, **lane, **lane_tmp_env(scratch)}
+    workers = {} if count is None else workers_env(ctx.environ, count)
+    return {**ctx.environ, **workers, **lane, **lane_tmp_env(scratch)}
 
 
 class PhaseRunner:
