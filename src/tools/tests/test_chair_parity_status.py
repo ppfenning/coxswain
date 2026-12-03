@@ -112,6 +112,13 @@ def test_an_expired_released_and_absent_lease():
     assert status.lease_line("x", status.kind_standing(None, NOW)) == "x: no lease row"
 
 
+def test_a_lease_beat_reads_as_a_worker_beat_of_the_same_age_does():
+    ninety_min = status.lease_line("x", status.kind_standing(_row("watch", "2026-11-21T10:30:00Z", "2026-11-21T13:00:00Z"), NOW))
+    three_days = status.lease_line("x", status.kind_standing(_row("watch", "2026-11-18T12:00:00Z", "2026-11-21T13:00:00Z"), NOW))
+    assert "beat 1h30m ago" in ninety_min
+    assert "beat 3d00h ago" in three_days
+
+
 def test_the_status_names_every_kind_the_chair_lease_the_units_and_what_is_not_running():
     queued = frozenset(QUEUE_KINDS)
     rows = [_row(k, "2026-11-21T11:59:58Z", "2026-11-21T12:00:58Z") for k in QUEUE_KINDS if k != "decompose"]
