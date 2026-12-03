@@ -809,6 +809,9 @@ def _attempt(lane: Lane, task: str, base: str, rebuild: bool = False) -> Rolled:
             return False, "the lane is stopping"
         phase = lane.claim.phase
         record = build_task(tctx, phase=phase, task=task, result=result, verify=verify_of(lane.items, task))
+        for row in record["evidence"]:  # the record's timeouts row is read in the run log, as the lane keeps no evidence
+            if row.get("check") == "checks:timeouts":
+                lane.log(f"lane: {task}: {row['check']}: {row.get('output', '')}")
         checked = json.loads(json.dumps(with_checks(result, record.get("checks") or [], lane.ctx.run_id), default=str))
         if not lane.put(_rows_of(lane, checked, task, started, ident), checked):
             return False, "the claim was lost"

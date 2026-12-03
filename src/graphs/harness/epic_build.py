@@ -108,12 +108,17 @@ def _gate_checks(
     )
 
 
-def timeout_scale_rows(factor: float, problem: str) -> list[dict[str, object]]:
-    """The one `checks:timeouts` evidence row a scaled or misstated factor earns; none for 1.0 with no problem."""
-    if factor == 1.0 and not problem:
+def timeout_scale_rows(
+    factor: float, problem: str, grants: Sequence[tuple[str, int]] = ()
+) -> list[dict[str, object]]:
+    """The one `checks:timeouts` evidence row a scaled or misstated factor, or a check given the smoke suite's
+    timeout (`grants`: its name and the seconds it got), earns; none for 1.0 with no problem and no grant."""
+    scaled = [] if factor == 1.0 and not problem else [
+        f"the task checks' timeouts are scaled by {factor:g}" + (f": {problem}" if problem else "")]
+    given = [f"check {name!r} took the smoke suite's timeout and got {seconds} seconds" for name, seconds in grants]
+    if not scaled and not given:
         return []
-    return [{"check": "checks:timeouts",
-             "output": f"the task checks' timeouts are scaled by {factor:g}" + (f": {problem}" if problem else "")}]
+    return [{"check": "checks:timeouts", "output": "; ".join(scaled + given)}]
 
 
 def _scaled_gate_checks(
@@ -126,12 +131,13 @@ def _scaled_gate_checks(
     log_prefix: str,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     """`_gate_checks` with the worker's `lane_smoke.SCALE_VAR` factor on each timeout: (results, `checks:timeouts` rows).
-    A whole-smoke check with no mark first takes the phase smoke's timeout (`level_checks`).
-    Results keep the unscaled names and commands, and the reuse ledger keys on them."""
+    A whole-smoke check first takes the phase smoke's timeout (`level_checks`) when its own is smaller, then the factor
+    multiplies it. Results keep the unscaled names and commands, and the reuse ledger keys on them."""
     factor, problem = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
-    timed = lane_smoke.scale_timeouts(lane_smoke.with_suite_timeout(checks, level_checks), factor)
+    granted = lane_smoke.with_suite_timeout(checks, level_checks)
+    timed = lane_smoke.scale_timeouts(granted, factor)
     results = _gate_checks(worktree, timed, env=env, log_dir=log_dir, log_prefix=log_prefix)
-    return results, timeout_scale_rows(factor, problem)
+    return results, timeout_scale_rows(factor, problem, lane_smoke.suite_timeout_grants(checks, granted, timed))
 
 
 def _reused_names(results: Sequence[Mapping[str, object]]) -> list[str]:

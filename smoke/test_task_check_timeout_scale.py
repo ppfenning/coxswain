@@ -62,10 +62,10 @@ def test_the_same_task_check_passes_when_the_worker_scales_its_timeouts_by_three
     assert (row["state"], row["outcome"]) == ("finished", "approved"), row
 
 
-def test_a_whole_smoke_task_check_with_no_mark_takes_the_phase_smokes_timeout_not_600(lane_machine):
+def test_a_phase_smoke_mark_below_the_default_never_shortens_a_whole_smoke_task_check(lane_machine):
     """The task level lists a whole-smoke command with no mark; the phase level lists it under a lowered mark of 2
-    seconds. The stand-in suite sleeps 4 seconds, so the 600 s default would let it pass; the phase smoke's own
-    timeout kills it, with no scale set."""
+    seconds. The task check takes the larger of the two, so the stand-in suite that sleeps 4 seconds keeps the 600 s
+    default and passes, with no scale set. The phase smoke itself still runs under its own 2 second mark."""
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     shim = repo.path / "bin" / "pytest"
     shim.parent.mkdir()
@@ -81,6 +81,52 @@ def test_a_whole_smoke_task_check_with_no_mark_takes_the_phase_smokes_timeout_no
 
     run_id = _row(sandbox)["run_id"]
     suite = _slow_results(sandbox, run_id, SUITE)
-    assert suite and all((r["passed"], r["outcome"]) == (False, "timed_out") for r in suite), suite
+    assert len(suite) == 3 and all((r["passed"], r["outcome"]) == (True, "passed") for r in suite), suite
     log = _run_log(sandbox, run_id)
-    assert f"timed out after {MARK_S}s" in log and "timed out after 600s" not in log, log
+    assert "checks:timeouts" not in log and "timed out after 600s" not in log, log
+
+
+PHASE_MARK_S = 2400  # the phase smoke's mark: the figure a whole-smoke task check takes
+
+
+def _whole_smoke_levels(sandbox, repo, launchable) -> None:
+    """The task level runs the smoke directory whole with no mark; the phase level runs it under `PHASE_MARK_S`. The
+    repository holds a trivial passing test file there, and `bin/pytest` stands in for the runner and passes at once."""
+    shim = repo.path / "bin" / "pytest"
+    shim.parent.mkdir()
+    shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    shim.chmod(0o755)
+    trivial = repo.path / "smoke" / "test_trivial.py"
+    trivial.parent.mkdir(exist_ok=True)
+    trivial.write_text("def test_it_passes():\n    assert True\n", encoding="utf-8")
+    (repo.path / ".agent-checks").write_text(
+        f"# level: task\n{SUITE}\n# level: phase\n{SUITE} # timeout: {PHASE_MARK_S}\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks", "bin/pytest", "smoke/test_trivial.py")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "the task and phase levels")
+    sandbox.git(repo.path, "push", "--quiet", "origin", f"main:refs/heads/{lanes.INIT}")  # the lane's tree has the shim
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+
+
+def _timeouts_rows(sandbox, run_id: str) -> list[str]:
+    """The `checks:timeouts` evidence rows of the run's tasks, which the lane writes to the run log as it reads them."""
+    return [line for line in _run_log(sandbox, run_id).splitlines() if ": checks:timeouts: " in line]
+
+
+def test_a_whole_smoke_task_check_names_the_phase_smokes_timeout_in_its_timeouts_row(lane_machine):
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    _whole_smoke_levels(sandbox, repo, launchable)
+    Worker(sandbox, {k: v for k, v in env.items() if k != SCALE_VAR}, "once", "--name", name).finished()
+
+    rows = _timeouts_rows(sandbox, _row(sandbox)["run_id"])
+    given = f"check {SUITE!r} took the smoke suite's timeout and got {PHASE_MARK_S} seconds"
+    assert len(rows) == 3 and all(given in r for r in rows), rows
+
+
+def test_the_workers_factor_multiplies_the_phase_smokes_timeout_in_the_row(lane_machine):
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    _whole_smoke_levels(sandbox, repo, launchable)
+    Worker(sandbox, {**env, SCALE_VAR: "3"}, "once", "--name", name).finished()
+
+    rows = _timeouts_rows(sandbox, _row(sandbox)["run_id"])
+    given = f"check {SUITE!r} took the smoke suite's timeout and got {PHASE_MARK_S * 3} seconds"
+    assert len(rows) == 3 and all(given in r and "scaled by 3" in r for r in rows), rows
