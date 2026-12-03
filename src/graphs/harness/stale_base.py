@@ -54,17 +54,23 @@ def stale_base_reason(task: str, missing: Iterable[str]) -> str:
 SettleVerdict = Literal["satisfied", "failed"]
 
 
-def settle_verdict(rows: Sequence[Mapping[str, object]]) -> tuple[SettleVerdict, str | None]:
-    """`satisfied` when every check row passed, else `failed` naming the first failing check."""
-    if not rows:
-        return "failed", "no check ran"
-    failing = next((r for r in rows if not r.get("passed")), None)
-    return ("satisfied", None) if failing is None else ("failed", str(failing.get("name")))
+def settle_verdict(rows: Sequence[Mapping[str, object]]) -> SettleVerdict:
+    """`satisfied` when at least one check ran and every row passed, else `failed`."""
+    return "satisfied" if rows and all(r.get("passed") for r in rows) else "failed"
 
 
 def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
     """The reason a task is dropped as already satisfied: no change was built and these checks pass."""
     return f"{task}: the build produced no change and its checks pass: {', '.join(str(r.get('name')) for r in rows)}"
+
+
+# Must equal `harness.cause_rule._EMPTY_BUILD_PREFIX`: the check's own output follows, and must not be read as a harness fault.
+EMPTY_BUILD_PREFIX = "empty build:"
+
+
+def failing_check_reason(task: str, feedback: str) -> str:
+    """The quarantine reason for an empty build whose own checks fail; `feedback` is the failing check's scrubbed output."""
+    return f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the check fails on the branch as it stands:\n{feedback}"
 
 
 # Must equal `harness.cause_rule._WRONG_REPOSITORY_PREFIX`, which imports nothing from here.

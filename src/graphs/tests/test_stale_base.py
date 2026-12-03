@@ -1,5 +1,6 @@
 from harness.stale_base import (
     WRONG_REPOSITORY_PREFIX,
+    failing_check_reason,
     is_patch_empty,
     missing_paths,
     settle_verdict,
@@ -90,15 +91,26 @@ _PASS = [{"name": "verify-1", "passed": True}, {"name": "verify-2", "passed": Tr
 
 
 def test_passing_rows_are_satisfied():
-    assert settle_verdict(_PASS) == ("satisfied", None)
+    assert settle_verdict(_PASS) == "satisfied"
 
 
-def test_a_failing_row_names_the_first_failing_check():
+def test_a_failing_row_is_failed():
     rows = [_PASS[0], {"name": "verify-2", "passed": False}, {"name": "verify-3", "passed": False}]
-    assert settle_verdict(rows) == ("failed", "verify-2")
+    assert settle_verdict(rows) == "failed"
+
+
+def test_no_check_rows_is_failed():
+    assert settle_verdict([]) == "failed"
 
 
 def test_settled_reason_names_the_task_and_the_passing_checks():
     assert settled_reason("t1-probe", _PASS) == (
         "t1-probe: the build produced no change and its checks pass: verify-1, verify-2"
+    )
+
+
+def test_failing_check_reason_carries_the_prefix_the_task_and_the_feedback():
+    assert failing_check_reason("t1", "verify-1: pytest -q\nexit 1\n1 failed") == (
+        "empty build: t1: the build produced no change and the check fails on the branch as it stands:\n"
+        "verify-1: pytest -q\nexit 1\n1 failed"
     )
