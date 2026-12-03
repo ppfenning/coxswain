@@ -109,6 +109,7 @@ from agent_tools.dash_run_end import End, run_end
 from agent_tools.dash_spend_series import spend_series as _spend_series
 from agent_tools.dash_transcript_cursor import CursorState
 from agent_tools.draft_list import read_drafts
+from harness.worker_identity import worker_view
 
 
 def _lanes_by_host(
@@ -376,6 +377,35 @@ def _schedule_edge(runs_dir: Path) -> dict | None:
         return None
     schedule = raw.get("schedule") if isinstance(raw, dict) else None
     return schedule if isinstance(schedule, dict) else None
+
+
+def _workers_v1(rows: Sequence[Mapping], now: str) -> list[dict]:
+    """Pure. One standing row per stored worker row at the store's `now`: `beat_age_s` is None for an unreadable beat."""
+    views = [worker_view(row, now) for row in rows]
+    return [
+        {
+            "name": str(row.get("name") or ""),
+            "state": view["state"],
+            "lanes": int(str(row.get("lanes") or 0)),
+            "counted_lanes": view["counted_lanes"],
+            "beat_at": str(row.get("beat_at") or ""),
+            "beat_age_s": view["beat_age_s"],
+            "machine_id": str(row.get("machine_id") or ""),
+        }
+        for row, view in zip(rows, views, strict=True)
+    ]
+
+
+def _workers_edge(runs_dir: Path) -> list[dict] | None:
+    """Edge, read-only. The worker standing rows, aged by the store's own clock as `cox worker status` ages them, on a
+    store that is checked, never migrated. None when the store cannot be read: the key is then absent, so a dash never
+    shows no workers for a store it could not read."""
+    from agent_tools import worker_ports
+
+    try:
+        return _workers_v1(*worker_ports.read_workers(runs_dir))
+    except Exception:  # the workers are garnish: an unread store leaves the key out and must not take the feed down
+        return None
 
 
 def _chair_record(runs_dir: Path) -> dict:
@@ -837,6 +867,8 @@ def _build(
         schedule=_schedule_edge(runs_dir),
         # Read on every refresh, not held: the section fingerprints do not stat the logs it counts.
         health=_health(work_dir, runs_dir),
+        # Read on every refresh, not held: the section fingerprints do not stat the workers table.
+        workers=_workers_edge(runs_dir),
     )
 
 
