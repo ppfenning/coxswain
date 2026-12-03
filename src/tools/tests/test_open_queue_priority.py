@@ -4,6 +4,7 @@ from agent_tools.open_queue_priority import (
     format_listing,
     open_queue,
     open_rows,
+    pinned_ids,
     target_for_bottom,
     target_for_down,
     target_for_top,
@@ -112,3 +113,33 @@ def test_unknown_initiative_has_priority_zero():
 
 def test_format_listing_lines():
     assert format_listing(open_queue(MIXED)) == ["5  b  1", "5  d  1", "3  a  1", "1  c  1"]
+
+
+PINNED = [
+    Row("low", "task", "ready", 1, True),
+    Row("high", "task", "ready", 5),
+]
+
+
+def test_a_pinned_low_priority_initiative_sorts_before_a_higher_unpinned_one():
+    assert open_queue(PINNED) == [(1, "low", 1), (5, "high", 1)]
+
+
+def test_pinned_initiatives_order_by_priority_then_id_ahead_of_the_rest():
+    rows = [
+        Row("z", "task", "ready", 2, True),
+        Row("a", "task", "ready", 2, True),
+        Row("m", "task", "ready", 3, True),
+        Row("top", "task", "ready", 9),
+    ]
+    assert open_queue(rows) == [(3, "m", 1), (2, "a", 1), (2, "z", 1), (9, "top", 1)]
+
+
+def test_the_listing_marks_the_pinned_line():
+    assert format_listing(open_queue(PINNED), pinned_ids(PINNED)) == ["1  low  1  [pinned]", "5  high  1"]
+
+
+def test_a_pin_ends_with_the_initiatives_last_open_row():
+    landed = [Row("low", "task", "done", 1, True), Row("high", "task", "ready", 5)]
+    assert open_queue(landed) == [(5, "high", 1)]
+    assert pinned_ids(landed) == frozenset()

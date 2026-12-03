@@ -97,7 +97,7 @@ def test_a_pin_set_from_the_cli_is_read_by_the_chair_listed_and_cleared_when_the
     assert chair_read_phase_queue.initiative_pins(run_store.read_queue(ws / "runs")) == ["alpha"]
     assert _run(profile) == 0
     listing = capsys.readouterr().out.splitlines()
-    assert listing == ["9  beta  1", "0  alpha  1  [pinned]"]
+    assert listing == ["0  alpha  1  [pinned]", "9  beta  1"]
 
     for row in _stored(ws).values():
         assert run_store.upsert_row(ws / "runs", {**row, "state": "done"})
