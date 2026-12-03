@@ -7,10 +7,12 @@ import dataclasses
 import datetime
 import json
 import math
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from agent_tools.cli_common import _profile_path, _read_text_or_none
-from agent_tools.cli_lazy import pacing, route, run_store, usage_meter, usage_window
+from agent_tools.cli_lazy import chair_capacity, pacing, route, run_store, usage_meter, usage_window
 
 _USAGE_ASSESS_EXIT = {"go": 0, "go_degraded": 0, "hold": 3, "stop": 4}
 
@@ -47,33 +49,30 @@ def _weekly_pace_lanes(
     return tuple((float(a), float(b)) for a, b in raw) if ok else default
 
 
-def _resolved_pacing_policy(runs_dir: Path) -> pacing.Policy:
-    """The cartridge's resolved `policy.pacing`, read from
-    `<runs_dir>/policy.pacing.json` when a landing step has dropped one there;
+def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object] | None = None) -> pacing.Policy:
+    """The cartridge's resolved `policy.pacing`. With a `profile`, the team cartridge and its `extends` chain win key
+    by key over `<runs_dir>/policy.pacing.json`; nothing is written. Without one, only
+    the file is read, when a landing step has dropped one there;
     the unmeasured-and-uncapped `usage_window.DEFAULT_POLICY` when the file is
     absent, unreadable, or not a mapping — same skip-not-raise contract as
     `records.ceiling_for`'s own `<run_id>.ceiling.json` handling. A key the
-    file omits falls back to the matching `DEFAULT_POLICY` field, not to a
+    mapping omits falls back to the matching `DEFAULT_POLICY` field, not to a
     guess. A malformed `weekly_target_fraction` or `weekly_pace_lanes` also
     falls back; the ladder falls back whole. The file's `max_in_flight` is not a `Policy` field: `chair run`
     reads it as its lane cap after the team cartridge's (`_chair_max_in_flight`, 3 when absent)."""
     default = usage_window.DEFAULT_POLICY
-    text = _read_text_or_none(runs_dir / "policy.pacing.json")
-    if text is None:
-        return default
-    try:
-        raw = json.loads(text)
-    except json.JSONDecodeError:
-        return default
-    if not isinstance(raw, dict):
-        return default
+    raw: dict[str, Any]  # values stay as the file or cartridge gave them; `_number_or` falls back on a malformed one
+    if profile is None:
+        raw = chair_capacity.pacing_file(runs_dir)
+    else:
+        raw, _ = chair_capacity.chair_pacing(runs_dir, profile)
     return pacing.Policy(
         pace_thresholds=tuple(raw.get("pace_thresholds", default.pace_thresholds)),
         tier_ladder=tuple(raw.get("tier_ladder", default.tier_ladder)),
         effort_ladder=tuple(raw.get("effort_ladder", default.effort_ladder)),
-        min_headroom_usd=float(raw.get("min_headroom_usd", default.min_headroom_usd)),
-        hard_stop_fraction=float(raw.get("hard_stop_fraction", default.hard_stop_fraction)),
-        weekly_hard_stop_fraction=float(raw.get("weekly_hard_stop_fraction", default.weekly_hard_stop_fraction)),
+        min_headroom_usd=_number_or(raw.get("min_headroom_usd"), default.min_headroom_usd),
+        hard_stop_fraction=_number_or(raw.get("hard_stop_fraction"), default.hard_stop_fraction),
+        weekly_hard_stop_fraction=_number_or(raw.get("weekly_hard_stop_fraction"), default.weekly_hard_stop_fraction),
         weekly_target_fraction=_number_or(raw.get("weekly_target_fraction"), default.weekly_target_fraction),
         weekly_pace_lanes=_weekly_pace_lanes(raw.get("weekly_pace_lanes"), default.weekly_pace_lanes),
     )
@@ -147,6 +146,7 @@ def _profile_month(runs_dir, profile: dict, now: datetime.datetime, min_elapsed_
 def _usage_assessment(
     runs_dir, window_ceiling_usd: float | None = None, weekly_ceiling_usd: float | None = None,
     weekly_reset: str | None = None, monthly_budget_usd: float | None = None, budget_timezone: str | None = None,
+    profile: Mapping[str, object] | None = None,
 ) -> pacing.Assessment:
     """Computed once via the gatherer and shared by every surface that
     narrates it: `usage assess`, `route context`'s docket line, and `route
@@ -156,7 +156,7 @@ def _usage_assessment(
     reset = usage_window.parse_weekly_reset(weekly_reset)
     meter, source = _chair_meter(usage_meter.read(), now, runs_dir)
     _reconcile_ceilings(meter, source, runs_dir)
-    policy = _resolved_pacing_policy(Path(runs_dir))
+    policy = _resolved_pacing_policy(Path(runs_dir), profile)
     month = _month_for(runs_dir, now, monthly_budget_usd, budget_timezone, weekly_reset, policy.min_elapsed_fraction)
     if (
         monthly_budget_usd is not None and meter is None
@@ -231,7 +231,7 @@ def _usage_assess(a: argparse.Namespace) -> int:
         profile = {}
     result = _usage_assessment(
         a.runs_dir, profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-        profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+        profile.get("monthly_budget_usd"), profile.get("budget_timezone"), profile,
     )
     if a.json:
         d = dataclasses.asdict(result)

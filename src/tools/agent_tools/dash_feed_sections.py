@@ -275,12 +275,21 @@ def _budget_edge(runs_dir: Path, at: datetime) -> dict:
     return _budget_v1(month, budget.rolling_daily_avg(daily, today, 7), budget.rolling_daily_avg(daily, today, 14))
 
 
+def _routing_profile() -> dict | None:
+    """Edge. The parsed routing profile; None when the file is missing, unreadable or unparseable."""
+    try:
+        return route.parse_profile(_profile_path().read_text(encoding="utf-8"))
+    except (OSError, route.ProfileError):
+        return None
+
+
 def _pacing_policy(runs_dir: Path) -> pacing.Policy:
-    """The pacing policy the chair loop enforces, from the loader it uses on the same runs directory."""
+    """The pacing policy the chair loop enforces, from the loader it uses on the same runs directory and the
+    routing profile, so the team cartridge's `policy.pacing` wins over the file."""
     # Deferred: cli.py imports this module, so a top-level import of cli is circular.
     from agent_tools import cli
 
-    return cli._resolved_pacing_policy(Path(runs_dir))
+    return cli._resolved_pacing_policy(Path(runs_dir), _routing_profile())
 
 
 def _hard_stop_fraction(runs_dir: Path) -> float:

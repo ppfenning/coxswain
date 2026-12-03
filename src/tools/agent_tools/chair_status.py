@@ -10,13 +10,14 @@ oldest item to show; the status says so rather than print a zero that would read
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from agent_tools.chair_kinds import LEASE_PREFIX, QUEUE_KINDS
 
-__all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines"]
+__all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines", "weekly_stop_line"]
 
 _RELEASED = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -93,6 +94,14 @@ def lease_line(name: str, standing: Standing) -> str:
 def all_live(queued: frozenset[str], kinds: Mapping[str, Standing]) -> bool:
     """Pure. Whether every listed kind has a live worker: what `cox chair status` exits 0 on."""
     return all(kinds.get(kind, Standing("absent")).state == "live" for kind in queued)
+
+
+def weekly_stop_line(pacing: Mapping[str, object], source: str, default: float) -> str:
+    """Pure. The weekly hard stop and where it comes from: `weekly stop: 98% (cartridge)`. A value that is not a number
+    shows the code default, as the pacing verdict does for none."""
+    value = pacing.get("weekly_hard_stop_fraction")
+    fraction = float(value) if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) else default
+    return f"weekly stop: {fraction:.0%} ({source})"
 
 
 def status_lines(

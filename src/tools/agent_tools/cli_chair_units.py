@@ -256,6 +256,15 @@ def _qu_unit_states(platform: str, home: Path, run: Runner) -> dict[str, str] | 
     return None
 
 
+def _qu_weekly_stop_line(runs_dir: Path, profile: Mapping[str, object] | None) -> str:
+    """Edge. Where the chair's weekly stop comes from now: the cartridge, the cache file, or the code default."""
+    from agent_tools import chair_capacity, usage_window
+    from agent_tools.chair_status import weekly_stop_line
+
+    pacing, source = chair_capacity.chair_pacing(runs_dir, profile or {})
+    return weekly_stop_line(pacing, source, usage_window.DEFAULT_POLICY.weekly_hard_stop_fraction)
+
+
 def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     """Edge. `cox chair status` (`chair_status`): exit 0 when every kind `chair.queues` lists has a live worker, 1 when
     one does not, 2 when the store or the profile cannot be read."""
@@ -266,7 +275,7 @@ def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     from agent_tools.chair_kinds import LEASE_PREFIX
     from agent_tools.cli_runs import _leader_runs_dir_or_refuse
 
-    _profile, runs_dir, refuse_rc = _leader_runs_dir_or_refuse(a)
+    profile, runs_dir, refuse_rc = _leader_runs_dir_or_refuse(a)
     if refuse_rc is not None or runs_dir is None:
         return refuse_rc if refuse_rc is not None else 2
     queued = _qu_queued(a)
@@ -281,7 +290,8 @@ def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     now = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     chair_row = next((r for r in rows if r.name == LEASE_NAME), None)
     kind_rows = [r for r in rows if r.name != LEASE_NAME]
-    print("\n".join(status.status_lines(queued, chair_row, kind_rows, now, _qu_unit_states(sys.platform, Path.home(), run))))
+    lines = status.status_lines(queued, chair_row, kind_rows, now, _qu_unit_states(sys.platform, Path.home(), run))
+    print("\n".join([lines[0], _qu_weekly_stop_line(runs_dir, profile), *lines[1:]]))
     by_kind = {r.name.removeprefix(LEASE_PREFIX): status.kind_standing(r, now) for r in kind_rows}
     return 0 if status.all_live(queued, by_kind) else 1
 

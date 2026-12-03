@@ -47,7 +47,7 @@ def _console_spend(runs_dir: Path, profile: dict, now: datetime.datetime) -> dic
         store_spend=lambda since: run_store.cost_since(runs_dir, since),
         reset=weekly_reset,
     )
-    policy = _resolved_pacing_policy(runs_dir)
+    policy = _resolved_pacing_policy(runs_dir, profile)
 
     def fraction(spent: float, ceiling: float | None) -> float | None:
         return None if not ceiling or ceiling <= 0 else spent / ceiling
