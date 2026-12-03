@@ -318,6 +318,20 @@ def rectify_task(phase: str, tasks: Sequence[Mapping[str, Any]]) -> tuple[str, b
     return ident, False
 
 
+def conflict_note(locations: Sequence[tuple[str, int]]) -> str:
+    """Pure. The prompt block naming each file that holds conflict markers and their 1-based line numbers, one file per
+    line, paths sorted and lines ascending; '' for no locations."""
+    spans: dict[str, set[int]] = {}
+    for path, number in locations:
+        spans.setdefault(path, set()).add(number)
+    if not spans:
+        return ""
+    return "\n".join([
+        "Conflict markers are still in these files, at these lines. The build is refused while any of them remain:",
+        *(f"- {path}: lines {', '.join(str(n) for n in sorted(spans[path]))}" for path in sorted(spans)),
+    ])
+
+
 def rectify_body(branch: str, phase: str, paths: Sequence[str], check_output: str) -> str:
     """The body of a rectify task. It names what to fix and says, first, that nothing already built is to be redone."""
     keep = (
