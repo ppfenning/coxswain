@@ -138,6 +138,8 @@ def test_the_whole_smoke_command_is_recognised_behind_python_dash_m_or_uv_run():
     assert lane_smoke.runs_whole_smoke('python3 -m pytest -q -rs smoke -m "not forge"')
     assert lane_smoke.runs_whole_smoke("python3.12 -m pytest -q smoke/")
     assert lane_smoke.runs_whole_smoke("uv run pytest -q smoke")
+    assert lane_smoke.runs_whole_smoke("uv run --frozen pytest -q smoke")
+    assert not lane_smoke.runs_whole_smoke("uv run --frozen pytest -q smoke/test_x.py")
     assert not lane_smoke.runs_whole_smoke("python -m pytest -q smoke/test_x.py")
     assert not lane_smoke.runs_whole_smoke("python -m pytest -q src/graphs")
     assert not lane_smoke.runs_whole_smoke("python -m pip install smoke")
