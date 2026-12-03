@@ -60,6 +60,8 @@
 "smoke/test_runs_write_commands.py": 8.1,
 "smoke/test_session_databases.py": 12.9,
 "smoke/test_smoke_required.py": 8.5,
+"smoke/test_smoke_timeout_host_fault.py": 20.0,
+"smoke/test_smoke_timeout_scale.py": 30.0,
 "smoke/test_store_additive_newer.py": 3.2,
 "smoke/test_store_backup_pg_dump.py": 1.3,
 "smoke/test_store_notify.py": 9.0,

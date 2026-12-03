@@ -30,6 +30,7 @@ from harness.lane_workers import XDIST_VAR
 from harness.worktree import linked_venv_bin, shared_venv_env
 
 __all__ = [
+    "DEFAULT_CHECK_TIMEOUT_S",
     "HARNESS_FAULT_PREFIX",
     "LEVELS",
     "NEW_MODEL_ONLY",
@@ -59,6 +60,7 @@ __all__ = [
 ]
 
 HARNESS_FAULT_PREFIX = "harness fault:"
+DEFAULT_CHECK_TIMEOUT_S = 600  # a check without its own `# timeout:` gets this many seconds
 _OUTSIDE_SURFACES_PREFIX = "configured check failed outside surfaces: "
 _FAILED_LINE_RE = re.compile(r"^FAILED (\S+?)::", re.MULTILINE)
 _SUMMARY_HEADER = "short test summary info"
@@ -493,7 +495,7 @@ def run_checks(
     worktree: Path,
     checks: Sequence[Mapping[str, Any]],
     *,
-    timeout: int = 600,
+    timeout: int = DEFAULT_CHECK_TIMEOUT_S,
     env: Mapping[str, str] | None = None,
     log_dir: Path | None = None,
     log_prefix: str = "",
