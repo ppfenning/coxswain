@@ -53,6 +53,7 @@
 "smoke/test_phase_lane.py": 214.8,
 "smoke/test_phase_reopen.py": 22.6,
 "smoke/test_phase_review.py": 37.6,
+"smoke/test_rectify_markers.py": 20.0,
 "smoke/test_release_check_no_drift.py": 10.0,
 "smoke/test_release_deploy.py": 0.4,
 "smoke/test_route_write_commands.py": 5.3,
