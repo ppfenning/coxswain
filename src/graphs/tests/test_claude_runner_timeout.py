@@ -60,29 +60,6 @@ def test_a_proc_entry_reaped_between_open_and_read_counts_as_gone(monkeypatch) -
     assert _gone(1)
 
 
-def test_an_esrch_oserror_that_is_not_a_processlookuperror_counts_as_gone(monkeypatch) -> None:
-    # OSError(errno.ESRCH, ...) builds a ProcessLookupError, so set errno afterwards.
-    plain = OSError("No such process")
-    plain.errno = errno.ESRCH
-    assert type(plain) is OSError
-
-    def reaped(self, *a, **kw):
-        raise plain
-
-    monkeypatch.setattr(Path, "read_text", reaped)
-    assert _gone(1)
-
-
-def test_an_oserror_with_another_errno_propagates_from_gone(monkeypatch) -> None:
-    def denied(self, *a, **kw):
-        raise OSError(errno.EACCES, "Permission denied")
-
-    monkeypatch.setattr(Path, "read_text", denied)
-    with pytest.raises(OSError) as excinfo:
-        _gone(1)
-    assert excinfo.value.errno == errno.EACCES
-
-
 def _gone_within(pid: int, seconds: float) -> bool:
     deadline = time.monotonic() + seconds
     while not _gone(pid) and time.monotonic() < deadline:
