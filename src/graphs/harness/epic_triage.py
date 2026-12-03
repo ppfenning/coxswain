@@ -396,11 +396,6 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | Non
     return why
 
 
-def settle_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str) -> str | None:
-    """Drop a task whose build needs no change, keeping `reason` on its row; None when written, else why not."""
-    return drop_task(ctx, items, item, reason)
-
-
 def _folded_section(item: Mapping[str, object]) -> str:
     """This task's scope as the sibling's body carries it: a heading naming the task, then its own body."""
     task = str(item["id"])

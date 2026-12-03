@@ -138,7 +138,6 @@ from harness.epic_triage import (
     read_queue_rows,
     record_triage,
     row_extra,
-    settle_task,
     stale_base_missing,
     ticket_amend_ramp,
     triage_failure_hold,
@@ -926,7 +925,7 @@ def run_phase_tasks(
                 outcome = settle_verdict(rows)
                 if outcome == "satisfied":
                     settled = settled_reason(failed, rows)
-                    if (why := settle_task(ctx, items, by_id[failed], settled)) is None:
+                    if (why := drop_task(ctx, items, by_id[failed], settled)) is None:
                         epic_log.info("settled %s: %s", failed, settled)
                         continue
                     epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
