@@ -832,6 +832,11 @@ def _worker_status(a: argparse.Namespace) -> int:
     return worker_cli.cmd_status(a)
 
 
+def _worker_service(a: argparse.Namespace) -> int:
+    from agent_tools import worker_service
+    return worker_service.cmd_service(a)
+
+
 def _worker_checkout(a: argparse.Namespace) -> int:
     from agent_tools import worker_cli
     return worker_cli.cmd_checkout(a)
