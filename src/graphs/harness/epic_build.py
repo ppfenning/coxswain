@@ -31,7 +31,14 @@ from harness.checks import (
     refix_route,
     run_checks,
 )
-from harness.conflict_markers import is_rectify_task, marked_files, marker_lines, refusal, refusal_check
+from harness.conflict_markers import (
+    conflicted_paths,
+    is_rectify_task,
+    marked_files,
+    marker_lines,
+    refusal,
+    refusal_check,
+)
 from harness.epic_branches import (
     CHECK_FIX_PROMPT,
     IDENTITY,
@@ -400,7 +407,8 @@ def _build_task_checked(
     # A rectify task is built on a merge committed with its markers: a patch that leaves one fails every later check
     # with a syntax error, so refuse it here, naming where. Other tasks are not scanned: a fixture may hold such a line.
     if is_rectify_task(task):
-        left = refusal(marker_lines(marked_files(worktree)))
+        conflicted = conflicted_paths(worktree, "HEAD~1")  # the task's base: the build's own commit sits on top of it
+        left = refusal(marker_lines(marked_files(worktree, conflicted), conflicted))
         if left:
             record["quarantine"] = left
             record["checks"] = [refusal_check(left)]  # a failed `checks` row: the next build is shown it (`lane_feedback`)

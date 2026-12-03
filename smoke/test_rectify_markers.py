@@ -5,7 +5,8 @@ origin, the real `cox worker` and `cox chair`; the scripted runner stands in for
 `p1-rectify`, which is a rectify task by its id. The configured check writes a sentinel file. Case one scripts a patch
 that leaves the markers in `shared.txt`: the lane quarantines the task with `markers remain in shared.txt:<line>`,
 stores it as a failed `checks` row, and the sentinel is never written, so no check ran. Case two scripts a patch that removes every marker: the checks run and
-the task rolls up.
+the task rolls up. Case three scripts a patch that deletes the `<<<<<<<` and `>>>>>>>` lines and keeps the `=======`
+line: the lane quarantines it with `markers remain in shared.txt:<line>` for that line, and no check runs.
 """
 
 from __future__ import annotations
@@ -132,6 +133,27 @@ def test_a_rectify_build_that_leaves_the_markers_is_quarantined_naming_the_line_
     assert not sentinel.exists()  # the configured check never ran
     assert f"lane: {TASK} rolled up" not in _run_log(sandbox, _row(sandbox)["run_id"])
     # The reason is stored as a failed `checks` row, which is what the task's next build is shown (`lane_feedback`).
+    stored = _owner(sandbox, "SELECT result_json::text FROM step_results WHERE initiative = %s AND phase = %s "
+                             "AND task_id = %s AND kind = 'checks'", args=(INITIATIVE, PHASE, TASK))[0]
+    assert any(reason in row[0] for row in stored), stored
+
+
+def test_a_rectify_build_that_leaves_only_the_separator_is_quarantined_naming_its_line_and_no_check_runs(
+        rectify_machine):
+    sandbox, repo, name, env, committed, sentinel, launchable = rectify_machine
+    kept = [text for text in committed.splitlines(keepends=True) if not text.startswith(("<<<<<<<", ">>>>>>>"))]
+    # The refusal names the line in the tree the build left, which is one above the committed line: `<<<<<<<` is gone.
+    line = next(i for i, text in enumerate(kept, 1) if text == "=======\n")
+    launchable.scripted(_answers(_patch(committed, "".join(kept))))
+    worker = Worker(sandbox, env, "once", "--name", name)
+    try:
+        reason = f"markers remain in shared.txt:{line}"
+        _until(lambda: f"lane: {TASK} failed: {reason}" in _run_log(sandbox, _row(sandbox)["run_id"]), 240,
+               "the refusal in the run log")
+    finally:
+        worker.kill()
+    assert not sentinel.exists()  # the configured check never ran
+    assert f"lane: {TASK} rolled up" not in _run_log(sandbox, _row(sandbox)["run_id"])
     stored = _owner(sandbox, "SELECT result_json::text FROM step_results WHERE initiative = %s AND phase = %s "
                              "AND task_id = %s AND kind = 'checks'", args=(INITIATIVE, PHASE, TASK))[0]
     assert any(reason in row[0] for row in stored), stored

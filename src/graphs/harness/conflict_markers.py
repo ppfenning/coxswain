@@ -2,15 +2,16 @@
 
 A rectify task is built on a merge that was committed with its markers. A patch that leaves them fails the unwired check
 with a syntax error, after the build has been paid for; this module lets the build gate refuse it at once, saying where.
-The marker rule is `lane_merge.has_markers` applied to one line at a time, and a bare `=======` separator as well:
-a build that deletes the other markers but leaves it still fails the syntax check. `lane_merge.has_markers` itself
+The marker rule is `lane_merge.has_markers` applied to one line at a time, and a bare `=======` separator as well, but
+only in a file that held a conflict at the task's base: a build that deletes the other markers but leaves it still fails
+the syntax check, while a heading underline elsewhere is not the build's to touch. `lane_merge.has_markers` itself
 ignores it, since the lander's guards must not trip on a heading underline.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 
 from harness.epic_context import git_raw
@@ -20,18 +21,19 @@ from harness.lane_merge import has_markers
 _RECTIFY = re.compile(r"-rectify(?:-(?:[2-9]|[1-9][0-9]+))?$")
 
 
-def _is_marker(path: str, line: str) -> bool:
-    """Pure. Whether `line` of `path` is a conflict marker; `=======` is one except in prose (a heading underline)."""
-    return has_markers(line) or (line.rstrip("\r\n") == "=======" and not path.endswith((".md", ".rst")))
+def _is_marker(path: str, line: str, conflicted: Collection[str]) -> bool:
+    """Pure. Whether `line` of `path` is a conflict marker; `=======` is one only in a path of `conflicted`."""
+    return has_markers(line) or (line.rstrip("\r\n") == "=======" and path in conflicted)
 
 
-def marker_lines(files: Mapping[str, str]) -> list[tuple[str, int]]:
-    """Pure. (path, 1-based line number) of every line that starts a conflict marker, paths sorted, lines ascending."""
+def marker_lines(files: Mapping[str, str], conflicted: Collection[str]) -> list[tuple[str, int]]:
+    """Pure. (path, 1-based line number) of every line that starts a conflict marker, paths sorted, lines ascending.
+    `conflicted` is the paths that held a conflict at the task's base."""
     return [
         (path, number)
         for path in sorted(files)
         for number, line in enumerate(files[path].splitlines(keepends=True), 1)
-        if _is_marker(path, line)
+        if _is_marker(path, line, conflicted)
     ]
 
 
@@ -80,15 +82,30 @@ def rectify_note(task: str, worktree: Path) -> str:
     that is not a rectify task, with no git command run."""
     if not is_rectify_task(task):
         return ""
-    return rectify_listing(marker_ranges(marker_lines(marked_files(worktree))))
+    conflicted = conflicted_paths(worktree)
+    return rectify_listing(marker_ranges(marker_lines(marked_files(worktree, conflicted), conflicted)))
 
 
-def marked_files(worktree: Path) -> dict[str, str]:
-    """Edge. Path to text of every tracked text file in the tree that holds a marker line."""
+def conflicted_paths(worktree: Path, rev: str = "HEAD") -> frozenset[str]:
+    """Edge. Tracked text files of the tree at `rev` that hold a `<<<<<<<` line: the merge committed with its markers.
+    `git diff --diff-filter=U` finds nothing once the merge is committed, so the markers at the base are the record."""
+    ok, out = git_raw("grep", "-l", "-z", "-I", "-E", r"^<<<<<<<( |\r?$)", rev, cwd=worktree)
+    prefix = f"{rev}:"
+    return frozenset(p.removeprefix(prefix) for p in out.split("\0") if p) if ok else frozenset()
+
+
+def marked_files(worktree: Path, conflicted: Collection[str]) -> dict[str, str]:
+    """Edge. Path to text of every tracked text file in the tree that holds a marker line; a bare `=======` is looked
+    for only in `conflicted`."""
     # Candidates only: `marker_lines` applies the exact rule.
-    ok, out = git_raw("grep", "-l", "-z", "-I", "-E", r"^(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>|=======\r?$)", cwd=worktree)
+    ok, out = git_raw("grep", "-l", "-z", "-I", "-E", r"^(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>)", cwd=worktree)
+    hits = {p for p in out.split("\0") if p} if ok else set()
+    if conflicted:
+        paths = [f":(literal){p}" for p in sorted(conflicted)]
+        ok, out = git_raw("grep", "-l", "-z", "-I", "-E", r"^=======\r?$", "--", *paths, cwd=worktree)
+        hits |= {p for p in out.split("\0") if p} if ok else set()
     found: dict[str, str] = {}
-    for path in sorted(p for p in out.split("\0") if p) if ok else []:
+    for path in sorted(hits):
         target = worktree / path
         if not target.is_file():
             continue
