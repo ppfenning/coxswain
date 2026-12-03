@@ -1,5 +1,4 @@
 from harness.stale_base import (
-    OUTPUT_TAIL_CHARS,
     WRONG_REPOSITORY_PREFIX,
     failing_check_reason,
     is_patch_empty,
@@ -92,12 +91,16 @@ _PASS = [{"name": "verify-1", "passed": True}, {"name": "verify-2", "passed": Tr
 
 
 def test_passing_rows_are_satisfied():
-    assert settle_verdict(_PASS) == ("satisfied", None)
+    assert settle_verdict(_PASS) == "satisfied"
 
 
-def test_a_failing_row_names_the_first_failing_check():
+def test_a_failing_row_is_failed():
     rows = [_PASS[0], {"name": "verify-2", "passed": False}, {"name": "verify-3", "passed": False}]
-    assert settle_verdict(rows) == ("failed", "verify-2")
+    assert settle_verdict(rows) == "failed"
+
+
+def test_no_check_rows_is_failed():
+    assert settle_verdict([]) == "failed"
 
 
 def test_settled_reason_names_the_task_and_the_passing_checks():
@@ -107,10 +110,10 @@ def test_settled_reason_names_the_task_and_the_passing_checks():
 
 
 def test_failing_check_reason_names_the_check_its_command_and_its_output():
-    rows = [{"name": "verify-1", "cmd": "pytest -q", "passed": False, "output_tail": "1 failed\n"}]
-    assert failing_check_reason("t1", rows) == (
-        "t1: the build produced no change and the check fails on the branch as it stands: "
-        "verify-1 (`pytest -q`): 1 failed"
+    rows = [{"name": "verify-1", "cmd": "pytest -q", "passed": False, "exit_code": 1, "output_tail": "1 failed"}]
+    assert failing_check_reason("t1", rows, ()) == (
+        "t1: the build produced no change and the check fails on the branch as it stands:\n"
+        "verify-1: pytest -q\nexit 1\n1 failed"
     )
 
 
@@ -119,13 +122,16 @@ def test_failing_check_reason_leaves_out_a_passing_check():
         {"name": "verify-1", "cmd": "true", "passed": True, "output_tail": "fine"},
         {"name": "verify-2", "cmd": "false", "passed": False, "output_tail": "boom"},
     ]
-    reason = failing_check_reason("t1", rows)
+    reason = failing_check_reason("t1", rows, ())
     assert "verify-2" in reason and "verify-1" not in reason
 
 
-def test_failing_check_reason_keeps_only_the_bounded_tail_of_the_output():
-    rows = [{"name": "verify-1", "cmd": "x", "passed": False, "output_tail": "a" * 5000 + "END"}]
-    reason = failing_check_reason("t1", rows)
-    assert reason.endswith("a" * (OUTPUT_TAIL_CHARS - 3) + "END")
-    assert len(reason) < OUTPUT_TAIL_CHARS + 200
-    assert "patch_empty" not in reason
+def test_failing_check_reason_scrubs_a_secret_from_the_output():
+    rows = [{"name": "verify-1", "cmd": "x", "passed": False, "exit_code": 1, "output_tail": "token hunter2-secret-value"}]
+    reason = failing_check_reason("t1", rows, ("hunter2-secret-value",))
+    assert "hunter2-secret-value" not in reason
+    assert "verify-1" in reason and "patch_empty" not in reason
+
+
+def test_failing_check_reason_with_no_rows_says_no_check_ran():
+    assert failing_check_reason("t1", [], ()) == "t1: the build produced no change and no check ran"

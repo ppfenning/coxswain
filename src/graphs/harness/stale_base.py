@@ -7,6 +7,8 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Literal
 
 from graphs.delivery.repo_layout import foreign_repo
+from harness.artifacts import scrub
+from harness.checks import check_feedback
 
 _NEW_MARKER = "(new)"
 
@@ -54,12 +56,9 @@ def stale_base_reason(task: str, missing: Iterable[str]) -> str:
 SettleVerdict = Literal["satisfied", "failed"]
 
 
-def settle_verdict(rows: Sequence[Mapping[str, object]]) -> tuple[SettleVerdict, str | None]:
-    """`satisfied` when every check row passed, else `failed` naming the first failing check."""
-    if not rows:
-        return "failed", "no check ran"
-    failing = next((r for r in rows if not r.get("passed")), None)
-    return ("satisfied", None) if failing is None else ("failed", str(failing.get("name")))
+def settle_verdict(rows: Sequence[Mapping[str, object]]) -> SettleVerdict:
+    """`satisfied` when at least one check ran and every row passed, else `failed`."""
+    return "satisfied" if rows and all(r.get("passed") for r in rows) else "failed"
 
 
 def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
@@ -67,17 +66,12 @@ def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
     return f"{task}: the build produced no change and its checks pass: {', '.join(str(r.get('name')) for r in rows)}"
 
 
-OUTPUT_TAIL_CHARS = 400
-
-
-def failing_check_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
-    """The quarantine reason for an empty build whose own checks fail: each failing check's name, command and output tail."""
-    failing = [r for r in rows if not r.get("passed")]
-    named = "; ".join(
-        f"{r.get('name')} (`{r.get('cmd')}`): {str(r.get('output_tail') or '').strip()[-OUTPUT_TAIL_CHARS:]}"
-        for r in failing
-    )
-    return f"{task}: the build produced no change and the check fails on the branch as it stands: {named}"
+def failing_check_reason(task: str, rows: Sequence[Mapping[str, object]], secrets: Sequence[str]) -> str:
+    """The quarantine reason for an empty build whose own checks fail, with `secrets` scrubbed from the output."""
+    head = f"{task}: the build produced no change and"
+    if not rows:
+        return f"{head} no check ran"
+    return scrub(f"{head} the check fails on the branch as it stands:\n{check_feedback(rows)}", secrets)
 
 
 # Must equal `harness.cause_rule._WRONG_REPOSITORY_PREFIX`, which imports nothing from here.
