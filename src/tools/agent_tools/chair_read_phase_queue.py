@@ -5,6 +5,7 @@ for the initiative review (D2), the phase initiatives' landing records and their
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 from agent_tools import chair_capacity, queue_rows, release_gate, run_store
 from agent_tools.chair_types import PhaseQueueFacts
@@ -40,6 +41,21 @@ def initiative_priorities(heads: Sequence[Mapping[str, object]]) -> dict[str, in
     return out
 
 
+def _pinned(row: Mapping[str, object]) -> bool:
+    extra = row.get("extra")
+    if not isinstance(extra, Mapping):
+        return False
+    value = cast(Mapping[str, object], extra).get("pinned")
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
+def initiative_pins(heads: Sequence[Mapping[str, object]]) -> list[str]:
+    """Pure. The initiatives with an open task row whose `extra.pinned` is true (the boolean or the string `true`).
+    Any other value is unpinned, and an initiative with no open task row, landed or dropped, holds no pin."""
+    return sorted({str(r.get("initiative")) for r in heads
+                   if r.get("kind") == "task" and r.get("state") in _OPEN and _pinned(r)})
+
+
 def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: Sequence[Mapping[str, object]]) -> PhaseQueueFacts:
     """Edge. `work_rows` is the tick's own cached read of `work_items`. When `phase_queue` cannot be read the fact says
     so (`readable` False): the phase model is still known from `work_rows`, so the old-model gate holds, and the
@@ -62,5 +78,6 @@ def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: S
         "records": [dict(r) for r in records], "initiative_rounds": rounds,
         "releases": release_gate.initiative_values(work_rows, "target_release"),
         "priorities": initiative_priorities(work_rows),
+        "pinned": initiative_pins(work_rows),
         "kinds": release_gate.initiative_values(work_rows, "kind"),
     }

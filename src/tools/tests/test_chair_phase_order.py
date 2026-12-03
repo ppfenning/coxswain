@@ -157,6 +157,76 @@ def test_the_read_takes_each_initiatives_highest_priority_over_its_open_tasks():
     assert initiative_priorities(heads) == {"a": 7}
 
 
+# -- a pinned initiative goes ahead of both bands ---------------------------------------------------------------------
+
+
+def test_a_pinned_band_1_initiative_goes_to_band_minus_1_ahead_of_band_0_hotfix_work():
+    seen = {"idea": "2026-11-21T10:00:00Z", "fix": "2026-11-21T09:00:00Z"}
+    phases = [("idea", "p1"), ("fix", "p1")]
+    placed = cpq.order(phases, {}, {"fix": "hotfix"}, seen, pinned=["idea"])
+    assert placed == {("idea", "p1"): (-1, 0), ("fix", "p1"): (0, 0)}
+    assert _claim_order(placed) == [("idea", "p1"), ("fix", "p1")]
+
+
+def test_no_pins_place_phases_as_before():
+    seen = {"idea": "2026-11-21T10:00:00Z", "fix": "2026-11-21T09:00:00Z"}
+    phases = [("idea", "p1"), ("fix", "p1")]
+    assert cpq.order(phases, {}, {"fix": "hotfix"}, seen, pinned=()) == cpq.order(phases, {}, {"fix": "hotfix"}, seen)
+    assert cpq.order(phases, {}, {"fix": "hotfix"}, seen) == {("fix", "p1"): (0, 0), ("idea", "p1"): (1, 0)}
+
+
+def test_a_pinned_hotfix_stays_in_the_pinned_band():
+    seen = {"fix": "2026-11-21T09:00:00Z", "other": "2026-11-21T08:00:00Z"}
+    placed = cpq.order([("fix", "p1"), ("other", "p1")], {}, {"fix": "hotfix", "other": "hotfix"}, seen, pinned=["fix"])
+    assert placed == {("fix", "p1"): (-1, 0), ("other", "p1"): (0, 0)}
+
+
+def test_two_pinned_initiatives_order_by_priority_then_first_queued():
+    seen = {"a": "2026-11-21T09:00:00Z", "b": "2026-11-21T10:00:00Z", "c": "2026-11-21T11:00:00Z"}
+    phases = [("a", "p1"), ("b", "p1"), ("c", "p1")]
+    placed = cpq.order(phases, {}, {}, seen, {"c": 4}, pinned=["a", "b", "c"])
+    assert _claim_order(placed) == [("c", "p1"), ("a", "p1"), ("b", "p1")]
+    assert {b for b, _ in placed.values()} == {-1}
+
+
+def test_a_pinned_initiative_is_not_pulled_into_its_releases_band_nor_its_mates_into_the_pinned_band():
+    seen = {"a": "2026-11-21T10:00:00Z", "b": "2026-11-21T10:01:00Z", "mate": "2026-11-21T10:02:00Z"}
+    placed = cpq.order([("a", "p1"), ("b", "p1"), ("mate", "p1")], {"a": "r1", "mate": "r1"}, {}, seen, pinned=["mate"])
+    assert placed == {("mate", "p1"): (-1, 0), ("a", "p1"): (1, 0), ("b", "p1"): (1, 1)}
+
+
+def test_placements_keep_an_unwanted_stored_row_of_a_pinned_initiative_in_the_pinned_band():
+    stored = [_stored("p", "p2", "ready", 1, 0), _stored("q", "p1", "ready", 1, 1)]
+    wanted = [{"initiative": "q", "phase": "p1", "band": 1, "seq": 0}]
+    placed = cpq.placements(wanted, stored, {}, {}, NOW, pinned=["p"])
+    assert placed[("p", "p2")] == (-1, 0) and placed[("q", "p1")] == (1, 0)
+
+
+def test_the_tick_plans_queue_phases_changes_at_band_minus_1_for_a_pinned_initiative():
+    queue = {"rows": [], "readable": True, "lane_prereqs": False, "phase_initiatives": ["a", "b"], "closed": [],
+             "kinds": {"a": "hotfix"}, "pinned": ["b"]}
+    facts = {"phase_queue": queue, "initiatives": [_initiative(i) for i in ("a", "b")], "limits": {"hard_stop": False}}
+    [action] = cpq.plan(facts, NOW)  # type: ignore[arg-type]
+    inserted = {(c["initiative"], c["band"], c["seq"]) for c in action["changes"] if c["op"] == "insert"}  # type: ignore[index]
+    assert inserted == {("b", -1, 0), ("a", 0, 0)}
+
+
+def test_the_read_takes_an_initiative_as_pinned_only_with_an_open_task_row_pinned_true():
+    from agent_tools.chair_read_phase_queue import initiative_pins
+
+    heads = [{"kind": "task", "initiative": "a", "state": "ready", "extra": {"pinned": True}},
+             {"kind": "task", "initiative": "b", "state": "todo", "extra": {"pinned": "true"}},
+             {"kind": "task", "initiative": "done", "state": "done", "extra": {"pinned": True}},
+             {"kind": "task", "initiative": "done", "state": "done", "extra": {"pinned": "true"}},
+             {"kind": "task", "initiative": "no", "state": "ready", "extra": {"pinned": "false"}},
+             {"kind": "task", "initiative": "yes", "state": "ready", "extra": {"pinned": "yes"}},
+             {"kind": "task", "initiative": "one", "state": "in_progress", "extra": {"pinned": 1}},
+             {"kind": "task", "initiative": "none", "state": "ready", "extra": {}},
+             {"kind": "task", "initiative": "bare", "state": "ready"},
+             {"kind": "initiative", "initiative": "own", "state": "ready", "extra": {"pinned": True}}]
+    assert initiative_pins(heads) == ["a", "b"]
+
+
 # -- one order pass over every claimable row: no two share a (band, seq) ---------------------------------------------
 
 
