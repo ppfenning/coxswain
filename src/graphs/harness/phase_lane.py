@@ -116,6 +116,7 @@ from harness import (
 from harness.artifacts import mark_missing, scrub_tails, step_artifacts, tail_secrets
 from harness.check_gate import repo_gate_lock, tree_gate_checks
 from harness.checks import run_checks
+from harness.conflict_markers import rectify_note
 from harness.digest import build_digest
 from harness.epic_branches import LIFECYCLE, PhaseRunner, checks_env
 from harness.epic_build import (
@@ -533,7 +534,7 @@ def _build(lane: Lane, task: str, base: str, ident: str = "") -> tuple[Mapping[s
     runner = builder_runner(lane.ctx.runner, tree)
     try:
         link_venv(home.repo, tree)
-        return _run_build(lane, task, ident, started, tctx, runner)
+        return _run_build(lane, task, ident, started, tctx, runner, tree)
     finally:
         close_builder_threads(runner, task)  # while the tree they were cut from still exists
         remove_worktree(home.repo, tree)
@@ -571,16 +572,18 @@ def close_builder_threads(runner: object, task: str) -> None:
 
 
 def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
-               runner: object) -> tuple[Mapping[str, object] | None, str, str, TaskCtx]:
-    """Edge. The task's build-only lifecycle run on `runner`, with its plan and build rows written (`_build`)."""
+               runner: object, tree: Path) -> tuple[Mapping[str, object] | None, str, str, TaskCtx]:
+    """Edge. The task's build-only lifecycle run on `runner`, with its plan and build rows written (`_build`). `tree` is
+    the builder's tree at the task's base: a rectify task's prompts name the marker lines it holds."""
     item = lane.items[task]
     with lane.store_lock:  # the task's refused attempts of this episode, whichever run made them
         refused = store_phases.task_attempt_rows(lane.conn, lane.claim.initiative, lane.claim.phase, task)
     feedback = lane_feedback.refusal_feedback(refused)
     if feedback:
         lane.log(f"lane: {task} is built again with why its last attempt was refused")
-    invocation = lifecycle_invocation(tctx, item, body=lane_feedback.with_feedback(plan_context(item, lane.handoffs),
-                                                                                   feedback), fix_attempts=0)
+    markers = rectify_note(task, tree)
+    body = lane_feedback.with_feedback(lane_feedback.with_feedback(plan_context(item, lane.handoffs), markers), feedback)
+    invocation = lifecycle_invocation(tctx, item, body=body, fix_attempts=0)
     args = {**invocation.args, "run_id": f"{lane.ctx.run_id}:{ident or task}", "build_only": True}
     try:
         result = json.loads(json.dumps(lane.ctx.specs[LIFECYCLE].run(args, runner), default=str))
