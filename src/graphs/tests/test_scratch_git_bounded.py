@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from core.bounded_proc import TIMEOUT_RETURNCODE, completed_in_group
+from harness.extras_tests import linux_only
 from harness.worktree import registry_lock
 from runner.claude_scratch import drop_scratch, make_scratch
 from runner.protocol import RunnerError
@@ -65,7 +66,7 @@ def _lock_is_free(repo: Path) -> bool:
     return taken.is_set()
 
 
-@pytest.mark.skipif(not Path("/proc").is_dir(), reason="reads process state from /proc")
+@linux_only
 def test_a_hung_worktree_add_is_killed_whole_and_leaves_no_registration(tmp_path: Path) -> None:
     pidfile = tmp_path / "smudge.pid"
     repo = _repo_whose_checkout_hangs(tmp_path / "repo", pidfile)
@@ -99,7 +100,7 @@ def test_a_hung_worktree_remove_returns_within_its_bound(tmp_path: Path, monkeyp
     assert _lock_is_free(repo)
 
 
-@pytest.mark.skipif(not Path("/proc").is_dir(), reason="reads process state from /proc")
+@linux_only
 def test_a_timed_out_shell_call_takes_its_children_with_it(tmp_path: Path) -> None:
     """The scratch's diff is a `sh -c` pipeline: the shell is not the only process a timeout must end."""
     pidfile = tmp_path / "child.pid"
