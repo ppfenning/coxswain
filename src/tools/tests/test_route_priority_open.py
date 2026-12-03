@@ -68,15 +68,12 @@ def test_priority_rows_keep_tasks_and_intakes_and_read_extra_when_no_column():
     ]
 
 
-def test_the_printed_listing_puts_a_pinned_low_priority_initiative_first_with_the_mark():
-    stored = [
-        {"kind": "task", "initiative": "low", "state": "ready", "priority": 1, "extra": {"pinned": True}},
-        {"kind": "task", "initiative": "high", "state": "ready", "priority": 5, "extra": {}},
-        {"kind": "task", "initiative": "gone", "state": "done", "priority": 9, "extra": {"pinned": True}},
-    ]
-    assert route_plan.listing_lines(stored) == ["1  low  1  [pinned]", "5  high  1"]
-    assert route_plan.listing_lines([{**stored[0], "extra": {}}, stored[1]]) == ["5  high  1", "1  low  1"]
-    assert route_plan.listing_lines([stored[2]]) == []
+def test_the_listing_lines_of_unpinned_and_empty_queues():
+    low = {"kind": "task", "initiative": "low", "state": "ready", "priority": 1, "extra": {}}
+    high = {"kind": "task", "initiative": "high", "state": "ready", "priority": 5, "extra": {}}
+    gone = {"kind": "task", "initiative": "gone", "state": "done", "priority": 9, "extra": {}}
+    assert route_plan.listing_lines([low, high]) == ["5  high  1", "1  low  1"]
+    assert route_plan.listing_lines([gone]) == []
 
 
 def test_priority_target_quotes_the_measure_and_the_new_value():

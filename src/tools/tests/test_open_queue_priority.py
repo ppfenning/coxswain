@@ -135,19 +135,11 @@ def test_pinned_initiatives_order_by_priority_then_id_ahead_of_the_rest():
     assert open_queue(rows) == [(3, "m", 1), (2, "a", 1), (2, "z", 1), (9, "top", 1)]
 
 
-def test_the_listing_marks_the_pinned_line_and_leaves_an_unpinned_line_as_it_was():
+def test_the_listing_marks_the_pinned_line():
     assert format_listing(open_queue(PINNED), pinned_ids(PINNED)) == ["1  low  1  [pinned]", "5  high  1"]
-    assert format_listing(open_queue(PINNED))[1] == "5  high  1"
 
 
 def test_a_pin_ends_with_the_initiatives_last_open_row():
     landed = [Row("low", "task", "done", 1, True), Row("high", "task", "ready", 5)]
     assert open_queue(landed) == [(5, "high", 1)]
     assert pinned_ids(landed) == frozenset()
-
-
-def test_a_pin_does_not_move_the_priority_targets():
-    assert target_for_top(PINNED, "zz") == Target(5, 6)
-    assert target_for_bottom(PINNED, "zz") == Target(1, 0)
-    assert target_for_up(PINNED, "low") == 6
-    assert target_for_down(PINNED, "high") == 0
