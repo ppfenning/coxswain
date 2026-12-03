@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import os
 import shutil
 import signal
@@ -40,15 +39,12 @@ def _gone(pid: int) -> bool:
     """A killed orphan may linger as a zombie until init reaps it; a zombie counts as gone.
 
     Wrong belief: a /proc entry that opens can be read. Reaped between the open
-    and the read, the read fails with ESRCH: gone as well, whichever OSError
-    subclass carries it. ESRCH and ENOENT count as gone; any other errno raises.
+    and the read, the read fails with ESRCH (ProcessLookupError): gone as well.
     """
     try:
         stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError as err:
-        if err.errno in (errno.ESRCH, errno.ENOENT):
-            return True
-        raise
+    except (FileNotFoundError, ProcessLookupError):
+        return True
     return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
 
 
