@@ -79,16 +79,6 @@ def fit_ceilings(profile: Mapping[str, object], tier_ceiling: str | None, effort
     return _fit(tier_top, tier_ceiling, _TIER_LADDER), _fit(effort_top, effort_ceiling, _EFFORT_LADDER)
 
 
-def unapplied_note(requested: tuple[str | None, str | None], applied: tuple[str | None, str | None]) -> str | None:
-    """Pure: an advisory line naming each axis whose requested ceiling was lowered or dropped; None when all applied."""
-    axes = [
-        f"{name} {asked} -> {got or 'none'}"
-        for name, asked, got in zip(("tier", "effort"), requested, applied)
-        if asked is not None and asked != got
-    ]
-    return f"routing: advisory: go_degraded ceiling not applied as asked: {'; '.join(axes)}" if axes else None
-
-
 def overlay(profile: dict, tier_ceiling: str | None, effort_ceiling: str | None):
     """Pure: a same-run, tighten-only overlay on a provider profile.
 

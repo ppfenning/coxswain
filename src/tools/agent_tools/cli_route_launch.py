@@ -538,16 +538,11 @@ def _route_launch(a: argparse.Namespace) -> int:
 
     if overlaid_path is not None:
         overlaid_path.write_text(yaml.safe_dump(overlaid_provider_profile, sort_keys=True), encoding="utf-8")
-        # Wrong belief: "a fitted launch is a degraded launch". A ceiling the profile could not apply runs at its default model.
-        unapplied = route.unapplied_note((a.tier_ceiling, a.effort_ceiling), (applied_tier, applied_effort))
-        if unapplied is not None:
-            print(unapplied)
         (runs_dir / f"{run_id}.ceiling.json").write_text(
             json.dumps({
                 "requested": {"tier": a.tier_ceiling, "effort": a.effort_ceiling},
                 "applied": {"tier": applied_tier, "effort": applied_effort},
                 "profile": str(overlaid_path),
-                **({"unapplied": unapplied} if unapplied is not None else {}),
             }, indent=2),
             encoding="utf-8",
         )

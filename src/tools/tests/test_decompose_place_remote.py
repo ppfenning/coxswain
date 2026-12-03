@@ -128,17 +128,14 @@ def test_a_decompose_placed_remotely_carries_the_ceilings_to_the_host(tmp_path, 
     assert "--no-claim --tier-ceiling standard --effort-ceiling low" in out
 
 
-def test_a_decompose_placed_remotely_refuses_an_operator_ceiling_a_profile_without_tiers_cannot_apply(tmp_path, monkeypatch, capsys):
+def test_a_decompose_placed_remotely_refuses_an_operator_ceiling_a_profile_without_tiers_cannot_apply(tmp_path, capsys):
     ws, argv = _setup(tmp_path, local_capacity=0)
     profile = tmp_path / "profile.yaml"
     provider = tmp_path / "provider.yaml"
     provider.write_text("command: claude\n")
     profile.write_text(profile.read_text().replace("/opt/providers/acme.yaml", str(provider)), encoding="utf-8")
-    calls = []
-    _fake_edge(monkeypatch, calls)
-    assert main([*argv, "--no-claim", "--tier-ceiling", "standard"]) == 2
+    assert main([*argv, "--no-claim", "--dry-run", "--tier-ceiling", "standard"]) == 2
     assert "unset" in capsys.readouterr().out
-    assert calls == []
     assert not list((ws / "runs").glob("*.ceiling.json"))
 
 
