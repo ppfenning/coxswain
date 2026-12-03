@@ -27,7 +27,7 @@ import re
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from itertools import pairwise
+from itertools import dropwhile, pairwise
 from typing import Literal
 
 from harness.checks import DEFAULT_CHECK_TIMEOUT_S, check_timeout, is_harness_fault, quarantine_reason
@@ -128,20 +128,23 @@ _PYTHON = re.compile(r"python[\d.]*")
 
 
 def _pytest_words(words: Sequence[str]) -> list[str] | None:
-    """`words` from `pytest` on when the command is `pytest`, `python -m pytest` (any `python3.N`) or `uv run pytest`,
-    else None."""
+    """`words` from `pytest` on when the command is `pytest`, `python -m pytest` (any `python3.N`) or
+    `uv run [--option ...] pytest`, else None."""
     head = posixpath.basename(words[0]) if words else ""
     if head == "pytest":
         return ["pytest", *words[1:]]
-    if (_PYTHON.fullmatch(head) and words[1:3] == ["-m", "pytest"]) or (head == "uv" and words[1:3] == ["run", "pytest"]):
+    if _PYTHON.fullmatch(head) and words[1:3] == ["-m", "pytest"]:
         return ["pytest", *words[3:]]
+    if head == "uv" and words[1:2] == ["run"]:
+        after_options = list(dropwhile(lambda w: w.startswith("-"), words[2:]))
+        return ["pytest", *after_options[1:]] if after_options[:1] == ["pytest"] else None
     return None
 
 
 def runs_whole_smoke(cmd: str) -> bool:
     """Whether `cmd` is one `pytest` run of the whole `smoke` directory: a path argument `smoke` or `smoke/` and none
-    to a file or node under it. `python -m pytest` and `uv run pytest` are `pytest`. A marker expression or a report
-    flag does not narrow it; a `&&` chain is not one run."""
+    to a file or node under it. `python -m pytest` and `uv run [--option ...] pytest` are `pytest`. A marker
+    expression or a report flag does not narrow it; a `&&` chain is not one run."""
     try:
         words = _pytest_words(shlex.split(cmd))
     except ValueError:
