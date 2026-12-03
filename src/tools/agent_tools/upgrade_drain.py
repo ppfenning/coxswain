@@ -44,6 +44,29 @@ def begin_outcome(verdict: str, state_before: str | None) -> tuple[int | None, b
     return 2, verdict == TIMED_OUT and was_active(state_before)
 
 
+UPGRADED = "upgraded"
+NOTHING_MOVED = "nothing_moved"
+ROLLED_BACK = "rolled_back"
+NOT_ROLLED_BACK = "not_rolled_back"
+ROLLBACK_FAILED = "rollback_failed"
+RESYNC_OK = "resync_ok"
+RESYNC_FAILED = "resync_failed"
+
+ACTIVATE = "activate"
+LEAVE = "leave"
+NOTHING = "nothing"
+
+_SAFE_ENDS = (UPGRADED, NOTHING_MOVED, ROLLED_BACK, RESYNC_OK)  # the units run code the store and the checkout agree on
+
+
+def end_decision(state_before: str | None, outcome: str) -> str:
+    """What the upgrade does with the row at its end. A row that was not active is never written; an active one is
+    activated when the units run settled code and left draining otherwise (an unknown outcome is not settled)."""
+    if not was_active(state_before):
+        return NOTHING
+    return ACTIVATE if outcome in _SAFE_ENDS else LEAVE
+
+
 def live_run_count(lanes: Iterable[tuple[str, str | None]], host: str, local: str) -> int:
     """How many (run, lane host) pairs sit on `host`; a lane with no host ran on `local`, as `cox host remove` reads it."""
     return sum(1 for _run, lane_host in lanes if (local if lane_host in (None, local) else lane_host) == host)

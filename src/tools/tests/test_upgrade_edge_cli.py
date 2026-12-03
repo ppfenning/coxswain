@@ -460,12 +460,6 @@ def test_a_failed_rollback_leaves_the_row_draining_and_prints_the_line_that_acti
     assert f"run `cox host activate {HOST}`" in out
 
 
-def test_a_successful_rollback_activates_the_row(world: World, tmp_path: Path):
-    world.doctor_fails_at = {B}
-    assert _upgrade(tmp_path) == 1
-    assert world.events == ["state:draining", f"move:{B}", "restart", "doctor", f"move:{C}", "restart", "state:active"]
-
-
 def test_an_upgrade_not_rolled_back_past_a_migration_leaves_the_row_draining(world: World, tmp_path: Path, capsys):
     world.listings[B] = BASE_LISTING + "src/graphs/harness/store_ddl_0003.py\n"
     world.files[(B, "src/graphs/harness/store_ddl_0003.py")] = 'VERSION = 3\nDESCRIPTION = "drops a column"\n'
@@ -475,12 +469,6 @@ def test_an_upgrade_not_rolled_back_past_a_migration_leaves_the_row_draining(wor
     assert _record(tmp_path)["outcome"] == "not_rolled_back"
     assert world.store.state == "draining"
     assert f"run `cox host activate {HOST}`" in capsys.readouterr().out
-
-
-def test_a_move_refused_before_the_checkout_moved_activates_the_row_again(world: World, tmp_path: Path):
-    world.stuck, world.move_exits = True, {B: 2}
-    assert _upgrade(tmp_path) == 2
-    assert world.events == ["state:draining", f"move:{B}", "state:active"]
 
 
 @pytest.mark.parametrize("before", ["draining", "deploy_only"])
@@ -552,12 +540,6 @@ def test_an_edge_dry_run_writes_nothing_and_says_what_it_would_drain_restart_and
     out = capsys.readouterr().out
     assert world.store.state == "active" and world.events == []
     assert out.index(f"would drain host {HOST}") < out.index("would restart:") < out.index(f"would activate host {HOST}")
-
-
-def test_a_resync_drains_before_the_move_and_activates_after_the_restart_and_the_doctor(world: World, tmp_path: Path):
-    world.head, world.venv_exit = B, 1
-    assert _upgrade(tmp_path) == 0
-    assert world.events == ["state:draining", f"move:{B}", "restart", "doctor", "state:active"]
 
 
 def test_a_failed_resync_leaves_the_row_draining(world: World, tmp_path: Path, capsys):

@@ -52,6 +52,27 @@ def test_the_verdict_decides_the_exit_code_and_whether_the_row_is_given_back(ver
     assert ud.begin_outcome(verdict, before) == outcome
 
 
+@pytest.mark.parametrize(
+    ("before", "outcome", "decision"),
+    [
+        ("active", ud.UPGRADED, ud.ACTIVATE),
+        ("active", ud.NOTHING_MOVED, ud.ACTIVATE),
+        ("active", ud.ROLLED_BACK, ud.ACTIVATE),
+        ("active", ud.RESYNC_OK, ud.ACTIVATE),
+        ("active", ud.NOT_ROLLED_BACK, ud.LEAVE),
+        ("active", ud.ROLLBACK_FAILED, ud.LEAVE),
+        ("active", ud.RESYNC_FAILED, ud.LEAVE),
+        ("active", "unheard_of", ud.LEAVE),
+        ("draining", ud.UPGRADED, ud.NOTHING),
+        ("draining", ud.ROLLBACK_FAILED, ud.NOTHING),
+        ("deploy_only", ud.ROLLED_BACK, ud.NOTHING),
+        (None, ud.UPGRADED, ud.NOTHING),
+    ],
+)
+def test_the_end_of_the_upgrade_activates_leaves_or_leaves_alone_the_row(before, outcome, decision):
+    assert ud.end_decision(before, outcome) == decision
+
+
 def test_live_runs_are_counted_on_the_host_and_a_lane_with_no_host_belongs_to_the_local_one():
     lanes = [("run-1", None), ("run-2", "host-a"), ("run-3", "host-b"), ("run-4", "host-a")]
     assert ud.live_run_count(lanes, "host-a", "host-a") == 3

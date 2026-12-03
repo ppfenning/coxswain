@@ -754,9 +754,9 @@ def _edge_drain_begin(a: argparse.Namespace, units: list[str]) -> tuple[_EdgeDra
     return None, code
 
 
-def _edge_drain_end(a: argparse.Namespace, held: _EdgeDrain | None) -> None:
-    """Edge. Activates the row again when it was active before; a row an operator drained or set deploy_only stays.
-    A refused write is a warning with the line that does it by hand, never a change to the upgrade's exit code."""
+def _edge_drain_finish(a: argparse.Namespace, held: _EdgeDrain | None, outcome: str) -> None:
+    """Edge. Performs `upgrade_drain.end_decision`: activates the row, or leaves it draining and prints the line that
+    reactivates it. A refused write is a warning with the line that does it by hand, never a change to the exit code."""
     from agent_tools import upgrade_drain
 
     if held is None:
@@ -764,17 +764,10 @@ def _edge_drain_end(a: argparse.Namespace, held: _EdgeDrain | None) -> None:
     if a.dry_run:
         print(upgrade_drain.line_would_activate(held.host, held.state_before))
         return
-    if not upgrade_drain.was_active(held.state_before):
-        return
-    print(upgrade_drain.line_activation(held.host, upgrade_drain.activate(held.io, held.host, _EDGE_DRAIN_BY) == 0))
-
-
-def _edge_leave_draining(held: _EdgeDrain | None) -> None:
-    """Edge. The upgrade ended where the units may run code the previous commit cannot, or a rollback failed: the row
-    stays draining, and this prints the line that reactivates it. A row the upgrade did not drain says nothing."""
-    from agent_tools import upgrade_drain
-
-    if held is not None and upgrade_drain.was_active(held.state_before):
+    decision = upgrade_drain.end_decision(held.state_before, outcome)
+    if decision == upgrade_drain.ACTIVATE:
+        print(upgrade_drain.line_activation(held.host, upgrade_drain.activate(held.io, held.host, _EDGE_DRAIN_BY) == 0))
+    elif decision == upgrade_drain.LEAVE:
         print(upgrade_drain.line_left_draining(held.host))
 
 
@@ -783,6 +776,8 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     changed: restart the running chair and lander units, then run the doctor. A failed move, restart or doctor moves
     back to the previous commit and restarts again, unless the units ran a commit that adds store migrations the
     previous commit cannot open a store past (see `upgrade_edge.may_roll_back`). The outcome is recorded beside the checkout, where `cox versions` shows it."""
+    from agent_tools import upgrade_drain as drain
+
     resolved = _install_root(a)
     if resolved is None:
         return 2
@@ -834,14 +829,14 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
         return refused_code
     if a.dry_run:
         print(f"would restart: {', '.join(units) or 'no chair or lander unit'}; would run cox setup doctor")
-        _edge_drain_end(a, held)
+        _edge_drain_finish(a, held, drain.UPGRADED)
         return _upgrade_move(argparse.Namespace(**{**vars(a), "to": target}))
     code = _upgrade_move(argparse.Namespace(**{**vars(a), "to": target}))
     if code != 0 and _edge_git(checkout, "rev-parse", "HEAD")[1].strip() == head:
         # Refused or failed before the checkout moved (a dirty checkout, a failed fetch): nothing ran after it, so
         # there is nothing to move back, and no record holds the commit against the next run.
         print(f"edge: nothing moved; cox upgrade --to {target} exited {code}")
-        _edge_drain_end(a, held)
+        _edge_drain_finish(a, held, drain.NOTHING_MOVED)
         return 2
     failure = None if code == 0 else f"cox upgrade --to {target} exited {code}"
     restarted = failure is None and bool(units)
@@ -849,7 +844,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     if failure is None:
         _edge_record_write(record_path, head, target, upgrade_edge.UPGRADED)
         print(f"edge: upgraded {head[:12]} -> {target[:12]}")
-        _edge_drain_end(a, held)
+        _edge_drain_finish(a, held, drain.UPGRADED)
         return 0
     print(f"edge: {failure}")
     if not upgrade_edge.may_roll_back(added, restarted, change.additive, change.tolerant):
@@ -857,7 +852,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
                   f"the restarted units may have applied them, and {head[:12]} cannot open a store that has them")
         _edge_record_write(record_path, head, target, upgrade_edge.NOT_ROLLED_BACK, detail)
         print(f"edge: {detail}")
-        _edge_leave_draining(held)
+        _edge_drain_finish(a, held, drain.NOT_ROLLED_BACK)
         return 1
     back = _upgrade_move(argparse.Namespace(**{**vars(a), "to": head}))
     again = (_edge_restart(units) if restarted else None) if back == 0 else f"cox upgrade --to {head} exited {back}"
@@ -866,10 +861,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     _edge_record_write(record_path, head, target, outcome, detail)
     print(f"edge: rolled back {target[:12]} -> {head[:12]}: {failure}" if again is None
           else f"edge: rollback to {head[:12]} FAILED: {again}")
-    if again is None:
-        _edge_drain_end(a, held)
-    else:
-        _edge_leave_draining(held)
+    _edge_drain_finish(a, held, drain.ROLLED_BACK if again is None else drain.ROLLBACK_FAILED)
     return 1
 
 
@@ -877,6 +869,8 @@ def _edge_resync(a: argparse.Namespace, head: str) -> int:
     """Edge. The checkout is where it should be but its venv is not synced to it (a move whose sync was killed, or a
     systemd timeout mid-upgrade): run the after-move steps at the same commit, restart the running units and judge the
     doctor. Nothing to roll back to, so a failure is reported and left for the next run or a person."""
+    from agent_tools import upgrade_drain as drain
+
     print(f"edge: the venv is not synced to {head[:12]}; syncing it")
     if a.dry_run:
         return 0
@@ -889,10 +883,7 @@ def _edge_resync(a: argparse.Namespace, head: str) -> int:
     failure = (None if code == 0 else f"cox upgrade --to {head} exited {code}") or _edge_restart(units) or _edge_doctor(
         before, units)
     print(f"edge: resynced {head[:12]}" if failure is None else f"edge: resync of {head[:12]} failed: {failure}")
-    if failure is None:
-        _edge_drain_end(a, held)
-    else:
-        _edge_leave_draining(held)
+    _edge_drain_finish(a, held, drain.RESYNC_OK if failure is None else drain.RESYNC_FAILED)
     return 0 if failure is None else 1
 
 
