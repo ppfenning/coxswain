@@ -86,5 +86,6 @@ def test_a_patch_empty_build_with_no_verify_commands_is_still_quarantined(repo, 
 
 @pytest.mark.parametrize("output", ["usage limit reached", "Not logged in"])
 def test_a_failing_check_whose_output_prints_a_harness_marker_is_still_the_tickets(output) -> None:
+    assert classify_cause("no_work", output) == "harness"
     reason = failing_check_reason("t1", f"verify-1: pytest -q\nexit 1\n{output}")
     assert classify_cause("no_work", reason) == "ticket"
