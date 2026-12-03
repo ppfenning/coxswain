@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from core import workstore
 from core.jsontypes import is_dict, is_mapping
 from graphs.delivery.budget_estimate import estimate_budget
 from graphs.delivery.lifecycle_propose import DEFAULT_FIX_ATTEMPTS
-from harness import pool_edge, warm_pool
+from harness import lane_smoke, pool_edge, warm_pool
 from harness.check_deps import load_dep_map
 from harness.check_gate import repo_gate_lock
 from harness.check_reuse import run_checks_reusing
@@ -113,6 +114,44 @@ def _gate_checks(
             worktree, checks, ledger_dir=ledger, run=run_checks, env=env, log_dir=log_dir, log_prefix=log_prefix
         )
     )
+
+
+def timeout_scale_rows(
+    factor: float, problem: str, grants: Sequence[tuple[str, int]] = ()
+) -> list[dict[str, object]]:
+    """The one `checks:timeouts` evidence row a scaled or misstated factor, or a check given the smoke suite's
+    timeout (`grants`: its name and the seconds it got), earns; none for 1.0 with no problem and no grant."""
+    scaled = [] if factor == 1.0 and not problem else [
+        f"the task checks' timeouts are scaled by {factor:g}" + (f": {problem}" if problem else "")]
+    given = [f"check {name!r} took the smoke suite's timeout and got {seconds} seconds" for name, seconds in grants]
+    if not scaled and not given:
+        return []
+    return [{"check": "checks:timeouts", "output": "; ".join(scaled + given)}]
+
+
+def worker_timeout_scale() -> tuple[float, str]:
+    """Edge. The worker's `lane_smoke.SCALE_VAR` factor and the problem with it, read once per task-gate entry point."""
+    return lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
+
+
+def _scaled_gate_checks(
+    worktree: Path,
+    checks: Sequence[Mapping[str, object]],
+    *,
+    env: Mapping[str, str] | None,
+    level_checks: Sequence[Mapping[str, object]],
+    scale: tuple[float, str],
+    log_dir: Path,
+    log_prefix: str,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """`_gate_checks` with `scale` (the factor and its problem, `worker_timeout_scale`) on each timeout: (results,
+    `checks:timeouts` rows). A whole-smoke check first takes the phase smoke's timeout (`level_checks`) when its own is
+    smaller, then the factor multiplies it. Results keep the unscaled names and commands, and the reuse ledger keys on them."""
+    factor, problem = scale
+    granted = lane_smoke.with_suite_timeout(checks, level_checks)
+    timed = lane_smoke.scale_timeouts(granted, factor)
+    results = _gate_checks(worktree, timed, env=env, log_dir=log_dir, log_prefix=log_prefix)
+    return results, timeout_scale_rows(factor, problem, lane_smoke.suite_timeout_grants(checks, granted, timed))
 
 
 def _reused_names(results: Sequence[Mapping[str, object]]) -> list[str]:
@@ -439,9 +478,13 @@ def _build_task_checked(
 
     if ctx.checks:
         scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
-        results = _gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, task))
+        results, timeout_rows = _scaled_gate_checks(
+            worktree, scoped, env=env, level_checks=ctx.level_checks, scale=worker_timeout_scale(),
+            **_checks_log(ctx, phase, task)
+        )
         record["checks"] = results
         record["evidence"].extend(dict(row) for row in checks_evidence(results))
+        record["evidence"].extend(timeout_rows)
         scope, row = _scope_record(selection, results)
         scope["reused"] = _reused_names(results)
         record["check_scope"] = scope
@@ -474,7 +517,14 @@ def task_checks(
     try:
         env = _lane_checks_env(ctx, phase, label)
         scoped = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)[0] if ctx.checks else []
-        results = _gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, label)) if scoped else []
+        results = (
+            _scaled_gate_checks(
+                worktree, scoped, env=env, level_checks=ctx.level_checks, scale=worker_timeout_scale(),
+                **_checks_log(ctx, phase, label)
+            )[0]
+            if scoped
+            else []
+        )
         commands = [{"name": f"verify-{i}", "cmd": cmd} for i, cmd in enumerate(verify, 1)]
         return results, list(run_checks(worktree, commands, env=env)) if commands else []
     finally:
@@ -601,7 +651,10 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
         build_field["patch"] = folded + "\n"
     scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
     try:
-        results = _gate_checks(worktree, scoped, env=_lane_checks_env(ctx, phase, task), **_checks_log(ctx, phase, task))
+        results, timeout_rows = _scaled_gate_checks(
+            worktree, scoped, env=_lane_checks_env(ctx, phase, task), level_checks=ctx.level_checks,
+            scale=worker_timeout_scale(), **_checks_log(ctx, phase, task)
+        )
     finally:
         _remove_scratch(ctx, phase, task)
     build["checks"] = results
@@ -614,6 +667,7 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
         *(row for row in build["evidence"] if not str(row.get("check")).startswith("checks:")),
         {"check": "style_pass", "output": f"edit applied after approval, not reviewed: {', '.join(paths)}"},
         *(dict(row) for row in checks_evidence(results)),
+        *timeout_rows,
         {"check": "checks:scope", "output": f"style pass: {scope_row}"},
     ]
     build["quarantine"] = quarantine_reason(results)
