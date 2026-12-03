@@ -492,7 +492,7 @@ def _route_launch(a: argparse.Namespace) -> int:
             launch_harness if checkouts else None, home=os.path.expanduser("~"), host_checkouts=checkouts,
             graph="decompose" if a.graph == "decompose" else "epic", intake=intake if a.graph == "decompose" else None,
             cartridges=_workspace_cartridges(runs_dir), phase=phase,
-            tier_ceiling=a.tier_ceiling, effort_ceiling=a.effort_ceiling,
+            tier_ceiling=a.tier_ceiling, effort_ceiling=a.effort_ceiling, fit_ceilings=bool(a.fit_ceilings),
         )
         for remote_argv in plan:
             print(f"dry-run: {shlex.join(remote_argv)}")
@@ -1017,7 +1017,7 @@ def _route_launch_on_host(
         graph=graph, intake=intake, cartridges=_workspace_cartridges(runs_dir), probe=_workspace_probe(runs_dir.parent),
         profile=provider, phase=phase, cartridge_sha=_published_cartridges(runs_dir, _routing_profile_or_empty(a)),
         stub=_decompose_stub(runs_dir.parent, initiative) if graph == "decompose" else None,
-        tier_ceiling=a.tier_ceiling, effort_ceiling=a.effort_ceiling,
+        tier_ceiling=a.tier_ceiling, effort_ceiling=a.effort_ceiling, fit_ceilings=bool(a.fit_ceilings),
     )
     if isinstance(result, remote_launch.LaunchError):
         print(f"routing: launch on {host.name} failed at {result.step}: {result.message}")

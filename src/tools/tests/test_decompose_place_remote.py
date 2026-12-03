@@ -128,6 +128,17 @@ def test_a_decompose_placed_remotely_carries_the_ceilings_to_the_host(tmp_path, 
     assert "--no-claim --tier-ceiling standard --effort-ceiling low" in out
 
 
+def test_a_decompose_placed_remotely_refuses_an_operator_ceiling_a_profile_without_tiers_cannot_apply(tmp_path, capsys):
+    ws, argv = _setup(tmp_path, local_capacity=0)
+    profile = tmp_path / "profile.yaml"
+    provider = tmp_path / "provider.yaml"
+    provider.write_text("command: claude\n")
+    profile.write_text(profile.read_text().replace("/opt/providers/acme.yaml", str(provider)), encoding="utf-8")
+    assert main([*argv, "--no-claim", "--dry-run", "--tier-ceiling", "standard"]) == 2
+    assert "unset" in capsys.readouterr().out
+    assert not list((ws / "runs").glob("*.ceiling.json"))
+
+
 def test_the_intake_repo_is_read_as_recorded_and_is_none_without_one(tmp_path):
     with_repo = tmp_path / "a.md"
     with_repo.write_text(f"---\nrepo: {REPO}\n---\n\nBody\n", encoding="utf-8")
