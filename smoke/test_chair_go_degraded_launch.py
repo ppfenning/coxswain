@@ -61,23 +61,6 @@ def _wait_for_runs_to_end(runs, seconds: float = 300) -> None:
             time.sleep(0.2)
 
 
-def test_a_go_degraded_tick_launches_the_epic_at_the_verdicts_ceilings(launchable, repo):
-    sandbox = launchable.sandbox
-    _ready_initiative(launchable)
-    _spend(sandbox, 140.0)
-    assessed = json.loads(sandbox.cox("usage", "assess", "--json", "--runs-dir", str(sandbox.workspace / "runs")).stdout)
-    assert (assessed["verdict"], assessed["tier_ceiling"], assessed["effort_ceiling"]) == ("go_degraded", "standard", "high"), assessed
-    tick = sandbox.cox("chair", "run", "--once", timeout=300)
-    runs = sandbox.workspace / "runs"
-    ceilings = sorted(runs.glob("ship-*.ceiling.json"))
-    why = tick.stdout + tick.stderr + "\n" + json.dumps([p.name for p in runs.iterdir()])
-    _wait_for_runs_to_end(runs)
-    assert tick.returncode == 0, why
-    assert [p.name for p in ceilings] == ["ship-1.ceiling.json"], why
-    applied = json.loads(ceilings[0].read_text(encoding="utf-8"))["applied"]
-    assert applied == {"tier": assessed["tier_ceiling"], "effort": assessed["effort_ceiling"]}, why
-
-
 def _tick_applied(launchable, offered: int) -> tuple[dict, str]:
     """A go_degraded tick against a provider profile that offers `offered` tiers: the ceilings the launch applied, and the tick's output."""
     sandbox = launchable.sandbox
@@ -92,9 +75,23 @@ def _tick_applied(launchable, offered: int) -> tuple[dict, str]:
     return json.loads((runs / "ship-1.ceiling.json").read_text(encoding="utf-8"))["applied"], why
 
 
+def test_a_go_degraded_tick_launches_the_epic_at_the_verdicts_ceilings(launchable, repo):
+    applied, why = _tick_applied(launchable, 3)
+    assessed = json.loads(launchable.sandbox.cox("usage", "assess", "--json", "--runs-dir", str(launchable.sandbox.workspace / "runs")).stdout)
+    assert (assessed["verdict"], assessed["tier_ceiling"], assessed["effort_ceiling"]) == ("go_degraded", "standard", "high"), assessed
+    assert applied == {"tier": assessed["tier_ceiling"], "effort": assessed["effort_ceiling"]}, why
+
+
 def test_a_go_degraded_tick_launches_at_the_top_of_a_profile_below_the_verdicts_ceiling(launchable, repo):
     applied, why = _tick_applied(launchable, 1)  # the verdict's tier ceiling is standard; this profile tops out at cheap
     assert applied == {"tier": "cheap", "effort": "low"}, why
+
+
+def test_a_go_degraded_tick_over_a_profile_that_declares_no_tiers_applies_no_ceiling(launchable, repo):
+    # The `ceiling fitted` note is printed by the launch command and does not reach the tick's output
+    # (a real run shows only the tick's timing, chair and run lines); test_route_cli.py asserts the note.
+    applied, why = _tick_applied(launchable, 0)
+    assert applied == {"tier": None, "effort": None}, why
 
 
 def test_a_stop_tick_launches_nothing(launchable, repo):

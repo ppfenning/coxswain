@@ -97,7 +97,6 @@ def test_a_full_facts_literal_has_the_keys_the_planners_read():
             "weekly_fraction": 0.4,
             "hard_stop_fraction": 0.9,
             "launch_cap": 2,
-            "go_degraded": False,
         },
         "dispatch": {"max_in_flight": 3, "live_runs": 1},
         "approved": [{"id": "t1", "initiative": "i", "repo": "r", "phase_done": False, "needs": [], "run": ""}],

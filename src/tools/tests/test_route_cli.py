@@ -2002,6 +2002,36 @@ def test_fit_ceilings_launches_at_the_profiles_top_when_the_verdict_ceiling_is_a
 
 
 @pytest.mark.usefixtures("board_store")
+def test_fit_ceilings_names_each_ceiling_it_drops_for_a_profile_that_declares_no_tiers(tmp_path, capsys):
+    provider = tmp_path / "provider.yaml"
+    provider.write_text("command: claude\n")
+    rc, ws, _ = _epic_launch_with_ceilings(tmp_path, provider, "--tier-ceiling", "standard", "--effort-ceiling", "high", "--fit-ceilings")
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "routing: ceiling fitted: tier standard -> none" in out
+    assert "routing: ceiling fitted: effort high -> none" in out
+    assert _wait_for(ws / "runs" / "demo-1.pid")
+
+
+def test_fitted_notes_name_a_lowered_or_dropped_ceiling_and_are_empty_when_nothing_changed():
+    from agent_tools.cli_route_launch import fitted_notes
+
+    assert fitted_notes(("standard", "high"), ("standard", "high")) == []
+    assert fitted_notes((None, None), (None, None)) == []
+    assert fitted_notes(("standard", None), ("cheap", None)) == ["routing: ceiling fitted: tier standard -> cheap"]
+    assert len(fitted_notes(("standard", "high"), (None, None))) == 2
+
+
+@pytest.mark.usefixtures("board_store")
+def test_fit_ceilings_names_a_ceiling_it_lowers_for_a_profile_that_tops_out_below_it(tmp_path, capsys):
+    provider = _write_provider_profile(tmp_path, tier="cheap", effort="low")
+    rc, ws, _ = _epic_launch_with_ceilings(tmp_path, provider, "--tier-ceiling", "standard", "--fit-ceilings")
+    assert rc == 0
+    assert "routing: ceiling fitted: tier standard -> cheap" in capsys.readouterr().out
+    assert _wait_for(ws / "runs" / "demo-1.pid")
+
+
+@pytest.mark.usefixtures("board_store")
 def test_a_ceiling_without_fit_ceilings_still_refuses_a_profile_that_declares_no_tiers(tmp_path, capsys):
     provider = tmp_path / "provider.yaml"
     provider.write_text("command: claude\n")
