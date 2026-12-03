@@ -11,6 +11,7 @@ import pytest
 from graphs._spec import GraphSpec
 from graphs.delivery import lifecycle_propose
 from harness import lane_feedback, phase_lane, phase_pick, review_loop, store_phases
+from harness.conflict_markers import refusal_check
 from harness.epic import Ctx
 from harness.phase_lane import Fence, Lane, LaneClaim
 from harness.store_migrate import open_store
@@ -76,6 +77,15 @@ def test_nothing_refused_gives_no_feedback_and_the_body_stays_as_it_was():
     assert lane_feedback.refusal_feedback([complete, passed]) == "" == lane_feedback.refusal_feedback([])
     assert lane_feedback.with_feedback("the body", "") == "the body"
     assert lane_feedback.with_feedback("the body", "why") == "the body\n\nwhy"
+
+
+def test_a_marker_refusal_is_stored_as_a_failed_check_and_the_next_build_is_shown_its_file_and_line():
+    left = "markers remain in shared.txt:2 (and 3 more)"
+    result = with_checks({}, [refusal_check(left)], "r1")
+    rows = steps_of_result(result, run_id="r1", initiative="ship", phase="p1", task="p1-rectify", at=AT)
+    text = lane_feedback.refusal_feedback([dict(r) for r in rows])
+    assert text.startswith(lane_feedback.HEADING) and "- check `conflict_markers` failed (exit 1)" in text
+    assert left in text
 
 
 # -- a failed check's output -------------------------------------------------------------------------------------------

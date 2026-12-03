@@ -21,7 +21,6 @@ from harness.base_check import stale_base_stop
 from harness.base_sync import fetch_origin, merge_in
 from harness.cause_rule import is_auth_failure
 from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_fault
-from harness.conflict_markers import rectify_note
 from harness.digest import build_digest
 from harness.epic_batch import (
     build_batch,
@@ -859,9 +858,6 @@ def run_phase_tasks(
                                 patches_for_attempt.get(str(task["id"])),
                                 limit=PATCH_FOR_VALIDATION_CHARS,
                             )
-                        )
-                        + "".join(
-                            f"\n\n{note}" for note in (rectify_note(str(task["id"]), ctx.phase_worktree(phase)),) if note
                         )
                         + "".join(f"\n\nSurface note: {note}" for note in heal_notes.get(str(task["id"]), []))
                         + "".join(f"\n\nCorrection note: {note}" for note in ticket_corrections.get(str(task["id"]), []))

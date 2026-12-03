@@ -2,7 +2,9 @@
 
 A rectify task is built on a merge that was committed with its markers. A patch that leaves them fails the unwired check
 with a syntax error, after the build has been paid for; this module lets the build gate refuse it at once, saying where.
-The marker rule is `lane_merge.has_markers`, applied to one line at a time.
+The marker rule is `lane_merge.has_markers` applied to one line at a time, and a bare `=======` separator as well:
+a build that deletes the other markers but leaves it still fails the syntax check. `lane_merge.has_markers` itself
+ignores it, since the lander's guards must not trip on a heading underline.
 """
 
 from __future__ import annotations
@@ -18,14 +20,24 @@ from harness.lane_merge import has_markers
 _RECTIFY = re.compile(r"-rectify(?:-(?:[2-9]|[1-9][0-9]+))?$")
 
 
+def _is_marker(path: str, line: str) -> bool:
+    """Pure. Whether `line` of `path` is a conflict marker; `=======` is one except in prose (a heading underline)."""
+    return has_markers(line) or (line.rstrip("\r\n") == "=======" and not path.endswith((".md", ".rst")))
+
+
 def marker_lines(files: Mapping[str, str]) -> list[tuple[str, int]]:
     """Pure. (path, 1-based line number) of every line that starts a conflict marker, paths sorted, lines ascending."""
     return [
         (path, number)
         for path in sorted(files)
         for number, line in enumerate(files[path].splitlines(keepends=True), 1)
-        if has_markers(line)
+        if _is_marker(path, line)
     ]
+
+
+def refusal_check(left: str) -> dict[str, object]:
+    """Pure. The failed-check row the marker refusal is stored as, so the task's next build is shown `left`."""
+    return {"name": "conflict_markers", "passed": False, "outcome": "failed", "exit_code": 1, "output_tail": left}
 
 
 def refusal(found: Sequence[tuple[str, int]]) -> str | None:
@@ -50,10 +62,9 @@ def marker_ranges(found: Sequence[tuple[str, int]]) -> list[str]:
     return [f"{path}: {min(spans[path])}-{max(spans[path])}" for path in sorted(spans)]
 
 
-def rectify_listing(task: str, ranges: Sequence[str]) -> str:
-    """Pure. The prompt block naming each conflicted file and its marker line range; '' for a task that is not a
-    rectify task, or when `ranges` is empty."""
-    if not ranges or not is_rectify_task(task):
+def rectify_listing(ranges: Sequence[str]) -> str:
+    """Pure. The prompt block naming each conflicted file and its marker line range; '' when `ranges` is empty."""
+    if not ranges:
         return ""
     return "\n".join([
         "## Conflict markers to remove",
@@ -69,13 +80,13 @@ def rectify_note(task: str, worktree: Path) -> str:
     that is not a rectify task, with no git command run."""
     if not is_rectify_task(task):
         return ""
-    return rectify_listing(task, marker_ranges(marker_lines(marked_files(worktree))))
+    return rectify_listing(marker_ranges(marker_lines(marked_files(worktree))))
 
 
 def marked_files(worktree: Path) -> dict[str, str]:
     """Edge. Path to text of every tracked text file in the tree that holds a marker line."""
     # Candidates only: `marker_lines` applies the exact rule.
-    ok, out = git_raw("grep", "-l", "-z", "-I", "-E", r"^(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>)", cwd=worktree)
+    ok, out = git_raw("grep", "-l", "-z", "-I", "-E", r"^(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>|=======\r?$)", cwd=worktree)
     found: dict[str, str] = {}
     for path in sorted(p for p in out.split("\0") if p) if ok else []:
         target = worktree / path

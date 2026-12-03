@@ -31,7 +31,7 @@ from harness.checks import (
     refix_route,
     run_checks,
 )
-from harness.conflict_markers import is_rectify_task, marked_files, marker_lines, refusal
+from harness.conflict_markers import is_rectify_task, marked_files, marker_lines, refusal, refusal_check
 from harness.epic_branches import (
     CHECK_FIX_PROMPT,
     IDENTITY,
@@ -403,6 +403,7 @@ def _build_task_checked(
         left = refusal(marker_lines(marked_files(worktree)))
         if left:
             record["quarantine"] = left
+            record["checks"] = [refusal_check(left)]  # a failed `checks` row: the next build is shown it (`lane_feedback`)
             record["evidence"].append({"check": "conflict_markers", "output": left})
             return record
 
