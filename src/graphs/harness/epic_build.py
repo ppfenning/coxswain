@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from core import workstore
 from core.jsontypes import is_dict, is_mapping
 from graphs.delivery.budget_estimate import estimate_budget
 from graphs.delivery.lifecycle_propose import DEFAULT_FIX_ATTEMPTS
-from harness import pool_edge, warm_pool
+from harness import lane_smoke, pool_edge, warm_pool
 from harness.check_deps import load_dep_map
 from harness.check_gate import repo_gate_lock
 from harness.check_reuse import run_checks_reusing
@@ -105,6 +106,31 @@ def _gate_checks(
             worktree, checks, ledger_dir=ledger, run=run_checks, env=env, log_dir=log_dir, log_prefix=log_prefix
         )
     )
+
+
+def timeout_scale_rows(factor: float, problem: str) -> list[dict[str, object]]:
+    """The one `checks:timeouts` evidence row a scaled or misstated factor earns; none for 1.0 with no problem."""
+    if factor == 1.0 and not problem:
+        return []
+    return [{"check": "checks:timeouts",
+             "output": f"the task checks' timeouts are scaled by {factor:g}" + (f": {problem}" if problem else "")}]
+
+
+def _scaled_gate_checks(
+    worktree: Path,
+    checks: Sequence[Mapping[str, object]],
+    *,
+    env: Mapping[str, str] | None,
+    log_dir: Path,
+    log_prefix: str,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """`_gate_checks` with the worker's `lane_smoke.SCALE_VAR` factor on each timeout: (results, `checks:timeouts` rows).
+    Results keep the unscaled names and commands, and the reuse ledger keys on them."""
+    factor, problem = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
+    results = _gate_checks(
+        worktree, lane_smoke.scale_timeouts(checks, factor), env=env, log_dir=log_dir, log_prefix=log_prefix
+    )
+    return results, timeout_scale_rows(factor, problem)
 
 
 def _reused_names(results: Sequence[Mapping[str, object]]) -> list[str]:
@@ -420,9 +446,10 @@ def _build_task_checked(
 
     if ctx.checks:
         scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
-        results = _gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, task))
+        results, timeout_rows = _scaled_gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, task))
         record["checks"] = results
         record["evidence"].extend(dict(row) for row in checks_evidence(results))
+        record["evidence"].extend(timeout_rows)
         scope, row = _scope_record(selection, results)
         scope["reused"] = _reused_names(results)
         record["check_scope"] = scope
@@ -455,7 +482,7 @@ def task_checks(
     try:
         env = _lane_checks_env(ctx, phase, label)
         scoped = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)[0] if ctx.checks else []
-        results = _gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, label)) if scoped else []
+        results = _scaled_gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, label))[0] if scoped else []
         commands = [{"name": f"verify-{i}", "cmd": cmd} for i, cmd in enumerate(verify, 1)]
         return results, list(run_checks(worktree, commands, env=env)) if commands else []
     finally:
@@ -582,7 +609,9 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
         build_field["patch"] = folded + "\n"
     scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
     try:
-        results = _gate_checks(worktree, scoped, env=_lane_checks_env(ctx, phase, task), **_checks_log(ctx, phase, task))
+        results, timeout_rows = _scaled_gate_checks(
+            worktree, scoped, env=_lane_checks_env(ctx, phase, task), **_checks_log(ctx, phase, task)
+        )
     finally:
         _remove_scratch(ctx, phase, task)
     build["checks"] = results
@@ -595,6 +624,7 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
         *(row for row in build["evidence"] if not str(row.get("check")).startswith("checks:")),
         {"check": "style_pass", "output": f"edit applied after approval, not reviewed: {', '.join(paths)}"},
         *(dict(row) for row in checks_evidence(results)),
+        *timeout_rows,
         {"check": "checks:scope", "output": f"style pass: {scope_row}"},
     ]
     build["quarantine"] = quarantine_reason(results)

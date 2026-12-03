@@ -1,6 +1,6 @@
 """L2: what one run of a phase's level gate means (`lane_smoke`), pure, no mocks."""
 
-from harness import lane_smoke
+from harness import epic_build, lane_smoke
 
 PASS = {"name": "smoke", "cmd": "pytest -q smoke", "passed": True, "outcome": "passed", "exit_code": 0,
         "counts": {"passed": 12, "skipped": 2}}
@@ -125,3 +125,20 @@ def test_a_factor_of_one_returns_equal_entries_and_the_argument_is_never_changed
     scaled = lane_smoke.scale_timeouts(checks, 2.0)
     assert scaled is not checks and scaled[0] is not own
     assert checks == [{"name": "smoke", "cmd": "pytest -q smoke", "timeout": 120}, {"name": "unit", "cmd": "pytest -q"}]
+
+
+def test_a_task_check_without_a_timeout_gets_600_times_the_factor_and_one_with_its_own_gets_that_times_it():
+    own, bare = {"name": "a", "cmd": "a", "timeout": 30}, {"name": "b", "cmd": "b"}
+    checks = [own, bare]
+    scaled = lane_smoke.scale_timeouts(checks, 3.0)
+    assert [(c["name"], c["cmd"], c["timeout"]) for c in scaled] == [("a", "a", 90), ("b", "b", 1800)]
+    assert checks == [{"name": "a", "cmd": "a", "timeout": 30}, {"name": "b", "cmd": "b"}]
+
+
+def test_a_factor_other_than_one_or_a_problem_earns_one_timeouts_row_and_a_plain_factor_none():
+    assert epic_build.timeout_scale_rows(1.0, "") == []
+    assert epic_build.timeout_scale_rows(3.0, "") == [
+        {"check": "checks:timeouts", "output": "the task checks' timeouts are scaled by 3"}
+    ]
+    (row,) = epic_build.timeout_scale_rows(1.0, "COX_SMOKE_TIMEOUT_SCALE='x' is not a number")
+    assert row["check"] == "checks:timeouts" and "scaled by 1: COX_SMOKE_TIMEOUT_SCALE='x'" in str(row["output"])
