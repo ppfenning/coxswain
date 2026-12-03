@@ -22,7 +22,9 @@ by any other route (`try: import pyarrow` and a `skipif` in its own words, say) 
 The proc check is a third hook. A test that passes a proc path to any call (`reads_proc`), directly, through a module
 constant or through a helper of its own module, fails in setup unless it carries `linux_only`, whose skip the unit
 guard excuses; macOS has no /proc. The check runs on every platform, so Linux CI catches the missing marker before a
-macOS lane host does.
+macOS lane host does. It reads source, so it has limits: a name resolves only to a module-level string constant, and a
+path held in a local or a parameter, a name that shadows a constant, or a join that starts with a non-proc `Path` is not
+followed.
 
 A suite's `tests/conftest.py` calls `register(config)` from its `pytest_configure`.
 """
@@ -106,7 +108,7 @@ def unexcused(skips: list[tuple[str, str, frozenset[str]]], mode: str) -> list[s
     ]
 
 
-def reads_proc(source: str, constants: Mapping[str, str] = {}) -> bool:
+def reads_proc(source: str, constants: Mapping[str, str]) -> bool:
     """Whether `source` passes a proc path (`/proc` or `/proc/...`) as an argument to any call: `Path`, `open`,
     `os.listdir`, `os.path.exists`. A proc path is a string, an f-string or a `/` join that starts with one, or a name
     `constants` maps to one. A dict key, a docstring or the message of a `raise` is not a read."""
@@ -159,7 +161,9 @@ def _called_names(source: str) -> frozenset[str]:
 def reads_proc_through(func) -> bool:
     """Whether `func`, or a function of its own module that it calls by name (at any depth), reads the proc filesystem.
 
-    A read made inside another module (the doctor's mountinfo read in `agent_tools.cli_doctor`) is not followed."""
+    A read made inside another module (the doctor's mountinfo read in `agent_tools.cli_doctor`) is not followed. Names
+    resolve by bare name against the module's string globals, so a local or parameter that shares a constant's name is
+    misread and a path held in a local is missed."""
     seen, pending = set(), [func]
     while pending:
         current = pending.pop()
@@ -239,7 +243,8 @@ class _Plugin:
         funcs = [func, *(definition.func for definition in definitions)] if func is not None else []
         if any(reads_proc_through(f) for f in funcs) and not has_linux_marker(item.iter_markers("skipif")):
             pytest.fail(
-                f"{item.nodeid} reads the proc filesystem, which macOS lacks: apply @linux_only from harness.extras_tests",
+                f"{item.nodeid} reads the proc filesystem, which macOS lacks (a literal or module-constant proc path "
+                "passed to a call): apply @linux_only from harness.extras_tests",
                 pytrace=False,
             )
 
