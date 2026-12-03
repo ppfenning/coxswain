@@ -41,17 +41,19 @@ effort:
   standard:  high
   deep:      high
 
-# Dollar ceilings per node session, by tier, with per-role exceptions. Measured
-# on the run that prompted this: builds ran 79–101 turns at $1.1–$1.8 each and
-# failed anyway; a plan node that finishes cheaply does so in ~10 turns for
-# under $0.10. The ceiling turns an unbounded session into a quarantined task
-# with a named reason (`error_max_budget_usd`).
+# Dollar guides per node session, by tier, with per-role exceptions. Measured
+# on the run that prompted this: builds ran 79–101 turns at $1.1–$1.8 each; a
+# plan node that finishes cheaply does so in ~10 turns for under $0.10.
 #
-# A budget stop is a shape constraint, not a price. When a node hits its
-# ceiling the documented response is to split the task — one file, one
-# behaviour, roughly 200 lines — never to raise the number here. Raising it
-# buys the same unbounded session at a higher price; splitting buys two
-# sessions that each finish.
+# `budget_usd` and `role_budget_usd` are guides, not stops. Each figure goes
+# into the node's prompt and into the ledger, so a session knows what a normal
+# call costs and the run stats can compare the spend to it. A build checkpoints
+# at its guide at 1.0x and again at 2.0x: the harness looks at progress and
+# judges go/no-go. No node call is ended because it reached a dollar figure.
+#
+# Cost stays low through the tier, the effort, the turn count and cache reuse,
+# not through a number that cuts a session off. A task that keeps passing its
+# guide is still best split: one file, one behaviour, roughly 200 lines.
 budget_usd:
   cheap:     0.15
   standard:  0.35
@@ -60,9 +62,9 @@ role_budget_usd:
   # A review reads a whole patch and the charter, which the standard tier's
   # $0.35 does not cover: moving the reviewers off the deep tier (they run the
   # standard MODEL now, since the arbiter is where deep was measured to pay)
-  # also moved them onto the standard BUDGET, and four tasks in one run died at
+  # also moved them onto the standard BUDGET, and four tasks in one run passed
   # it — two of them in review_charter and review_adversary. The model tier and
-  # the dollar ceiling are separate choices; this keeps the ceiling they had.
+  # the dollar guide are separate choices; this keeps the guide they had.
   review_charter:   1.20
   review_adversary: 1.20
   # Unmeasured (new with L6): one call per phase round, over the whole phase branch's diff rather than
@@ -73,48 +75,46 @@ role_budget_usd:
   build:     1.50          # it edits, tests and diffs — and a fix-loop retry re-applies
                            # the previous patch before amending it, which is not free.
                            # Measured: a clean first build lands around $0.50 in ~40 turns.
-                           # A retry that hits the ceiling discards nothing the harness
-                           # has already recorded; a build that never finishes has no
-                           # patch to record at all, which is the other reason to keep
-                           # tasks small.
+                           # A build checkpoints at this guide at 1.0x and 2.0x, where
+                           # the harness judges go/no-go; small tasks keep a build
+                           # well inside the first checkpoint.
   # THE PROBLEM IS VARIANCE, not a uniformly dearer seat. Measured 2026-09-07,
   # three runs of the SAME decompose on the same idea body: $0.4454, $0.3936,
   # $0.2200. Standard's $0.35 sat almost exactly on that spread's mean, so it
-  # failed about two runs in three while the third would have passed it. An
+  # went over it about two runs in three while the third stayed under. An
   # earlier revision of this comment cited only the two failures and implied a
   # systematically more expensive role; the third sample does not support that
   # reading, and this corrects it.
   #
-  # The failures are expensive to mistake for anything else: the $0.4454 run
-  # hit the ceiling AFTER emitting correct structured output, which was then
-  # discarded — exit 0, empty log, no work items, a silent failure that reads
-  # as success. Cost splits roughly half output/thinking, half cache creation,
+  # The overruns are easy to mistake for something else: the $0.4454 run
+  # passed the guide AFTER emitting correct structured output, so the guide
+  # was the only sign anything was dear. Cost splits roughly half output/thinking, half cache creation,
   # over ~15 turns and 9 tool calls, so it is not runaway exploration; it is a
   # seat whose thinking length swings by 2x on identical input. Trimming the
   # idea body from 729 to 184 words moved cost only $0.45 -> $0.39, which is
   # what ruled out "the input was too long".
   #
   # 0.60 is therefore chosen to clear the observed SPREAD, not a mean. It is
-  # not a licence for an unbounded session: a decompose that cannot finish
-  # under it is decomposing an idea that should have been filed as several.
+  # not a licence for an unbounded session: a decompose that keeps running
+  # past it is decomposing an idea that should have been filed as several.
   #
   # Three samples changed this conclusion, and only because someone looked.
   # That is the argument for the run stats store (P0) in one line.
   # Measured 2026-09-08 over 310 recorded plan calls: median $0.123, mean $0.151,
-  # p95 $0.317 — and a maximum of $0.345 against a $0.35 ceiling. A distribution
-  # that stops $0.005 short of its limit is CENSORED, not comfortable: a plan
-  # that would have cost more died on the ceiling and wrote no usage.json, so
+  # p95 $0.317 — and a maximum of $0.345 against a $0.35 guide. A distribution
+  # that stops $0.005 short of its limit is CENSORED, not comfortable: the old
+  # stop ended a plan that would have cost more before it wrote usage.json, so
   # the tail is invisible in the very data used to set the number.
   #
-  # Four such deaths in one night, all on integration tasks whose traces show
+  # Four such stops in one night, all on integration tasks whose traces show
   # NO wandering — the ingest-cli plan read the design doc, the spike verdict,
   # both modules it composes, events.py's shape and cli.py's subparser
   # convention, in 13 turns. That is the work, not a seat exploring.
   #
   # This does not loosen the typical plan: at a $0.123 median, 92% of calls are
-  # under $0.30 and unaffected. It stops the ceiling from killing the class of
-  # plan that must read several modules to compose them. A plan that cannot
-  # finish under 0.60 is planning a task that should have been split.
+  # under $0.30 and unaffected. It keeps the guide honest for the class of
+  # plan that must read several modules to compose them. A plan that stays
+  # over 0.60 is planning a task that should have been split.
   plan:      1.00
   plan_alternative: 0.50   # censored at 0.35: max $0.342 against a $0.35 ceiling (n=63, 2026-09-16)
   plan_arbitrate:  1.20   # censored at 0.80: max $0.794 (n=73)
@@ -130,24 +130,22 @@ role_budget_usd:
   #
   # Measured over 16 recorded calls: median $0.2097, mean $0.2555, max $0.5064.
   # But the four most expensive all have output_tokens NULL — they were recovered
-  # from traces, meaning they DIED on budget. The top of that distribution is
-  # entirely deaths, so the successful range ($0.19-$0.31, 2-6 turns) is what the
-  # ceiling was actually sampling. Deaths ran 10-21 turns.
+  # from traces, because the old budget stop ended them. The top of that
+  # distribution is entirely those stops, so the finished range ($0.19-$0.31,
+  # 2-6 turns) is what the figure was actually sampling. Stopped runs ran 10-21 turns.
   #
   # A spec is the largest input any seat receives, and it should not be the
   # operator's job to pre-trim it so the node survives — which is exactly what the
   # chair had been doing, keeping intake bodies to 184-437 words to dodge this.
   decompose: 2.00
-  # Raised 2026-09-08 after a work_item_arm budget stop KILLED A WHOLE RUN.
+  # Raised 2026-09-08 after a work_item_arm stopped at $0.35 and took down a whole run.
   # `cartridges-work-shape-3` finished its build, review, adversary and arbitration —
-  # all three approved — and then died at $0.35 in the arm that writes the work item,
+  # all three approved — and then ended at $0.35 in the arm that writes the work item,
   # 23 turns in, with an uncaught BudgetStop traceback out of `run_epic`. An arm is not
   # a judgment seat: it reads the item file, edits frontmatter, and writes it back, and
   # its cost scales with how many items an initiative holds, not with the difficulty of
-  # the task. Killing a completed, thrice-approved task over the bookkeeping step that
-  # follows it is the worst possible place to be tight. The arms get the reviewers'
-  # ceiling; the graph-level fix (an arm failure quarantines the phase, it does not
-  # crash the run) is filed separately.
+  # the task. A guide set tight around the bookkeeping step that follows a thrice-approved
+  # task reads as a problem where there is none. The arms get the reviewers' guide.
   work_item_arm:    0.80
   work_state_arm:   0.80
   docs_apply_arm:   0.80
@@ -165,13 +163,14 @@ role_budget_usd:
 
 # Roles a graph asks "standard" for that are extraction, not judgment. The
 # profile may run them cheap; changing this resets streaks like any profile edit.
-# A runaway failsafe per role: "The $6 hard cap is a failsafe more than anything, periodic checks
-# should be made well before that limit, and multiple times to allow for go/no-go." Each slice still stops at the role
-# or tier budget above (or the measured bounds row), the guide, where the harness judges go/no-go and resumes; this
-# number caps the session's cumulative spend across slices (graphs `role_ceiling_usd`). The weekly cap bounds the rest,
-# and decomposition keeps builds well below it.
+# A runaway checkpoint per role, not a kill. It sits far above what a normal task costs, so a
+# build reaches it only when something is wrong. Each slice still checkpoints at the role or
+# tier guide above (or the measured bounds row) at 1.0x and 2.0x, where the harness judges
+# go/no-go and resumes; this number is the cumulative spend across slices at which the harness
+# checkpoints once more for a runaway (graphs `role_ceiling_usd`). The weekly cap bounds the
+# rest, and decomposition keeps builds well below it.
 role_ceiling_usd:
-  build: 6.0
+  build: 30.0
 
 tier_overrides:
   # The build never escalates to the judge model; judges stay on opus (operator 2026-10-14, cost/throughput comparison pending).

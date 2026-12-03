@@ -118,6 +118,13 @@ def test_no_provider_profile_turns_system_one_on() -> None:
         assert "system_one" not in profile
 
 
-def test_a_build_has_a_6_dollar_runaway_ceiling_above_its_guide():
-    assert PROFILE["role_ceiling_usd"] == {"build": 6.0}
+def test_a_build_has_a_30_dollar_runaway_checkpoint_above_its_guide():
+    assert PROFILE["role_ceiling_usd"] == {"build": 30.0}
     assert PROFILE["role_ceiling_usd"]["build"] > PROFILE["role_budget_usd"]["build"]
+
+
+def test_every_budget_map_parses_as_floats_in_both_profiles() -> None:
+    for profile in (PROFILE, LOCAL_PROFILE):
+        for key in ("budget_usd", "role_budget_usd"):
+            assert all(isinstance(v, float) for v in profile[key].values())
+    assert isinstance(PROFILE["role_ceiling_usd"]["build"], float)
