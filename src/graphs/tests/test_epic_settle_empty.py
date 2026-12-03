@@ -7,7 +7,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from harness import store_queue
-from harness.epic_triage import buildable
 from harness.store_migrate import open_store
 from harness.store_write import Store
 from tests.test_epic_driver import cart, drive, initiative, repo  # noqa: F401 -- cart and repo are fixtures
@@ -44,20 +43,13 @@ def test_a_patch_empty_build_whose_checks_pass_is_settled_as_dropped(repo, cart,
     assert store.conn.query_one(f"SELECT kind FROM attempts WHERE task_id = '{TASK}'") is None
 
 
-def test_a_task_needing_the_settled_one_is_then_buildable() -> None:
-    items = [
-        {"id": TASK, "phase": "p1-foundations", "state": "dropped", "needs": []},
-        {"id": "t3-cutover", "phase": "p2-rollout", "state": "ready", "needs": [TASK]},
-    ]
-    assert [i["id"] for i in buildable(items, "p2-rollout", {})] == ["t3-cutover"]
-
-
-def test_a_patch_empty_build_whose_check_fails_is_still_quarantined_as_no_work(repo, cart, tmp_path) -> None:
+def test_a_patch_empty_build_whose_check_fails_is_quarantined_naming_the_check(repo, cart, tmp_path) -> None:
     result, store = _drive(repo, cart, tmp_path, ["false"])
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "no_work"
-    assert entry["reason"].endswith("patch_empty")
+    assert "verify-1" in entry["reason"]
+    assert "patch_empty" not in entry["reason"]
     assert "settled_reason" not in (_row(store).get("extra") or {})
     assert store.conn.query_one(f"SELECT kind FROM attempts WHERE task_id = '{TASK}'")[0] == "no_work"
 

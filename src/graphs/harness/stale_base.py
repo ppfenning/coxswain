@@ -51,15 +51,11 @@ def stale_base_reason(task: str, missing: Iterable[str]) -> str:
     return f"{task}: the build base predates files the ticket needs: {', '.join(sorted(set(missing)))}"
 
 
-SettleVerdict = Literal["na", "satisfied", "failed"]
+SettleVerdict = Literal["satisfied", "failed"]
 
 
-def settle_verdict(
-    failure: str, verify: Sequence[str], rows: Sequence[Mapping[str, object]]
-) -> tuple[SettleVerdict, str | None]:
-    """`na` unless patch_empty with verify commands; else `failed` naming the first failing check, or `satisfied`."""
-    if not is_patch_empty(failure) or not verify:
-        return "na", None
+def settle_verdict(rows: Sequence[Mapping[str, object]]) -> tuple[SettleVerdict, str | None]:
+    """`satisfied` when every check row passed, else `failed` naming the first failing check."""
     if not rows:
         return "failed", "no check ran"
     failing = next((r for r in rows if not r.get("passed")), None)

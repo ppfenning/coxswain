@@ -87,24 +87,15 @@ def test_the_wrong_repository_reason_names_the_paths_and_the_repository():
 
 
 _PASS = [{"name": "verify-1", "passed": True}, {"name": "verify-2", "passed": True}]
-_EMPTY = "node 'build' failed: patch_empty"
 
 
-def test_patch_empty_with_passing_rows_is_satisfied():
-    assert settle_verdict(_EMPTY, ["a", "b"], _PASS) == ("satisfied", None)
+def test_passing_rows_are_satisfied():
+    assert settle_verdict(_PASS) == ("satisfied", None)
 
 
-def test_patch_empty_with_no_verify_commands_is_not_applicable():
-    assert settle_verdict(_EMPTY, [], []) == ("na", None)
-
-
-def test_a_failure_that_is_not_patch_empty_is_not_applicable():
-    assert settle_verdict("provider-side safeguard error", ["a", "b"], _PASS) == ("na", None)
-
-
-def test_patch_empty_with_a_failing_row_names_the_first_failing_check():
+def test_a_failing_row_names_the_first_failing_check():
     rows = [_PASS[0], {"name": "verify-2", "passed": False}, {"name": "verify-3", "passed": False}]
-    assert settle_verdict(_EMPTY, ["a", "b", "c"], rows) == ("failed", "verify-2")
+    assert settle_verdict(rows) == ("failed", "verify-2")
 
 
 def test_settled_reason_names_the_task_and_the_passing_checks():

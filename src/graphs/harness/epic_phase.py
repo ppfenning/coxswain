@@ -914,20 +914,24 @@ def run_phase_tasks(
             )
             # A build with nothing to change whose own checks pass on the phase branch is settled, not quarantined.
             verify = verify_of(by_id, failed) if empty and not missing else []
+            reason = stale_reason if missing else failure
             if verify:
                 _, rows = task_checks(
                     ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
                 )
-                if settle_verdict(failure, verify, rows)[0] == "satisfied":
+                outcome, failing = settle_verdict(rows)
+                if outcome == "satisfied":
                     settled = settled_reason(failed, rows)
                     if (why := settle_task(ctx, by_id[failed], settled)) is None:
                         epic_log.info("settled %s: %s", failed, settled)
                         continue
                     epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
+                else:
+                    reason = f"{failed}: the build produced no change and check {failing} fails"
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
-                    reason=stale_reason if missing else failure,
+                    reason=reason,
                     kind="stale_base" if missing else invoke_failure_kind(failure),
                 )
             )

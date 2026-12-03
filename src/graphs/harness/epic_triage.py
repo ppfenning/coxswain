@@ -389,10 +389,15 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
 def settle_task(ctx: Ctx, item: EpicItem, reason: str) -> str | None:
     """Drop a task whose build needs no change, keeping `reason` on its row; None when written, else why not.
 
-    `dropped` already satisfies the needs of dependents, so none is rewritten here."""
+    `dropped` already satisfies the needs of dependents, so none is rewritten here. A refused reason write moves the
+    task back to the state it held, so it is never left dropped without its reason."""
+    previous = str(item.get("state") or "")
     if (why := _move_task(ctx, item, "dropped")) is not None:
         return why
-    return _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), "settled_reason": reason}})
+    why = _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), "settled_reason": reason}})
+    if why is not None and previous and (undone := _move_task(ctx, item, previous)) is not None:
+        epic_log.warning("%s left dropped, its settled reason was refused and the move back failed: %s", item["id"], undone)
+    return why
 
 
 def _folded_section(item: Mapping[str, object]) -> str:
