@@ -49,9 +49,28 @@ def check_version(output: str, expected: str) -> str | None:
 
 def _awaits_setup(row: dict) -> bool:
     """A fresh install has no profile until `cox setup install` runs: the profile row reports it missing and every
-    row that needs a profile reports itself skipped. Those are the expected state of a clean machine."""
+    row that needs a profile reports itself skipped. Those are the expected state of a clean machine, as are a missing
+    claude token, chair-unit tools not yet on the unit's PATH, and a lane-host tool that is simply absent. The rule is
+    the rehearsal's (`scripts/release_rehearsal.py`), kept equal by a test, since the rehearsal imports no release code."""
+    check = str(row.get("check", ""))
     detail = str(row.get("detail", ""))
-    return (row.get("check") == "profile" and detail.startswith("missing:")) or detail == "skipped: no profile"
+    return (
+        (check == "profile" and detail.startswith("missing:"))
+        or detail == "skipped: no profile"
+        or (check == "claude token" and detail.startswith("no token file") and detail.endswith("run cox setup token"))
+        or (check == "chair unit PATH" and detail.startswith("not found on the unit PATH:"))
+        or _lane_tool_absent(check, detail)
+    )
+
+
+def _lane_tool_absent(check: str, detail: str) -> bool:
+    if check == "docker daemon":
+        return detail.startswith("no docker on the lane PATH")
+    if check.startswith("smoke image "):
+        return detail == "not checked: docker did not answer"
+    if check in ("pg_dump", "gh"):
+        return detail.startswith("not on the lane PATH")
+    return False
 
 
 def _row_reason(row: object) -> str | None:

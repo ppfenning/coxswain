@@ -46,7 +46,7 @@ from harness.epic_branches import (
     resume_body,
     scratch_dir,
 )
-from harness.epic_context import Ctx, git_in
+from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_phase_branch import trace_evidence
 from harness.epic_records import epic_log, record_steps, save_task_result, wait_if_paused_here
 from harness.epic_types import BuildRecord, PhaseRecord, as_list, as_mapping
@@ -414,7 +414,7 @@ def _build_task_checked(
             if ok:
                 record["lint_fixed"] = True
                 build_field = result.get("build")
-                _, folded = git_in("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
+                _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
                 if is_dict(build_field) and folded:
                     build_field["patch"] = folded + "\n"
 
@@ -576,7 +576,7 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
     staged, _ = git_in(*IDENTITY, "-C", str(worktree), "add", "-A", "--", *paths)
     if not staged or not git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "-m", "style pass")[0]:
         return False
-    _, folded = git_in("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
+    _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
     build_field = result.get("build")
     if is_dict(build_field) and folded:
         build_field["patch"] = folded + "\n"

@@ -127,7 +127,7 @@ from harness.epic_build import (
     task_checks,
     verify_of,
 )
-from harness.epic_context import Ctx, git_in
+from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_types import as_list
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
@@ -856,11 +856,14 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             return False
         if checks:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
+            factor, problem = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
+            if factor != 1.0 or problem:
+                lane.log(f"lane: the phase smoke's timeouts are scaled by {factor:g}" + (f": {problem}" if problem else ""))
             env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
             link_venv(shared.repo, lane.phase_worktree)
             try:
                 with repo_gate_lock(shared.repo):
-                    results = list(run_checks(lane.phase_worktree, checks, env=env,
+                    results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
                                               log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
                                               log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
             finally:
@@ -920,7 +923,7 @@ def review_diff(worktree: Path, base_sha: str, tip: str) -> tuple[bool, str]:
     """Edge. The phase's own change, for its reviewer: `git diff base_sha...tip`, from the merge base of the base and
     the tip, so a base that has moved on since the phase was cut (other phases landed on `init/`) shows none of their
     work, as deletions or otherwise."""
-    return git_in("-C", str(worktree), "diff", "--no-color", "--no-renames", f"{base_sha}...{tip}")
+    return git_raw("-C", str(worktree), "diff", "--no-color", "--no-renames", f"{base_sha}...{tip}")
 
 
 def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: str, progress: review_loop.Progress,
@@ -935,7 +938,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     ok, diff = review_diff(lane.phase_worktree, lane.base_sha, tip)
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
-    args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff + "\n" if ok and diff else "",
+    args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
                        _smoke_at(lane, tip, number), held)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).

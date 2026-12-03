@@ -21,13 +21,17 @@ the same tip finishes it `failed`.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from harness.checks import is_harness_fault, quarantine_reason
+from harness.checks import DEFAULT_CHECK_TIMEOUT_S, check_timeout, is_harness_fault, quarantine_reason
 
-__all__ = ["Smoke", "outcome", "result_json", "reusable", "skips_only"]
+__all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "scale_of", "scale_timeouts", "skips_only"]
+
+SCALE_VAR = "COX_SMOKE_TIMEOUT_SCALE"  # a worker's own factor on every phase smoke check's timeout
+_SCALE_LOW, _SCALE_HIGH = 1.0, 10.0
 
 Verdict = Literal["passed", "failed", "none", "reused"]
 _PREFIX = "the phase smoke failed: "
@@ -94,3 +98,27 @@ def reusable(rows: Sequence[Mapping[str, object]], tip: str, cmds: Sequence[str]
                 and result.get("host") == host):
             return row
     return None
+
+
+def scale_of(raw: str | None) -> tuple[float, str]:
+    """The timeout factor `SCALE_VAR` states and the problem with it: unset or empty is 1.0 with none; a number from 1 to
+    10 is itself; anything else (text, nan, below 1, above 10) is 1.0 and a problem naming the value."""
+    text = (raw or "").strip()
+    if not text:
+        return 1.0, ""
+    try:
+        factor = float(text)
+    except ValueError:
+        factor = math.nan
+    if _SCALE_LOW <= factor <= _SCALE_HIGH:  # false for nan
+        return factor, ""
+    return 1.0, f"{SCALE_VAR}={text!r} is not a number from {_SCALE_LOW:g} to {_SCALE_HIGH:g}, so no timeout is scaled"
+
+
+def scale_timeouts(checks: Sequence[Mapping[str, object]], factor: float) -> list[dict[str, object]]:
+    """New check entries whose `timeout` is the check's own, else `DEFAULT_CHECK_TIMEOUT_S`, times `factor`, rounded up
+    to a whole second. A factor of 1.0 returns equal entries. The argument is not changed."""
+    if factor == 1.0:
+        return [dict(check) for check in checks]
+    return [{**check, "timeout": math.ceil(round(check_timeout(check, DEFAULT_CHECK_TIMEOUT_S) * factor, 6))}
+            for check in checks]
