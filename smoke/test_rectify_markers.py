@@ -3,8 +3,8 @@ origin, the real `cox worker` and `cox chair`; the scripted runner stands in for
 
 `init/ship` is a conflicted merge committed with its markers, as the lander leaves one, and the phase holds one task,
 `p1-rectify`, which is a rectify task by its id. The configured check writes a sentinel file. Case one scripts a patch
-that leaves the markers in `shared.txt`: the lane quarantines the task with `markers remain in shared.txt:<line>` and
-the sentinel is never written, so no check ran. Case two scripts a patch that removes every marker: the checks run and
+that leaves the markers in `shared.txt`: the lane quarantines the task with `markers remain in shared.txt:<line>`,
+stores it as a failed `checks` row, and the sentinel is never written, so no check ran. Case two scripts a patch that removes every marker: the checks run and
 the task rolls up.
 """
 
@@ -131,6 +131,10 @@ def test_a_rectify_build_that_leaves_the_markers_is_quarantined_naming_the_line_
         worker.kill()
     assert not sentinel.exists()  # the configured check never ran
     assert f"lane: {TASK} rolled up" not in _run_log(sandbox, _row(sandbox)["run_id"])
+    # The reason is stored as a failed `checks` row, which is what the task's next build is shown (`lane_feedback`).
+    stored = _owner(sandbox, "SELECT result_json::text FROM step_results WHERE initiative = %s AND phase = %s "
+                             "AND task_id = %s AND kind = 'checks'", args=(INITIATIVE, PHASE, TASK))[0]
+    assert any(reason in row[0] for row in stored), stored
 
 
 def test_a_rectify_build_that_removes_every_marker_runs_its_checks_and_rolls_up(rectify_machine):
