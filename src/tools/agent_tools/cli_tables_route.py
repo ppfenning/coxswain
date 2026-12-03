@@ -281,6 +281,7 @@ ROUTE_COMMANDS = [
             commands.Arg(("--link",), {"default": None, "help": "queued intake only: set the issue url; an empty value clears the link"}),
             commands.Arg(("--after",), {"action": "append", "default": None, "help": "queued intake only: ids it waits on, repeated or comma-separated; an empty value clears the list"}),
             commands.Arg(("--epic",), {"default": None, "help": "initiative only: join the epic with this id, or none to leave it"}),
+            commands.Arg(("--placeholder-names",), {"action": "store_true", "help": "replace each name the COXSWAIN_CLEAN_DENY pattern refuses in the title, body and note with host-a, host-b and so on, instead of refusing the edit"}),
             commands.Arg(("--dry-run",), {"action": "store_true", "help": "print the diff and write nothing"}),
             commands.Arg(("--profile",)),
         ),

@@ -53,11 +53,13 @@ def replace_names(pattern: str, title: str, body: str) -> tuple[str, str, list[t
     return swap(title), swap(body), list(mapping.items())
 
 
-def gate(pattern: str, title: str, body: str, replace: bool, flag_offered: bool = True) -> tuple[str, str, list[tuple[str, str]], str | None]:
+def gate(
+    pattern: str, title: str, body: str, replace: bool, flag_offered: bool = True, subject: str = "the title or body",
+) -> tuple[str, str, list[tuple[str, str]], str | None]:
     """The title and body to file, the (name, placeholder) pairs replaced, and the one refusal line or None.
 
     A bad pattern refuses whatever `replace` says. Without `replace` the refusal names the words and, when
-    `flag_offered`, the flag that would replace them."""
+    `flag_offered`, the flag that would replace them. `subject` is what the line says holds the names."""
     unusable = bad_pattern(pattern)
     if unusable:
         return title, body, [], unusable
@@ -67,5 +69,5 @@ def gate(pattern: str, title: str, body: str, replace: bool, flag_offered: bool 
     if replace:
         return (*replace_names(pattern, title, body), None)
     offer = ", or pass --placeholder-names to file with each name replaced" if flag_offered else ""
-    line = f"refusing: the title or body names {', '.join(names)}, which the deny pattern refuses; write placeholders such as host-a and host-b instead{offer}"
+    line = f"refusing: {subject} names {', '.join(names)}, which the deny pattern refuses; write placeholders such as host-a and host-b instead{offer}"
     return title, body, [], line
