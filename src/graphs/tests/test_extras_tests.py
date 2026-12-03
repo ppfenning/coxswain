@@ -112,21 +112,29 @@ def test_the_linux_skip_reason_is_excused_by_the_unit_guard_and_is_no_extras_ski
 
 
 @pytest.mark.parametrize(
-    ("source", "reads"),
+    ("source", "reads", "constants"),
     [
-        ('Path(f"/proc/{pid}/stat").read_text()', True),
-        ('open("/proc/self/environ", "rb")', True),
-        ('def test_x():\n    return Path("/proc/self/environ").read_bytes()', True),
-        ('{"/proc/self/environ": 1}', False),
-        ('def f():\n    """Reads /proc/self/environ."""\n', False),
-        ('raise RuntimeError("/proc/self/environ is missing")', False),
-        ('Path("/tmp/proc/x")', False),
-        ('Path(name)', False),
-        ("def broken(:", False),
+        ('Path(f"/proc/{pid}/stat").read_text()', True, {}),
+        ('open("/proc/self/environ", "rb")', True, {}),
+        ('def test_x():\n    return Path("/proc/self/environ").read_bytes()', True, {}),
+        ('Path("/proc").is_dir()', True, {}),
+        ('Path("/proc") / "self"', True, {}),
+        ('os.listdir("/proc")', True, {}),
+        ('os.path.exists("/proc/self")', True, {}),
+        ("Path(PROC)", True, {"PROC": "/proc/self/environ"}),
+        ("Path(PROC)", False, {"PROC": "/tmp/x"}),
+        ('{"/proc/self/environ": 1}', False, {}),
+        ('def f():\n    """Reads /proc/self/environ."""\n', False, {}),
+        ('raise RuntimeError("/proc/self/environ is missing")', False, {}),
+        ('raise RuntimeError("/proc is missing")', False, {}),
+        ('Path("/tmp/proc/x")', False, {}),
+        ('Path("/procs")', False, {}),
+        ("Path(name)", False, {}),
+        ("def broken(:", False, {}),
     ],
 )
-def test_a_source_reads_the_proc_filesystem_only_through_path_or_open(source, reads):
-    assert extras_tests.reads_proc(source) is reads
+def test_a_source_reads_the_proc_filesystem_when_any_call_takes_a_proc_path(source, reads, constants):
+    assert extras_tests.reads_proc(source, constants) is reads
 
 
 def test_the_linux_marker_is_a_skipif_carrying_the_reason():
@@ -267,9 +275,6 @@ def test_reads_environ():
     assert Path("/proc/self/environ").read_bytes() is not None
 """
 _PROC_BY_HELPER = """
-from pathlib import Path
-
-
 def _environ():
     return open("/proc/self/environ", "rb").read()
 
@@ -284,8 +289,6 @@ def test_reads_environ():
 _PROC_BY_MODULE_MARK = """
 from pathlib import Path
 
-import pytest
-
 from harness.extras_tests import linux_only
 
 pytestmark = linux_only
@@ -293,10 +296,6 @@ pytestmark = linux_only
 
 def test_reads_environ():
     assert Path("/proc/self/environ").read_bytes() is not None
-"""
-_PROC_NAMED_ONLY = """
-def test_names_a_path():
-    assert {"/proc/self/environ": 1}
 """
 
 
@@ -307,9 +306,9 @@ def test_an_unmarked_proc_read_fails_in_setup_naming_the_test_and_the_marker(tmp
     assert "test_proc.py::test_reads_environ reads the proc filesystem" in proc.stdout and "linux_only" in proc.stdout
 
 
-@pytest.mark.parametrize("source", [_PROC_MARKED, _PROC_BY_MODULE_MARK, _PROC_NAMED_ONLY], ids=["test", "module", "named-only"])
-def test_a_marked_proc_read_or_a_mere_mention_passes_and_a_skip_off_linux_is_excused(tmp_path, source):
+@pytest.mark.parametrize("source", [_PROC_MARKED, _PROC_BY_MODULE_MARK], ids=["test", "module"])
+def test_a_marked_proc_read_passes_and_a_skip_off_linux_is_excused(tmp_path, source):
     proc = _pytest(_suite(tmp_path, test_proc=source), guard="unit")
     assert proc.returncode == 0, proc.stdout
-    expected = "1 skipped, 0 not excused" if sys.platform != "linux" and source is not _PROC_NAMED_ONLY else "0 skipped, 0 not excused"
+    expected = "1 skipped, 0 not excused" if sys.platform != "linux" else "0 skipped, 0 not excused"
     assert f"extras guard (unit): {expected}" in proc.stdout

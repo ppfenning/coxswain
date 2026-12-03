@@ -19,9 +19,10 @@ its reason is on `ALLOWED_SKIPS`, a short list of skips no extra lifts. With COX
 jobs set it, only `ALLOWED_SKIPS` excuses a skip: a test the extras jobs select must run there. So a test that skips
 by any other route (`try: import pyarrow` and a `skipif` in its own words, say) fails `unit` until it is marked.
 
-The proc check is a third hook. A test that reads the proc filesystem (`reads_proc`) fails in setup unless it carries
-`linux_only`, whose skip the unit guard excuses; macOS has no /proc. The check runs on every platform, so Linux CI
-catches the missing marker before a macOS lane host does.
+The proc check is a third hook. A test that passes a proc path to any call (`reads_proc`), directly, through a module
+constant or through a helper of its own module, fails in setup unless it carries `linux_only`, whose skip the unit
+guard excuses; macOS has no /proc. The check runs on every platform, so Linux CI catches the missing marker before a
+macOS lane host does.
 
 A suite's `tests/conftest.py` calls `register(config)` from its `pytest_configure`.
 """
@@ -33,6 +34,7 @@ import inspect
 import os
 import sys
 import textwrap
+from collections.abc import Mapping
 from functools import cache
 from pathlib import Path
 
@@ -58,7 +60,7 @@ ALLOWED_SKIPS = (
     ("rsync", ("rsync is required", "rsync is not installed", "rsync and git are required"),
      "the remote-fetch tests copy with rsync; a host without it cannot run them"),
     ("git", ("needs git", "no git on PATH"), "the test drives a real git; a host without git cannot run it"),
-    ("setsid", ("needs util-linux setsid to escape the group", "setsid is Linux-only"),
+    ("setsid", ("needs util-linux setsid to escape the group",),
      "the test leaves its process group with util-linux setsid, which is Linux only"),
     ("root", ("root can write to any directory", "root reads files regardless of mode",
               "running as a user that ignores file modes", "root reads a mode-000 directory"),
@@ -104,28 +106,38 @@ def unexcused(skips: list[tuple[str, str, frozenset[str]]], mode: str) -> list[s
     ]
 
 
-def reads_proc(source: str) -> bool:
-    """Whether `source` has a `Path(...)` or `open(...)` call whose first argument is a string or f-string starting
-    `/proc/`. A dict key, a docstring or an error message that only names a proc path is not a read."""
+def reads_proc(source: str, constants: Mapping[str, str] = {}) -> bool:
+    """Whether `source` passes a proc path (`/proc` or `/proc/...`) as an argument to any call: `Path`, `open`,
+    `os.listdir`, `os.path.exists`. A proc path is a string, an f-string or a `/` join that starts with one, or a name
+    `constants` maps to one. A dict key, a docstring or the message of a `raise` is not a read."""
     try:
         tree = ast.parse(textwrap.dedent(source))
     except SyntaxError:
         return False
     return any(
-        isinstance(node, ast.Call) and _is_path_or_open(node.func) and node.args and _starts_proc(node.args[0])
-        for node in ast.walk(tree)
+        isinstance(node, ast.Call) and any(_is_proc_string(arg, constants) for arg in node.args)
+        for node in _outside_raise(tree)
     )
 
 
-def _is_path_or_open(func: ast.expr) -> bool:
-    return (isinstance(func, ast.Name) and func.id in ("Path", "open")) or (
-        isinstance(func, ast.Attribute) and func.attr == "Path"
-    )
+def _outside_raise(node: ast.AST):
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, ast.Raise):
+            yield child
+            yield from _outside_raise(child)
 
 
-def _starts_proc(arg: ast.expr) -> bool:
+def _is_proc_string(arg: ast.expr, constants: Mapping[str, str]) -> bool:
+    if isinstance(arg, ast.BinOp) and isinstance(arg.op, ast.Div):
+        return _is_proc_string(arg.left, constants)
+    if isinstance(arg, ast.Name):
+        return _is_proc_path(constants.get(arg.id, ""))
     head = arg.values[0] if isinstance(arg, ast.JoinedStr) and arg.values else arg
-    return isinstance(head, ast.Constant) and isinstance(head.value, str) and head.value.startswith("/proc/")
+    return isinstance(head, ast.Constant) and isinstance(head.value, str) and _is_proc_path(head.value)
+
+
+def _is_proc_path(text: str) -> bool:
+    return text == "/proc" or text.startswith("/proc/")
 
 
 def has_linux_marker(skipifs) -> bool:
@@ -145,7 +157,9 @@ def _called_names(source: str) -> frozenset[str]:
 
 @cache
 def reads_proc_through(func) -> bool:
-    """Whether `func`, or a function of its own module that it calls by name (at any depth), reads the proc filesystem."""
+    """Whether `func`, or a function of its own module that it calls by name (at any depth), reads the proc filesystem.
+
+    A read made inside another module (the doctor's mountinfo read in `agent_tools.cli_doctor`) is not followed."""
     seen, pending = set(), [func]
     while pending:
         current = pending.pop()
@@ -156,9 +170,9 @@ def reads_proc_through(func) -> bool:
             source = inspect.getsource(current)
         except (OSError, TypeError):
             continue
-        if reads_proc(source):
-            return True
         scope = getattr(current, "__globals__", {})
+        if reads_proc(source, {name: value for name, value in scope.items() if isinstance(value, str)}):
+            return True
         pending.extend(
             helper for name in _called_names(source)
             if inspect.isfunction(helper := scope.get(name)) and helper.__module__ == current.__module__
