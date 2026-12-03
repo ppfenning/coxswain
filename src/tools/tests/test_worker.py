@@ -3,7 +3,7 @@ The loop itself is glue, proven against a real store by smoke/test_worker_claims
 
 import pytest
 
-from agent_tools import worker, worker_cli, worker_ports
+from agent_tools import machine_refusal, worker, worker_cli, worker_ports
 from harness import phase_pick
 
 NOW = "2026-11-20T10:00:00Z"
@@ -337,6 +337,51 @@ def test_a_harness_fault_counts_every_harness_fault_of_the_phase_at_that_tip():
             _smoke("r1", 0, "a1", "the phase smoke failed: wiring"), _smoke("r2", 0, "a1", why, fault=True)]
     assert worker.lane_facts([], [], "p1", None, rows, "r2").smoke == phase_pick.SmokeSeen(False, why, 2)
     assert worker.lane_facts([], [], "p1", None, rows[:1], "r1").smoke == phase_pick.SmokeSeen(False, why, 1)
+
+
+def _timed_out_smoke(run: str, host: str, sha: str = "a1") -> dict[str, object]:
+    return {"run_id": run, "ok": 0, "verdict": "failed", "subject_sha": sha,
+            "result_json": {"tip": sha, "host": host, "reason": "the phase smoke failed: slow timed out", "harness_fault": True,
+                            "checks": [{"name": "slow", "passed": False, "outcome": "timed_out", "exit_code": None}]}}
+
+
+def test_a_timed_out_smoke_counts_the_phases_timed_out_smokes_on_its_own_host_in_any_run_and_at_any_tip():
+    rows = [_timed_out_smoke("r1", "host-a", "a0"), _timed_out_smoke("r1", "host-b"), _timed_out_smoke("r2", "host-a")]
+    assert worker.lane_facts([], [], "p1", None, rows, "r2").smoke.host_timeouts == 2
+    assert worker.lane_facts([], [], "p1", None, rows[:2], "r1").smoke.host_timeouts == 1
+    plain = [*rows, _smoke("r3", 0, "a1", "the phase smoke failed: wiring")]
+    assert worker.lane_facts([], [], "p1", None, plain, "r3").smoke.host_timeouts == 0  # this row is no timeout
+
+
+def _timeout_facts(timeouts: int) -> worker.LaneFacts:
+    smoke = phase_pick.SmokeSeen(False, "the phase smoke failed: slow timed out", 1, timeouts)
+    return worker.LaneFacts(("t1",), ("t1",), None, smoke)
+
+
+def test_a_first_smoke_timeout_goes_back_with_its_attempt_counted_and_no_refusal():
+    found, refusal = worker.lane_outcome(_claim(), _timeout_facts(1))
+    assert (found.kind, found.refund, refusal) == ("retry", False, None)
+
+
+def test_a_second_smoke_timeout_on_this_worker_goes_back_at_once_unspent_with_a_machine_refusal():
+    found, refusal = worker.lane_outcome(_claim(), _timeout_facts(2))
+    assert (found.kind, found.refund, found.wait_s) == ("retry", True, 0)
+    assert refusal is not None and refusal.kind == "machine" and "timed out 2 times on this machine" in refusal.reason
+    assert machine_refusal.refunds_of(found.reason) == 1
+
+
+def test_a_second_smoke_timeout_past_the_refund_cap_counts_its_attempt_again():
+    claim = _claim()
+    claim.row["reason"] = machine_refusal.with_refunds("this machine cannot launch it (machine): x", machine_refusal.REFUNDS)
+    found, refusal = worker.lane_outcome(claim, _timeout_facts(2))
+    assert (found.kind, found.refund) == ("retry", False)
+    assert refusal is not None
+
+
+def test_a_smoke_that_failed_for_a_real_test_failure_is_still_failed():
+    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, "the phase smoke failed: wiring"))
+    found, refusal = worker.lane_outcome(_claim(), facts)
+    assert (found.kind, found.outcome, refusal) == ("quarantine", "failed", None)
 
 
 def test_every_other_live_lane_of_the_phase_is_an_older_claims_and_is_stopped_before_the_new_one_starts():

@@ -323,6 +323,43 @@ A worker points the suite at the server by setting this in its unit environment:
 COX_SMOKE_POSTGRES_URL=postgresql://postgres:smoke@127.0.0.1:55432/postgres
 ```
 
+## A slow host: scaling the phase smoke timeouts
+
+Each check of a phase's smoke is bounded by its `# timeout:` mark, or by the runner's default of 600 seconds when it
+has none. A host that runs the suite several times slower than Linux does, a macOS worker on Docker Desktop for one,
+times out every phase it claims. The operator sets a factor in that worker's own service environment, and the lane
+multiplies every phase smoke timeout by it:
+
+```sh
+COX_SMOKE_TIMEOUT_SCALE=3
+```
+
+The value is a number from 1 to 10. Unset or empty means 1. A value outside that range, below 1 or above 10, and a
+value that is not a number leave the timeouts unscaled, and the lane logs one line that names the value. A factor other
+than 1 is logged too. Each timeout is multiplied and rounded up to a whole second. The factor reaches the lane
+through the worker's environment, so set it where the worker's other variables are set and restart the worker. It
+scales the phase smoke and the task checks. The lander's gates keep their own timeouts. The reuse of an earlier smoke
+row compares the commands only, so a scaled run still matches a row an unscaled one wrote.
+
+A task check that runs the whole smoke suite, with no file or node of it named, takes the phase smoke's timeout. The
+lane finds the first check of the phase level that runs the same suite, and the task check gets the larger of its own
+timeout, or the 600 second default, and that check's. The worker's factor then multiplies the result, so a suite
+that has 2400 seconds in the phase smoke has 7200 seconds as a task check at a factor of 3. A marker expression or
+a report flag does not make a command narrower. `pytest`, `python -m pytest`, `uv run pytest` and `uv run --frozen pytest` all count as running
+the suite. A check without `-m "not forge"` can run more tests than the phase check, and it still gets that check's
+timeout: nothing has measured whether that is enough for the wider run. `smoke/timings.json` is not consulted. When no
+check of the phase level runs the suite, the task check keeps its own timeout. The task's `checks:timeouts` evidence
+row names each check given the suite's timeout and the seconds it got, and the lane copies that row to the run log.
+
+To see where a slow host spends its time, run the smoke suite there with the slowest tests listed:
+
+```sh
+pytest smoke --durations=25
+```
+
+Read the container start, the warm Postgres and the image pulls first, since they are the usual cost on a host that
+runs docker in a virtual machine. The macOS measurement is an operator step. This change does not record it.
+
 ## Adding a smoke test
 
 A smoke test drives an entry point (`cox <verb>`, a unit's command line) and checks what a person would see: the exit
