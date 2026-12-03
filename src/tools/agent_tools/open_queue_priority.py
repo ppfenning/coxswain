@@ -1,6 +1,6 @@
 """Pure core for open-queue priority: which rows are open, and what priority puts work top, bottom or one step."""
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -13,6 +13,13 @@ class Row(NamedTuple):
     kind: str  # "task" or "intake"
     state: str
     priority: int
+    pinned: bool = False
+
+
+def is_pinned(extra: object) -> bool:
+    """A row's `extra.pinned` is true: the boolean from a JSON store row, or the string `true` a frontmatter value reads as."""
+    value = extra.get("pinned") if isinstance(extra, Mapping) else None
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
 
 
 @dataclass(frozen=True)
@@ -91,5 +98,13 @@ def target_for_down(rows: list[Row], initiative_id: str) -> int:
     return (max(lower) if lower else current) - 1
 
 
-def format_listing(entries: Iterable[tuple[int, str, int]]) -> list[str]:
-    return [f"{priority}  {initiative_id}  {count}" for priority, initiative_id, count in entries]
+def pinned_ids(rows: Iterable[Row]) -> frozenset[str]:
+    """The initiatives with a pinned task row that is open by this listing's own states."""
+    return frozenset(r.initiative_id for r in open_rows(rows) if r.kind == "task" and r.pinned)
+
+
+def format_listing(entries: Iterable[tuple[int, str, int]], pinned: Collection[str] = frozenset()) -> list[str]:
+    return [
+        f"{priority}  {initiative_id}  {count}" + ("  [pinned]" if initiative_id in pinned else "")
+        for priority, initiative_id, count in entries
+    ]

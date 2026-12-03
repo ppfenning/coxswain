@@ -5,9 +5,8 @@ for the initiative review (D2), the phase initiatives' landing records and their
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import cast
 
-from agent_tools import chair_capacity, queue_rows, release_gate, run_store
+from agent_tools import chair_capacity, open_queue_priority, queue_rows, release_gate, run_store
 from agent_tools.chair_types import PhaseQueueFacts
 
 
@@ -42,11 +41,7 @@ def initiative_priorities(heads: Sequence[Mapping[str, object]]) -> dict[str, in
 
 
 def _pinned(row: Mapping[str, object]) -> bool:
-    extra = row.get("extra")
-    if not isinstance(extra, Mapping):
-        return False
-    value = cast(Mapping[str, object], extra).get("pinned")
-    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+    return open_queue_priority.is_pinned(row.get("extra"))
 
 
 def initiative_pins(heads: Sequence[Mapping[str, object]]) -> list[str]:

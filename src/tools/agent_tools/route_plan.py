@@ -650,27 +650,24 @@ def current_priority(texts: Sequence[str]) -> int:
     return max(map(one, texts), default=0)
 
 
-def priority_text(original: str, value: int) -> str:
-    """Pure: `original` with its `priority:` key set to `value`; every other header line stays byte for byte."""
+def header_field_text(original: str, key: str, value: str | int) -> str:
+    """Pure: `original` with its `key:` header line set to `value`; every other header line stays byte for byte."""
     opening, closing = "---\n", "\n---\n"
     close_index = original.find(closing, len(opening)) if original.startswith(opening) else -1
     if close_index == -1:
-        return f"{opening}priority: {value}\n---\n{original}"
+        return f"{opening}{key}: {value}\n---\n{original}"
     header_lines = original[len(opening):close_index].split("\n")
-    header = "\n".join(_with_header_fields(header_lines, [("priority", value)]))
+    header = "\n".join(_with_header_fields(header_lines, [(key, value)]))
     return f"{opening}{header}{original[close_index:]}"
+
+
+def priority_text(original: str, value: int) -> str:
+    return header_field_text(original, "priority", value)
 
 
 def pin_text(original: str, pinned: bool) -> str:
-    """Pure: `original` with its `pinned:` key set to lowercase `true` or `false`; every other header line stays byte for byte."""
-    opening, closing = "---\n", "\n---\n"
-    value = "true" if pinned else "false"
-    close_index = original.find(closing, len(opening)) if original.startswith(opening) else -1
-    if close_index == -1:
-        return f"{opening}pinned: {value}\n---\n{original}"
-    header_lines = original[len(opening):close_index].split("\n")
-    header = "\n".join(_with_header_fields(header_lines, [("pinned", value)]))
-    return f"{opening}{header}{original[close_index:]}"
+    """Pure: `original` with its `pinned:` key set to lowercase `true` or `false`."""
+    return header_field_text(original, "pinned", "true" if pinned else "false")
 
 
 def _row_priority(row: Mapping) -> int:
@@ -681,10 +678,11 @@ def _row_priority(row: Mapping) -> int:
 
 
 def priority_rows(stored: Sequence[Mapping]) -> list[open_queue_priority.Row]:
-    """Pure: one core `Row` per stored task or intake row, with its `_row_priority`."""
+    """Pure: one core `Row` per stored task or intake row, with its `_row_priority` and whether `extra.pinned` is true."""
     return [
         open_queue_priority.Row(
-            str(r.get("initiative") or r.get("task_id") or ""), str(r["kind"]), str(r.get("state") or ""), _row_priority(r)
+            str(r.get("initiative") or r.get("task_id") or ""), str(r["kind"]), str(r.get("state") or ""), _row_priority(r),
+            open_queue_priority.is_pinned(r.get("extra")),
         )
         for r in stored
         if r.get("kind") in ("task", "intake")
@@ -716,11 +714,12 @@ def priority_target(rows: Sequence[open_queue_priority.Row], initiative: str, fl
 
 def list_open_queue(runs_dir: Path) -> int:
     """Edge: print the open queue, highest priority first, one line per initiative. Reads the store, writes nothing."""
-    entries = open_queue_priority.open_queue(priority_rows(run_store.read_queue(runs_dir)))
+    rows = priority_rows(run_store.read_queue(runs_dir))
+    entries = open_queue_priority.open_queue(rows)
     if not entries:
         print("routing: the open queue is empty")
         return 0
-    for line in open_queue_priority.format_listing(entries):
+    for line in open_queue_priority.format_listing(entries, open_queue_priority.pinned_ids(rows)):
         print(line)
     return 0
 
@@ -774,65 +773,78 @@ def set_intake_priority(runs_dir: Path, ws: Path, intake: Mapping, flag: int | s
     return 0
 
 
-def set_initiative_priority(runs_dir: Path, ws: Path, initiative: str, flag: int | str) -> int:
-    """Edge: one priority on every `work/<initiative>/<phase>/*.md` under `ws`, the store first and the file
-    second through `write_filed_item`, as `cox route file` orders them. An int `flag` is `--set`; `top`,
-    `bottom`, `up` and `down` measure the open queue in the store through `priority_target`. One call leaves the
-    initiative's items all equal. Stops at the first file that fails to write. Returns 0, or non-zero after
-    printing one line."""
-    root = ws / "work" / initiative
-    paths = sorted(root.glob("*/*.md")) if Path(initiative).name == initiative else []
+def _walk_items(
+    runs_dir: Path,
+    ws: Path,
+    initiative: str,
+    unknown: Callable[[bool], int],
+    plan: Callable[[list[str]], tuple[Callable[[str], str], str, int | None]],
+) -> int:
+    """Edge: every `work/<initiative>/<phase>/*.md` under `ws`, read whole first, then rewritten one by one through
+    `write_filed_item` (the store first, the file second). With no item, `unknown(safe)` answers, `safe` being
+    whether `initiative` is a bare name. `plan(texts)` returns the text rewriter, the line to print on success and
+    the priority sent with each row, or None to send none. Stops at the first file that fails to write."""
+    safe = Path(initiative).name == initiative
+    paths = sorted((ws / "work" / initiative).glob("*/*.md")) if safe else []
     if not paths:
-        intake = _queued_intake_row(runs_dir, initiative) if Path(initiative).name == initiative else None
-        if intake is not None:
-            return set_intake_priority(runs_dir, ws, intake, flag)
-        print(f"routing: unknown initiative {initiative}")
-        return 2
+        return unknown(safe)
     try:
         texts = [p.read_text(encoding="utf-8") for p in paths]
     except OSError as exc:
         print(f"routing: cannot read the items of {initiative}: {exc}")
         return 1
-    if isinstance(flag, int):
-        value = flag
-    else:
-        own = [
-            open_queue_priority.Row(initiative, "task", str(parse_frontmatter(t)[0].get("state") or ""), current_priority([t]))
-            for t in texts
-        ]
-        value, lines = priority_target([*priority_rows(run_store.read_queue(runs_dir)), *own], initiative, flag)
-        for line in lines:
-            print(line)
+    rewrite, message, priority = plan(texts)
     for path, text in zip(paths, texts, strict=True):
         parts = path.relative_to(ws / "work").parts
-        if write_filed_item(runs_dir, path, "task", parts, priority_text(text, value), priority=value) != 0:
+        if write_filed_item(runs_dir, path, "task", parts, rewrite(text), priority=priority) != 0:
             return 1
-    print(f"{initiative}: priority {value} on {len(paths)} item(s)")
+    print(message)
     return 0
+
+
+def set_initiative_priority(runs_dir: Path, ws: Path, initiative: str, flag: int | str) -> int:
+    """Edge: one priority on every `work/<initiative>/<phase>/*.md` under `ws`, the store first and the file
+    second through `write_filed_item`, as `cox route file` orders them. An int `flag` is `--set`; `top`,
+    `bottom`, `up` and `down` measure the open queue in the store through `priority_target`. One call leaves the
+    initiative's items all equal. A queued intake with no initiative yet goes to `set_intake_priority`. Returns
+    0, or non-zero after printing one line."""
+
+    def unknown(safe: bool) -> int:
+        intake = _queued_intake_row(runs_dir, initiative) if safe else None
+        if intake is not None:
+            return set_intake_priority(runs_dir, ws, intake, flag)
+        print(f"routing: unknown initiative {initiative}")
+        return 2
+
+    def plan(texts: list[str]) -> tuple[Callable[[str], str], str, int | None]:
+        if isinstance(flag, int):
+            value = flag
+        else:
+            own = [
+                open_queue_priority.Row(initiative, "task", str(parse_frontmatter(t)[0].get("state") or ""), current_priority([t]))
+                for t in texts
+            ]
+            value, lines = priority_target([*priority_rows(run_store.read_queue(runs_dir)), *own], initiative, flag)
+            for line in lines:
+                print(line)
+        return (lambda text: priority_text(text, value)), f"{initiative}: priority {value} on {len(texts)} item(s)", value
+
+    return _walk_items(runs_dir, ws, initiative, unknown, plan)
 
 
 def set_initiative_pin(runs_dir: Path, ws: Path, initiative: str, pinned: bool) -> int:
     """Edge: `pinned: true` or `pinned: false` on every `work/<initiative>/<phase>/*.md` under `ws`, the store
     first and the file second through `write_filed_item`; the item's priority is not sent and not touched. An
-    unknown initiative, or a queued intake that has no initiative yet, prints one line and returns 2. Stops at the
-    first file that fails to write. Returns 0, or non-zero after printing one line."""
-    root = ws / "work" / initiative
-    safe = Path(initiative).name == initiative
-    paths = sorted(root.glob("*/*.md")) if safe else []
-    if not paths:
+    unknown initiative, or a queued intake that has no initiative yet, prints one line and returns 2."""
+
+    def unknown(safe: bool) -> int:
         if safe and _queued_intake_row(runs_dir, initiative) is not None:
             print(f"routing: {initiative} is a queued intake; decompose it into an initiative before pinning")
         else:
             print(f"routing: unknown initiative {initiative}")
         return 2
-    try:
-        texts = [p.read_text(encoding="utf-8") for p in paths]
-    except OSError as exc:
-        print(f"routing: cannot read the items of {initiative}: {exc}")
-        return 1
-    for path, text in zip(paths, texts, strict=True):
-        parts = path.relative_to(ws / "work").parts
-        if write_filed_item(runs_dir, path, "task", parts, pin_text(text, pinned)) != 0:
-            return 1
-    print(f"{initiative}: {'pinned' if pinned else 'unpinned'} on {len(paths)} item(s)")
-    return 0
+
+    def plan(texts: list[str]) -> tuple[Callable[[str], str], str, int | None]:
+        return (lambda text: pin_text(text, pinned)), f"{initiative}: {'pinned' if pinned else 'unpinned'} on {len(texts)} item(s)", None
+
+    return _walk_items(runs_dir, ws, initiative, unknown, plan)
