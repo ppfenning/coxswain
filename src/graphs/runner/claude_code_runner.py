@@ -98,6 +98,19 @@ _log = logging.getLogger(__name__)
 
 DEFAULT_TIER = "standard"
 
+
+def _guide_sentence(guide: float | None) -> str:
+    """The system-prompt sentence that states the per-role guide; empty when there is none."""
+    if guide is None:
+        return ""
+    return f"Your budget guide for this task is ${guide:.2f}. Finish efficiently and stay near it."
+
+
+def _over_guide(cost: float | None, guide: float | None) -> bool:
+    """True only when both figures are known and the call cost more than its guide."""
+    return cost is not None and guide is not None and cost > guide
+
+
 # Same mapping the API runner uses: effort belongs to the tier, not the node.
 # A profile may override it under `effort:` — the vendor axis owns cost.
 TIER_EFFORT = {"cheap": "low", "standard": "high", "deep": "xhigh"}
@@ -370,10 +383,9 @@ class ClaudeCodeRunner:
         if not isinstance(raw_effort, Mapping):
             raise RunnerError("provider profile 'effort' must map tier -> effort level")
         self.effort = {**TIER_EFFORT, **{str(k): str(v) for k, v in raw_effort.items()}}
-        # Cost ceilings, in dollars, per tier and optionally per role. The CLI
-        # stops the session when it is reached and says so (`error_max_budget_usd`),
-        # which the harness records as a quarantine — bounded and visible beats
-        # a 101-turn build that finished anyway.
+        # Cost guides, in dollars, per tier and optionally per role. A guide is told to the
+        # model in the system prompt and recorded on the ledger; it is never sent to the CLI
+        # as a limit. A call that finishes above its guide is marked `over_guide`.
         self.budget_usd = {str(k): float(v) for k, v in (self.profile.get("budget_usd") or {}).items()}
         self.role_budget_usd = {str(k): float(v) for k, v in (self.profile.get("role_budget_usd") or {}).items()}
         # A hard runaway ceiling per role: a failsafe on the session's cumulative spend. The shape
@@ -851,17 +863,14 @@ class ClaudeCodeRunner:
             *_ISOLATION,
         ]
         ceiling, _ = self._shape_ceiling(role, tier, model, budget_usd)
-        effective, _ = _effective_limit(ceiling, self.node_cap_usd)
-        # Resuming a stopped session may see the ceiling as covering the
-        # whole session's spend rather than this invocation's, so the
-        # fresh slice must cover at least the ceiling either way. Each slice
-        # stops at the guide, a go/no-go checkpoint for the harness; a role's
-        # runaway ceiling caps the session's cumulative spend across slices.
-        # A caller with checkpoint fractions wants the guide crossed several
-        # times over one session, so the sent limit is that absolute multiple
-        # of the guide instead — until the last position is used up, when the
-        # session reverts to the plain slice-at-the-guide behavior above. The
-        # operator's node cap still bounds a checkpoint, as it bounds a slice.
+        # The guide is guidance, not a limit: it goes into the system prompt and
+        # is never sent as --max-budget-usd. A caller with checkpoint fractions
+        # (a threaded build) wants the guide crossed several times over one
+        # session, so the sent limit is that absolute multiple of the guide —
+        # a go/no-go checkpoint between turns. Past the last position the
+        # session runs on with no per-call limit. The operator's node cap still
+        # bounds a checkpoint, and with no checkpoint live it is the only limit
+        # sent; a role's runaway ceiling caps the session's cumulative spend.
         target = _checkpoint_target(checkpoint_fractions, checkpoint_index, ceiling)
         if target is not None:
             # --max-budget-usd bounds this one call, not the session, so a
@@ -869,7 +878,7 @@ class ClaudeCodeRunner:
             # what is left of it, not the target itself.
             limit, _ = _effective_limit(max(target - spent_usd, 0.0), self.node_cap_usd)
         else:
-            limit = None if effective is None else spent_usd + effective
+            limit = None if self.node_cap_usd is None else spent_usd + self.node_cap_usd
         hard, _ = self._hard_ceiling(role, thread)
         if hard is not None:
             # --max-budget-usd bounds one invocation, not the session, so the runaway ceiling sends what is left of
@@ -975,8 +984,12 @@ class ClaudeCodeRunner:
         checkpoint_fractions: tuple[float, ...] | None = None, checkpoint_index: int = 0, thread: str | None = None,
         attempt: int = 1, task: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        guide, _ = self._shape_ceiling(role, tier, model, budget_usd)
         system = "\n\n".join(
-            part for part in (self._read_context(packs), self._workspace(scratch, patches=patches, role=role), self.extra_system)
+            part for part in (
+                self._read_context(packs), self._workspace(scratch, patches=patches, role=role), self.extra_system,
+                _guide_sentence(guide),
+            )
             if part
         )
         if role in _PATCH_ROLES and scratch is not None and self.repo_dir:
@@ -1213,7 +1226,7 @@ class ClaudeCodeRunner:
                         proc = self._invoke(
                             role=role, tier=tier, model=used_model, tools=tools, schema=schema, prompt=prompt,
                             packs=packs, scratch=scratch, patches=True, session=(), budget_usd=budget_usd,
-                            effort=effort, checkpoint_fractions=resolved_fractions, attempt=attempt, task=task,
+                            effort=effort, attempt=attempt, task=task,
                         )
                     except _NodeTimeout as exc:
                         ledger_timeout(error=exc.ledger_error)
@@ -1280,10 +1293,10 @@ class ClaudeCodeRunner:
             # the whole diagnosis of a build failure once; never again.
             detail = {k: payload.get(k) for k in ("subtype", "result", "errors", "num_turns", "duration_ms") if payload.get(k) is not None}
             shape_ceiling, ceiling_source = self._shape_ceiling(role, tier, used_model, budget_usd)
-            # The cap governs when it is below the number actually sent: the
-            # checkpoint target while one is live, the shape ceiling otherwise.
-            target = _checkpoint_target(resolved_fractions, state.get("checkpoint_index", 0) if thread else 0, shape_ceiling)
-            _, cap_governs = _effective_limit(shape_ceiling if target is None else target, self.node_cap_usd)
+            # Only a threaded call has a checkpoint target. The cap governs when it is below the target,
+            # and whenever no target is live: the guide is never sent, so the cap is then the only limit.
+            target = _checkpoint_target(resolved_fractions, state.get("checkpoint_index", 0), shape_ceiling) if thread else None
+            _, cap_governs = _effective_limit(target, self.node_cap_usd)
             cap_stop = cap_governs and detail.get("subtype") == "error_max_budget_usd"
             if cap_stop:
                 detail["subtype"] = "error_spend_cap"
@@ -1300,7 +1313,7 @@ class ClaudeCodeRunner:
                 )
             if cap_stop:
                 ceiling_txt = f"${shape_ceiling:.4f}" if shape_ceiling is not None else "none"
-                message += f" (cap ${self.node_cap_usd:.4f} < shape ceiling {ceiling_txt})"
+                message += f" (cap ${self.node_cap_usd:.4f}, guide {ceiling_txt})"
             if attempt == 2 or not _is_transient(payload):
                 # Every failed attempt that ends the node is billed, whether it
                 # stops the budget or raises outright — ledgered here, once,
@@ -1421,6 +1434,10 @@ class ClaudeCodeRunner:
             self._append_call_ledger(call, ok=False, error=message)
             raise RunnerError(message)
 
+        cost = payload.get("total_cost_usd")
+        if _over_guide(None if cost is None else float(cost), ceiling_usd):
+            call = {**call, "over_guide": True}
+            _log.warning("node '%s' over guide: $%.2f of guide $%.2f", role, float(cost), ceiling_usd)
         # Appended now, not after reconciliation below: a same-role retry's
         # trace file is numbered from this count (`_payload`), and a call that
         # fails the patch_empty gate must still hold its slot or the retry
