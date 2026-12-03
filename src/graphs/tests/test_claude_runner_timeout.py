@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import stat
 import subprocess
@@ -36,26 +35,36 @@ def _stand_in(tmp_path: Path, tool: str) -> tuple[Path, Path]:
     return script, pidfile
 
 
-def _gone(pid: int) -> bool:
-    """A killed orphan may linger as a zombie until init reaps it; a zombie counts as gone.
-
-    Wrong belief: a /proc entry that opens can be read. Reaped between the open
-    and the read, the read fails with ESRCH (ProcessLookupError): gone as well.
-    """
-    try:
-        stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except (FileNotFoundError, ProcessLookupError):
+def _stat_says_gone(stat_line: str | None) -> bool:
+    """No stat line, or state Z after the last `)`, is gone: a zombie still has a readable entry."""
+    if stat_line is None:
         return True
     return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
 
 
-@linux_only
-def test_a_proc_entry_reaped_between_open_and_read_counts_as_gone(monkeypatch) -> None:
-    def reaped(self, *a, **kw):
-        raise ProcessLookupError(3, "No such process")
+def _gone(pid: int) -> bool:
+    """Read /proc/<pid>/stat; an entry missing or reaped between open and read (ESRCH) is gone."""
+    try:
+        stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except (FileNotFoundError, ProcessLookupError):
+        return _stat_says_gone(None)
+    return _stat_says_gone(stat_line)
 
-    monkeypatch.setattr(Path, "read_text", reaped)
-    assert _gone(1)
+
+def test_no_stat_line_counts_as_gone() -> None:
+    assert _stat_says_gone(None)
+
+
+def test_a_zombie_state_counts_as_gone() -> None:
+    assert _stat_says_gone("123 (sleep) Z 1 123")
+
+
+def test_a_sleeping_state_is_not_gone() -> None:
+    assert not _stat_says_gone("123 (sleep) S 1 123")
+
+
+def test_a_command_name_holding_a_close_paren_is_split_at_the_last_one() -> None:
+    assert _stat_says_gone("123 (a b)) Z 1")
 
 
 def _gone_within(pid: int, seconds: float) -> bool:
@@ -90,7 +99,6 @@ def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> Non
 
 
 @linux_only
-@pytest.mark.skipif(shutil.which("setsid") is None, reason="setsid is Linux-only")
 def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(ccr, "_REAP_SECONDS", 1)
     monkeypatch.setattr(claude_stream, "_REAP_SECONDS", 1)
