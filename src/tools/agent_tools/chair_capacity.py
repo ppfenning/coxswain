@@ -7,7 +7,7 @@ team cartridge's `policy.dispatch.max_in_flight` wins over it, and the pacing fi
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from agent_tools import chair_cap
@@ -33,9 +33,9 @@ def _cartridge_text(cartridges_dir: Path, name: str, shipped_dir: Path = _SHIPPE
     return own if own is not None else _read_text_or_none(shipped_dir / name / "cartridge.yaml")
 
 
-def _first_along_extends[T](cartridges_dir: Path, team: str, read: Callable[[str | None], T | None]) -> T | None:
-    """The first non-None `read` along the team cartridge and its `extends` chain, read from `cartridges_dir`, or
-    from the shipped cartridges for a name it lacks."""
+def _along_extends[T](cartridges_dir: Path, team: str, read: Callable[[str | None], T]) -> Iterator[T]:
+    """`read` of the team cartridge, then of each `extends` ancestor breadth-first, each name once, from
+    `cartridges_dir` or the shipped cartridges for a name it lacks. Lazy: a caller may stop early."""
     pending, seen = [team], set[str]()
     while pending:
         name = pending.pop(0)
@@ -43,16 +43,21 @@ def _first_along_extends[T](cartridges_dir: Path, team: str, read: Callable[[str
             continue
         seen.add(name)
         text = _cartridge_text(cartridges_dir, name)
-        value = read(text)
-        if value is not None:
-            return value
+        yield read(text)
         pending.extend(chair_cap.extends_of(text))
+
+
+def _first_along_extends[T](cartridges_dir: Path, team: str, read: Callable[[str | None], T | None]) -> T | None:
+    """The first non-None `read` along the team cartridge and its `extends` chain."""
+    return next((v for v in _along_extends(cartridges_dir, team, read) if v is not None), None)
+
+
+def _cartridge_target(profile: Mapping[str, object]) -> tuple[Path, str] | None:
+    """The profile's expanded `cartridges_dir` and `team`; None when either is missing or not a path or name."""
+    cartridges_dir, team = profile.get("cartridges_dir"), profile.get("team")
+    if cartridges_dir and isinstance(cartridges_dir, str | Path) and isinstance(team, str) and team:
+        return Path(cartridges_dir).expanduser(), team
     return None
-
-
-def _cartridge_cap(cartridges_dir: Path, team: str) -> int | None:
-    """The first `policy.dispatch.max_in_flight` along the team cartridge and its `extends` chain."""
-    return _first_along_extends(cartridges_dir, team, chair_cap.cap_from_cartridge)
 
 
 def chair_local_lanes(profile: Mapping[str, object]) -> str:
@@ -84,26 +89,10 @@ def pacing_file(runs_dir: Path) -> dict[str, object]:
     return dict(raw) if is_mapping(raw) else {}
 
 
-def _pacing_along_extends(cartridges_dir: Path, team: str) -> list[dict[str, object] | None]:
-    """`policy.pacing` of the team cartridge, then of each `extends` ancestor breadth-first, each name once."""
-    pending, seen, found = [team], set[str](), list[dict[str, object] | None]()
-    while pending:
-        name = pending.pop(0)
-        if name in seen:
-            continue
-        seen.add(name)
-        text = _cartridge_text(cartridges_dir, name)
-        found.append(chair_cap.cartridge_pacing(text))
-        pending.extend(chair_cap.extends_of(text))
-    return found
-
-
 def _pacing_chain(profile: Mapping[str, object]) -> list[dict[str, object] | None]:
     """Edge. The team cartridge's `policy.pacing` then its ancestors'; [None] when the profile names no cartridge."""
-    cartridges_dir, team = profile.get("cartridges_dir"), profile.get("team")
-    if cartridges_dir and isinstance(cartridges_dir, str | Path) and isinstance(team, str) and team:
-        return _pacing_along_extends(Path(cartridges_dir).expanduser(), team)
-    return [None]
+    target = _cartridge_target(profile)
+    return list(_along_extends(*target, chair_cap.cartridge_pacing)) if target else [None]
 
 
 def chair_pacing(runs_dir: Path, profile: Mapping[str, object]) -> tuple[dict[str, object], str]:
@@ -121,12 +110,8 @@ def cartridge_pacing_only(profile: Mapping[str, object]) -> dict[str, object]:
 
 def chair_max_in_flight(runs_dir: Path, profile: Mapping[str, object]) -> int:
     """The lane cap: the team cartridge's `policy.dispatch.max_in_flight`, else its `extends` chain's, else `<runs_dir>/policy.pacing.json`'s, else 3."""
-    cartridges_dir, team = profile.get("cartridges_dir"), profile.get("team")
-    from_cartridge = (
-        _cartridge_cap(Path(cartridges_dir).expanduser(), team)
-        if cartridges_dir and isinstance(cartridges_dir, str | Path) and isinstance(team, str) and team
-        else None
-    )
+    target = _cartridge_target(profile)
+    from_cartridge = _first_along_extends(*target, chair_cap.cap_from_cartridge) if target else None
     if from_cartridge is not None:
         return from_cartridge
     text = _read_text_or_none(Path(runs_dir) / "policy.pacing.json")

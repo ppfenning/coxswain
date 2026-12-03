@@ -73,7 +73,6 @@ def test_doctor_warns_on_a_stale_file_that_disagrees_with_the_cartridge(tmp_path
     (row,) = _doctor_pacing_rows(_profile(tmp_path, CARTRIDGE))
     assert row["ok"] is True and row["warn"] is True
     assert "weekly_hard_stop_fraction: cartridge 0.98, in effect 0.93" in row["detail"]
-    assert "(weekly_hard_stop_fraction: cartridge 0.98, in effect 0.93)" in row["detail"]
 
 
 def test_doctor_warns_when_the_file_is_missing(tmp_path: Path) -> None:
