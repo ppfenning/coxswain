@@ -138,7 +138,6 @@ from harness.epic_triage import (
     read_queue_rows,
     record_triage,
     row_extra,
-    settle_task,
     stale_base_missing,
     ticket_amend_ramp,
     triage_failure_hold,
@@ -918,7 +917,7 @@ def run_phase_tasks(
             # With no verify command, or no check row back, nothing shows the branch satisfies the task, so the raw
             # `patch_empty` failure stands: deliberate, there is no check to name.
             verify = verify_of(by_id, failed) if empty and not missing else []
-            reason = stale_reason if missing else failure
+            check_reason: str | None = None
             if verify:
                 _, rows = task_checks(
                     ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
@@ -926,16 +925,16 @@ def run_phase_tasks(
                 outcome = settle_verdict(rows)
                 if outcome == "satisfied":
                     settled = settled_reason(failed, rows)
-                    if (why := settle_task(ctx, by_id[failed], settled)) is None:
+                    if (why := drop_task(ctx, items, by_id[failed], settled)) is None:
                         epic_log.info("settled %s: %s", failed, settled)
                         continue
                     epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
                 elif rows:
-                    reason = failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
+                    check_reason = failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
-                    reason=reason,
+                    reason=check_reason or (stale_reason if missing else failure),
                     kind="stale_base" if missing else invoke_failure_kind(failure),
                 )
             )

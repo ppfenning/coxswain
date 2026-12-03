@@ -368,12 +368,15 @@ def _restore_needs(ctx: Ctx, by_id: Mapping[str, EpicItem], before: Mapping[str,
             epic_log.warning("needs of %s not put back to %s: %s", task, list(needs), why)
 
 
-def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
-    """Drop a task triage found the initiative does not need; None when done, else why not, with nothing changed.
+def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | None = None) -> str | None:
+    """Drop a task; None when done, else why not, with nothing changed.
 
-    Every task that needed it stops needing it first, so the board stays a valid DAG; a drop that is then refused
-    puts those needs back."""
+    Every task that needed it stops needing it first (`validate_dag` refuses a not-done task that needs a dropped
+    one), so the board stays a valid DAG; a drop that is then refused puts those needs back. With a `reason`, it is
+    kept on the row as `settled_reason`, and a refused write puts the needs and the state back, so the task is never
+    left dropped without it."""
     task = str(item["id"])
+    previous = str(item.get("state") or "")
     with ctx.items_lock:
         by_id = {str(i["id"]): i for i in items}
         snapshot = [dict(i) for i in items]
@@ -383,20 +386,13 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
     if (why := _move_task(ctx, item, "dropped")) is not None:
         _restore_needs(ctx, by_id, before)
         return why
-    return None
-
-
-def settle_task(ctx: Ctx, item: EpicItem, reason: str) -> str | None:
-    """Drop a task whose build needs no change, keeping `reason` on its row; None when written, else why not.
-
-    `dropped` already satisfies the needs of dependents, so none is rewritten here. A refused reason write moves the
-    task back to the state it held, so it is never left dropped without its reason."""
-    previous = str(item.get("state") or "")
-    if (why := _move_task(ctx, item, "dropped")) is not None:
-        return why
-    why = _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), "settled_reason": reason}})
-    if why is not None and previous and (undone := _move_task(ctx, item, previous)) is not None:
-        epic_log.warning("%s left dropped, its settled reason was refused and the move back failed: %s", item["id"], undone)
+    if reason is None:
+        return None
+    why = _update_row(ctx, task, lambda row: {"extra": {**row_extra(row), "settled_reason": reason}})
+    if why is not None:
+        _restore_needs(ctx, by_id, before)
+        if previous and (undone := _move_task(ctx, item, previous)) is not None:
+            epic_log.warning("%s left dropped, its settled reason was refused and the move back failed: %s", task, undone)
     return why
 
 
