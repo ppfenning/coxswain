@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 
 UNIT_MODE = 0o644  # a unit, timer or launchd agent: it names the env file and carries no secret
-SECRET_MODE = 0o600  # a file that holds a value, readable by its owner only
 
 
 def write_text_at_mode(path: Path, text: str, mode: int) -> None:
