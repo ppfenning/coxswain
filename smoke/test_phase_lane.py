@@ -509,9 +509,52 @@ def test_a_phase_smoke_failing_in_a_named_test_records_it_and_goes_to_the_review
     keeps its output tail, the failure is `reviewable`, and the lane goes on to the phase review (scripted to approve)
     instead of the worker finishing the phase `failed` at once."""
     sandbox, repo, name, env, init_sha, launchable = lane_machine
-    write = "printf 'def test_wired():\\n    assert 1 == 2\\n' > wired_check.py"
+    # The test fails until `fixed.txt` exists: the reviewer approves round 1, the lane holds that approve as a revise
+    # (`review_loop.held_by_smoke`), and the one revision task adds `fixed.txt`, so round 2's smoke passes and approves.
+    bad, good = "assert 1 == 2", "assert True"
+    write = (f"if [ -e fixed.txt ]; then printf 'def test_wired():\\n    {good}\\n' > wired_check.py; "
+             f"else printf 'def test_wired():\\n    {bad}\\n' > wired_check.py; fi")
     (repo.path / ".agent-checks").write_text(
         f"# level: phase\n{write} && {sys.executable} -m pytest -q -rfEs -p no:cacheprovider wired_check.py\n",
+        encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1})
+    answers["build@p1-rev-1"] = {"patch": plan.new_file_patch("fixed.txt", "fixed"), "summary": "fixed",
+                                 "files_touched": ["fixed.txt"], "commands_run": []}
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished()
+
+    row = _row(sandbox)
+    assert "finished failed" not in out, out
+    assert row["outcome"] != "failed", row
+    found = _owner(sandbox, "SELECT result_json FROM step_results WHERE run_id = %s AND kind = 'smoke' "
+                            "ORDER BY finished_at, step", args=(row["run_id"],))[0]
+    first, second = [f[0] if isinstance(f[0], dict) else json.loads(f[0]) for f in found]
+    (check,) = first["checks"]
+    assert (first["reviewable"], first["flaky"], first["slow"], first["usual_s"]) == (True, [], False, 0.0), first
+    assert check["failed_tests"] == ["wired_check.py::test_wired"], check
+    assert "wired_check.py::test_wired" in check["output_tail"], check
+    # The whole output is the run's artifact, named by the row (`artifacts._of_row` reads the same `log` path).
+    assert "wired_check.py::test_wired" in (sandbox.workspace / "runs" / row["run_id"] / check["log"]).read_text(
+        encoding="utf-8"), check
+    assert second["reason"] == "" and second["reviewable"] is False, second
+    assert _reviews(sandbox, row["run_id"]) == ["phase/review/1", "phase/review/2"]
+    assert "review round 1" in _run_log(sandbox, row["run_id"]) and ": revise" in _run_log(sandbox, row["run_id"])
+
+
+def test_a_phase_smoke_failing_a_test_that_passes_on_the_serial_rerun_is_recorded_as_flaky_and_spends_no_round(lane_machine):
+    """The test fails on its first run and passes on its second (a marker file outside the worktree), so `run_checks`'s
+    serial re-run of just that id passes: the row is a pass naming the test in `flaky`, the phase does not finish
+    `failed`, and the one review round is the ordinary round 1."""
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    marker = sandbox.home / "flaked"
+    source = sandbox.home / "flaky_source.py"  # copied into the worktree by the check, as the failing test is written
+    source.write_text(
+        f"import pathlib\n\n\ndef test_flaky():\n    first = not pathlib.Path({str(marker)!r}).exists()\n"
+        f"    pathlib.Path({str(marker)!r}).touch()\n    assert not first\n", encoding="utf-8")
+    (repo.path / ".agent-checks").write_text(
+        f"# level: phase\ncp {source} flaky_check.py && {sys.executable} -m pytest -q -rfEs -p no:cacheprovider flaky_check.py\n",
         encoding="utf-8")
     sandbox.git(repo.path, "add", ".agent-checks")
     sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
@@ -521,11 +564,36 @@ def test_a_phase_smoke_failing_in_a_named_test_records_it_and_goes_to_the_review
     row = _row(sandbox)
     assert "finished failed" not in out, out
     assert row["outcome"] != "failed", row
-    (found,) = _owner(sandbox, "SELECT result_json FROM step_results WHERE run_id = %s AND kind = 'smoke'",
+    (found,) = _owner(sandbox, "SELECT ok, result_json FROM step_results WHERE run_id = %s AND kind = 'smoke'",
                       args=(row["run_id"],))[0]
-    result = found[0] if isinstance(found[0], dict) else json.loads(found[0])
-    (check,) = result["checks"]
-    assert (result["reviewable"], result["flaky"]) == (True, []), result
-    assert check["failed_tests"] == ["wired_check.py::test_wired"], check
-    assert "wired_check.py::test_wired" in check["output_tail"], check
+    result = found[1] if isinstance(found[1], dict) else json.loads(found[1])
+    assert found[0] == 1 and result["flaky"] == ["flaky_check.py::test_flaky"], result
+    assert (result["reviewable"], result["checks"][0]["passed"]) == (False, True), result
+    assert "flaky in the phase smoke" in _run_log(sandbox, row["run_id"])
     assert _reviews(sandbox, row["run_id"]) == ["phase/review/1"]
+
+
+def test_a_phase_smoke_over_three_times_the_hosts_usual_time_is_marked_slow_and_logged_on_the_host(lane_machine):
+    """An earlier passed smoke of the phase on this host took 0.01 s, so this one (a one-second check) is slow: its
+    row says so beside the usual time, the run log names the host, and the verdict is left as it is."""
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    (repo.path / ".agent-checks").write_text("# level: phase\nsleep 1\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
+    earlier = json.dumps({"tip": "earlier", "cmds": ["true"], "host": name, "duration_s": 0.01, "reusable": False})
+    _owner(sandbox, "INSERT INTO step_results (run_id, step, initiative, phase, task_id, kind, round, ok, verdict, "
+                    "result_json, finished_at, started_at, subject_sha, worker, claim_epoch, cost_usd, artifacts_json) "
+                    "VALUES ('earlier-run', 'phase/smoke/1', %s, %s, '', 'smoke', 1, 1, 'passed', %s::jsonb, "
+                    "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'earlier', %s, 0, 0, '[]')",
+           args=(INITIATIVE, PHASE, earlier, name))
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    out = Worker(sandbox, env, "once", "--name", name).finished()
+
+    row = _row(sandbox)
+    assert "finished failed" not in out, out
+    (found,) = _owner(sandbox, "SELECT ok, result_json FROM step_results WHERE run_id = %s AND kind = 'smoke'",
+                      args=(row["run_id"],))[0]
+    result = found[1] if isinstance(found[1], dict) else json.loads(found[1])
+    assert found[0] == 1 and result["slow"] is True and result["usual_s"] > 0, result
+    assert result["duration_s"] > 3 * result["usual_s"], result
+    assert f"slow on host {name}" in _run_log(sandbox, row["run_id"])

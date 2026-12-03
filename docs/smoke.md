@@ -254,10 +254,13 @@ facts:
 - **Lane checks.** On the phase model, `.agent-checks` runs `pytest -q -rfEs smoke -m "not forge"` at the phase level
   (`# level: phase`). It runs once per phase, in the phase worktree, after every task has rolled up, and never in a
   task's own checks. `-rf` and `-rE` print each failure's id, which `-rs` alone never did. The `smoke` step row names the
-  failing tests and keeps the tail of each failed check's output, and the full output is uploaded as an artifact. A
-  failure whose tests all pass on one immediate serial re-run is recorded as flaky, naming them, and does not finish the
-  phase. A failure that names its tests and fails again goes to the phase review as evidence. A smoke over three times
-  the host's usual time for this phase is marked `slow` on its row and logged against the host, not the phase. The whole `pytest -q -rs smoke` is in its initiative level. An old-model task reads the file as
+  failing tests (read from the whole log, so many failures are all named) and keeps the tail of each failed check's
+  output. The whole output is the run's artifact `checks/<phase>/@smoke/round-<round>/<n>.log` (one folder per review round, so a later smoke does not overwrite it),
+  which the row names as `log`. A
+  failure whose tests all pass on one immediate serial re-run (`checks.run_checks`) is recorded as flaky, naming them,
+  and does not finish the phase. A failure that names its tests and fails again goes to the phase review as evidence,
+  and an approve of that round is held as a revise. A smoke over three times the median of this phase's earlier passed
+  smokes on the same host is marked `slow` on its row and logged as `slow on host <name>` in the run log. The first smoke of a phase on a host is never `slow`. The whole `pytest -q -rs smoke` is in its initiative level. An old-model task reads the file as
   one flat list, as before levels, and so still runs `pytest -q -rs smoke` in its own checks. A lane host with docker
   runs it against its own container. A host with no docker on PATH skips it and prints the reason. A host whose
   `docker` is on PATH but whose daemon does not answer fails, because that is a host fault a skip would hide. Set

@@ -9,7 +9,7 @@ approves or quarantines the phase. `next` reads where that stands from three fac
   the chair reopens a finished phase (work came back to it) it writes a `reopened` row (`REOPENED`), and every round
   up to it belongs to an episode that is over. So a reopened phase never finishes on the `approve` of the last one;
 - what git shows (`Progress.revisions`: the rounds whose revision commit is on the phase branch) and what the lane has
-  seen pass (`Progress.smoked`: the rounds whose smoke passed at the branch's current tip);
+  seen pass (`Progress.smoked`: the rounds whose smoke ran to a reviewable end, passed or failed in named tests, at the branch's current tip);
 - the revision budget: at most `cap` review rounds an episode, and, when the phase has a budget (`budget` > 0), the
   money the episode's rounds and revisions have spent (`spent`).
 
@@ -74,7 +74,7 @@ class Round:
 @dataclass(frozen=True)
 class Progress:
     """What the lane knows besides the rounds: the rounds whose revision commit git shows on the phase branch, and the
-    rounds whose smoke passed at the branch's current tip."""
+    rounds whose smoke ran to a reviewable end (passed, or failed in named tests) at the branch's current tip."""
 
     revisions: frozenset[int] = frozenset()
     smoked: frozenset[int] = frozenset()
@@ -166,6 +166,18 @@ def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, pr
         return verdict, reason
     step = next([*rounds, Round(number, "revise", reason)], progress, cap, spent, budget)
     return ("quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT) if step.action == "finish" else (verdict, reason)
+
+
+def held_by_smoke(result: Mapping[str, object], smoke: Mapping[str, object]) -> Mapping[str, object]:
+    """The review `result` with an `approve` turned into a `revise` naming the failing tests when the round's `smoke`
+    (`phase_lane._smoke_at`) failed: a model's verdict does not override a deterministic failing test. Any other
+    verdict, and any other smoke, leaves `result` as it is."""
+    if result.get("verdict") != "approve" or smoke.get("verdict") != "failed":
+        return result
+    checks = [c for c in cast("list[object]", smoke.get("checks") or []) if isinstance(c, Mapping)]
+    tests = [str(t) for c in checks for t in cast("list[object]", c.get("failed_tests") or [])]
+    named = ", ".join(tests) if tests else "see the smoke row"
+    return {**result, "verdict": "revise", "reason": f"the phase smoke is red at this tip, so the approve is held: {named}"}
 
 
 def revision_id(phase: str, number: int) -> str:
