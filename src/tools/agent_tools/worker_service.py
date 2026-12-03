@@ -119,7 +119,7 @@ def cmd_service(a: argparse.Namespace) -> int:
         print(refusal)
         return 2
     env_file = cli._chair_service_environment_file(a)
-    resolved = cli._chair_unit_inputs(None, env_file, cli._profile_path(a))
+    resolved = cli._chair_unit_inputs(None, env_file, cli._profile_path(a), unit="worker service")
     if isinstance(resolved, cli._ChairUnitRefusal):
         print(resolved.message)
         return 2

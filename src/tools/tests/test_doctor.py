@@ -1192,6 +1192,13 @@ def test_this_host_inputs_prefers_the_row_named_exactly_like_the_hostname():
     assert doctor.this_host_inputs(rows, "host-a") == (True, 2)
 
 
+def test_this_host_inputs_is_inactive_when_two_rows_share_the_short_name_and_none_is_exact():
+    rows = [{"name": "host-a.example", "state": "active", "capacity": 2}, {"name": "host-a.other", "state": "draining", "capacity": 4}]
+    assert doctor.this_host_inputs(rows, "host-a") == (False, 0)
+    assert doctor.this_host_inputs(list(reversed(rows)), "host-a") == (False, 0)
+    assert doctor.this_host_inputs([*rows, {"name": "host-a", "state": "active", "capacity": 1}], "host-a") == (True, 1)
+
+
 def test_this_host_inputs_is_inactive_for_a_row_under_another_name_a_null_capacity_or_no_rows():
     rows = [{"name": "host-z.example", "state": "active", "capacity": 2}, {"name": "host-c", "state": "active", "capacity": None}]
     assert doctor.this_host_inputs(rows, "host-a") == (False, 0)

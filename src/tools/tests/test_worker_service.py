@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import plistlib
-from pathlib import PurePosixPath
+import sys
+from pathlib import Path, PurePosixPath
+
+import pytest
 
 from agent_tools import chair_queue_units, worker_service
 
@@ -107,3 +111,15 @@ def test_the_lines_to_run_name_the_manager_and_the_file():
     assert linux == ["systemctl --user daemon-reload", "systemctl --user enable --now coxswain-worker.service"]
     mac = worker_service.enable_lines("darwin", worker_service.plist_path(HOME), 501)
     assert mac == ["launchctl bootstrap gui/501 /srv/hub/Library/LaunchAgents/coxswain-worker.plist"]
+
+
+@pytest.mark.skipif(sys.platform not in ("linux", "darwin"), reason="the worker service is systemd or launchd only")
+def test_install_without_cox_on_path_refuses_in_the_workers_own_words(tmp_path: Path, monkeypatch, capsys):
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PATH", str(empty))
+    args = argparse.Namespace(install=True, name=None, capability=[], lanes=None, environment_file=None, profile=None)
+    assert worker_service.cmd_service(args) == 2
+    assert capsys.readouterr().out == "worker service: cox is not on PATH\n"
+    assert not any(tmp_path.rglob("coxswain-worker.*"))
