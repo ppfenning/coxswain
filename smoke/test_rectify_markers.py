@@ -50,11 +50,10 @@ def _patch(before: str, after: str) -> str:
     return f"diff --git a/shared.txt b/shared.txt\n{body}"
 
 
-def _answers(patch: str, prompts: Path | None = None) -> dict[str, object]:
+def _answers(patch: str) -> dict[str, object]:
     build = {"patch": patch, "summary": "built", "files_touched": ["shared.txt"], "commands_run": []}
-    answers = {"plan": {"steps": ["resolve the conflict"], "files_expected": [], "out_of_scope": []},
-               f"build@{TASK}": build, "review_phase": APPROVE}
-    return {**answers, "@prompts": str(prompts)} if prompts else answers
+    return {"plan": {"steps": ["resolve the conflict"], "files_expected": [], "out_of_scope": []},
+            f"build@{TASK}": build, "review_phase": APPROVE}
 
 
 def _conflicted(sandbox, path: Path) -> str:
@@ -132,23 +131,6 @@ def test_a_rectify_build_that_leaves_the_markers_is_quarantined_naming_the_line_
         worker.kill()
     assert not sentinel.exists()  # the configured check never ran
     assert f"lane: {TASK} rolled up" not in _run_log(sandbox, _row(sandbox)["run_id"])
-
-
-def test_the_rectify_plan_and_build_prompts_name_the_conflicted_file_and_its_marker_lines(rectify_machine):
-    sandbox, repo, name, env, committed, sentinel, launchable = rectify_machine
-    prompts = sandbox.home / "prompts.jsonl"
-    launchable.scripted(_answers(_patch(committed, RESOLVED), prompts))
-    lines = [i for i, text in enumerate(committed.splitlines(), 1) if text.startswith(("<<<<<<<", ">>>>>>>"))]
-    wanted = f"- shared.txt: lines {', '.join(str(i) for i in lines)}"
-    worker = Worker(sandbox, env, "once", "--name", name)
-    try:
-        _until(lambda: f"lane: {TASK} rolled up" in _run_log(sandbox, _row(sandbox)["run_id"]), 240, "the roll-up")
-    finally:
-        worker.kill()
-    seen = [json.loads(line) for line in prompts.read_text(encoding="utf-8").splitlines()]
-    for role in ("plan", "build"):
-        prompt = next(call["prompt"] for call in seen if call["role"] == role)
-        assert wanted in prompt and "The build is refused while any of them remain" in prompt
 
 
 def test_a_rectify_build_that_removes_every_marker_runs_its_checks_and_rolls_up(rectify_machine):

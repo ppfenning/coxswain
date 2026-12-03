@@ -282,7 +282,7 @@ def test_a_rectify_task_s_plan_and_build_name_the_marker_ranges_and_an_ordinary_
         lane.items["p1-rectify"] = {**lane.items["t1"], "id": "p1-rectify"}
         phase_lane._build(lane, "p1-rectify", base)
         for role in ("plan", "build"):
-            assert "- merged.py: lines 2, 6" in next(c["prompt"] for c in runner.calls if c["role"] == role)
+            assert "- merged.py: 2-6" in next(c["prompt"] for c in runner.calls if c["role"] == role)
 
         ordinary = ScriptedRunner({"plan": PLAN, "build": BUILD, "handoff": COMPLETE})
         phase_lane._build(_lane(tmp_path, lane_store, conn, claim, "ship-p1-2", ordinary, log), "t1", base)

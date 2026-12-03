@@ -64,6 +64,7 @@ def test_ranges_group_marker_lines_into_one_first_last_per_file_sorted():
 def test_the_listing_names_each_range_for_a_rectify_task_and_is_empty_for_any_other():
     listing = conflict_markers.rectify_listing("p1-rectify", ["a.py: 5-9", "b.py: 2-2"])
     assert "- a.py: 5-9\n- b.py: 2-2" in listing
+    assert "## Conflict markers to remove" in listing and "refused with `markers remain in <file>:<line>`" in listing
     assert conflict_markers.rectify_listing("p1-t1", ["a.py: 5-9"]) == ""
     assert conflict_markers.rectify_listing("p1-rectify", []) == ""
 

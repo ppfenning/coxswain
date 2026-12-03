@@ -58,7 +58,8 @@ def rectify_listing(task: str, ranges: Sequence[str]) -> str:
     return "\n".join([
         "## Conflict markers to remove",
         "The tree holds a merge committed with its conflict markers. Resolve each block, and leave no `<<<<<<<`,"
-        " `|||||||`, `=======` or `>>>>>>>` line in any file. Marker lines, first-last:",
+        " `|||||||`, `=======` or `>>>>>>>` line in any file. A build that leaves one is refused with"
+        " `markers remain in <file>:<line>`. Marker lines, first-last:",
         *(f"- {line}" for line in ranges),
     ])
 

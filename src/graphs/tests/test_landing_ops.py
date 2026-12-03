@@ -338,13 +338,3 @@ def test_a_lost_branch_lease_stops_the_merge_before_it_pushes(conn, repo, how): 
     assert run(repo, "rev-parse", "init/i") == before, "the merge this call made is unwound"
     assert (ls.get_record(conn, "i")["phases"] or {}).get("p1", {}).get("state") != "merged"
     assert ls.get_item(conn, "phase_merge:i:p1")["state"] == "failed"
-
-
-def test_conflict_note_lists_each_file_with_its_marker_lines_and_is_empty_for_none():
-    found = [("b.py", 9), ("a.py", 5), ("b.py", 2), ("a.py", 5), ("a.py", 7)]
-    assert ops.conflict_note(found) == (
-        "Conflict markers are still in these files, at these lines. The build is refused while any of them remain:\n"
-        "- a.py: lines 5, 7\n"
-        "- b.py: lines 2, 9"
-    )
-    assert ops.conflict_note([]) == ""

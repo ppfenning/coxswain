@@ -116,7 +116,7 @@ from harness import (
 from harness.artifacts import mark_missing, scrub_tails, step_artifacts, tail_secrets
 from harness.check_gate import repo_gate_lock, tree_gate_checks
 from harness.checks import run_checks
-from harness.conflict_markers import is_rectify_task, marked_files, marker_lines
+from harness.conflict_markers import rectify_note
 from harness.digest import build_digest
 from harness.epic_branches import LIFECYCLE, PhaseRunner, checks_env
 from harness.epic_build import (
@@ -131,7 +131,6 @@ from harness.epic_build import (
 from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_types import as_list
 from harness.handoff import plan_context
-from harness.landing_ops import conflict_note
 from harness.lane_workers import LANE_CAPACITY_VAR
 from harness.store_dialect import Connection, JsonObject, StoreDeadline, open_within
 from harness.store_steps import phase_review_rows, round_row, step_key, step_row, steps_of_result, with_checks
@@ -582,7 +581,7 @@ def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
     feedback = lane_feedback.refusal_feedback(refused)
     if feedback:
         lane.log(f"lane: {task} is built again with why its last attempt was refused")
-    markers = conflict_note(marker_lines(marked_files(tree))) if is_rectify_task(task) else ""
+    markers = rectify_note(task, tree)
     body = lane_feedback.with_feedback(lane_feedback.with_feedback(plan_context(item, lane.handoffs), markers), feedback)
     invocation = lifecycle_invocation(tctx, item, body=body, fix_attempts=0)
     args = {**invocation.args, "run_id": f"{lane.ctx.run_id}:{ident or task}", "build_only": True}
