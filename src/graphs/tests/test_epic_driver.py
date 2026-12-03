@@ -805,6 +805,53 @@ def test_an_unapproved_task_with_a_failing_check_is_unchanged(repo, cart, tmp_pa
     assert "checks" not in task_entry
 
 
+def commit_smoke_timings(repo: Path, timings: str) -> None:
+    """Commit one smoke test file and the `smoke/timings.json` text `timings` onto the repo's main."""
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "test_old.py").write_text("def test_old(): pass\n", encoding="utf-8")
+    (repo / "smoke" / "timings.json").write_text(timings, encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "smoke", cwd=repo)
+
+
+def test_a_new_smoke_file_is_named_in_timings_json_by_the_build_path(repo, cart, tmp_path) -> None:
+    """The lane, not a model turn, names the new smoke file: this runs `_build_task_checked` end to end."""
+    commit_smoke_timings(repo, '{\n"smoke/test_old.py": 3.0\n}\n')
+    runner = Runner(
+        {"t1-probe": new_file_patch("smoke/test_new.py", "def test_new(): pass"), "t2-bench": new_file_patch("t2-bench.txt")}
+    )
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
+
+    assert not result["quarantined"]
+    phase = "epic/demo-initiative/p1-foundations"
+    assert json.loads(git("show", f"{phase}:smoke/timings.json", cwd=repo)) == {
+        "smoke/test_new.py": 3.0,
+        "smoke/test_old.py": 3.0,
+    }
+    task = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert task["smoke_timings_added"] is True
+    assert task["smoke_timings_note"] == ""
+    other = next(t for t in result["tasks"] if t["id"] == "t2-bench")
+    assert other["smoke_timings_added"] is False
+    own = git("log", "--no-merges", "--format=%s", f"main..{phase}", cwd=repo).splitlines()
+    assert own.count("epic epic-1: t1-probe") == 1
+
+
+def test_a_malformed_timings_file_is_left_alone_and_its_note_reaches_the_task_entry(repo, cart, tmp_path) -> None:
+    commit_smoke_timings(repo, "not json")
+    runner = Runner(
+        {"t1-probe": new_file_patch("smoke/test_new.py", "def test_new(): pass"), "t2-bench": new_file_patch("t2-bench.txt")}
+    )
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
+
+    assert not result["quarantined"]
+    phase = "epic/demo-initiative/p1-foundations"
+    assert git("show", f"{phase}:smoke/timings.json", cwd=repo) == "not json"
+    task = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert task["smoke_timings_added"] is False
+    assert task["smoke_timings_note"].startswith("smoke/timings.json is malformed")
+
+
 def test_trace_commands_land_in_order_and_a_self_reported_one_is_never_folded_in(repo, cart, tmp_path) -> None:
     # Deliberately not alphabetical ("ruff" then "echo") — a regression that
     # sorted commands instead of preserving trace order would fail this.

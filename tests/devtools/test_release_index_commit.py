@@ -37,8 +37,9 @@ def _execute(umbrella, steps):
             return 1, ""
         return 0, ""
 
-    rc = cli._release_execute(steps, _VERSION, str(umbrella), {}, str(umbrella), run, _MANIFEST, "",
-                              sleep=lambda s: None, now=iter(range(0, 10**9, 60)).__next__, rehearsed=_REHEARSED)
+    rc = cli._release_execute(steps, _VERSION, str(umbrella), {}, str(umbrella), run, _MANIFEST,
+                              "", sleep=lambda s: None,
+                              now=iter(range(0, 10**9, 60)).__next__, rehearsed=_REHEARSED)
     return rc, calls
 
 
@@ -56,8 +57,8 @@ def test_a_stale_index_is_branched_committed_pushed_and_merged_before_the_tag(tm
     tag = _index_of(calls, "tag", "v" + _VERSION)
     assert rc == 0
     assert branch < commit < push < merge < tag
-    assert (umbrella / "docs" / "releases" / "index.md").read_text() == release.release_index_text(
-        _STALE, _VERSION, _MANIFEST, tagged=set())
+    rendered = release.release_index_text(_STALE, _VERSION, _MANIFEST, tagged=set())
+    assert (umbrella / "docs" / "releases" / "index.md").read_text() == rendered
 
 
 def test_a_matching_index_runs_no_branch_commit_or_push(tmp_path):

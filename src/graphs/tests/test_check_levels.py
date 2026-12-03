@@ -24,10 +24,10 @@ cd src/tools && pytest -q -n auto
 cd src/graphs && pytest -q -n auto
 cd src/cartridges && pytest -q -n auto
 # The smoke suite (docs/smoke.md): real cox from this worktree against real git and a throwaway Postgres container.
-pytest -q -rs smoke
+pytest -q -rfEs smoke
 python .github/check_clean.py . --require-names
 fmt-tool --check  # fix: fmt-tool
-pytest -q -rs smoke
+pytest -q -rfEs smoke
 python .github/check_types.py
 """
 # What `repo_checks` gave for it then: one `{name, cmd}` per line (and `fix`), the repeat dropped, no other key.
@@ -35,7 +35,7 @@ UNMARKED_PARSED = [
     {"name": "cd src/tools && pytest -q -n auto", "cmd": "cd src/tools && pytest -q -n auto"},
     {"name": "cd src/graphs && pytest -q -n auto", "cmd": "cd src/graphs && pytest -q -n auto"},
     {"name": "cd src/cartridges && pytest -q -n auto", "cmd": "cd src/cartridges && pytest -q -n auto"},
-    {"name": "pytest -q -rs smoke", "cmd": "pytest -q -rs smoke"},
+    {"name": "pytest -q -rfEs smoke", "cmd": "pytest -q -rfEs smoke"},
     {"name": "python .github/check_clean.py . --require-names", "cmd": "python .github/check_clean.py . --require-names"},
     {"name": "fmt-tool --check  # fix: fmt-tool", "cmd": "fmt-tool --check", "fix": "fmt-tool"},
     {"name": "python .github/check_types.py", "cmd": "python .github/check_types.py"},
@@ -90,7 +90,7 @@ def test_an_unmarked_file_reaches_only_the_task_gate_and_every_gate_reads_as_the
 # What this repository's `.agent-checks` ran on main before levels: every command line, in order (origin/main at #1299).
 MAIN_COMMANDS = [
     "cd src/tools && pytest -q -n auto", "cd src/graphs && pytest -q -n auto", "cd src/cartridges && pytest -q -n auto",
-    "pytest -q -rs smoke", "python .github/check_clean.py . --require-names", "python .github/check_unwired.py",
+    "pytest -q -rfEs smoke", "python .github/check_clean.py . --require-names", "python .github/check_unwired.py",
     "python .github/check_types.py",
 ]
 
@@ -236,12 +236,12 @@ def test_this_repositorys_file_names_the_three_levels():
     parsed = _real()
     task = [c["cmd"] for c in for_level(parsed, "task")]
     assert not [c for c in task if "smoke" in c]  # no phase-model task runs the smoke
-    assert [c["cmd"] for c in for_level(parsed, "phase")] == ['pytest -q -rs smoke -m "not forge"']
+    assert [c["cmd"] for c in for_level(parsed, "phase")] == ['pytest -q -rfEs smoke -m "not forge"']
     # E1: each wider line carries its own timeout, well past the runner's 600 s default the serial smoke outran.
     assert [c.get("timeout") for c in for_level(parsed, "phase")] == [2400]
     assert [c.get("timeout") for c in for_level(parsed, "initiative")] == [1800, 1800, 1800, 3600, 1800]
     assert [c["cmd"] for c in for_level(parsed, "initiative")] == [
         "cd src/tools && pytest -q -n auto", "cd src/graphs && pytest -q -n auto",
-        "cd src/cartridges && pytest -q -n auto", "pytest -q -rs smoke", "pytest -q -n auto"]
+        "cd src/cartridges && pytest -q -n auto", "pytest -q -rfEs smoke", "pytest -q -n auto"]
     # D2: the root suite is the new model's alone (`# new model only`); the old model runs it in CI's `unit (root)`.
     assert [c["cmd"] for c in for_level(parsed, "initiative") if c.get("new_model_only")] == ["pytest -q -n auto"]

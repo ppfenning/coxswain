@@ -18,7 +18,7 @@ from harness import bounded_proc, courier_adapter, landing_git, landing_ops, lan
 from harness.check_gate import repo_gate_lock
 from harness.checks import outside_surface_files, run_checks
 from harness.digest import build_digest
-from harness.epic_context import Ctx, git_in
+from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_phase_branch import branch_exists, publish_branch
 from harness.epic_records import END_WRITE_WINDOW_S, ctx_store, utc_now
 from harness.epic_types import EpicItem, PhaseRecord, as_list, as_mapping
@@ -163,7 +163,7 @@ def _compose_with_attempt(ctx: Ctx, phase: str, tree: Path, patch: str) -> str |
     checked and merged. None when the change does not apply to the attempt tree it was written against."""
     if not apply_patch(patch, tree)[0] or not git_in("-C", str(tree), "add", "-A")[0]:
         return None
-    ok, combined = git_in("-C", str(tree), "diff", "--cached", "--binary", ctx.phase_branch(phase))
+    ok, combined = git_raw("-C", str(tree), "diff", "--cached", "--binary", ctx.phase_branch(phase))
     return combined + "\n" if ok and combined.strip() else None
 
 

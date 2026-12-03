@@ -33,7 +33,7 @@ python .github/check_types.py
 # Serially, under its own timeout (`# timeout:`): the suite is CI's three ~170 s shards end to end, past the runner's
 # 600 s default (E1, 2026-11-21: a harness fault on a worker, which a retry of the same command repeats). It stays
 # serial: one session, one build of this tree, and no worker count the lane's own cap does not set.
-pytest -q -rs smoke -m "not forge"  # timeout: 2400
+pytest -q -rfEs smoke -m "not forge"  # timeout: 2400
 
 # level: initiative
 # The full suite, which gates the new model's one pull request (D2: the initiative review's `suite` step, run on the
@@ -46,5 +46,5 @@ pytest -q -rs smoke -m "not forge"  # timeout: 2400
 cd src/tools && pytest -q -n auto  # timeout: 1800
 cd src/graphs && pytest -q -n auto  # timeout: 1800
 cd src/cartridges && pytest -q -n auto  # timeout: 1800
-pytest -q -rs smoke  # timeout: 3600
+pytest -q -rfEs smoke  # timeout: 3600
 pytest -q -n auto  # timeout: 1800  # new model only
