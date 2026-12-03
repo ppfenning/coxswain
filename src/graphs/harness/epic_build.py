@@ -65,6 +65,7 @@ from harness.invoke import Invocation, invoke_graphs
 from harness.lane_database import database_name, lane_env
 from harness.lane_database_create import create_lane_database, creation_failure
 from harness.lane_database_drop import drop_lane_database
+from harness.smoke_timings import folded_timings, smoke_files
 from harness.store_steps import with_checks
 from harness.worktree import apply_patch, create_worktree, keep_worktree, link_venv, read_lock, remove_worktree
 
@@ -384,6 +385,41 @@ def build_task(
         _remove_scratch(ctx, phase, task)
 
 
+def _fold_patch(ctx: Ctx, worktree: Path, phase: str, result: Mapping[str, object]) -> None:
+    """Replace `result`'s build patch with what the amended commit now changes against the phase branch."""
+    build_field = result.get("build")
+    _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
+    if is_dict(build_field) and folded:
+        build_field["patch"] = folded + "\n"
+
+
+def _fold_smoke_timings(worktree: Path, record: BuildRecord) -> bool:
+    """Name each new smoke file in the worktree's smoke/timings.json and amend that into the task's commit.
+
+    True when the commit was amended. A worktree with no timings file, or nothing new, is left alone; a malformed
+    timings file is left alone and noted on `record`. Never raises.
+    """
+    path = worktree / "smoke" / "timings.json"
+    if not path.is_file():
+        return False
+    try:
+        text, note = folded_timings(
+            path.read_text(encoding="utf-8"), smoke_files([p.name for p in path.parent.glob("test_*.py")])
+        )
+        if note:
+            record["smoke_timings_note"] = note
+        if text is None:
+            return False
+        path.write_text(text, encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        record["smoke_timings_note"] = f"smoke/timings.json could not be updated: {error}"
+        return False
+    ok, _ = git_in(*IDENTITY, "-C", str(worktree), "add", "smoke/timings.json")
+    if ok:
+        ok, _ = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
+    return ok
+
+
 def _build_task_checked(
     ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object], verify: Sequence[str] = ()
 ) -> BuildRecord:
@@ -471,10 +507,12 @@ def _build_task_checked(
             ok, detail = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
             if ok:
                 record["lint_fixed"] = True
-                build_field = result.get("build")
-                _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
-                if is_dict(build_field) and folded:
-                    build_field["patch"] = folded + "\n"
+                _fold_patch(ctx, worktree, phase, result)
+
+    # Model-free as well: a new smoke file needs a line in smoke/timings.json, and the next smoke run corrects it.
+    record["smoke_timings_added"] = _fold_smoke_timings(worktree, record)
+    if record["smoke_timings_added"]:
+        _fold_patch(ctx, worktree, phase, result)
 
     if ctx.checks:
         scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
