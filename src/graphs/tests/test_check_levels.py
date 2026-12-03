@@ -236,7 +236,7 @@ def test_this_repositorys_file_names_the_three_levels():
     parsed = _real()
     task = [c["cmd"] for c in for_level(parsed, "task")]
     assert not [c for c in task if "smoke" in c]  # no phase-model task runs the smoke
-    assert [c["cmd"] for c in for_level(parsed, "phase")] == ['pytest -q -rs smoke -m "not forge"']
+    assert [c["cmd"] for c in for_level(parsed, "phase")] == ['pytest -q -rfEs smoke -m "not forge"']
     # E1: each wider line carries its own timeout, well past the runner's 600 s default the serial smoke outran.
     assert [c.get("timeout") for c in for_level(parsed, "phase")] == [2400]
     assert [c.get("timeout") for c in for_level(parsed, "initiative")] == [1800, 1800, 1800, 3600, 1800]

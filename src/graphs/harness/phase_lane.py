@@ -828,7 +828,8 @@ SMOKE_SCRATCH = "@smoke"  # the smoke's scratch name: `@` keeps it apart from ev
 def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     """Edge. The phase smoke at `tip` before review round `round_`, in the phase worktree (checked out at `tip`): the
     level gate run once, or an earlier passing run of it on this host (the worker) at this tip reused
-    (`lane_smoke.reusable`), then the `smoke` step row. Whether it passed; a lost claim writes no row and is False.
+    (`lane_smoke.reusable`), then the `smoke` step row. Whether the lane goes on to the review: the smoke passed, or
+    failed in tests it names (`reviewable`). A lost claim writes no row and is False.
 
     The phase worktree is in the lane's own clone when it has one (`_own_clone`), which has no venv; the tasks build
     in the shared checkout and their checks run under its venv. The smoke runs under that same venv: its `bin` is
@@ -843,7 +844,10 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     cmds = [str(check.get("cmd") or "") for check in checks]
     started = lane.now()
     with lane.store_lock:
-        prior = lane_smoke.reusable(store_phases.smoke_rows(lane.conn, c.initiative, c.phase), tip, cmds, c.worker)
+        earlier_rows = store_phases.smoke_rows(lane.conn, c.initiative, c.phase)
+    prior = lane_smoke.reusable(earlier_rows, tip, cmds, c.worker)
+    usual = lane_smoke.usual_s(earlier_rows, c.worker)
+    took = 0.0
     results: list[dict[str, object]] = []
     if prior is not None:
         smoke = lane_smoke.Smoke(True, "reused")
@@ -858,6 +862,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
             env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
             link_venv(shared.repo, lane.phase_worktree)
+            began = time.monotonic()
             try:
                 with repo_gate_lock(shared.repo):
                     results = list(run_checks(lane.phase_worktree, checks, env=env,
@@ -865,8 +870,17 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                                               log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
+            took = time.monotonic() - began
         smoke = lane_smoke.outcome(results)
-        result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results)
+        result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results, duration_s=took, usual=usual)
+        if result["slow"]:  # a load or Docker problem on this host, not the phase's: the verdict is left as it is
+            lane.log(f"lane: slow on host {c.worker}: the phase smoke took {took:.0f}s against {usual:.0f}s usual "
+                     "(a load or Docker problem on the host)")
+        if smoke.flaky:
+            lane.log(f"lane: flaky in the phase smoke, passed on re-run: {', '.join(smoke.flaky)}")
+        if smoke.reviewable:
+            lane.log("lane: the phase smoke failed in: "
+                     + ", ".join(t for r in results for t in lane_smoke.failing_tests(r)) + "; the review judges it")
     row = step_row(run_id=ctx.run_id, step=step_key("phase", "", "smoke", round_), initiative=c.initiative,
                    phase=c.phase, task_id="", kind="smoke", round_=round_, ok=smoke.ok, verdict=smoke.verdict,
                    result=cast(JsonObject, json.loads(json.dumps(result, default=str))), finished_at="",
@@ -875,7 +889,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     lane.log(f"lane: the phase smoke at {tip[:12]} {smoke.verdict}"
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
              + ("" if written else "; its row was not written, the claim is gone"))
-    return smoke.ok and written
+    return (smoke.ok or smoke.reviewable) and written
 
 
 # -- the review loop (L6) --------------------------------------------------------------------------------------------

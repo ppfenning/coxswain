@@ -64,7 +64,10 @@ def _smoke_rows(smoke: Mapping[str, Any]) -> list[dict[str, Any]]:
     rows = [
         {"source": "harness_verify", "command": str(c.get("cmd") or c.get("name") or ""),
          "output": f"{'passed' if c.get('passed') is True else 'failed'} (exit {c.get('exit_code')})"
-                   + (f": {' '.join(str(c.get('outcome')).split())[:300]}" if c.get("outcome") else "")}
+                   + (f": {' '.join(str(c.get('outcome')).split())[:300]}" if c.get("outcome") else "")
+                   + (f"\nfailing tests: {', '.join(map(str, c['failed_tests']))}" if c.get("failed_tests") else "")
+                   + (f"\nflaky, passed on re-run: {', '.join(map(str, c['flaky']))}" if c.get("flaky") else "")
+                   + (f"\n{str(c['output_tail'])[-1500:]}" if c.get("output_tail") else "")}
         for c in checks
     ]
     verdict = str(smoke.get("verdict") or "")

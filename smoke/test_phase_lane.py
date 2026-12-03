@@ -20,6 +20,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -501,3 +502,30 @@ def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smo
     assert not _owner(sandbox, "SELECT 1 FROM review_rounds WHERE initiative = %s", args=(INITIATIVE,))[0]
     assert f"lane: the phase smoke at {commits[-1]['sha'][:12]} failed" in _run_log(sandbox, run_id)
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
+
+
+def test_a_phase_smoke_failing_in_a_named_test_records_it_and_goes_to_the_review_instead_of_finishing_failed(lane_machine):
+    """The phase level runs a real pytest on a test that always fails, with `-rfEs`: the `smoke` row names the test and
+    keeps its output tail, the failure is `reviewable`, and the lane goes on to the phase review (scripted to approve)
+    instead of the worker finishing the phase `failed` at once."""
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    write = "printf 'def test_wired():\\n    assert 1 == 2\\n' > wired_check.py"
+    (repo.path / ".agent-checks").write_text(
+        f"# level: phase\n{write} && {sys.executable} -m pytest -q -rfEs -p no:cacheprovider wired_check.py\n",
+        encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    out = Worker(sandbox, env, "once", "--name", name).finished()
+
+    row = _row(sandbox)
+    assert "finished failed" not in out, out
+    assert row["outcome"] != "failed", row
+    (found,) = _owner(sandbox, "SELECT result_json FROM step_results WHERE run_id = %s AND kind = 'smoke'",
+                      args=(row["run_id"],))[0]
+    result = found[0] if isinstance(found[0], dict) else json.loads(found[0])
+    (check,) = result["checks"]
+    assert (result["reviewable"], result["flaky"]) == (True, []), result
+    assert check["failed_tests"] == ["wired_check.py::test_wired"], check
+    assert "wired_check.py::test_wired" in check["output_tail"], check
+    assert _reviews(sandbox, row["run_id"]) == ["phase/review/1"]
