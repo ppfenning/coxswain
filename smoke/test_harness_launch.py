@@ -71,7 +71,7 @@ url, runs, run_id, initiative, phase, task = sys.argv[1:7]
 conn = open_store(url, "2026-11-20T00:00:00Z")
 ctx = Ctx(repo=Path(runs), cartridge={}, runner=None, specs={}, run_id=run_id, date="2026-11-20", max_parallel=1,
           ledger_path=Path(runs) / "ledger", provider_profile="p", runs_dir=Path(runs), worktree_root=Path(runs),
-          assume=None, fix_attempts=None, initiative_id=initiative, default_ref="main", store=Store(conn))
+          assume=None, fix_attempts=None, initiative_id=initiative, default_ref="main", environ={}, store=Store(conn))
 save_task_result(ctx, load_result(Path(runs), run_id, phase, task), phase=phase, task=task)
 conn.close()
 print(json.dumps(True))

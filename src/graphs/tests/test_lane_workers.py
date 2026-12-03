@@ -139,6 +139,22 @@ def test_checks_env_falls_back_to_the_task_share_for_a_gate_check_when_no_gate_s
     assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "4"
 
 
+def test_the_epic_level_check_gets_the_capacity_share_alone():
+    """Capacity 3 on 14 cores with one task at a time: the lane's slice, 14 // 3."""
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14) == 4
+
+
+def test_checks_env_names_no_worker_count_when_no_share_is_stated(tmp_path):
+    ctx = _ctx(tmp_path, {"HOME": "/h"}, lane_workers=None, gate_workers=None)
+    assert XDIST_VAR not in checks_env(ctx, {}, "p1", "t1")
+    assert XDIST_VAR not in checks_env(ctx, {}, "p1", "t1", gate=True)
+
+
+def test_checks_env_gives_a_task_check_the_task_share_not_the_gate_share(tmp_path):
+    ctx = _ctx(tmp_path, {}, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "2"
+
+
 def test_checks_env_keeps_an_operators_worker_count(tmp_path):
     ctx = _ctx(tmp_path, {XDIST_VAR: "7"}, lane_workers=2, gate_workers=5)
     assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "7"

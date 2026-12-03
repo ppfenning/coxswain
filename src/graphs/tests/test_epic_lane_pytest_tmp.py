@@ -147,7 +147,6 @@ def test_a_kept_run_does_not_carry_the_scratch_directory_as_a_phase(repo, cart, 
 
 def test_an_operators_pytest_addopts_pass_through_and_the_tmpdir_still_moves_to_the_runs_own(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "temp"))
-    monkeypatch.setenv("PYTEST_ADDOPTS", "--basetemp=/operator")
     operator = {"PYTEST_ADDOPTS": "--basetemp=/operator"}
     ctx = SimpleNamespace(worktree_root=tmp_path / "worktrees", run_id=RUN_ID, lane_workers=None, environ=operator)
     env = epic.checks_env(ctx, {}, PHASE, "t1-probe")

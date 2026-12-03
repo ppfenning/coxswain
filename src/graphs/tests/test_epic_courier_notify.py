@@ -187,7 +187,7 @@ def drive(repo, cart, tmp_path, *, runner, work):
         worktree_root=cart["landing_areas"]["worktree_root"],
         assume="a",
         cores=1,
-        environ=os.environ,
+        environ={"PATH": "/usr/local/bin:/usr/bin:/bin"},
     )
 
 

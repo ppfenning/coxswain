@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import sqlite3
 import subprocess
 import sys
@@ -369,6 +368,8 @@ class LimitStopBuild(Runner):
 
 
 STORE_OPENED_AT = "2026-09-01T00:00:00+00:00"
+# The environment a driven run starts its checks from: a literal, so no test reads the process environment by accident.
+CHECKS_ENVIRON = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
 
 SPECS = {
     "lifecycle": GraphSpec(name="lifecycle", graph_name="lifecycle-propose", run=lifecycle_propose.run),
@@ -383,7 +384,7 @@ def drive(
     runner = runner or Runner(patches if patches is not None else {t: new_file_patch(f"{t}.txt") for t in TASK_IDS})
     if "store" not in extra:
         extra["store"] = Store(open_store("sqlite:///:memory:", STORE_OPENED_AT))
-    extra = {"cores": 1, "environ": os.environ, **extra}
+    extra = {"cores": 1, "environ": CHECKS_ENVIRON, **extra}
     result = run_epic(
         initiative=work if work is not None else initiative(),
         repo=repo,

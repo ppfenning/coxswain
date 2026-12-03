@@ -6,7 +6,6 @@ Driver fixtures repeat the idiom from `test_epic_courier_notify.py`; the tests d
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import threading
@@ -206,7 +205,8 @@ def test_the_epic_run_publishes_once_with_the_recorded_status_even_when_the_publ
             },
             run_id="epic-1", date="2026-09-17", max_parallel=3, ledger_path=tmp_path / "ledger.jsonl",
             provider_profile="anthropic-default", runs_dir=tmp_path / "runs",
-            worktree_root=cart["landing_areas"]["worktree_root"], assume="a", cores=1, environ=os.environ,
+            worktree_root=cart["landing_areas"]["worktree_root"], assume="a", cores=1,
+            environ={"PATH": "/usr/local/bin:/usr/bin:/bin"},
         )
 
     assert result["run_id"] == "epic-1"
