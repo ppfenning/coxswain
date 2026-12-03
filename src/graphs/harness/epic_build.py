@@ -32,6 +32,14 @@ from harness.checks import (
     refix_route,
     run_checks,
 )
+from harness.conflict_markers import (
+    conflicted_paths,
+    is_rectify_task,
+    marked_files,
+    marker_lines,
+    refusal,
+    refusal_check,
+)
 from harness.epic_branches import (
     CHECK_FIX_PROMPT,
     IDENTITY,
@@ -434,6 +442,17 @@ def _build_task_checked(
     if not ok:
         record["quarantine"] = f"the applied patch could not be committed: {detail}"
         return record
+
+    # A rectify task is built on a merge committed with its markers: a patch that leaves one fails every later check
+    # with a syntax error, so refuse it here, naming where. Other tasks are not scanned: a fixture may hold such a line.
+    if is_rectify_task(task):
+        conflicted = conflicted_paths(worktree, "HEAD~1")  # the task's base: the build's own commit sits on top of it
+        left = refusal(marker_lines(marked_files(worktree, conflicted), conflicted))
+        if left:
+            record["quarantine"] = left
+            record["checks"] = [refusal_check(left)]  # a failed `checks` row: the next build is shown it (`lane_feedback`)
+            record["evidence"].append({"check": "conflict_markers", "output": left})
+            return record
 
     # Mechanical, model-free: a lint fix is not a build attempt, so it runs
     # here rather than looping the fix back through review. Its changes are
