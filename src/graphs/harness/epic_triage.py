@@ -661,10 +661,6 @@ class StaleBaseMissing(NamedTuple):
     commands: tuple[str, ...] = ()
     absent_upstream: tuple[str, ...] = ()
 
-    def __bool__(self) -> bool:
-        """True for a ticket defect; a path only the base lacks does not count."""
-        return bool(self.absent_upstream or self.commands)
-
 
 # Prose names a command without defining it, so docs, markdown and tests never make a command read as present.
 _NOT_CODE = (":(exclude)docs", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/*.md")

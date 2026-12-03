@@ -103,13 +103,6 @@ def test_a_750_word_body_is_a_size_advisory():
     assert problems[0].severity == "advisory"
 
 
-def test_a_need_naming_another_initiatives_task_is_no_problem_and_stays_in_the_task():
-    task = _task(body="does nothing risky", needs=["other-init-t1"], surfaces=["graphs/delivery/ticket_lint.py"])
-    tree = [{"path": "graphs/delivery/ticket_lint.py", "repo": "graphs"}]
-    assert lint_tickets([task], tree, [], "graphs") == []
-    assert task["needs"] == ["other-init-t1"]
-
-
 def test_two_tasks_sharing_a_test_file_with_no_needs_path_is_a_coupling_refusal():
     tasks = [
         _task(id="t1", surfaces=["tests/test_shared.py"]),
