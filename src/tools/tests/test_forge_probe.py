@@ -4,7 +4,17 @@ import socket
 import subprocess
 
 from agent_tools import forge_probe
-from agent_tools.forge_probe import Probe, State, claiming_allowed, classify, due, interval_of, run_probe, step
+from agent_tools.forge_probe import (
+    Probe,
+    State,
+    claiming_allowed,
+    classify,
+    default_target,
+    due,
+    interval_of,
+    run_probe,
+    step,
+)
 
 OK = Probe(True, False, "origin answered")
 DOWN = Probe(False, True, "could not resolve host")
@@ -92,6 +102,16 @@ def test_run_probe_reads_a_refused_connection_as_the_network(tmp_path):
     assert (got.ok, got.network) == (False, True), got
 
 
-def test_run_probe_reads_a_folder_that_is_no_repository_as_not_the_network(tmp_path):
-    got = run_probe(str(tmp_path), timeout_s=20.0)
+def test_run_probe_with_no_checkout_found_cannot_run_and_names_the_missing_checkout():
+    got = run_probe(None)
     assert (got.ok, got.network) == (False, False), got
+    assert "no coxswain checkout" in got.detail, got
+
+
+def test_the_default_target_is_the_checkout_until_the_override_names_another(tmp_path):
+    clone = tmp_path / "clone"
+    _git("init", "--quiet", str(clone))
+    assert default_target({}, str(clone)) == str(clone)
+    assert default_target({forge_probe.REPO_ENV: ""}, str(clone)) == str(clone)
+    assert default_target({forge_probe.REPO_ENV: "elsewhere"}, str(clone)) == "elsewhere"
+    assert default_target({}, None) is None

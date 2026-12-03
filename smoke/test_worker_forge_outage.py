@@ -2,7 +2,8 @@
 
 The real `cox worker run` is started with its forge probe pointed (`COXSWAIN_FORGE_PROBE_REPO`) at a checkout whose
 origin refuses connections. A ready phase must stay ready with no attempt spent and no claim_epoch moved over several
-passes; then the origin is made reachable and the worker takes the phase to approval."""
+passes; then the origin is made reachable and the worker takes the phase to approval. A second case leaves the override
+unset, so the probe runs against the queued phase's own checkout, the default an installed worker uses."""
 
 from __future__ import annotations
 
@@ -97,6 +98,35 @@ def test_a_worker_claims_nothing_while_the_forge_is_unreachable_and_claims_again
         _until(lambda: "claims again, the forge answered" in said(), 60, f"the worker to claim again:\n{said()}")
         row = _until(lambda: (r := _row(sandbox)) and r["state"] == "finished" and r, 300, f"the phase to finish:\n{said()}")
         assert (row["outcome"], row["claim_epoch"], row["attempts"]) == ("approved", 1, 1), (row, said())
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=30)
+
+
+def test_a_worker_with_no_probe_override_probes_the_checkout_its_launch_fetches_in(launchable, repo):
+    """The default target, the one an installed worker uses: `COXSWAIN_FORGE_PROBE_REPO` is unset, so the probe lists the
+    origin of the queued phase's own checkout (`~/src/app`), which here refuses connections."""
+    sandbox = launchable.sandbox
+    before = _queued(launchable, sandbox)
+    assert (before["state"], before["claim_epoch"], before["attempts"]) == ("ready", 0, 0), before
+
+    sandbox.git(repo.path, "remote", "set-url", "origin", _refused_url())
+    env = {k: v for k, v in sandbox.env.items() if k != "COXSWAIN_FORGE_PROBE_REPO"}
+    env["COXSWAIN_FORGE_PROBE_INTERVAL_S"] = PROBE_EVERY_S
+    log = sandbox.home / "worker-forge-default.log"
+    with open(log, "w", encoding="utf-8") as out:
+        proc = subprocess.Popen([str(sandbox.install.cox), "worker", "run", "--name", "w1"], env=env,
+                                cwd=sandbox.workspace, text=True, stdout=out, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+    try:
+        said = lambda: log.read_text(encoding="utf-8")  # noqa: E731
+        _until(lambda: "stops claiming, the forge is unreachable" in said(), 60, f"the worker to stop claiming:\n{said()}")
+        for _ in range(3):
+            time.sleep(2.5)
+            row = _row(sandbox)
+            assert (row["state"], row["attempts"], row["claim_epoch"]) == ("ready", 0, 0), (row, said())
+        assert proc.poll() is None, said()
     finally:
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)

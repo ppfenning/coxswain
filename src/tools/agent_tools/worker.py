@@ -123,7 +123,11 @@ def launch_verdict(returncode: int, output: str, attempts: int,
     gives the claim back at once with its attempt refunded, `machine_refusal.REFUNDS` times an episode (counted on the
     claim's `prior` reason; past them it counts), and the worker sets the repository aside; a gate's
     (`refused`) gives it back refunded after the backoff, and so does output that reports a network error (no
-    repository is set aside); anything else is a failed launch, a counted attempt."""
+    repository is set aside); anything else is a failed launch, a counted attempt.
+
+    Only a launch's output is classified for a network error. A failing check or smoke is not classified in this phase
+    and spends an attempt as before. The network refund has no cap of its own, unlike `machine_refusal.REFUNDS`: output
+    that reports a network error for another reason is refunded each time."""
     last = next((line for line in reversed(output.splitlines()) if line.strip()), "")
     found = machine_refusal.of(returncode, output)
     if found is not None:

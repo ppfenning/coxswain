@@ -1,7 +1,8 @@
 """Whether the forge answers, so a worker claims nothing while it does not.
 
 A pure policy over plain data (`due`, `claiming_allowed`, `step`, `classify`) and one thin edge (`run_probe`) that lists
-the remote of a checkout's origin under a short bound. Only a failure a network marker or a timeout explains blocks
+the remote of a checkout's origin under a short bound. The checkout is the one a launch fetches in; with none found the
+probe cannot run and says so. Only a failure a network marker or a timeout explains blocks
 claiming; any other failure (git missing, no origin, a refused login) is logged by the caller and allows it, so a probe
 that cannot run never stalls a worker for good. The marker set is `harness.network_fault`'s."""
 
@@ -11,14 +12,13 @@ import os
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 
 from core import bounded_proc
 from harness import network_fault
 
 INTERVAL_S = 60.0  # how long a probe's answer stands before the next one
 PROBE_TIMEOUT_S = 8.0
-REPO_ENV = "COXSWAIN_FORGE_PROBE_REPO"  # the checkout whose origin is listed; this module's own checkout by default
+REPO_ENV = "COXSWAIN_FORGE_PROBE_REPO"  # overrides the checkout whose origin is listed; the default is the launch's checkout
 INTERVAL_ENV = "COXSWAIN_FORGE_PROBE_INTERVAL_S"
 _DETAIL_MAX = 120
 
@@ -73,10 +73,17 @@ def interval_of(env: Mapping[str, str]) -> float:
     return value if value > 0 else INTERVAL_S
 
 
-def run_probe(repo: str | None = None, timeout_s: float = PROBE_TIMEOUT_S) -> Probe:
-    """Edge. One `git ls-remote origin HEAD` in `repo` (`REPO_ENV`, else this module's checkout), bounded by `timeout_s`."""
-    where = repo or os.environ.get(REPO_ENV) or str(Path(__file__).resolve().parent)
-    argv = ["git", "-C", where, "ls-remote", "origin", "HEAD"]
+def default_target(env: Mapping[str, str], checkout: str | None) -> str | None:
+    """The checkout whose origin is listed: `REPO_ENV` when it is set, else `checkout` (the coxswain checkout a launch
+    fetches in), else None. Never a path that is not a checkout."""
+    return env.get(REPO_ENV) or checkout or None
+
+
+def run_probe(repo: str | None, timeout_s: float = PROBE_TIMEOUT_S) -> Probe:
+    """Edge. One `git ls-remote origin HEAD` in `repo`, bounded by `timeout_s`; a probe that cannot run when `repo` is None."""
+    if not repo:
+        return Probe(False, False, f"the probe cannot run: no coxswain checkout found (set {REPO_ENV})")
+    argv = ["git", "-C", repo, "ls-remote", "origin", "HEAD"]
     try:
         done = bounded_proc.completed(argv, timeout=timeout_s, capture_output=True, text=True,
                                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
