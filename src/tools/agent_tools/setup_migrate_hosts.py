@@ -100,9 +100,6 @@ def _render_step(step: Step) -> str:
     return f"{step.host}: {step.op}: " + " | ".join(detail)
 
 
-def render_hosts_plan(plan: Sequence[Sequence[Step]], hosts: bool) -> list[str]:
-    """Dry-run lines, one per step, grouped by host. argv goes through shlex.join so odd aliases stay one word.
-    Without `hosts` the plan is not shown: another machine's row is changed by --hosts, on the chair's machine."""
-    if not hosts:
-        return ["other machines' hosts rows are not planned here; add --hosts, on the chair's machine, to plan them"]
+def render_hosts_plan(plan: Sequence[Sequence[Step]]) -> list[str]:
+    """Dry-run lines, one per step, grouped by host. argv goes through shlex.join so odd aliases stay one word."""
     return [_render_step(step) for group in plan for step in group]

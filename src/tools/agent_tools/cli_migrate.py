@@ -731,7 +731,10 @@ def _setup_migrate(a: argparse.Namespace) -> int:
     host_plan = setup_migrate_hosts.host_migrate_plan(_migrate_observe_hosts(locs), locs) if a.hosts else []
     if not a.apply:
         print(setup_migrate.render_plan(plan))
-        print("\n".join(setup_migrate_hosts.render_hosts_plan(host_plan, a.hosts)))
+        if a.hosts:
+            print("\n".join(setup_migrate_hosts.render_hosts_plan(host_plan)))
+        else:
+            print("other machines' hosts rows are not planned here; add --hosts to plan them")
         print("no changes made; run with --apply to migrate")
         return 0
     taken: list = []

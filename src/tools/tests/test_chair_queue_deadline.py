@@ -72,15 +72,20 @@ def test_a_hung_pass_stops_renewing_at_its_deadline_fences_the_rest_and_abandons
 def test_a_pass_within_its_deadline_renews_throughout_and_is_never_abandoned():
     store = Store()
     abandoned: list[bool] = []
+    renewed = threading.Event()
+
+    def renew(epoch: int) -> bool:
+        renewed.set()
+        return store.renew(epoch)
 
     def perform_one(action, current):
-        time.sleep(0.05)
+        renewed.wait(5)  # the pass lasts until the beat has renewed once, however loaded the machine is
         return [{"action": action, "status": "recorded", "reason": ""}]
 
     facts = _facts(frozenset(KINDS), listed=("housekeeping",))
     lines: list[str] = []
     ports = chair_queue.Ports(
-        queued=lambda: frozenset(KINDS), acquire=lambda: 7, renew=store.renew, holds=lambda e: e == 7,
+        queued=lambda: frozenset(KINDS), acquire=lambda: 7, renew=renew, holds=lambda e: e == 7,
         release=lambda e: None, gather=lambda at: facts, perform_one=perform_one,
         wait=lambda s: frozenset(), pause=lambda: None, clock=time.monotonic, now=_now, echo=lines.append,
         abandon=lambda: abandoned.append(True),
