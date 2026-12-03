@@ -31,7 +31,7 @@ from harness.checks import (
     refix_route,
     run_checks,
 )
-from harness.conflict_markers import changed_files, is_rectify_task, marker_lines, refusal
+from harness.conflict_markers import is_rectify_task, marked_files, marker_lines, refusal
 from harness.epic_branches import (
     CHECK_FIX_PROMPT,
     IDENTITY,
@@ -400,7 +400,7 @@ def _build_task_checked(
     # A rectify task is built on a merge committed with its markers: a patch that leaves one fails every later check
     # with a syntax error, so refuse it here, naming where. Other tasks are not scanned: a fixture may hold such a line.
     if is_rectify_task(task):
-        left = refusal(marker_lines(changed_files(worktree, patch)))
+        left = refusal(marker_lines(marked_files(worktree)))
         if left:
             record["quarantine"] = left
             record["evidence"].append({"check": "conflict_markers", "output": left})

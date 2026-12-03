@@ -12,7 +12,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from harness.epic_context import git_raw
-from harness.escalate import touched_paths
 from harness.lane_merge import has_markers
 
 # `<phase>-rectify`, then `-2`, `-3`, ...: the ids `landing_ops.rectify_task` files.
@@ -69,20 +68,15 @@ def rectify_note(task: str, worktree: Path) -> str:
     that is not a rectify task, with no git command run."""
     if not is_rectify_task(task):
         return ""
-    return rectify_listing(task, marker_ranges(marker_lines(changed_files(worktree, ""))))
+    return rectify_listing(task, marker_ranges(marker_lines(marked_files(worktree))))
 
 
-def changed_files(worktree: Path, patch: str) -> dict[str, str]:
-    """Edge. Path to text of every readable regular file in `worktree` that still holds a marker line (`git grep`
-    over the whole tree), that HEAD changes against its first parent, or that `patch` touched."""
-    ok, out = git_raw("diff", "--name-only", "--diff-filter=d", "HEAD^1", "HEAD", cwd=worktree)
-    committed: list[str] = out.splitlines() if ok else []
-    # Candidates only: `marker_lines` applies the exact rule. A file the patch did not touch can still hold markers.
+def marked_files(worktree: Path) -> dict[str, str]:
+    """Edge. Path to text of every tracked text file in the tree that holds a marker line."""
+    # Candidates only: `marker_lines` applies the exact rule.
     ok, out = git_raw("grep", "-l", "-z", "-I", "-E", r"^(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>)", cwd=worktree)
-    marked: list[str] = [p for p in out.split("\0") if p] if ok else []
-    paths: list[str] = sorted(set(committed) | set(marked) | set(touched_paths(patch)))
     found: dict[str, str] = {}
-    for path in paths:
+    for path in sorted(p for p in out.split("\0") if p) if ok else []:
         target = worktree / path
         if not target.is_file():
             continue
