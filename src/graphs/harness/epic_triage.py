@@ -386,6 +386,15 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
     return None
 
 
+def settle_task(ctx: Ctx, item: EpicItem, reason: str) -> str | None:
+    """Drop a task whose build needs no change, keeping `reason` on its row; None when written, else why not.
+
+    `dropped` already satisfies the needs of dependents, so none is rewritten here."""
+    if (why := _move_task(ctx, item, "dropped")) is not None:
+        return why
+    return _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), "settled_reason": reason}})
+
+
 def _folded_section(item: Mapping[str, object]) -> str:
     """This task's scope as the sibling's body carries it: a heading naming the task, then its own body."""
     task = str(item["id"])
