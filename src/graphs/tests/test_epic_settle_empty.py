@@ -12,7 +12,6 @@ from harness import epic, store_queue
 from harness.cause_rule import classify_cause
 from harness.epic_triage import drop_task
 from harness.stale_base import failing_check_reason
-from harness.store_dialect import Connection
 from harness.store_migrate import open_store
 from harness.store_write import Store
 from tests.test_epic_driver import cart, drive, initiative, repo  # noqa: F401 -- cart and repo are fixtures
@@ -93,18 +92,6 @@ def test_a_failing_check_whose_output_prints_a_harness_marker_is_still_the_ticke
     assert classify_cause("no_work", reason) == "ticket"
 
 
-class RefusesSettledReason(Connection):
-    """The real sqlite store, on the same connection, except that it refuses any work_items write carrying a settled_reason."""
-
-    def __init__(self, real: Connection) -> None:
-        super().__init__(real.raw, real.dialect, begin="BEGIN IMMEDIATE")
-
-    def execute(self, sql: str, params=()) -> int:
-        if "work_items" in sql and any("settled_reason" in str(p) for p in params):
-            raise RuntimeError("settled_reason write refused")
-        return super().execute(sql, params)
-
-
 def test_a_refused_settled_reason_puts_the_drop_and_the_dependents_needs_back(tmp_path) -> None:
     real = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
     items = [{**i, "needs": list(i["needs"])} for i in initiative()["items"] if i["id"] in (TASK, "t3-cutover")]
@@ -114,11 +101,17 @@ def test_a_refused_settled_reason_puts_the_drop_and_the_dependents_needs_back(tm
             "state": item["state"], "needs": item["needs"], "title": item["title"], "surfaces": [], "body": item["body"],
             "extra": {},
         })
+    # The real store refuses the reason write: settled_reason lives inside the extra_json column.
+    real.conn.execute(
+        "CREATE TRIGGER refuse_settled_reason BEFORE UPDATE OF extra_json ON work_items "
+        "WHEN json_extract(NEW.extra_json, '$.settled_reason') IS NOT NULL "
+        "BEGIN SELECT RAISE(ABORT, 'settled_reason write refused'); END"
+    )
     ctx = epic.Ctx(
         repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="epic-settle", date="2026-12-04", max_parallel=1,
         ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
         assume=None, fix_attempts=None, initiative_id="demo-initiative", default_ref="main",
-        store=Store(RefusesSettledReason(real.conn)), work_state="store",
+        store=real, work_state="store",
     )
 
     why = drop_task(ctx, items, items[0], reason="verify-1 passed on the phase branch")
