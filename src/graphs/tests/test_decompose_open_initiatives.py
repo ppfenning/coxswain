@@ -61,29 +61,29 @@ def test_the_section_names_each_initiative_task_and_added_surface() -> None:
 
 
 def test_a_task_naming_a_file_another_initiative_adds_gains_its_task_as_a_need() -> None:
-    got = deterministic_needs([plan_task("b1", [INSTALLER]), plan_task("b2", ["src/other.py"])], OPEN, "beta")
+    got = deterministic_needs([plan_task("b1", [INSTALLER]), plan_task("b2", ["src/other.py"])], OPEN)
     assert [t["needs"] for t in got] == [["alpha-t1"], []]
 
 
 def test_a_new_marked_surface_in_the_plan_matches_and_a_repeat_adds_nothing() -> None:
-    once = deterministic_needs([plan_task("b1", [f"{INSTALLER} (new)"])], OPEN, "beta")
+    once = deterministic_needs([plan_task("b1", [f"{INSTALLER} (new)"])], OPEN)
     assert once[0]["needs"] == ["alpha-t1"]
-    assert deterministic_needs(once, OPEN, "beta") == once
+    assert deterministic_needs(once, OPEN) == once
 
 
 def test_a_need_the_model_already_wrote_is_not_repeated() -> None:
-    got = deterministic_needs([plan_task("b1", [INSTALLER], ["alpha-t1"])], OPEN, "beta")
+    got = deterministic_needs([plan_task("b1", [INSTALLER], ["alpha-t1"])], OPEN)
     assert got[0]["needs"] == ["alpha-t1"]
 
 
 def test_a_done_or_dropped_task_never_becomes_a_need() -> None:
-    got = deterministic_needs([plan_task("b1", ["src/done.py", "src/dropped.py", "src/gone.py"])], OPEN, "beta")
+    got = deterministic_needs([plan_task("b1", ["src/done.py", "src/dropped.py", "src/gone.py"])], OPEN)
     assert got[0]["needs"] == []
 
 
-def test_a_task_of_the_initiative_being_planned_never_becomes_a_need() -> None:
-    prefixed = open_rows([row("elsewhere", [other("alpha-t9", "planned", [f"{INSTALLER} (new)"])])])
-    assert deterministic_needs([plan_task("b1", [INSTALLER])], prefixed, "alpha")[0]["needs"] == []
+def test_an_initiative_whose_id_shares_a_prefix_with_the_planned_one_still_gets_its_edge() -> None:
+    prefixed = open_rows([row("worker-service", [other("worker-service-t1", "planned", [f"{INSTALLER} (new)"])])])
+    assert deterministic_needs([plan_task("worker-t1", [INSTALLER])], prefixed)[0]["needs"] == ["worker-service-t1"]
 
 
 @pytest.fixture

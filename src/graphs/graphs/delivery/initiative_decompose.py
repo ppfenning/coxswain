@@ -1467,7 +1467,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     tasks = [heal_bare_filenames(heal_layout(t), tree_paths) for t in tasks]
     tasks = [heal_new_markers(t, tree_paths) for t in tasks] if tree_paths else tasks
     # A file another open initiative adds is not in the checkout yet: the edge comes from the rows, not from the model.
-    tasks = deterministic_needs(tasks, open_other, initiative_id) if open_other else tasks
+    tasks = deterministic_needs(tasks, open_other) if open_other else tasks
     layout = check_layout(tasks)
     layout_notes: dict[str, list[str]] = {}
     for f in layout.findings:

@@ -58,21 +58,18 @@ def _surface_line(surface: Any) -> str:
     return f"{_path(text)} (added)" if text.endswith(_NEW) else text
 
 
-def deterministic_needs(
-    tasks: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]], own_initiative: Any
-) -> list[dict[str, Any]]:
+def deterministic_needs(tasks: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """New task dicts; a task naming a file another open initiative adds gains that initiative's task as a need.
 
-    Never an edge on a task of `own_initiative` (by task-id prefix) or of this plan, never a duplicate.
-    The rows are already filtered by `open_rows`, and the caller has dropped the own initiative's row.
+    Never an edge on a task of this plan, never a duplicate.
+    The rows are already filtered by `open_rows`, and the caller has dropped the own initiative's row by exact id.
     """
-    own = str(own_initiative or "")
     plan_ids = {str(t["id"]) for t in tasks}
     adders = [
         (_path(s), str(ft["id"]))
         for row in rows
         for ft in row["tasks"]
-        if str(ft["id"]) not in plan_ids and not (own and str(ft["id"]).startswith(f"{own}-"))
+        if str(ft["id"]) not in plan_ids
         for s in ft.get("surfaces") or []
         if str(s).endswith(_NEW)
     ]
