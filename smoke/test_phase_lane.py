@@ -586,7 +586,7 @@ def test_a_phase_smoke_over_three_times_the_hosts_usual_time_is_marked_slow_and_
     (repo.path / ".agent-checks").write_text("# level: phase\nsleep 1\n", encoding="utf-8")
     sandbox.git(repo.path, "add", ".agent-checks")
     sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
-    earlier = json.dumps({"tip": "earlier", "cmds": ["true"], "host": name, "duration_s": 0.01, "reusable": False})
+    earlier = json.dumps({"tip": "earlier", "cmds": ["true"], "host": name, "duration_s": 0.01, "reusable": True})
     _owner(sandbox, "INSERT INTO step_results (run_id, step, initiative, phase, task_id, kind, round, ok, verdict, "
                     "result_json, finished_at, started_at, subject_sha, worker, claim_epoch, cost_usd, artifacts_json) "
                     "VALUES ('earlier-run', 'phase/smoke/1', %s, %s, '', 'smoke', 1, 1, 'passed', %s::jsonb, "

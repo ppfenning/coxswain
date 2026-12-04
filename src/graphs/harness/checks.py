@@ -426,6 +426,7 @@ def failed_test_ids(output: str) -> list[str]:
     """`named_test_ids`, or `[]` when any `ERROR` line is present.
 
     An error (collection, fixture setup) is not a test a rerun by id can cover, so it forbids the rerun.
+    So a phase smoke with a setup error beside a failure is never classed flaky: it goes to review. This is intended.
     """
     return [] if _PYTEST_ERROR_RE.search(output) else named_test_ids(output)
 
