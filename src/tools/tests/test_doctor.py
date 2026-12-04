@@ -1137,6 +1137,31 @@ def test_lane_host_paths_warns_when_the_profile_workspace_dir_differs():
     )
 
 
+def test_install_behind_main_over_the_threshold_warns_naming_both_numbers():
+    assert doctor.install_behind_main_row(True, 15, 10) == {
+        "check": "install behind main", "ok": True, "warn": True,
+        "detail": "15 commits behind main (threshold 10); run `cox upgrade`",
+    }
+
+
+def test_install_behind_main_at_the_threshold_is_ok():
+    assert doctor.install_behind_main_row(True, 10, 10) == {
+        "check": "install behind main", "ok": True, "detail": "10 commits behind main (threshold 10)",
+    }
+
+
+def test_install_behind_main_of_a_stable_install_is_ok_whatever_the_count():
+    assert doctor.install_behind_main_row(False, 15, 10) == {
+        "check": "install behind main", "ok": True, "detail": "not a dev or edge install",
+    }
+
+
+def test_install_behind_main_with_an_unknown_count_is_ok():
+    assert doctor.install_behind_main_row(True, None, 10) == {
+        "check": "install behind main", "ok": True, "detail": "commits behind main unknown",
+    }
+
+
 _DASH_WARN = {
     "check": "dash build",
     "ok": True,

@@ -7,6 +7,7 @@ import argparse
 import dataclasses
 import getpass
 import json
+import os
 import socket
 import sqlite3
 import sys
@@ -636,3 +637,56 @@ def test_install_timer_takes_an_environment_file_in_name_value_form(unit_home: P
     assert cli.main(["upgrade", "--install-timer", "--profile", profile, "--environment-file", str(plain)]) == 0
     service = unit_home / ".config" / "systemd" / "user" / upgrade_edge.SERVICE_NAME
     assert f"EnvironmentFile=-{plain}" in service.read_text().splitlines()
+
+
+def _home_with(tmp_path: Path, monkeypatch, directory: Path, names: tuple[str, ...]) -> None:
+    """HOME under `tmp_path` holding an empty file for each of `names` in `directory`, relative to HOME."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    (home / directory).mkdir(parents=True)
+    for name in names:
+        (home / directory / name).write_text("", encoding="utf-8")
+
+
+def test_without_the_queue_template_the_edge_units_are_only_the_service_files(tmp_path: Path, monkeypatch):
+    _home_with(tmp_path, monkeypatch, Path(".config/systemd/user"), ("coxswain-chair.service", "coxswain-phase-worker.service"))
+    assert cli_install._edge_units("linux") == ["coxswain-chair.service", "coxswain-phase-worker.service"]
+
+
+AGENTS = ("coxswain-chair.plist", "coxswain-phase-worker.plist", "coxswain-upgrade.plist", "coxswain-chair-watchdog.plist")
+# `launchctl`: `print` reports the chair agent running and any other agent stopped, `kickstart` is logged; each call is logged.
+LAUNCHCTL = """#!/bin/sh
+echo "$*" >> {log}
+if [ "$1" = print ]; then
+  case "$2" in
+    */coxswain-chair) echo "state = running" ;;
+    *) echo "state = waiting" ;;
+  esac
+fi
+"""
+
+
+def _launchd_home(tmp_path: Path, monkeypatch) -> Path:
+    """HOME holding the agents' plists and a `launchctl` stand-in first on PATH; returns the stand-in's call log."""
+    _home_with(tmp_path, monkeypatch, Path("Library/LaunchAgents"), AGENTS)
+    bin_dir, log = tmp_path / "bin", tmp_path / "launchctl.log"
+    bin_dir.mkdir()
+    script = bin_dir / "launchctl"
+    script.write_text(LAUNCHCTL.format(log=log), encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    return log
+
+
+def test_the_launchd_states_are_active_for_a_running_agent_and_inactive_for_a_stopped_one(tmp_path: Path, monkeypatch):
+    _launchd_home(tmp_path, monkeypatch)
+    units = ["coxswain-chair.plist", "coxswain-phase-worker.plist"]
+    assert cli_install._edge_unit_states(units, "darwin") == {
+        "coxswain-chair.plist": "active", "coxswain-phase-worker.plist": "inactive"}
+
+
+def test_a_macos_restart_kickstarts_the_running_agent_and_never_starts_the_stopped_one(tmp_path: Path, monkeypatch):
+    log = _launchd_home(tmp_path, monkeypatch)
+    assert cli_install._edge_restart(["coxswain-chair.plist", "coxswain-phase-worker.plist"], "darwin") is None
+    kickstarts = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("kickstart")]
+    assert kickstarts == [f"kickstart -k gui/{os.getuid()}/coxswain-chair"]

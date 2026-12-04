@@ -528,17 +528,17 @@ def _edge_added_migrations(checkout: Path, head: str, target: str) -> _AddedMigr
     return _AddedMigrations(added, additive, upgrade_edge.tolerates_additive(rule[1]))
 
 
-def _edge_units() -> list[str]:
-    """Edge. The chair and lander user units this machine has a file for, in that order, then the five queue workers'
-    instances while their template is installed (C6). The upgrade restarts the running ones, and the doctor's `units
-    start` row judges every one that was active before it: after the cutover, the five workers and the lander (the
-    tick's unit is disabled then, so it was not running and is not judged)."""
-    from agent_tools import lander_cli
+def _edge_units(platform: str = sys.platform) -> list[str]:
+    """Edge. Every coxswain unit this machine has a file for: the service files in the user systemd directory, or the
+    plists in ~/Library/LaunchAgents, minus the upgrade's own and the chair watchdog's (`upgrade_edge.edge_unit_names`),
+    then the five queue workers' instances while their template is installed (C6). The upgrade restarts the running
+    ones, and the doctor's `units start` row judges every one that was active before it."""
     from agent_tools.cli_chair_units import queue_unit_names
 
     home = Path.home()
-    files = [path.name for path in (chair_service.unit_path(home), lander_cli.unit_path(home)) if path.exists()]
-    return [*files, *queue_unit_names(home)]
+    folder = upgrade_edge.schedule_paths(platform, home)[0].parent
+    listed = upgrade_edge.edge_unit_names(platform, [path.name for path in folder.iterdir()] if folder.is_dir() else [])
+    return [*listed, *(name for name in queue_unit_names(home) if name not in listed)]
 
 
 def _edge_unit_tmpdir(unit_text: str) -> tuple[str, str | None]:
@@ -607,9 +607,10 @@ def _edge_reload_pending(units: list[str]) -> bool:
     return any(line.strip() == "NeedDaemonReload=yes" for line in out.splitlines())
 
 
-def _edge_restart(units: list[str]) -> str | None:
-    """Edge. `try-restart` restarts only the units that are running, so a unit stopped on purpose stays stopped.
-    None on success or with no unit, else why it failed.
+def _edge_restart(units: list[str], platform: str = sys.platform) -> str | None:
+    """Edge. Restarts only the units that are running, so a unit stopped on purpose stays stopped: `systemctl --user
+    try-restart` does so itself, and on macOS the agents `launchctl print` does not show running are left out before
+    `launchctl kickstart -k`. None on success or with no unit, else why it failed.
 
     The unit files get `KillMode=process` first (`_edge_refresh_units`), so the restart leaves the lands in flight
     running. When that fails nothing is restarted: a restart then would kill them."""
@@ -618,17 +619,28 @@ def _edge_restart(units: list[str]) -> str | None:
     refused = _edge_refresh_units()
     if refused is not None:
         return f"not restarting {' '.join(units)}: {refused}"
-    code, out = _edge_run(["systemctl", "--user", "try-restart", *units])
-    return None if code == 0 else f"systemctl --user try-restart {' '.join(units)} exited {code}: {out.strip()}"
+    # kickstart starts an agent that was stopped, so on macOS only the running ones are named
+    running = (
+        [unit for unit, state in _edge_unit_states(units, platform).items() if state == "active"]
+        if platform == "darwin"
+        else units
+    )
+    for argv in upgrade_edge.restart_argvs(platform, running, os.getuid()):
+        code, out = _edge_run(argv)
+        if code != 0:
+            return f"{' '.join(argv)} exited {code}: {out.strip()}"
+    return None
 
 
-def _edge_unit_states(units: list[str]) -> dict[str, str]:
-    """Edge. What `systemctl --user is-active` prints for each unit, in order; a unit it printed nothing for is absent.
-    is-active exits nonzero when any unit is not active, so its code is not read."""
-    if not units:
-        return {}
-    _code, out = _edge_run(["systemctl", "--user", "is-active", *units])
-    return dict(zip(units, (line.strip() for line in out.splitlines() if line.strip()), strict=False))
+def _edge_unit_states(units: list[str], platform: str = sys.platform) -> dict[str, str]:
+    """Edge. `active` or another word for each unit, in order. systemd: what `systemctl --user is-active` prints, and a
+    unit it printed nothing for is absent; its exit code is not read, as it is nonzero when any unit is not active.
+    launchd: `upgrade_edge.launchd_state` of `launchctl print`, for every unit."""
+    argvs = upgrade_edge.state_argvs(platform, units, os.getuid())
+    if platform == "darwin":
+        return {unit: upgrade_edge.launchd_state(*_edge_run(argv)) for unit, argv in zip(units, argvs, strict=True)}
+    lines = (line.strip() for argv in argvs for line in _edge_run(argv)[1].splitlines() if line.strip())
+    return dict(zip(units, lines, strict=False))
 
 
 def _edge_venv_check(checkout: Path) -> int:
@@ -798,7 +810,7 @@ def _edge_drain_finish(a: argparse.Namespace, held: _EdgeDrain | None, outcome: 
 
 def _upgrade_edge(a: argparse.Namespace) -> int:
     """Move an edge machine to the newest green commit on main by `_upgrade_move`, the `--to` path. When the commit
-    changed: restart the running chair and lander units, then run the doctor. A failed move, restart or doctor moves
+    changed: restart the running coxswain units (`_edge_units`), then run the doctor. A failed move, restart or doctor moves
     back to the previous commit and restarts again, unless the units ran a commit that adds store migrations the
     previous commit cannot open a store past (see `upgrade_edge.may_roll_back`). The outcome is recorded beside the checkout, where `cox versions` shows it."""
     from agent_tools import upgrade_drain as drain
@@ -854,7 +866,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     if refused_code is not None:
         return refused_code
     if a.dry_run:
-        print(f"would restart: {', '.join(units) or 'no chair or lander unit'}; would run cox setup doctor")
+        print(f"would restart: {', '.join(units) or 'no coxswain unit'}; would run cox setup doctor")
         _edge_drain_finish(a, held, drain.UPGRADED)
         return _upgrade_move(argparse.Namespace(**{**vars(a), "to": target}))
     code = _upgrade_move(argparse.Namespace(**{**vars(a), "to": target}))
