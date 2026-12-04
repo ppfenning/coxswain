@@ -116,15 +116,40 @@ def used_commands(body: str) -> tuple[str, ...]:
     return tuple(sorted(used))
 
 
-def _phrase_pattern(phrase: str) -> re.Pattern[str]:
-    words = phrase.split()[1:]
-    return re.compile(".*".join(rf"(?<![\w-]){re.escape(w)}(?![\w-])" for w in words))
+def _word_pattern(word: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![\w-]){re.escape(word)}(?![\w-])")
 
 
-def missing_commands(phrases: Iterable[str], lines: Iterable[str]) -> tuple[str, ...]:
-    """The phrases no line holds. A line holds one when it has every word after the program name, whole and in order."""
-    source = tuple(lines)
-    return tuple(sorted({p for p in phrases if not any(_phrase_pattern(p).search(line) for line in source)}))
+def _file_holds(words: Sequence[str], lines: Iterable[str]) -> bool:
+    """True when the words, whole and in order, are found walking `lines` once; a line may hold several."""
+    patterns = [_word_pattern(w) for w in words]
+    seen = 0
+    for line in lines:
+        pos = 0
+        while seen < len(patterns) and (hit := patterns[seen].search(line, pos)):
+            seen, pos = seen + 1, hit.end()
+    return seen == len(patterns)
+
+
+def missing_commands(phrases: Iterable[str], lines: Iterable[tuple[str, str]]) -> tuple[str, ...]:
+    """The phrases no file holds. `lines` are (path, text) pairs in file order.
+
+    A file holds a phrase when it has every word after the program name, whole and in order, though not necessarily
+    on one line: nested commands are registered on separate lines (`add_parser("host")`, then `add_parser("beat")`).
+    """
+    by_file: dict[str, list[str]] = {}
+    for path, text in lines:
+        by_file.setdefault(path, []).append(text)
+    return tuple(
+        sorted({p for p in phrases if not any(_file_holds(p.split()[1:], texts) for texts in by_file.values())})
+    )
+
+
+def grep_lines(output: str, rev: str = "HEAD") -> tuple[tuple[str, str], ...]:
+    """(path, text) pairs of `git grep <pattern> <rev>` output, whose lines read `<rev>:<path>:<text>`."""
+    prefix = f"{rev}:"
+    rows = (line.removeprefix(prefix).partition(":") for line in output.splitlines())
+    return tuple((path, text) for path, sep, text in rows if sep)
 
 
 # Must equal `harness.cause_rule._MISSING_TARGET_PREFIX`, which imports nothing from here.

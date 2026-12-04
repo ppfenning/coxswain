@@ -17,7 +17,7 @@ from agent_tools.chair_decompose_streak import DecomposeRun
 from agent_tools.chair_land_freeze import LandFreeze, read_freeze
 from agent_tools.chair_no_progress import RunOutcome
 from agent_tools.chair_phase_quarantine import marked_cause
-from agent_tools.chair_phases import launchable_phases
+from agent_tools.chair_phases import launchable_phases, states_by_id
 from agent_tools.chair_read_docket import Docket, str_items
 from agent_tools.chair_read_land_conflicts import rev_parse_commit
 from agent_tools.chair_schedule_durations import END_KEY, MIX_KEY, SIZE_KEY, START_KEY
@@ -1023,7 +1023,7 @@ def schedule_inputs_from_rows(
     ids = list(dict.fromkeys(str(r["initiative"]) for r in items))
     own = {i: [r for r in items if str(r["initiative"]) == i] for i in ids}
     # Every task of the store, so a need on another initiative reads as the queue reads it.
-    task_states = {str(r["id"]): str(r.get("state")) for r in items}
+    task_states = states_by_id(items)
     priority = {
         str(r["initiative"]): _int(r.get("priority", extra_value(r, "priority")))
         for r in work

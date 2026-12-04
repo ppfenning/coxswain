@@ -2,6 +2,7 @@ from harness.stale_base import (
     MISSING_TARGET_PREFIX,
     WRONG_REPOSITORY_PREFIX,
     command_phrases,
+    grep_lines,
     is_patch_empty,
     missing_commands,
     missing_paths,
@@ -116,16 +117,53 @@ def test_command_phrases_drops_a_phrase_with_a_flag_or_a_path():
     assert command_phrases("run `cox runs --json now` or `cox a src/b.py`") == ()
 
 
+def _in(path: str, *texts: str) -> list[tuple[str, str]]:
+    return [(path, t) for t in texts]
+
+
 def test_missing_commands_lists_the_phrases_no_line_holds():
-    lines = ['sub.add_parser("worker service install")', "def other(): pass"]
+    lines = _in("cli.py", 'sub.add_parser("worker service install")', "def other(): pass")
     assert missing_commands(["cox worker service install", "cox chair queue stop"], lines) == ("cox chair queue stop",)
 
 
 def test_missing_commands_needs_whole_words_in_order():
     phrase = "cox worker service install"
-    assert missing_commands([phrase], ["service worker install"]) == (phrase,)
-    assert missing_commands([phrase], ["worker service installer"]) == (phrase,)
-    assert missing_commands([phrase], ["worker, then service, then install"]) == ()
+    assert missing_commands([phrase], _in("a.py", "service worker install")) == (phrase,)
+    assert missing_commands([phrase], _in("a.py", "worker service installer")) == (phrase,)
+    assert missing_commands([phrase], _in("a.py", "worker, then service, then install")) == ()
+
+
+STORE_CLI = _in(
+    "store_cli.py",
+    'host = commands.add_parser("host", help="upsert or list the hosts table")',
+    'upsert_host = host_actions.add_parser("upsert", help="insert a host")',
+    'beat = host_actions.add_parser("beat", help="stamp a time")',
+    'route = commands.add_parser("route")',
+    'launch = route_actions.add_parser("launch")',
+    'epic = launch_actions.add_parser("epic")',
+)
+
+
+def test_a_nested_command_registered_on_separate_lines_is_present():
+    assert missing_commands(["cox host beat", "cox route launch epic"], STORE_CLI) == ()
+
+
+def test_a_nested_command_with_an_unregistered_word_is_missing():
+    assert missing_commands(["cox host frobnicate", "cox route launch stop"], STORE_CLI) == (
+        "cox host frobnicate",
+        "cox route launch stop",
+    )
+
+
+def test_nested_command_words_out_of_order_or_across_files_are_missing():
+    assert missing_commands(["cox beat host"], STORE_CLI) == ("cox beat host",)
+    split = _in("a.py", 'add_parser("host")') + _in("b.py", 'add_parser("beat")')
+    assert missing_commands(["cox host beat"], split) == ("cox host beat",)
+
+
+def test_grep_lines_splits_the_revision_and_path_from_the_text():
+    output = "HEAD:src/a.py:x = 1\nHEAD:src/b.py:y: dict = {}\n"
+    assert grep_lines(output) == (("src/a.py", "x = 1"), ("src/b.py", "y: dict = {}"))
 
 
 def test_missing_target_reason_starts_with_the_prefix_and_lists_files_and_commands():

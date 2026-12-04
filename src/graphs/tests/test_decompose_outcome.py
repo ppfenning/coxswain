@@ -54,7 +54,7 @@ def stored(store: Store) -> dict:
 
 def exit_code(store: Store | None, run, monkeypatch) -> int:
     """Drive the real `_run_graph` arm that every non-epic, non-cos graph shares, with `run` as the graph."""
-    monkeypatch.setattr(cli, "_materialise", lambda spec, args, parser: {"open_initiatives": []})
+    monkeypatch.setattr(cli, "_materialise", lambda spec, args, parser: {})
     spec = SimpleNamespace(graph_name=GRAPH_NAME, run=lambda graph_args, runner: run())
     args = SimpleNamespace(graph=GRAPH_NAME, date="2026-10-06")
     return cli._run_graph(

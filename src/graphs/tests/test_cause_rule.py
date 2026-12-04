@@ -112,6 +112,12 @@ def test_the_wrong_repository_prefix_matches_stale_base():
     assert cause_rule._WRONG_REPOSITORY_PREFIX == WRONG_REPOSITORY_PREFIX
 
 
+def test_the_missing_target_prefix_matches_stale_base():
+    from harness.stale_base import MISSING_TARGET_PREFIX
+
+    assert cause_rule._MISSING_TARGET_PREFIX == MISSING_TARGET_PREFIX
+
+
 def test_no_matching_rule_returns_none():
     assert classify_cause("refused", "the reviewer asked for changes") is None
 

@@ -52,6 +52,7 @@ from agent_tools.chair_idle_stall import IDLE_STALL_MINUTES
 from agent_tools.chair_land_backoff import LandRefusal, aligned
 from agent_tools.chair_launch_budget import DEFAULT_MAX_LAUNCHES_PER_HOUR, WINDOW
 from agent_tools.chair_no_progress import NoProgress, RunOutcome, no_progress_facts, resolve_no_progress_after
+from agent_tools.chair_phases import states_by_id
 from agent_tools.chair_plan import initiative_homes
 from agent_tools.chair_plan_fill import less_phase_ready
 from agent_tools.chair_plan_land import planned_tasks
@@ -1219,7 +1220,7 @@ def gather_facts(
             {i["id"]: [t for t in items if t["initiative"] == i["id"]] for i in ready} if deps.tickets is not None else None,
             leased,
             live_phase_pairs,
-            {str(t["id"]): str(t["state"]) for t in items},
+            states_by_id(items),
         )
     ]
     newest_run_host = dict(deps.newest_run_host()) if deps.newest_run_host is not None else {}

@@ -188,6 +188,26 @@ def test_a_patch_empty_build_naming_a_command_a_tracked_file_holds_stays_no_work
     assert attempt[0] == "no_work"
 
 
+def test_a_patch_empty_build_using_a_nested_command_the_cli_registers_stays_no_work(repo, cart, tmp_path) -> None:
+    # The words of `cox host beat` sit on separate lines of one file, as the real CLI registers them.
+    (repo / "cli_stub.py").write_text(
+        'host = commands.add_parser("host", help="list hosts")\n'
+        'beat = host_actions.add_parser("beat", help="stamp a time")\n',
+        encoding="utf-8",
+    )
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "nested command", cwd=repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = FailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check what `cox host beat` stamps.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-nested-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "no_work"
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert attempt[0] == "no_work"
+
+
 def test_a_command_named_only_in_docs_is_still_missing_from_the_base(repo, cart, tmp_path) -> None:
     (repo / "docs").mkdir()
     (repo / "docs" / "plan.md").write_text("Later: cox zzqx frobnicate widgets.\n", encoding="utf-8")

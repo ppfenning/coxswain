@@ -1782,13 +1782,5 @@ SPEC = GraphSpec(
             help="JSON object mapping a repository path to the list of that repository's tracked file paths; "
             "a task whose files live in one of them is returned as a follow-up (default: no split)",
         ),
-        Need(
-            "open_initiatives",
-            flag="--open-initiatives",
-            kind="json_file",
-            required=False,
-            help="JSON array of {id, title, tasks} rows of the other open initiatives, each task "
-            "{id, phase, state, surfaces}; a task using code they add gets a need on theirs (default: none)",
-        ),
     ),
 )

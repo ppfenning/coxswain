@@ -36,7 +36,14 @@ from harness.epic_types import EpicItem, Quarantine, as_list, as_mapping
 from harness.gate import apply_arm_for
 from harness.phase_remote import Kind, fetch_branch
 from harness.resume import write_atomic
-from harness.stale_base import missing_commands, missing_paths, split_by_default, ticket_paths, used_commands
+from harness.stale_base import (
+    grep_lines,
+    missing_commands,
+    missing_paths,
+    split_by_default,
+    ticket_paths,
+    used_commands,
+)
 
 
 def _frontmatter_block(body: str) -> str | None:
@@ -671,14 +678,15 @@ def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
     phrases = used_commands(body)
     if not phrases:
         return ()
-    words = sorted({p.split()[-1] for p in phrases})
+    # Every word after `cox`, since nested commands put each word on its own line; the path keeps a file's lines together.
+    words = sorted({w for p in phrases for w in p.split()[1:]})
     ok, found = git_in(
-        "-C", worktree, "grep", "-h", "-I", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD", "--", ".", *_NOT_CODE
+        "-C", worktree, "grep", "-I", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD", "--", ".", *_NOT_CODE
     )
     # `git grep` exits 1 with no output when nothing matches; any output on failure is an error, not an absence.
     if not ok and found:
         return ()
-    return missing_commands(phrases, found.splitlines())
+    return missing_commands(phrases, grep_lines(found))
 
 
 def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> StaleBaseMissing:
