@@ -453,12 +453,12 @@ SMOKE_CMD = ('echo "$PWD" >> {marks}/smoke-ran && touch .smoke-ran && '
              "{{ grep -q wired notes/t1.txt notes/t2.txt notes/t3.txt || {{ echo 'wiring broken: no note is wired' >&2; exit 1; }}; }}")
 
 
-def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smoke_before_any_review(lane_machine):
+def test_a_phase_whose_wiring_is_broken_has_its_failed_smoke_reviewed_and_an_approve_of_it_is_quarantined(lane_machine):
     """Each task passes its own checks, one of which proves the smoke has run nowhere yet and left no marker in the
     task's tree. Once all three have rolled up, the lane runs the phase level once, in the phase worktree at the tip;
-    it fails, so the `smoke` row comes after every roll-up, no review role is ever called (the phase reviewer is
-    scripted, and never asked), and the worker finishes the phase `failed` with the smoke's failure as its reason,
-    since a retry would only repeat it."""
+    it fails for real, so the `smoke` row comes after every roll-up and before the review, which is called once
+    (the phase reviewer is scripted to approve). An approve over a failed smoke is written as a quarantine, so the
+    worker finishes the phase `quarantined` with that reason, and never `failed` with the smoke's own."""
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     marks = sandbox.home / "marks"
     (repo.path / ".agent-checks").write_text(f"# level: phase\n{SMOKE_CMD.format(marks=marks)}\n", encoding="utf-8")
@@ -474,10 +474,11 @@ def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smo
 
     row = _row(sandbox)
     run_id = row["run_id"]
-    assert "finished failed: the phase smoke failed" in out, out
-    # A real failure is not retried: the same commands on the same tip would fail again. Finished for the operator.
-    assert (row["state"], row["outcome"], row["claim_epoch"], row["attempts"]) == ("finished", "failed", 1, 1), row
-    assert row["reason"].startswith("the phase smoke failed: configured check failed: ") and "wiring broken" in row["reason"], row
+    approved_failing = "the phase review quarantined it in round 1: the review approved a phase whose smoke had failed"
+    assert f"finished quarantined: {approved_failing}" in out, out
+    assert "finished failed" not in out, out
+    assert (row["state"], row["outcome"], row["claim_epoch"], row["attempts"]) == ("finished", "quarantined", 1, 1), row
+    assert row["reason"].startswith(approved_failing) and "the phase smoke failed" not in row["reason"], row
 
     commits = _commits(sandbox, repo.origin)
     assert sorted(c["task"] for c in commits) == ["t1", "t2", "t3"], commits  # every task passed and rolled up
@@ -497,7 +498,13 @@ def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smo
     assert (marks / "smoke-env").read_text(encoding="utf-8").splitlines() == [
         str(repo.path / ".venv" / "bin" / plan.LANE_PROBE), str(shared_venv)]
     assert {s["task_id"] for s in steps if s["kind"] == "checks" and s["ok"]} == {"t1", "t2", "t3"}, steps
-    assert _reviews(sandbox, run_id) == []  # the phase reviewer is scripted, and never asked
-    assert not _owner(sandbox, "SELECT 1 FROM review_rounds WHERE initiative = %s", args=(INITIATIVE,))[0]
+    # The phase reviewer is asked once, after the smoke row, at the same tip, and its approve is the round's quarantine.
+    assert _reviews(sandbox, run_id) == ["phase/review/1"]
+    review = next(s for s in steps if s["kind"] == "review")
+    assert (review["subject_sha"], review["finished_at"] >= smoke["finished_at"]) == (commits[-1]["sha"], True), steps
+    rounds = _owner(sandbox, "SELECT round, verdict, reason FROM review_rounds WHERE initiative = %s ORDER BY round",
+                    args=(INITIATIVE,))[0]
+    assert [r[:2] for r in rounds] == [[1, "quarantine"]], rounds
+    assert rounds[0][2].startswith("the review approved a phase whose smoke had failed"), rounds
     assert f"lane: the phase smoke at {commits[-1]['sha'][:12]} failed" in _run_log(sandbox, run_id)
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha

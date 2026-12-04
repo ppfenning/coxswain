@@ -38,9 +38,10 @@ A worker claims a phase (`store_phases.claim_next`) and starts this lane under t
    at the new tip and the next round; until a round approves or quarantines the phase, or the revision budget (three
    rounds an episode, and the phase's `budget_usd` when it has one) is spent, which is a quarantine. Only the current
    episode's rounds count: a reopened phase never finishes on the last episode's verdict. The worker finishes the
-   claim on the round (`phase_pick.lane_verdict`). A failed smoke writes no review: the worker finishes the phase
-   failed, or retries a harness fault once. A review that decided nothing (a node failed, both reviewers abstained)
-   writes no round, and the next claim reviews again.
+   claim on the round (`phase_pick.lane_verdict`). A failed smoke that is not a harness fault is evidence for the
+   review (`lane_smoke.Smoke.reviewable`), and a review that approves over it is written as a quarantine
+   (`review_loop.recorded`); a harness fault writes no review, and the worker retries it once. A review that
+   decided nothing (a node failed, both reviewers abstained) writes no round, and the next claim reviews again.
 
 **What is fenced, and what is left.** Every step row is written only while the claim is held, by the store's clock
 (`store_phases.put_steps_fenced`: one transaction, under a share lock on the claim row), so a lane that lost its claim
@@ -825,10 +826,15 @@ def _attempt(lane: Lane, task: str, base: str, rebuild: bool = False) -> Rolled:
 SMOKE_SCRATCH = "@smoke"  # the smoke's scratch name: `@` keeps it apart from every task id (`epic_branches.scratch_dir`)
 
 
-def _smoke(lane: Lane, tip: str, round_: int) -> bool:
+SMOKE_PASSED, SMOKE_REVIEWABLE, SMOKE_STOP = "passed", "reviewable", "stop"
+
+
+def _smoke(lane: Lane, tip: str, round_: int) -> str:
     """Edge. The phase smoke at `tip` before review round `round_`, in the phase worktree (checked out at `tip`): the
     level gate run once, or an earlier passing run of it on this host (the worker) at this tip reused
-    (`lane_smoke.reusable`), then the `smoke` step row. Whether it passed; a lost claim writes no row and is False.
+    (`lane_smoke.reusable`), then the `smoke` step row. `SMOKE_PASSED`; `SMOKE_REVIEWABLE` for a failure that is not a
+    harness fault, which the review takes as evidence; else `SMOKE_STOP` (a harness fault, a stopping lane, and a lost
+    claim, which writes no row).
 
     The phase worktree is in the lane's own clone when it has one (`_own_clone`), which has no venv; the tasks build
     in the shared checkout and their checks run under its venv. The smoke runs under that same venv: its `bin` is
@@ -853,7 +859,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                                         reused_from=str(prior.get("run_id") or ""))
     else:
         if lane.stopping():  # no check starts once the lane is stopping, and a lost claim writes no row
-            return False
+            return SMOKE_STOP
         if checks:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
             env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
@@ -876,7 +882,9 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
              + (f", flaky: {', '.join(smoke.flaky)}" if smoke.flaky else "")
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
              + ("" if written else "; its row was not written, the claim is gone"))
-    return smoke.ok and written
+    if not written:
+        return SMOKE_STOP
+    return SMOKE_PASSED if smoke.ok else SMOKE_REVIEWABLE if smoke.reviewable else SMOKE_STOP
 
 
 # -- the review loop (L6) --------------------------------------------------------------------------------------------
@@ -936,8 +944,9 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     ok, diff = review_diff(lane.phase_worktree, lane.base_sha, tip)
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
+    smoke_row = _smoke_at(lane, tip, number)
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
-                       _smoke_at(lane, tip, number), held)
+                       smoke_row, held)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)
@@ -958,7 +967,8 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     cost = pending_usd + _cost(lane, [f"{c.phase}-review-{number}"])
     spent = sum(r.cost_usd for r in held) + cost
     verdict, reason = review_loop.recorded(rounds, number, str(result.get("verdict") or ""), str(result.get("reason") or ""),
-                                           progress, spent=spent, budget=lane.budget)
+                                           progress, spent=spent, budget=lane.budget,
+                                           smoke_failed=smoke_row.get("verdict") == "failed")
     revision = ({} if verdict != "revise" else review_loop.revision_task(number, result) if lane.rows_phase is None
                 else initiative_review.revision_task(c.initiative, number, result))
     decided = round_row(initiative=c.initiative, phase=lane.scope, round_=number, verdict=verdict, reason=reason,
@@ -988,11 +998,12 @@ def _revise(lane: Lane, revision: Mapping[str, object]) -> tuple[bool, str]:
 def _review_phase(lane: Lane) -> bool:
     """Edge. The review loop, once every task has rolled up: each step `review_loop.next` gives, until it finishes the
     phase (True: a round approved or quarantined it, and the worker finishes the claim on that round) or a step fails
-    (False: a smoke failed, a review decided nothing, a revision did not roll up, or the lane is stopping). Each step
-    re-reads the rounds from the store and the revisions from git, so a lane that claims midway carries on where the
-    last one stopped; only the smoke is the run's own, since a new tip needs its own."""
+    (False: a smoke could not be judged (a harness fault), a review decided nothing, a revision did not roll up, or
+    the lane is stopping). A smoke that failed for real is a smoke that has run: the review takes it as evidence. Each
+    step re-reads the rounds from the store and the revisions from git, so a lane that claims midway carries on where
+    the last one stopped; only the smoke is the run's own, since a new tip needs its own."""
     c = lane.claim
-    smoked: set[tuple[int, str]] = set()  # (round, tip) whose smoke passed in this run
+    smoked: set[tuple[int, str]] = set()  # (round, tip) whose smoke ran in this run, passed or failed for real
     pending = 0.0  # the revision built since the last round, until a round counts it
     taken: set[tuple[str, int, str]] = set()  # every step this run took, at the tip it took it
     while not lane.stopping():
@@ -1018,7 +1029,7 @@ def _review_phase(lane: Lane) -> bool:
                      + (f": {' '.join(step.reason.split())[:300]}" if step.reason else ""))
             return True
         if step.action == "smoke":
-            if not _smoke(lane, tip, step.round):
+            if _smoke(lane, tip, step.round) == SMOKE_STOP:
                 return False
             smoked.add((step.round, tip))
         elif step.action == "review":

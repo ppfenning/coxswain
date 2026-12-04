@@ -13,10 +13,13 @@ nothing but skips; a later lane of the phase on the same host, at the same tip, 
 `reused` row naming that run instead of running the suite again. A lane on another host runs it. Legitimate platform
 skips beside real passes do not stop reuse. A failure is never reused.
 
-How a failed smoke ends is the worker's (`phase_pick.lane_verdict`): no review, and the phase is not parked `built`.
-A real failure finishes the phase `failed` at once, since a retry would run the same commands on the same tip. A
-harness fault (a check that could not run, `checks.is_harness_fault`) goes back to the queue once; a second one at
-the same tip finishes it `failed`.
+How a failed smoke ends depends on what failed. A failed check that ran is `reviewable`: the failure is real, and
+the checks already re-ran a flake, so the row is evidence for the phase review and a revision can fix it. A review
+that approves the phase over such a failure is written as a quarantine (`review_loop.recorded`), and a second
+consistent failure after a revision is reviewed again until the cap or the budget quarantines the phase. A harness
+fault (a check that could not run or timed out, `checks.is_harness_fault`) is not reviewable: the lane stops, and the
+worker (`phase_pick.lane_verdict`) sends the phase back to the queue once; a second one at the same tip finishes it
+`failed`.
 """
 
 from __future__ import annotations
@@ -37,8 +40,9 @@ _CHECK_EVIDENCE = ("output_tail", "failed", "flaky", "note", "log")
 @dataclass(frozen=True)
 class Smoke:
     """One smoke: whether it passed, its verdict, why it failed ('' when it passed), whether that failure is a harness
-    fault rather than the phase's, whether a pass is evidence a later lane at the same tip may reuse, and the ids that
-    failed once and passed on the serial re-run (`flaky`: a pass, and still reusable)."""
+    fault rather than the phase's, whether a pass is evidence a later lane at the same tip may reuse, the ids that
+    failed once and passed on the serial re-run (`flaky`: a pass, and still reusable), and whether a failure is
+    `reviewable`: it failed and is not a harness fault, so the phase review takes it as evidence."""
 
     ok: bool
     verdict: Verdict
@@ -46,6 +50,7 @@ class Smoke:
     harness_fault: bool = False
     reusable: bool = False
     flaky: tuple[str, ...] = ()
+    reviewable: bool = False
 
 
 def _ids(value: object) -> tuple[str, ...]:
@@ -80,21 +85,23 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
     reason = quarantine_reason(results)
     if reason is None:
         return Smoke(True, "passed", reusable=not any(skips_only(r) for r in results), flaky=_flaky_of(results))
-    return Smoke(False, "failed", prefix + reason, harness_fault=is_harness_fault(reason))
+    fault = is_harness_fault(reason)
+    return Smoke(False, "failed", prefix + reason, harness_fault=fault, reviewable=not fault)
 
 
 def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results: Sequence[Mapping[str, object]],
                 reused_from: str = "") -> dict[str, object]:
     """The `smoke` row's result: the tip, commands and host it ran on (what `reusable` matches on), the reason,
-    whether it is a harness fault and whether it may be reused, and each check as `{name, passed, outcome, exit_code}`
-    plus its `output_tail`, `failed`, `flaky`, `note` and `log` when it has them. `flakes` and `failed` list every
-    flaky and every failed id across the checks."""
+    whether it is a harness fault, whether it is reviewable and whether it may be reused, and each check as
+    `{name, passed, outcome, exit_code}` plus its `output_tail`, `failed`, `flaky`, `note` and `log` when it has them.
+    `flakes` and `failed` list every flaky and every failed id across the checks."""
     return {
         "tip": tip,
         "cmds": list(cmds),
         "host": host,
         "reason": smoke.reason,
         "harness_fault": smoke.harness_fault,
+        "reviewable": smoke.reviewable,
         "reusable": smoke.reusable,
         "flakes": list(_flaky_of(results)),
         "failed": [i for r in results for i in _ids(r.get("failed"))],

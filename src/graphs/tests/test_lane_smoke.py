@@ -32,6 +32,13 @@ def test_a_check_that_could_not_run_is_a_harness_fault():
     assert "harness fault: check 'smoke' could not run" in smoke.reason
 
 
+def test_a_failed_check_is_reviewable_and_a_harness_fault_or_a_pass_is_not():
+    assert lane_smoke.outcome([PASS, FAIL]).reviewable is True
+    assert lane_smoke.outcome([UNRUNNABLE]).reviewable is False
+    assert [lane_smoke.outcome(r).reviewable for r in ([], [PASS], [SKIPPED])] == [False, False, False]
+    assert lane_smoke.Smoke(True, "reused").reviewable is False
+
+
 def test_a_pass_that_only_skipped_passes_but_is_never_evidence_to_reuse():
     assert lane_smoke.skips_only(SKIPPED) and lane_smoke.skips_only(NO_TESTS)
     assert not lane_smoke.skips_only(PASS) and not lane_smoke.skips_only(SCRIPT)
@@ -44,7 +51,7 @@ def test_the_row_result_names_the_tip_the_commands_the_host_and_each_check():
     result = lane_smoke.result_json("abc", ["pytest -q smoke", "./wired.sh"], "host-a", smoke, [PASS, FAIL])
     assert result == {
         "tip": "abc", "cmds": ["pytest -q smoke", "./wired.sh"], "host": "host-a", "reason": smoke.reason,
-        "harness_fault": False, "reusable": False, "flakes": [], "failed": [],
+        "harness_fault": False, "reviewable": True, "reusable": False, "flakes": [], "failed": [],
         "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0},
                    {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1,
                     "output_tail": "notes/t3.txt names no wiring\n"}],
