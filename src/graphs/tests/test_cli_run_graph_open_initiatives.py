@@ -1,4 +1,4 @@
-"""The decompose launch fills `open_initiatives` from the work store, leaving out the initiative being decomposed.
+"""The decompose launch fills `open_initiatives` from the work store as shaped rows; the graph filters them.
 
 Entry point: `cli._run_graph` with the decompose graph. The spec stands in for the model run and records the
 graph args it is handed; the work store is a real directory tree under `tmp_path`.
@@ -26,16 +26,14 @@ def item(task: str, state: str = "ready", surfaces: tuple[str, ...] = (), phase:
     return {"id": task, "phase": phase, "state": state, "surfaces": list(surfaces)}
 
 
-def test_a_row_carries_the_id_title_phases_and_each_tasks_surfaces_with_the_new_marker() -> None:
+def test_a_row_carries_the_id_title_and_each_tasks_surfaces_with_the_new_marker() -> None:
     rows = _open_initiative_rows(
-        [("alpha", "Alpha work", [item("alpha-t1", surfaces=(f"{INSTALLER} (new)", "src/a.py")), item("alpha-t2", phase="p2")])],
-        "beta",
+        [("alpha", "Alpha work", [item("alpha-t1", surfaces=(f"{INSTALLER} (new)", "src/a.py")), item("alpha-t2", phase="p2")])]
     )
     assert rows == [
         {
             "id": "alpha",
             "title": "Alpha work",
-            "phases": ["p1", "p2"],
             "tasks": [
                 {"id": "alpha-t1", "phase": "p1", "state": "ready", "surfaces": [f"{INSTALLER} (new)", "src/a.py"]},
                 {"id": "alpha-t2", "phase": "p2", "state": "ready", "surfaces": []},
@@ -44,24 +42,15 @@ def test_a_row_carries_the_id_title_phases_and_each_tasks_surfaces_with_the_new_
     ]
 
 
-def test_a_done_task_and_a_dropped_task_are_left_out() -> None:
+def test_rows_are_shaped_not_filtered_so_the_graph_is_the_one_owner_of_the_filter() -> None:
     rows = _open_initiative_rows(
-        [("alpha", "A", [item("t1", "done"), item("t2", "dropped"), item("t3", "blocked", phase="p2")])], None
+        [("beta", "B", [item("b1")]), ("alpha", "A", [item("t1", "done", phase="p0")]), ("empty", "E", [])]
     )
-    assert [(r["phases"], [t["id"] for t in r["tasks"]]) for r in rows] == [(["p2"], ["t3"])]
-
-
-def test_an_initiative_left_with_no_open_task_is_omitted() -> None:
-    assert _open_initiative_rows([("alpha", "A", [item("t1", "done")]), ("gamma", "G", [])], None) == []
-
-
-def test_the_initiative_being_decomposed_never_appears_in_its_own_rows() -> None:
-    rows = _open_initiative_rows([("beta", "B", [item("b1")]), ("alpha", "A", [item("a1")])], "beta")
-    assert [r["id"] for r in rows] == ["alpha"]
-
-
-def test_no_initiatives_yield_no_rows() -> None:
-    assert _open_initiative_rows([], "beta") == []
+    assert [(r["id"], [t["state"] for t in r["tasks"]]) for r in rows] == [
+        ("beta", ["ready"]),
+        ("alpha", ["done"]),
+        ("empty", []),
+    ]
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -131,7 +120,7 @@ def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner_cwd: Path | N
     return seen
 
 
-def test_a_launch_passes_the_other_open_initiative_and_never_the_one_being_decomposed(
+def test_a_launch_passes_every_initiative_in_the_store_unfiltered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     work = tmp_path / "work"
@@ -144,14 +133,16 @@ def test_a_launch_passes_the_other_open_initiative_and_never_the_one_being_decom
 
     seen = launch(tmp_path, monkeypatch)
 
-    assert seen["open_initiatives"] == [
-        {
-            "id": "alpha",
-            "title": "Alpha installer",
-            "phases": ["p1"],
-            "tasks": [{"id": "alpha-t1", "phase": "p1", "state": "ready", "surfaces": [f"{INSTALLER} (new)"]}],
-        }
-    ]
+    alpha, beta = seen["open_initiatives"]
+    assert alpha == {
+        "id": "alpha",
+        "title": "Alpha installer",
+        "tasks": [
+            {"id": "alpha-t0", "phase": "p1", "state": "done", "surfaces": ["src/old.py"]},
+            {"id": "alpha-t1", "phase": "p1", "state": "ready", "surfaces": [f"{INSTALLER} (new)"]},
+        ],
+    }
+    assert beta["id"] == "beta"
     assert "skipping unreadable work item" in caplog.text and "broken.md" in caplog.text
 
 
@@ -172,8 +163,8 @@ def test_a_launch_over_an_empty_work_store_passes_nothing(tmp_path: Path, monkey
     assert "open_initiatives" not in launch(tmp_path, monkeypatch)
 
 
-def test_a_launch_whose_only_initiative_is_its_own_passes_nothing(
+def test_a_launch_hands_over_its_own_initiative_too_for_the_graph_to_drop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write(tmp_path / "work", "beta/p1/beta-t1.md", task_text("beta-t1", "src/b.py"))
-    assert "open_initiatives" not in launch(tmp_path, monkeypatch)
+    assert [r["id"] for r in launch(tmp_path, monkeypatch)["open_initiatives"]] == ["beta"]

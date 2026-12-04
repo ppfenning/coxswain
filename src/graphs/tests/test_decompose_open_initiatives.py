@@ -16,7 +16,7 @@ TREE = [{"repo": "r", "path": "src/app.py"}, {"repo": "r", "path": "deploy/READM
 
 
 def row(initiative: str, tasks: list[dict]) -> dict:
-    return {"id": initiative, "title": f"title of {initiative}", "phases": ["p1"], "tasks": tasks}
+    return {"id": initiative, "title": f"title of {initiative}", "tasks": tasks}
 
 
 def other(id_: str, state: str, surfaces: list[str]) -> dict:
@@ -34,6 +34,7 @@ ROWS = [
     ),
     row("gone", [other("gone-t1", "done", ["src/gone.py (new)"])]),
 ]
+OPEN = open_rows(ROWS)
 
 
 def plan_task(id_: str, surfaces: list[str], needs: list[str] | None = None) -> dict:
@@ -47,11 +48,11 @@ def test_open_rows_keep_only_live_tasks_and_drop_a_closed_initiative() -> None:
 
 
 def test_foreign_need_ids_are_the_live_task_ids() -> None:
-    assert foreign_need_ids(ROWS) == frozenset({"alpha-t1"})
+    assert foreign_need_ids(OPEN) == frozenset({"alpha-t1"})
 
 
 def test_the_section_names_each_initiative_task_and_added_surface() -> None:
-    assert render_open_initiatives(ROWS) == (
+    assert render_open_initiatives(OPEN) == (
         "Other open initiatives (work in flight, not yet landed):\n"
         "alpha: title of alpha\n"
         f"  - alpha-t1: {INSTALLER} (added), src/a.py"
@@ -60,29 +61,28 @@ def test_the_section_names_each_initiative_task_and_added_surface() -> None:
 
 
 def test_a_task_naming_a_file_another_initiative_adds_gains_its_task_as_a_need() -> None:
-    got = deterministic_needs([plan_task("b1", [INSTALLER]), plan_task("b2", ["src/other.py"])], ROWS, "beta")
+    got = deterministic_needs([plan_task("b1", [INSTALLER]), plan_task("b2", ["src/other.py"])], OPEN, "beta")
     assert [t["needs"] for t in got] == [["alpha-t1"], []]
 
 
 def test_a_new_marked_surface_in_the_plan_matches_and_a_repeat_adds_nothing() -> None:
-    once = deterministic_needs([plan_task("b1", [f"{INSTALLER} (new)"])], ROWS, "beta")
+    once = deterministic_needs([plan_task("b1", [f"{INSTALLER} (new)"])], OPEN, "beta")
     assert once[0]["needs"] == ["alpha-t1"]
-    assert deterministic_needs(once, ROWS, "beta") == once
+    assert deterministic_needs(once, OPEN, "beta") == once
 
 
 def test_a_need_the_model_already_wrote_is_not_repeated() -> None:
-    got = deterministic_needs([plan_task("b1", [INSTALLER], ["alpha-t1"])], ROWS, "beta")
+    got = deterministic_needs([plan_task("b1", [INSTALLER], ["alpha-t1"])], OPEN, "beta")
     assert got[0]["needs"] == ["alpha-t1"]
 
 
 def test_a_done_or_dropped_task_never_becomes_a_need() -> None:
-    got = deterministic_needs([plan_task("b1", ["src/done.py", "src/dropped.py", "src/gone.py"])], ROWS, "beta")
+    got = deterministic_needs([plan_task("b1", ["src/done.py", "src/dropped.py", "src/gone.py"])], OPEN, "beta")
     assert got[0]["needs"] == []
 
 
 def test_a_task_of_the_initiative_being_planned_never_becomes_a_need() -> None:
-    assert deterministic_needs([plan_task("b1", [INSTALLER])], ROWS, "alpha")[0]["needs"] == []
-    prefixed = [row("elsewhere", [other("alpha-t9", "planned", [f"{INSTALLER} (new)"])])]
+    prefixed = open_rows([row("elsewhere", [other("alpha-t9", "planned", [f"{INSTALLER} (new)"])])])
     assert deterministic_needs([plan_task("b1", [INSTALLER])], prefixed, "alpha")[0]["needs"] == []
 
 
@@ -136,6 +136,12 @@ def test_a_foreign_need_the_model_wrote_is_kept_and_an_unknown_one_is_dropped(ca
     result = decompose(cart, tasks, rows=ROWS, initiative_id="beta")
     assert by_id(result, "beta-b")["needs"] == ["alpha-t1"]
     assert by_id(result, "beta-b")["needs_dropped"] == ["beta-alpha-t2", "beta-ghost-t1"]
+
+
+def test_the_graph_drops_its_own_initiative_from_the_rows_it_is_handed(cart) -> None:
+    tasks = [plan_task("b", [INSTALLER], ["alpha-t1"])]
+    result = decompose(cart, tasks, rows=ROWS, initiative_id="alpha")
+    assert by_id(result, "alpha-b")["needs"] == []
 
 
 def test_the_adversary_cannot_strip_a_kept_foreign_need(cart) -> None:
