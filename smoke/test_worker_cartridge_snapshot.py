@@ -1,15 +1,31 @@
-"""`cox host list` shows the cartridge snapshot a worker holds.
+"""A worker builds with the cartridge snapshot the chair published, and `cox host list` shows the one it holds.
 
-A real installed `cox` against the test's store. The chair publishes a snapshot. This machine's worker directory is
-fetched to it with --replace and `cox host beat` records it. The list line must end with the new short sha. The drift
-warning is `cox setup doctor`'s `lane host cartridges` row, covered by smoke/test_cartridge_snapshot_visibility.py.
+Real installed `cox` against the test's store. The first test: the chair publishes a snapshot, this machine's worker
+directory is fetched to it with --replace and `cox host beat` records it; the list line must end with the new short
+sha. The second test: a chair tick queues a phase after a cartridge change, then `cox worker once` runs the phase's
+lane-worker launch, which alone must bring the worker's stale copy to the published digest. The drift warning is
+`cox setup doctor`'s `lane host cartridges` row, covered by smoke/test_cartridge_snapshot_visibility.py.
+
+The sandbox has one workspace, so the chair's and the worker's `cartridges` are the same folder: the test rewinds it to
+the stale copy between the queue and the worker, as a worker's own checkout would be behind the chair's.
 """
 
+import json
 import socket
+import subprocess
 
 import pytest
 
+from smoke import plan
+from smoke.conftest import TEAM
+
 pytest.importorskip("psycopg")
+
+HELD = """import json
+from pathlib import Path
+from agent_tools import cartridge_snapshot as cs
+print(json.dumps([cs.latest_sha(Path({runs!r})), cs.sha_of(cs.read_tree(Path({folder!r})))]))
+"""
 
 
 def test_a_fetched_snapshot_is_shown_on_the_host_list_line(sandbox):
@@ -32,3 +48,49 @@ def test_a_fetched_snapshot_is_shown_on_the_host_list_line(sandbox):
     listed = sandbox.cox("host", "list")
     line = next(row for row in listed.stdout.splitlines() if row.startswith(name))
     assert line.endswith(f"cartridges {new[:12]}"), listed.stdout
+
+
+def _held(sandbox, folder):
+    """(the sha the store holds as latest, the sha of `folder`'s files)."""
+    return sandbox.python_json(HELD.format(runs=str(sandbox.workspace / "runs"), folder=str(folder)))
+
+
+def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when_the_phase_was_queued(launchable, repo):
+    sandbox = launchable.sandbox
+    folder = sandbox.workspace / "cartridges"
+    (folder / "team").mkdir(parents=True)
+    (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")
+    first = sandbox.cox("route", "cartridges", "publish", "--into", str(folder))
+    assert first.returncode == 0, first.stdout + first.stderr
+    before, stale = _held(sandbox, folder)
+    assert before == stale == first.stdout.strip().splitlines()[-1]
+
+    (folder / "team" / "cartridge.yaml").write_text("k: new\n", encoding="utf-8")  # the chair's change
+    (folder / "team" / "builders.md").write_text("new context for builders\n", encoding="utf-8")
+    path = launchable.cartridges / TEAM / "cartridge.yaml"
+    cartridge = json.loads(path.read_text(encoding="utf-8"))
+    cartridge["policy"] = {"dispatch": {"lane_model": "phase", "lane_prereqs": False}}
+    path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
+    sandbox.write("work/ship/initiative.md", plan.work_item_text({"id": "ship", "title": "Ship", "repo": "~/src/app"}, "Ship."))
+    task = {"id": "t1", "title": "Add the note", "state": "ready", "phase": "p1", "repo": "app"}
+    sandbox.write("work/ship/p1/t1.md", plan.work_item_text(task, f"Add {plan.SMOKE_NOTE} holding ok."))
+    filled = sandbox.cox("route", "store-fill")
+    assert filled.returncode == 0, filled.stdout + filled.stderr
+    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
+    tick = sandbox.cox("chair", "run", "--once", timeout=180)
+    assert tick.returncode == 0 and "waits for a phase worker" in tick.stdout, tick.stdout + tick.stderr
+
+    after, held = _held(sandbox, folder)
+    assert after != before and after == held, "queueing the phase published the chair's change"
+
+    (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")  # the worker's copy, behind the chair's
+    (folder / "team" / "builders.md").unlink()
+    assert _held(sandbox, folder)[1] == before
+    worker = subprocess.run(
+        [str(sandbox.install.cox), "worker", "once", "--name", "w1"], env=sandbox.env, cwd=sandbox.workspace,
+        text=True, capture_output=True, timeout=300, check=False,
+    )
+    assert worker.returncode == 0, worker.stdout + worker.stderr
+    assert "w1 claimed ship/p1" in worker.stdout + worker.stderr, worker.stdout + worker.stderr
+    assert _held(sandbox, folder)[1] == after
+    assert (folder / "team" / "builders.md").read_text(encoding="utf-8") == "new context for builders\n"

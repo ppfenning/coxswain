@@ -1,4 +1,8 @@
-"""A worker's local launch builds with the snapshot the chair published last, not its stale workspace cartridges."""
+"""A worker's local launch builds with the snapshot the chair published last, not its stale workspace cartridges.
+
+The fetch half only. The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` and the
+lane-worker launch that calls `_fetch_published_cartridges` are covered by smoke/test_worker_cartridge_snapshot.py.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +12,8 @@ import pytest
 
 from agent_tools import cartridge_snapshot as cs
 from agent_tools import cli_route_launch as crl
+
+pytestmark = pytest.mark.usefixtures("board_store")  # the launches read the store's rows; sqlite is its double
 
 
 def _write(root: Path, rel: str, data: bytes) -> None:
