@@ -446,25 +446,6 @@ def _home_warn_row(check: str, detail: str) -> dict:
     return {"check": check, "ok": True, "warn": True, "detail": detail}
 
 
-PACING_POLICY = "pacing policy"
-
-
-def pacing_policy_row(declared: Mapping[str, object] | None, on_file: Mapping[str, object] | None) -> dict:
-    """The cartridge's declared pacing against `policy.pacing.json`, which the dash feed and a stopped chair read
-    instead of the cartridge. `on_file` None means no file. A difference warns and never fails the doctor."""
-    if not declared:
-        return {"check": PACING_POLICY, "ok": True, "detail": "the cartridge declares no pacing policy"}
-    seen = on_file or {}
-    differing = [
-        f"{key} cartridge {declared[key]!r}, file {seen[key]!r}" if key in seen else f"{key} cartridge {declared[key]!r}, file absent"
-        for key in declared
-        if key not in seen or seen[key] != declared[key]
-    ]
-    if differing:
-        return _home_warn_row(PACING_POLICY, f"policy.pacing.json is not the cartridge's pacing ({'; '.join(differing)})")
-    return {"check": PACING_POLICY, "ok": True, "detail": "policy.pacing.json matches the cartridge's pacing policy"}
-
-
 RUNNING_INSTALL = "running install"
 
 

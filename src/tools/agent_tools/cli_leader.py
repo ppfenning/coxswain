@@ -20,7 +20,6 @@ from agent_tools.cli_courier import _courier_workspace, _parse_fields
 from agent_tools.cli_land import _leader_identity, _leader_pid_alive, _leader_pid_choice, _leader_read_or_refuse
 from agent_tools.cli_lazy import (
     chair,
-    chair_capacity,
     chair_chat,
     chair_holder,
     chair_resolve,
@@ -230,13 +229,8 @@ def _route_chair_release(a: argparse.Namespace) -> int:
     return 0
 
 
-def weekly_stop_text(fraction: float, source: str) -> str:
-    """The weekly hard stop as a percentage and the layer that set it: `weekly stop 98% from cartridge`."""
-    return f"weekly stop {round(fraction * 100)}% from {source}"
-
-
 def _route_chair_status(a: argparse.Namespace) -> int:
-    profile, runs_dir, refuse_rc = _leader_runs_dir_or_refuse(a)
+    _profile, runs_dir, refuse_rc = _leader_runs_dir_or_refuse(a)
     if refuse_rc is not None:
         return refuse_rc
     record, read_rc = _leader_read_or_refuse(runs_dir)
@@ -247,21 +241,14 @@ def _route_chair_status(a: argparse.Namespace) -> int:
     state = chair.liveness(record, alive, now, socket.gethostname(), _leader_heartbeat_minutes())
     if not a.json:
         _print_if_stale(record, state)
-    from agent_tools.cli_usage import _resolved_pacing_policy  # lazy: the status path keeps its startup light
-
-    _, stop_source = chair_capacity.chair_pacing(runs_dir, profile)
-    stop_fraction = _resolved_pacing_policy(runs_dir, profile).weekly_hard_stop_fraction
     if a.json:
-        weekly_stop = {"fraction": stop_fraction, "source": stop_source}
-        print(json.dumps({**(record or {}), "state": state, "weekly_stop": weekly_stop}, indent=2))
-        return 0
-    if record is None:
+        print(json.dumps({**(record or {}), "state": state}, indent=2))
+    elif record is None:
         print("chair: none")
     else:
         left = chair.hours_left(record, now)
         window = "" if left is None else f" until {record['until']} ({'expired' if chair.expired(record, now) else f'{left:.1f}h left'})"
         print(f"chair: {record['session']} (pid {record['pid']}) on {record['host']} — {state}{window}")
-    print(weekly_stop_text(stop_fraction, stop_source))
     return 0
 
 
