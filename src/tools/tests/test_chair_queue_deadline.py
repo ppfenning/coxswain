@@ -74,10 +74,7 @@ def test_a_pass_within_its_deadline_renews_throughout_and_is_never_abandoned():
     abandoned: list[bool] = []
 
     def perform_one(action, current):
-        # Hold the pass open until the beat has renewed once: a fixed sleep let a loaded machine end the pass first.
-        give_up = time.monotonic() + 4.0
-        while not store.renews and time.monotonic() < give_up:
-            time.sleep(0.01)
+        time.sleep(0.05)
         return [{"action": action, "status": "recorded", "reason": ""}]
 
     facts = _facts(frozenset(KINDS), listed=("housekeeping",))
