@@ -426,18 +426,6 @@ def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
     return reason
 
 
-def _rectify_paths(ctx: Ctx) -> tuple[list[str], str]:
-    """Edge. (the conflicted paths the integrate phase's tasks carry, "") or ([], the store's error). No paths means no
-    conflict to scan for, and an error is the caller's to report: neither widens the scan to every tracked file."""
-    try:
-        from harness import store_queue  # not module level: see `mirror_read`
-
-        rows = store_queue.read(ctx_store(ctx).conn, ctx.initiative_id)
-    except Exception as exc:
-        return [], f"{type(exc).__name__}: {exc}"
-    return landing_ops.conflict_paths(rows), ""
-
-
 def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
     """The level checks, to run on the merged tree when the merge joins the phase with work it has not seen.
 
@@ -449,19 +437,20 @@ def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
         return None  # the phase already holds the initiative tip: the merged tree is the tree its own checks passed on
 
     def run(tree: Path) -> tuple[bool, str]:
-        if integrate:
-            conflicted, error = _rectify_paths(ctx)
-            if error:
-                return False, f"cannot read the integrate conflict paths: {error}"
-            if conflicted and (left := landing_git.marked_hunks(tree, conflicted)):
-                return False, landing_git.marker_reason(left)
         if not checks:
             return True, ""
         with repo_gate_lock(ctx.repo):
             results = run_checks(tree, checks, env=checks_env(ctx, {}, phase, "@merge"))
         return (not (reason := level_failure_reason(phase, results))), reason
 
-    return run
+    def scan(tree: Path) -> tuple[bool, str]:
+        try:
+            conn = ctx_store(ctx).conn
+        except Exception as exc:  # the run has no open store: the scan fails naming it, and reads no file
+            return False, f"cannot read the integrate conflict paths: {type(exc).__name__}: {exc}"
+        return landing_ops.integrate_scan(conn, ctx.initiative_id, run)(tree)
+
+    return scan if integrate else run
 
 
 def unmerged_approved(rows: Sequence[Mapping[str, object]]) -> list[str]:

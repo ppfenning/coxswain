@@ -327,6 +327,24 @@ def conflict_paths(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     })
 
 
+def integrate_scan(conn: Connection, initiative: str, then: lg.Checks | None = None) -> lg.Checks:
+    """Edge. The checks an `integrate` phase merges under, the epic run's and the lander's alike: the merged tree is
+    scanned first for marker blocks in the conflicted paths the phase's tasks carry (`conflict_paths`), then `then` runs.
+    A store that cannot be read fails the scan naming the error; no path widens it to every tracked file."""
+    def run(tree: Path) -> tuple[bool, str]:
+        try:
+            from harness import store_queue  # not module level: see `epic_branches.mirror_read`
+
+            conflicted = conflict_paths(store_queue.read(conn, initiative))
+        except Exception as exc:
+            return False, f"cannot read the integrate conflict paths: {type(exc).__name__}: {exc}"
+        if conflicted and (left := lg.marked_hunks(tree, conflicted)):
+            return False, lg.marker_reason(left)
+        return then(tree) if then else (True, "")
+
+    return run
+
+
 def bring_integrate_up(repo: Path | str, *, initiative: str, integrate: str, branch: str) -> str | None:
     """Edge. Cut `integrate` from the initiative tip (fetched from origin when only origin has it) and merge the tip in: None, or why not."""
     tip, _, why = lg.ensure_branch(repo, integrate, branch, fetch=True)
@@ -357,7 +375,7 @@ def integrate_base(
     )
     if marked.status == "error":
         return None, f"the integrate base could not be prepared: {marked.detail}"
-    known = list(paths) or list(marked.paths)
+    known = sorted({*paths, *marked.paths})  # a stale or partial `paths` never narrows what the scan reads
     if not known:
         return None, f"nothing to resolve on {integrate}: it already holds {parent}"
     if publish is not None:

@@ -180,9 +180,11 @@ def test_an_integrate_phase_that_leaves_the_markers_in_place_is_not_merged_and_n
     result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second, runner=runner)
 
     by = {p["phase"]: p for p in result["phases"]}
-    merge = by["integrate"].get("initiative_merge") or {}
-    assert (merge.get("status"), merge.get("cause")) == ("conflicted", "checks_failed"), by["integrate"]
-    assert "t1-probe.txt lines 1-5" in merge["detail"], merge
+    # The task-level refusal (`epic_build`: `markers remain in <file>:<line>`) quarantines the build before any merge; the
+    # merge-level scan behind it is driven in `test_integrate_scan.py` and `test_lander.py`.
+    integrate = by["integrate"]
+    assert integrate["status"] == "partial" and integrate["totals"]["quarantined"] == 1, repr(integrate)
+    assert "nothing was merged" in integrate["reason"] and not integrate.get("initiative_merge"), repr(integrate)
     assert git("rev-parse", INIT, cwd=repo) == before, "the initiative branch did not move"
     assert not is_ancestor(repo, INTEGRATE, INIT), "the phase stays unmerged on its branch"
 

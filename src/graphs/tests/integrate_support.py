@@ -21,5 +21,5 @@ def make_ctx(tmp_path: Path, store: Store | None, repo: Path | None = None) -> e
     return epic.Ctx(
         repo=repo or tmp_path, cartridge={}, runner=None, specs={}, run_id="r1", date="2026-12-04", max_parallel=1,
         ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
-        assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main", store=store,
+        assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main", environ={}, store=store,
     )
