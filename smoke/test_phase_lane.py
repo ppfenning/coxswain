@@ -560,3 +560,15 @@ def test_a_lane_with_three_task_threads_spawns_each_task_check_with_a_ninth_of_t
 
     seen = {tuple(line.split()) for line in (marks / "task-workers").read_text(encoding="utf-8").splitlines()}
     assert seen == {("t1", "2"), ("t2", "2"), ("t3", "2")}, seen
+
+
+# L3c: the incident machine, `hosts.threads` 0 (the budget is the cores): 18 // 3 lanes = 6 task threads, so all three
+# tasks may build at once and each task check gets 18 // (3 lanes * 6 threads) = 1 worker, never more than the cores.
+def test_a_lane_whose_host_states_no_thread_budget_spawns_each_task_check_with_one_worker(lane_machine):
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    marks = sandbox.home / "marks"
+    _prepare_l3(sandbox, repo, launchable, name, TASK_RECORD.format(marks=marks), threads=0)
+    _run_lane(sandbox, launchable, env, name)
+
+    seen = {tuple(line.split()) for line in (marks / "task-workers").read_text(encoding="utf-8").splitlines()}
+    assert seen == {("t1", "1"), ("t2", "1"), ("t3", "1")}, seen

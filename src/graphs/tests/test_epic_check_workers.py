@@ -30,16 +30,10 @@ PATH = {"PATH": "/usr/bin:/bin"}  # the one variable a spawned shell needs; noth
 
 # 3 parallel tasks (`drive`'s default) on 20 cores: a stated capacity of 2 gives a task check 20 // 6 = 3 workers and a
 # check that runs alone 20 // 2 = 10; with none stated a task check gets 20 // 3 = 6, and so does a gate check.
-BOTH = pytest.mark.parametrize(
-    ("environ", "workers", "gate"),
-    [({**PATH, LANE_CAPACITY_VAR: "2"}, "3", "10"), (PATH, "6", "6")],
-    ids=["capacity-2-with-3-parallel-on-20-cores", "no-capacity-3-parallel-on-20-cores"],
-)
-TASK_SHARE = pytest.mark.parametrize(
-    ("environ", "workers"),
-    [({**PATH, LANE_CAPACITY_VAR: "2"}, "3"), (PATH, "6")],
-    ids=["capacity-2-with-3-parallel-on-20-cores", "no-capacity-3-parallel-on-20-cores"],
-)
+CASES = [({**PATH, LANE_CAPACITY_VAR: "2"}, "3", "10"), (PATH, "6", "6")]
+IDS = ["capacity-2-with-3-parallel-on-20-cores", "no-capacity-3-parallel-on-20-cores"]
+BOTH = pytest.mark.parametrize(("environ", "workers", "gate"), CASES, ids=IDS)
+TASK_SHARE = pytest.mark.parametrize(("environ", "workers"), [(e, w) for e, w, _ in CASES], ids=IDS)
 
 
 def _states_workers(result: dict, workers: str) -> None:
