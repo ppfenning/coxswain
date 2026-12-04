@@ -78,7 +78,7 @@ def test_an_empty_build_whose_verify_fails_is_quarantined_naming_the_check_not_p
 
     state, settled, _ = _task_row(launchable.sandbox)
     assert (state, settled) == ("quarantined", None), log[-3000:]
-    said = log[log.index("quarantined task: t1"):log.index("store: holds")]  # the reason runs over several lines
+    said = log[log.index("quarantined task: t1"):]  # the reason runs over several lines; take the rest of the log
     assert said.startswith("quarantined task: t1 — empty build: t1:"), said
     assert "verify-1: echo marker-xyz; false" in said and "marker-xyz\n" in said, said
     assert "patch_empty" not in said, said
