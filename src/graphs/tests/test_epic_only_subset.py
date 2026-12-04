@@ -44,6 +44,7 @@ def _ctx(root: Path, cartridge: dict, tmp_path: Path, runner: Runner) -> Ctx:
         fix_attempts=None,
         initiative_id="demo-initiative",
         default_ref="main",
+        environ={},
         # A merge's handoff is stamped on the task row only when the store owns task state.
         work_state="store",
         store=Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat())),

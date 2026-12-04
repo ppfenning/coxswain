@@ -43,7 +43,7 @@ from harness.decompose_ports import DecomposePorts
 from harness.escalate import escalate_self_modification
 from harness.gate import apply_decisions, auto_apply, gate
 from harness.lane_pytest_tmp import lane_scratch_dir, lane_tmp_env, run_scratch_root
-from harness.lane_workers import stated_check_env
+from harness.lane_workers import stated_check_env, task_gate_workers
 from harness.lanes import resolve_max_parallel
 from harness.phase import run_phase
 from harness.registry import GraphSpec
@@ -820,7 +820,6 @@ def _run_phase_lane(
     from harness.cli_launch import _child_pids, _pgrep_children, lane_store_url, profile_storage_url
     from harness.epic import Ctx, resolve_default_ref
     from harness.epic_context import phase_goal
-    from harness.lane_workers import lane_workers
     from harness.store_scoped import open_scoped
 
     phase = (getattr(args, "phase", None) or [None])[0]
@@ -836,6 +835,7 @@ def _run_phase_lane(
     repo = Path(args.repo)
     claim = phase_lane.LaneClaim(str(initiative.get("id")), phase, args.lane_worker, args.claim_epoch)
     threads = phase_lane.threads_for(store.conn, claim.worker, os.environ)
+    task_workers, gate_workers = task_gate_workers(os.cpu_count() or 1, phase_lane.lanes_of(os.environ), threads)
     try:
         checks_text = (repo / ".agent-checks").read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
@@ -853,8 +853,8 @@ def _run_phase_lane(
         fix_attempts=0, initiative_id=claim.initiative, default_ref=default_ref, repo_checks=repo_checks(checks_text),
         check_levels=True,  # the phase model: each `.agent-checks` level at its own gate (the smoke is `_smoke`'s)
         store=store, test_database=cast("Mapping[str, str] | None", test_database_setting(cartridge)),
-        # each check's own workers: the cores split over every task build this machine runs at once
-        lane_workers=lane_workers(os.cpu_count() or 1, threads * phase_lane.lanes_of(os.environ)),
+        # a task check's workers split the cores over every task build this machine runs at once; a gate check's over the lanes
+        lane_workers=task_workers, gate_workers=gate_workers, environ=os.environ,
         pool=_pool_setting(enabled=not getattr(args, "no_pool", False), keep=getattr(args, "pool_keep", DEFAULT_POOL_KEEP),
                            worktree_root=worktree_root, landing_areas=cartridge.get("landing_areas")),
         artifacts=artifacts,
@@ -964,6 +964,8 @@ def _run_graph(
             epoch=epoch,
             lease_name=lease_name,
             work_state=work_state,
+            cores=os.cpu_count() or 1,
+            environ=os.environ,
             base=getattr(args, "base", None),
             **({"only_phases": frozenset(args.phase)} if getattr(args, "phase", None) else {}),
         )
