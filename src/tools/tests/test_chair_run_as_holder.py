@@ -17,7 +17,7 @@ FOREIGN = {**MINE, "holder": "other", "mine": False}
 def _facts(lease: dict) -> dict:
     return {
         "lease": lease,
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2},
         "dispatch": {"max_in_flight": 4, "live_runs": 0, "hosts": []},
         "approved": [
             {"id": "t1", "initiative": "i", "repo": "r", "phase": "p", "phase_done": True, "needs": [], "run": "x-1", "needs_fetch": False}

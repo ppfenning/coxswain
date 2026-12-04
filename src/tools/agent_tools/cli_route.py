@@ -58,7 +58,7 @@ from agent_tools.cli_lazy import (
     store_cli,
     work_state,
 )
-from agent_tools.cli_route_sync import _after_ids, _initiative_token
+from agent_tools.cli_route_sync import _after_ids, _deny_pattern, _initiative_token
 from agent_tools.cli_runs import _lane_live, _run_short_ids, _run_slug
 from agent_tools.cli_runs_fetch import _runs_dir_for_land
 from agent_tools.cli_usage import _resolved_gate_level, _usage_assessment
@@ -517,6 +517,8 @@ def _route_edit(a: argparse.Namespace) -> int:
     if runs_dir is None:
         print(f"route: {reason}")
         return 2
+    texts = (a.title, a.body, a.body_file, getattr(a, "note", None))
+    deny = _deny_pattern() if any(text is not None for text in texts) else ""  # no text to check, so no notice
     now = _now_iso()
     live = _live_runs(runs_dir, now)
     target_id = _initiative_token(runs_dir, a.id)
@@ -527,6 +529,7 @@ def _route_edit(a: argparse.Namespace) -> int:
         rebuild=getattr(a, "rebuild", False), force=getattr(a, "force", False), pr=getattr(a, "pr", None),
         link=getattr(a, "link", None), after=_after_ids(getattr(a, "after", None)), epic=getattr(a, "epic", None),
         note=getattr(a, "note", None), initiative_live=live, initiative=getattr(a, "initiative", None),
+        deny=deny, placeholder_names=getattr(a, "placeholder_names", False),
     )
     if result.code != route_edit.DONE:
         print(f"edit: {'refused' if result.code == route_edit.REFUSED else 'failed'}: {result.text}")
