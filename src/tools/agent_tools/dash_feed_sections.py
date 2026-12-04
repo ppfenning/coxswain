@@ -193,16 +193,19 @@ def _profile_path() -> Path:
     return Path(override).expanduser() if override else _DEFAULT_PROFILE_PATH
 
 
+def _routing_profile() -> dict | None:
+    """Edge. The parsed routing profile; None when the file is missing, unreadable or unparseable."""
+    try:
+        return route.parse_profile(_profile_path().read_text(encoding="utf-8"))
+    except (OSError, route.ProfileError):
+        return None
+
+
 def _profile_ceilings() -> tuple[float | None, float | None]:
     """`(window_ceiling_usd, weekly_ceiling_usd)` from the routing profile; `(None, None)` when the file is
     missing, unreadable, or fails to parse."""
-    try:
-        text = _profile_path().read_text(encoding="utf-8")
-    except OSError:
-        return None, None
-    try:
-        profile = route.parse_profile(text)
-    except route.ProfileError:
+    profile = _routing_profile()
+    if profile is None:
         return None, None
     return profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd")
 
@@ -210,9 +213,8 @@ def _profile_ceilings() -> tuple[float | None, float | None]:
 def _profile_budget() -> tuple[float | None, str]:
     """Edge. `(monthly_budget_usd, zone)` from the routing profile. The zone is `budget_timezone`, else the
     `weekly_reset` zone, else UTC; the limit is None and the zone UTC when the profile is missing or unparseable."""
-    try:
-        profile = route.parse_profile(_profile_path().read_text(encoding="utf-8"))
-    except (OSError, route.ProfileError):
+    profile = _routing_profile()
+    if profile is None:
         return None, "UTC"
     reset = usage_window.parse_weekly_reset(profile.get("weekly_reset"))
     zone = profile.get("budget_timezone") or (reset.tz if reset else "UTC")
@@ -275,21 +277,13 @@ def _budget_edge(runs_dir: Path, at: datetime) -> dict:
     return _budget_v1(month, budget.rolling_daily_avg(daily, today, 7), budget.rolling_daily_avg(daily, today, 14))
 
 
-def _routing_profile() -> dict | None:
-    """Edge. The parsed routing profile; None when the file is missing, unreadable or unparseable."""
-    try:
-        return route.parse_profile(_profile_path().read_text(encoding="utf-8"))
-    except (OSError, route.ProfileError):
-        return None
-
-
 def _pacing_policy(runs_dir: Path) -> pacing.Policy:
     """The pacing policy the chair loop enforces, from the loader it uses on the same runs directory and the
     routing profile, so the team cartridge's `policy.pacing` wins over the file."""
     # Deferred: cli.py imports this module, so a top-level import of cli is circular.
     from agent_tools import cli
 
-    return cli._resolved_pacing_policy(Path(runs_dir), _routing_profile())
+    return cli._resolved_pacing_policy(Path(runs_dir), _routing_profile() or {})
 
 
 def _hard_stop_fraction(runs_dir: Path) -> float:

@@ -778,26 +778,21 @@ def _doctor_log_rows(profile: dict | None, *, fix: bool, out) -> list[dict]:
 
 
 def _doctor_pacing_rows(profile: dict | None) -> list[dict]:
-    """Edge. A warning when `policy.pacing.json` in the runs dir holds a key the team cartridge's `policy.pacing` sets
-    differently, or holds the weekly stop the cartridge no longer declares. The cartridge wins key by key and nothing is
-    written, so the file is either ignored for that key or the only source of the stop. Nothing without a profile."""
+    """Edge. A warning when the pacing policy in effect is not what the team cartridge declares: `chair_cap.pacing_notes`
+    over the declared mapping, `policy.pacing.json` and the weekly stop the verdict enforces. Nothing without a profile
+    or a cartridge named in it."""
     from agent_tools import chair_cap, chair_capacity
+    from agent_tools.cli_usage import _resolved_pacing_policy
 
-    if profile is None:
+    if profile is None or chair_capacity.cartridge_target(profile) is None:
         return []
-    declared = chair_capacity.cartridge_pacing_only(profile)
+    declared = chair_capacity.declared_pacing(profile)
     runs_dir, _ = _dash_dirs(None, None, profile)
-    on_file = chair_capacity.pacing_file(runs_dir)
-    named = bool(profile.get("cartridges_dir") and profile.get("team"))
-    ignored = [k for k in chair_cap.drift(declared, on_file) if k in on_file]
-    orphan = named and chair_cap.WEEKLY_STOP_KEY in on_file and chair_cap.WEEKLY_STOP_KEY not in declared
-    notes = [f"{k}: cartridge {declared[k]!r} wins over policy.pacing.json {on_file[k]!r}" for k in ignored]
-    if orphan:
-        notes.append(f"{chair_cap.WEEKLY_STOP_KEY} {on_file[chair_cap.WEEKLY_STOP_KEY]!r} comes from policy.pacing.json alone, "
-                     "the cartridge does not declare it")
+    resolved = {chair_cap.WEEKLY_STOP_KEY: _resolved_pacing_policy(runs_dir, profile).weekly_hard_stop_fraction}
+    notes = chair_cap.pacing_notes(declared, chair_capacity.pacing_file(runs_dir), resolved)
     if notes:
         return [{"check": "pacing", "ok": True, "warn": True,
-                 "detail": f"policy.pacing.json disagrees with the cartridge ({'; '.join(notes)}); declare the value in the cartridge, then update or delete the file"}]
+                 "detail": f"the pacing policy in effect is not the cartridge's ({'; '.join(notes)}); declare a readable value in the cartridge, then update or delete policy.pacing.json"}]
     if declared:
         return [{"check": "pacing", "ok": True, "detail": "the cartridge's pacing policy is in effect"}]
     return []

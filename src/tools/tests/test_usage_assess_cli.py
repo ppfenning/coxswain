@@ -243,7 +243,7 @@ def test_a_null_five_hour_is_no_limit_even_with_a_learned_ceiling_and_a_store_ro
     monkeypatch.setattr(cli.usage_meter, "read", lambda *a, **k: _meter(None, 4.0, now))
     monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: _chair_doc(5))
     assessment = cli._usage_assessment(tmp_path)
-    policy = cli._resolved_pacing_policy(tmp_path)
+    policy = cli._resolved_pacing_policy(tmp_path, {})
     assert assessment.verdict == "go"
     assert "below minimum" not in assessment.reason
     assert (assessment.tier_ceiling, assessment.effort_ceiling) == (policy.tier_ladder[0], policy.effort_ladder[0])

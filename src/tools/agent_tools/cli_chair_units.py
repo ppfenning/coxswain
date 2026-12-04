@@ -258,10 +258,12 @@ def _qu_unit_states(platform: str, home: Path, run: Runner) -> dict[str, str] | 
 
 def _qu_weekly_stop_line(runs_dir: Path, profile: Mapping[str, object] | None) -> str:
     """Edge. Where the chair's weekly stop comes from now: the cartridge, the cache file, or the code default."""
-    from agent_tools import chair_capacity, usage_window
+    from agent_tools import chair_cap, chair_capacity, usage_window
     from agent_tools.chair_status import weekly_stop_line
 
-    pacing, source = chair_capacity.chair_pacing(runs_dir, profile or {})
+    pacing, source = chair_cap.merge_pacing(
+        chair_capacity.declared_pacing(profile or {}), chair_capacity.pacing_file(runs_dir),
+    )
     return weekly_stop_line(pacing, source, usage_window.DEFAULT_POLICY.weekly_hard_stop_fraction)
 
 

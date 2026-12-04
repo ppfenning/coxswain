@@ -49,23 +49,19 @@ def _weekly_pace_lanes(
     return tuple((float(a), float(b)) for a, b in raw) if ok else default
 
 
-def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object] | None = None) -> pacing.Policy:
-    """The cartridge's resolved `policy.pacing`. With a `profile`, the team cartridge and its `extends` chain win key
-    by key over `<runs_dir>/policy.pacing.json`; nothing is written. Without one, only
-    the file is read, when a landing step has dropped one there;
-    the unmeasured-and-uncapped `usage_window.DEFAULT_POLICY` when the file is
-    absent, unreadable, or not a mapping — same skip-not-raise contract as
-    `records.ceiling_for`'s own `<run_id>.ceiling.json` handling. A key the
-    mapping omits falls back to the matching `DEFAULT_POLICY` field, not to a
-    guess. A malformed `weekly_target_fraction` or `weekly_pace_lanes` also
-    falls back; the ladder falls back whole. The file's `max_in_flight` is not a `Policy` field: `chair run`
-    reads it as its lane cap after the team cartridge's (`_chair_max_in_flight`, 3 when absent)."""
+def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object]) -> pacing.Policy:
+    """The cartridge's resolved `policy.pacing`: the team cartridge and its `extends` chain in `profile` win key by key
+    over `<runs_dir>/policy.pacing.json`; nothing is written. A profile naming no cartridge reads the file alone.
+    The unmeasured-and-uncapped `usage_window.DEFAULT_POLICY` stands when neither holds a key, or the file is absent,
+    unreadable or not a mapping, the same skip-not-raise contract as `records.ceiling_for`'s `<run_id>.ceiling.json`.
+    A key omitted or malformed falls back to the matching `DEFAULT_POLICY` field; a malformed ladder falls back whole.
+    The file's `max_in_flight` is not a `Policy` field: `chair run` reads it as its lane cap after the team
+    cartridge's (`chair_max_in_flight`, 3 when absent)."""
+    from agent_tools import chair_cap
+
     default = usage_window.DEFAULT_POLICY
     raw: dict[str, Any]  # values stay as the file or cartridge gave them; `_number_or` falls back on a malformed one
-    if profile is None:
-        raw = chair_capacity.pacing_file(runs_dir)
-    else:
-        raw, _ = chair_capacity.chair_pacing(runs_dir, profile)
+    raw, _ = chair_cap.merge_pacing(chair_capacity.declared_pacing(profile), chair_capacity.pacing_file(runs_dir))
     return pacing.Policy(
         pace_thresholds=tuple(raw.get("pace_thresholds", default.pace_thresholds)),
         tier_ladder=tuple(raw.get("tier_ladder", default.tier_ladder)),
@@ -156,7 +152,7 @@ def _usage_assessment(
     reset = usage_window.parse_weekly_reset(weekly_reset)
     meter, source = _chair_meter(usage_meter.read(), now, runs_dir)
     _reconcile_ceilings(meter, source, runs_dir)
-    policy = _resolved_pacing_policy(Path(runs_dir), profile)
+    policy = _resolved_pacing_policy(Path(runs_dir), profile or {})
     month = _month_for(runs_dir, now, monthly_budget_usd, budget_timezone, weekly_reset, policy.min_elapsed_fraction)
     if (
         monthly_budget_usd is not None and meter is None

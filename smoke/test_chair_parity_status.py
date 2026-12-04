@@ -177,6 +177,17 @@ def test_a_file_alone_holding_the_weekly_stop_is_named_as_the_file_and_warned_ab
     assert json.loads(path.read_text(encoding="utf-8")) == {"weekly_hard_stop_fraction": 0.98}
 
 
+def test_a_cartridge_weekly_stop_that_does_not_parse_is_named_the_default_and_warned_about(sandbox):
+    _declare_cartridge(sandbox, "policy:\n  pacing:\n    weekly_hard_stop_fraction: '98%'\n")
+    base_code, _ = _doctor_pacing(sandbox)
+    status = sandbox.cox("chair", "status")
+    assert "weekly stop: 93% (default)" in status.stdout.splitlines(), status.stdout
+    code, row = _doctor_pacing(sandbox)
+    assert row is not None and row["warn"] is True and row["ok"] is True, row
+    assert "'98%' in the cartridge is not a number, so the verdict enforces 0.93" in row["detail"], row
+    assert code == base_code
+
+
 def test_status_names_every_lease_and_says_which_listed_kind_has_no_worker(sandbox):
     _list(sandbox, ", ".join(KINDS))
     _declare_weekly_stop(sandbox, 0.98)

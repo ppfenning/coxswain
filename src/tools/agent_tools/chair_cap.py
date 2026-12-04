@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 
 import yaml
@@ -69,19 +70,35 @@ def drift(declared: Mapping[str, object], in_effect: Mapping[str, object]) -> li
     return sorted(keys, key=lambda key: (key != WEEKLY_STOP_KEY, key))
 
 
-def merge_pacing(
-    team: Mapping[str, object] | None, parents: Sequence[Mapping[str, object] | None], file: Mapping[str, object],
-) -> tuple[dict[str, object], str]:
-    """One pacing mapping and where the weekly stop came from. Cartridge keys win field by field, the team over its
-    parents (earlier parent over later); the file only fills keys no cartridge declares. Source is `cartridge` when any
-    cartridge declares `weekly_hard_stop_fraction`, `file` when only the file does, else `default`."""
-    declared = cartridge_only_pacing(team, parents)
+def is_number(value: object) -> bool:
+    """A finite int or float; a bool, NaN or Infinity is not one."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def merge_pacing(declared: Mapping[str, object], file: Mapping[str, object]) -> tuple[dict[str, object], str]:
+    """One pacing mapping and where the weekly stop in effect came from. Cartridge keys win, the file only fills keys
+    the cartridge does not declare. Source is `default` when the merged stop is not a number, as the verdict reads it,
+    else `cartridge` when the cartridge declares it, else `file`."""
     merged = {**file, **declared}
-    if WEEKLY_STOP_KEY in declared:
-        return merged, "cartridge"
-    if WEEKLY_STOP_KEY in file:
-        return merged, "file"
-    return merged, "default"
+    if not is_number(merged.get(WEEKLY_STOP_KEY)):
+        return merged, "default"
+    return merged, "cartridge" if WEEKLY_STOP_KEY in declared else "file"
+
+
+def pacing_notes(declared: Mapping[str, object], file: Mapping[str, object], resolved: Mapping[str, object]) -> list[str]:
+    """Why the pacing policy in effect is not what the cartridge declares: a declared weekly stop that is not a number
+    (`resolved` holds the value the verdict enforces instead), a file value the cartridge overrides, and a weekly stop
+    only the file holds."""
+    unread = WEEKLY_STOP_KEY in declared and not is_number(declared[WEEKLY_STOP_KEY])
+    notes = [
+        f"{WEEKLY_STOP_KEY} {declared[WEEKLY_STOP_KEY]!r} in the cartridge is not a number, "
+        f"so the verdict enforces {resolved.get(WEEKLY_STOP_KEY)!r}",
+    ] if unread else []
+    ignored = [k for k in drift(declared, file) if k in file and not (unread and k == WEEKLY_STOP_KEY)]
+    notes += [f"{k}: cartridge {declared[k]!r} wins over policy.pacing.json {file[k]!r}" for k in ignored]
+    if WEEKLY_STOP_KEY in file and WEEKLY_STOP_KEY not in declared:
+        notes.append(f"{WEEKLY_STOP_KEY} {file[WEEKLY_STOP_KEY]!r} comes from policy.pacing.json alone, the cartridge does not declare it")
+    return notes
 
 
 def extends_of(text: str | None) -> list[str]:

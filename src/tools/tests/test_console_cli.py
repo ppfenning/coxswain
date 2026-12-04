@@ -67,7 +67,7 @@ def test_console_spend_matches_the_computation_chair_run_deps_uses(tmp_path) -> 
         store_spend=lambda since: run_store.cost_since(runs_dir, since),
         reset=usage_window.parse_weekly_reset(profile["weekly_reset"]),
     )
-    policy = cli._resolved_pacing_policy(runs_dir)
+    policy = cli._resolved_pacing_policy(runs_dir, {})
 
     assert result == {
         "five_hour": window.spent_usd / window.ceiling_usd,
