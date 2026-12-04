@@ -459,11 +459,11 @@ def _decompose_repo_trees(
 def _open_initiative_rows(
     initiatives: Sequence[tuple[str, str, Sequence[Mapping[str, Any]]]],
 ) -> list[dict[str, Any]]:
-    """Rows `{id, title, phases, tasks}` for each `(id, title, items)`; shaping only.
+    """Rows `{id, title, tasks}` for each `(id, title, items)`; shaping only.
 
     The decompose graph owns the filters: it drops closed tasks, empty initiatives and its own initiative.
     """
-    shaped = [
+    return [
         {
             "id": ident,
             "title": title,
@@ -479,7 +479,6 @@ def _open_initiative_rows(
         }
         for ident, title, items in initiatives
     ]
-    return [{**row, "phases": sorted({t["phase"] for t in row["tasks"]} - {""})} for row in shaped]
 
 
 def _read_item_or_skip(path: Path) -> workstore.WorkItem | None:

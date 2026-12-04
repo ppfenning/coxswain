@@ -26,7 +26,7 @@ def item(task: str, state: str = "ready", surfaces: tuple[str, ...] = (), phase:
     return {"id": task, "phase": phase, "state": state, "surfaces": list(surfaces)}
 
 
-def test_a_row_carries_the_id_title_phases_and_each_tasks_surfaces_with_the_new_marker() -> None:
+def test_a_row_carries_the_id_title_and_each_tasks_surfaces_with_the_new_marker() -> None:
     rows = _open_initiative_rows(
         [("alpha", "Alpha work", [item("alpha-t1", surfaces=(f"{INSTALLER} (new)", "src/a.py")), item("alpha-t2", phase="p2")])]
     )
@@ -34,7 +34,6 @@ def test_a_row_carries_the_id_title_phases_and_each_tasks_surfaces_with_the_new_
         {
             "id": "alpha",
             "title": "Alpha work",
-            "phases": ["p1", "p2"],
             "tasks": [
                 {"id": "alpha-t1", "phase": "p1", "state": "ready", "surfaces": [f"{INSTALLER} (new)", "src/a.py"]},
                 {"id": "alpha-t2", "phase": "p2", "state": "ready", "surfaces": []},
@@ -47,10 +46,10 @@ def test_rows_are_shaped_not_filtered_so_the_graph_is_the_one_owner_of_the_filte
     rows = _open_initiative_rows(
         [("beta", "B", [item("b1")]), ("alpha", "A", [item("t1", "done", phase="p0")]), ("empty", "E", [])]
     )
-    assert [(r["id"], r["phases"], [t["state"] for t in r["tasks"]]) for r in rows] == [
-        ("beta", ["p1"], ["ready"]),
-        ("alpha", ["p0"], ["done"]),
-        ("empty", [], []),
+    assert [(r["id"], [t["state"] for t in r["tasks"]]) for r in rows] == [
+        ("beta", ["ready"]),
+        ("alpha", ["done"]),
+        ("empty", []),
     ]
 
 
@@ -138,7 +137,6 @@ def test_a_launch_passes_every_initiative_in_the_store_unfiltered(
     assert alpha == {
         "id": "alpha",
         "title": "Alpha installer",
-        "phases": ["p1"],
         "tasks": [
             {"id": "alpha-t0", "phase": "p1", "state": "done", "surfaces": ["src/old.py"]},
             {"id": "alpha-t1", "phase": "p1", "state": "ready", "surfaces": [f"{INSTALLER} (new)"]},

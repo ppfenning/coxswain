@@ -1787,7 +1787,7 @@ SPEC = GraphSpec(
             flag="--open-initiatives",
             kind="json_file",
             required=False,
-            help="JSON array of {id, title, phases, tasks} rows of the other open initiatives, each task "
+            help="JSON array of {id, title, tasks} rows of the other open initiatives, each task "
             "{id, phase, state, surfaces}; a task using code they add gets a need on theirs (default: none)",
         ),
     ),

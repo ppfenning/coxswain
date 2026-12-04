@@ -16,7 +16,7 @@ TREE = [{"repo": "r", "path": "src/app.py"}, {"repo": "r", "path": "deploy/READM
 
 
 def row(initiative: str, tasks: list[dict]) -> dict:
-    return {"id": initiative, "title": f"title of {initiative}", "phases": ["p1"], "tasks": tasks}
+    return {"id": initiative, "title": f"title of {initiative}", "tasks": tasks}
 
 
 def other(id_: str, state: str, surfaces: list[str]) -> dict:
@@ -82,7 +82,6 @@ def test_a_done_or_dropped_task_never_becomes_a_need() -> None:
 
 
 def test_a_task_of_the_initiative_being_planned_never_becomes_a_need() -> None:
-    assert deterministic_needs([plan_task("b1", [INSTALLER])], OPEN, "alpha")[0]["needs"] == []
     prefixed = open_rows([row("elsewhere", [other("alpha-t9", "planned", [f"{INSTALLER} (new)"])])])
     assert deterministic_needs([plan_task("b1", [INSTALLER])], prefixed, "alpha")[0]["needs"] == []
 

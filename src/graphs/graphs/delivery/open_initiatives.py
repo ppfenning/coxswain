@@ -1,6 +1,6 @@
 """Other open initiatives as plain data: what decompose tells the model and which foreign needs it keeps.
 
-A row is `{id, title, phases, tasks}`; a task row is `{id, phase, state, surfaces}`. Nothing here reads
+A row is `{id, title, tasks}`; a task row is `{id, phase, state, surfaces}`. Nothing here reads
 the work store or a clock, so every function is tested with literal rows.
 """
 
@@ -63,15 +63,14 @@ def deterministic_needs(
 ) -> list[dict[str, Any]]:
     """New task dicts; a task naming a file another open initiative adds gains that initiative's task as a need.
 
-    Never an edge on a task of `own_initiative` (by row id or task-id prefix) or of this plan, never a duplicate.
-    The rows are already filtered by `open_rows`.
+    Never an edge on a task of `own_initiative` (by task-id prefix) or of this plan, never a duplicate.
+    The rows are already filtered by `open_rows`, and the caller has dropped the own initiative's row.
     """
     own = str(own_initiative or "")
     plan_ids = {str(t["id"]) for t in tasks}
     adders = [
         (_path(s), str(ft["id"]))
         for row in rows
-        if not own or str(row["id"]) != own
         for ft in row["tasks"]
         if str(ft["id"]) not in plan_ids and not (own and str(ft["id"]).startswith(f"{own}-"))
         for s in ft.get("surfaces") or []
