@@ -60,6 +60,7 @@ from agent_tools.cli_lazy import (
     store_dialect,
     store_url,
     unit_env,
+    upgrade_edge,
 )
 from agent_tools.cli_runs_fetch import _lane_host_candidates, _profile_lane_hosts
 from agent_tools.cli_setup_store import _doctor_profile, _probe_store, _unit_env_loaded
@@ -566,7 +567,37 @@ def _doctor_home_rows(profile: dict | None) -> list[dict]:
         user_home=str(Path.home()),
         workspace_dir=workspace or "",
     )
-    return [*rows, doctor.lane_host_paths_row(_migrate_observe_hosts(locs))]
+    return [*rows, doctor.lane_host_paths_row(_migrate_observe_hosts(locs)), _doctor_install_behind_main_row(profile, locs)]
+
+
+def _behind_main(row: Mapping | None, checkout_name: str) -> int | None:
+    """Pure. The `behind_main` a hosts row's beat recorded for the checkout directory `checkout_name`; None when the row,
+    its checkouts or the count is missing, or the count is not an int."""
+    raw = (row or {}).get("versions_json")
+    try:
+        versions = raw if isinstance(raw, Mapping) else json.loads(str(raw or "{}"))
+    except ValueError:
+        return None
+    checkouts = versions.get("checkouts") if isinstance(versions, Mapping) else None
+    entry = checkouts.get(checkout_name) if isinstance(checkouts, Mapping) else None
+    count = entry.get("behind_main") if isinstance(entry, Mapping) else None
+    return count if isinstance(count, int) and not isinstance(count, bool) else None
+
+
+def _doctor_install_behind_main_row(profile: Mapping, locs) -> dict:
+    """Edge. The `install behind main` row: an edge-channel profile, or an install editable from the checkout, against the
+    `behind_main` this machine's own hosts row records for that checkout. Advice only, so it never fails the doctor."""
+    checkout = setup_install.layout(locs.installs).checkout
+    try:
+        record = importlib.metadata.distribution(setup_install.TOOL).read_text("direct_url.json")
+    except importlib.metadata.PackageNotFoundError:
+        record = None
+    dev_or_edge = upgrade_edge.channel(profile) == "edge" or doctor.editable_source(record) == checkout
+    workspace = profile.get("workspace_dir")
+    runs = Path(workspace).expanduser() / "runs" if isinstance(workspace, str) else None
+    rows = run_store.hosts(runs) if runs is not None and runs.is_dir() else []
+    mine = next((r for r in rows if r.get("name") == socket.gethostname()), None)
+    return doctor.install_behind_main_row(dev_or_edge, _behind_main(mine, Path(checkout).name), doctor.BEHIND_MAIN_THRESHOLD)
 
 
 def _doctor_dash_build_rows(profile: dict | None) -> list[dict]:

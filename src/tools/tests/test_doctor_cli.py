@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import socket
 import sqlite3
 import stat
 import sys
@@ -695,3 +696,41 @@ def test_without_a_development_install_or_the_dash_checkout_the_dash_build_row_h
         tmp_path, monkeypatch, capsys, dev, dash):
     _, row = _dash_build_row(tmp_path, monkeypatch, capsys, dev=dev, dash=dash, cargo=False)
     assert row == {"check": "dash build", "ok": True, "detail": "nothing to build"}
+
+
+def _seed_behind_main(tmp_path, count):
+    """Adds this machine's hosts row to the sandbox store, its beat reporting `count` commits behind main for the install checkout."""
+    installs = cli.home_paths.resolve_here(None).installs
+    name = Path(cli.setup_install.layout(installs).checkout).name
+    versions = json.dumps({"checkouts": {name: {"branch": "main", "behind_main": count}}})
+    conn = sqlite3.connect(tmp_path / "workspace" / "runs" / "cox.db")
+    conn.execute("CREATE TABLE hosts (name TEXT, ssh TEXT, capacity INTEGER, state TEXT, beat_at TEXT, versions_json TEXT)")
+    conn.execute("INSERT INTO hosts VALUES (?, ?, 3, 'active', '2026-12-03T00:00:00Z', ?)", (socket.gethostname(), socket.gethostname(), versions))
+    conn.commit()
+    conn.close()
+
+
+def test_an_edge_install_whose_hosts_row_reports_fifteen_behind_warns_without_failing(tmp_path, monkeypatch, capsys):
+    profile, *_ = _good_setup(tmp_path, monkeypatch)
+    profile.write_text(profile.read_text() + "upgrade_channel: edge\n")
+    _seed_behind_main(tmp_path, 15)
+    assert main(["setup", "doctor", "--profile", str(profile), "--json"]) == 0
+    row = _rows(capsys)["install behind main"]
+    assert row["ok"] is True and row["warn"] is True
+    assert "15 commits behind main (threshold 10)" in row["detail"]
+
+
+def test_a_stable_install_reports_no_warning_whatever_its_hosts_row_says(tmp_path, monkeypatch, capsys):
+    profile, *_ = _good_setup(tmp_path, monkeypatch)
+    _seed_behind_main(tmp_path, 15)
+    main(["setup", "doctor", "--profile", str(profile), "--json"])
+    row = _rows(capsys)["install behind main"]
+    assert row == {"check": "install behind main", "ok": True, "detail": "not a dev or edge install"}
+
+
+def test_an_edge_install_with_no_hosts_row_has_an_unknown_count(tmp_path, monkeypatch, capsys):
+    profile, *_ = _good_setup(tmp_path, monkeypatch)
+    profile.write_text(profile.read_text() + "upgrade_channel: edge\n")
+    main(["setup", "doctor", "--profile", str(profile), "--json"])
+    row = _rows(capsys)["install behind main"]
+    assert row == {"check": "install behind main", "ok": True, "detail": "commits behind main unknown"}

@@ -15,3 +15,9 @@ def test_the_doctor_reports_the_running_install(sandbox):
         "ok": True,
         "detail": f"{sandbox.install.python}: not an editable install",
     }
+
+
+def test_the_doctor_reports_install_behind_main_as_ok(sandbox):
+    done = sandbox.cox("setup", "doctor", "--json", timeout=300)
+    rows = {row["check"]: row for row in json.loads(done.stdout)["rows"]}
+    assert rows["install behind main"]["ok"] is True

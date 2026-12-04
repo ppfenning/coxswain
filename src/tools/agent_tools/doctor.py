@@ -16,7 +16,7 @@ from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
 
-__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
+__all__ = ["BEHIND_MAIN_THRESHOLD", "artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "install_behind_main_row", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
 
 _MISSING = object()
 _SKIPPED = "skipped: no profile"
@@ -722,6 +722,22 @@ def lane_host_paths_row(hosts: Sequence[ObservedHost]) -> dict:
     if findings:
         return {"check": check, "ok": True, "warn": True, "detail": "; ".join(findings)}
     return {"check": check, "ok": True, "detail": f"{len(hosts)} hosts on the monorepo checkout"}
+
+
+BEHIND_MAIN_THRESHOLD = 10  # commits a dev or edge install may trail origin/main before the doctor says so
+
+
+def install_behind_main_row(dev_or_edge: bool, behind_main: int | None, threshold: int) -> dict:
+    """Warn-only: a dev or edge install over `threshold` commits behind main is advice, never a failure. `behind_main` is None when unknown."""
+    check = "install behind main"
+    if not dev_or_edge:
+        return {"check": check, "ok": True, "detail": "not a dev or edge install"}
+    if behind_main is None:
+        return {"check": check, "ok": True, "detail": "commits behind main unknown"}
+    counted = f"{behind_main} commits behind main (threshold {threshold})"
+    if behind_main > threshold:
+        return {"check": check, "ok": True, "warn": True, "detail": f"{counted}; run `cox upgrade`"}
+    return {"check": check, "ok": True, "detail": counted}
 
 
 _STORE_CHECK = "shared store"
