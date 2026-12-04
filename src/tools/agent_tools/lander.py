@@ -1076,15 +1076,10 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
         known = found
         title, body = f"Integrate with {parent}: resolve the conflicts", ops.rectify_body(parent, phase, known, "")
     else:
-        tip, _, why = lg.ensure_branch(repo, integrate, branch, fetch=True)
-        if tip is None:
+        why = ops.bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch)
+        if why is not None:
             ports.notify("needs_chair", {"initiative": initiative, "reason": why})
-            return [f"{initiative}: could not cut {integrate}: {why}"]
-        brought = lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
-        if not brought.ok:
-            reason = f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
-            ports.notify("needs_chair", {"initiative": initiative, "reason": reason})
-            return [f"{initiative}: {reason}"]
+            return [f"{initiative}: {why}"]
         title, body = f"Integrate with {parent}: the gate checks fail", ops.rectify_body(parent, phase, (), detail)
     task = ports.file_rectify(initiative, phase, title, body, known)
     if task is None:

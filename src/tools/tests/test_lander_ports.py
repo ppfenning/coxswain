@@ -190,7 +190,7 @@ def test_a_phase_has_one_open_rectify_task_and_a_new_one_takes_the_first_free_id
 def test_a_rectify_task_is_filed_once_as_a_ready_work_file_and_a_store_row(ws: Path, ports) -> None:
     from core import workstore
 
-    ident = ports.file_rectify("demo", "p1", "Rectify phase p1: resolve its merge with init/demo", "Start from this tree.")
+    ident = ports.file_rectify("demo", "p1", "Rectify phase p1: resolve its merge with init/demo", "Start from this tree.", ())
     assert ident == "p1-rectify"
     item = workstore.read_item(ws / "work" / "demo" / "p1" / "p1-rectify.md")
     assert (item["state"], item["title"], item["body"].strip(), item["needs"]) == (
@@ -198,9 +198,9 @@ def test_a_rectify_task_is_filed_once_as_a_ready_work_file_and_a_store_row(ws: P
     )
     rows = {t["id"]: t for t in ports.tasks("demo")}
     assert (rows["p1-rectify"]["state"], rows["p1-rectify"]["phase"]) == ("ready", "p1")
-    assert ports.file_rectify("demo", "p1", "again", "again") == "p1-rectify", "the open one is named, not doubled"
+    assert ports.file_rectify("demo", "p1", "again", "again", ()) == "p1-rectify", "the open one is named, not doubled"
     assert sorted(p.name for p in (ws / "work" / "demo" / "p1").glob("*.md")) == ["a.md", "p1-rectify.md"]
-    assert ports.file_rectify("demo", "integrate", "Integrate with main", "body") == "integrate-rectify"
+    assert ports.file_rectify("demo", "integrate", "Integrate with main", "body", ()) == "integrate-rectify"
     assert (ws / "work" / "demo" / "integrate" / "integrate-rectify.md").is_file()
 
 
@@ -365,7 +365,7 @@ def test_the_ports_read_an_initiative_from_its_store_rows_when_it_has_no_files(w
 def test_a_rectify_task_s_store_row_carries_its_text(ws: Path, ports) -> None:
     from harness import store_queue
 
-    ports.file_rectify("demo", "p1", "Rectify phase p1", "Start from this tree.")
+    ports.file_rectify("demo", "p1", "Rectify phase p1", "Start from this tree.", ())
     row = next(r for r in store_queue.read(ports.conn, "demo") if r["task_id"] == "p1-rectify")
     assert (row["kind"], row["title"], row["body"], row["state"], row["phase"]) == ("task", "Rectify phase p1", "Start from this tree.", "ready", "p1")
 

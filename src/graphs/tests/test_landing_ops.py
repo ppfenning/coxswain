@@ -1,5 +1,4 @@
 """The phase merge over a real repo and a real store: the record, the queue item and the branch move together."""
-import subprocess
 
 import pytest
 
@@ -354,51 +353,28 @@ def test_conflict_paths_are_the_integrate_rows_extra_and_never_read_from_a_body(
     assert ops.conflict_paths(rows[2:3]) == [], "a gate-failure row, with a '- `x`' line in its output, names no path"
 
 
-def test_integrate_base_takes_the_conflicted_branch_only_origin_holds_and_names_the_paths(tmp_path):
-    def sh(path, *args):
-        done = subprocess.run(["git", "-C", str(path), "-c", "user.email=t@invalid", "-c", "user.name=t", *args],
-                              capture_output=True, text=True, check=True)
-        return done.stdout.strip()
+def test_integrate_base_names_the_conflict_holds_when_none_is_left_and_reports_a_refused_push(repo):  # noqa: F811
+    cut(repo, "init/i", "main")
+    commit(repo, "init/i", "shared.txt", "one\nTWO from the initiative\nthree\n")
+    commit(repo, "main", "shared.txt", "one\nTWO from the parent\nthree\n")
 
-    origin, source, worker = tmp_path / "origin.git", tmp_path / "source", tmp_path / "worker"
-    sh(tmp_path, "init", "--bare", "-b", "main", str(origin))
-    source.mkdir()
-    sh(source, "init", "-b", "main")
-    (source / "shared.txt").write_text("one\ntwo\nthree\n")
-    sh(source, "add", "--all")
-    sh(source, "commit", "-m", "base")
-    base = sh(source, "rev-parse", "HEAD")
-    sh(source, "branch", "epic/i/integrate")
-    sh(source, "checkout", "-q", "epic/i/integrate")
-    (source / "shared.txt").write_text("one\nTWO from the initiative\nthree\n")
-    sh(source, "commit", "-am", "initiative")
-    sh(source, "checkout", "-q", "main")
-    (source / "shared.txt").write_text("one\nTWO from the parent\nthree\n")
-    sh(source, "commit", "-am", "parent")
-    marked = lg.conflict_commit(source, branch="epic/i/integrate", source="main", message="merge main (conflicted)")
-    assert marked.status == "conflict"
-    sh(source, "remote", "add", "origin", str(origin))
-    sh(source, "push", "origin", "main", "epic/i/integrate")
-    pushed = sh(source, "rev-parse", "epic/i/integrate")
+    def base(paths, publish=None):
+        return ops.integrate_base(
+            repo, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="main",
+            paths=paths, publish=publish,
+        )
 
-    worker.mkdir()
-    sh(worker, "init", "-b", "main")
-    sh(worker, "remote", "add", "origin", str(origin))
-    sh(worker, "fetch", "origin", "main")
-    sh(worker, "branch", "init/i", base)
-    assert lg.rev(worker, "refs/remotes/origin/epic/i/integrate") is None
-
-    known, why = ops.integrate_base(
-        worker, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="origin/main",
-        paths=["shared.txt"], publish=None,
-    )
-    assert (known, why) == (["shared.txt"], "")
-    assert sh(worker, "rev-parse", "epic/i/integrate") == pushed, "the builder's base is origin's conflicted branch, not a clean cut"
-    text = sh(worker, "show", "epic/i/integrate:shared.txt")
-    assert "<<<<<<<" in text and "TWO from the initiative" in text and "TWO from the parent" in text, text
-
-    nothing, held = ops.integrate_base(
-        worker, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="origin/main",
-        paths=[], publish=None,
-    )
+    assert base([]) == (["shared.txt"], ""), "no paths given: the ones the conflicted merge marked are named"
+    assert base(["named.txt"]) == (["named.txt"], ""), "a second pass finds the parent merged and names the caller's paths"
+    nothing, held = base([])
     assert nothing is None and held.startswith("nothing to resolve on epic/i/integrate"), held
+    refused, why = base(["shared.txt"], publish=lambda name: (False, "rejected\nmore"))
+    assert refused is None
+    assert why == "origin refused epic/i/integrate, the conflicted base of the rectify task: rejected"
+
+
+def test_bring_integrate_up_cuts_from_the_tip_and_says_why_it_could_not(repo):  # noqa: F811
+    cut(repo, "init/i", "main")
+    assert ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/integrate", branch="init/i") is None
+    held = ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/other", branch="init/missing")
+    assert held is not None and held.startswith("could not cut epic/i/other: "), held

@@ -327,6 +327,17 @@ def conflict_paths(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     })
 
 
+def bring_integrate_up(repo: Path | str, *, initiative: str, integrate: str, branch: str) -> str | None:
+    """Edge. Cut `integrate` from the initiative tip (fetched from origin when only origin has it) and merge the tip in: None, or why not."""
+    tip, _, why = lg.ensure_branch(repo, integrate, branch, fetch=True)
+    if tip is None:
+        return f"could not cut {integrate}: {why}"
+    brought = lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
+    if not brought.ok:
+        return f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
+    return None
+
+
 def integrate_base(
     repo: Path | str, *, initiative: str, integrate: str, branch: str, parent: str, parent_ref: str,
     paths: Sequence[str], publish: Callable[[str], tuple[bool, str]] | None,
@@ -338,12 +349,9 @@ def integrate_base(
     the parent already merged and `conflict_commit` names none, so `paths` are what is left to name. With `publish` the
     branch is pushed, so the host that builds the task fetches the conflicted base; a refused push holds the land and
     the next pass pushes again."""
-    tip, _, why = lg.ensure_branch(repo, integrate, branch, fetch=True)
-    if tip is None:
-        return None, f"could not cut {integrate}: {why}"
-    brought = lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
-    if not brought.ok:
-        return None, f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
+    held = bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch)
+    if held is not None:
+        return None, held
     marked = lg.conflict_commit(
         repo, branch=integrate, source=parent_ref, message=f"{initiative}: merge {parent} into {integrate} (conflicted, to rectify)",
     )

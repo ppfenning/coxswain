@@ -600,7 +600,7 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
         with WORKSPACE_WRITES:
             return cli._close_approved_item(str(item), runs_dir=runs_dir, by=name, merged=True, mode=mode)
 
-    def file_rectify(initiative: str, phase: str, title: str, body: str, conflict_paths: Sequence[str] = ()) -> str | None:
+    def file_rectify(initiative: str, phase: str, title: str, body: str, conflict_paths: Sequence[str]) -> str | None:
         with WORKSPACE_WRITES:
             return _file_rectify(initiative, phase, title, body, conflict_paths)
 
