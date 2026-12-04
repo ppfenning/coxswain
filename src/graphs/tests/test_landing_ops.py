@@ -1,4 +1,5 @@
 """The phase merge over a real repo and a real store: the record, the queue item and the branch move together."""
+
 import pytest
 
 from core import landing_record as lr
@@ -340,7 +341,40 @@ def test_a_lost_branch_lease_stops_the_merge_before_it_pushes(conn, repo, how): 
     assert ls.get_item(conn, "phase_merge:i:p1")["state"] == "failed"
 
 
-def test_rectify_paths_reads_back_the_paths_rectify_body_lists():
-    body = ops.rectify_body("init/x", "integrate", ["a.txt", "d/b.toml"], "")
-    assert ops.rectify_paths(body) == ["a.txt", "d/b.toml"]
-    assert ops.rectify_paths(ops.rectify_body("init/x", "integrate", [], "1 failed")) == []
+def test_conflict_paths_are_the_integrate_rows_extra_and_never_read_from_a_body():
+    fenced = ops.rectify_body("init/x", "integrate", [], "- `x`\n1 failed")
+    rows = [
+        {"phase": "integrate", "body": fenced, "extra": {"conflict_paths": ["b.toml", "a.txt"]}},
+        {"phase": "integrate", "body": fenced, "extra": {"conflict_paths": ["a.txt"]}},
+        {"phase": "integrate", "body": fenced},
+        {"phase": "p1", "extra": {"conflict_paths": ["other.txt"]}},
+    ]
+    assert ops.conflict_paths(rows) == ["a.txt", "b.toml"]
+    assert ops.conflict_paths(rows[2:3]) == [], "a gate-failure row, with a '- `x`' line in its output, names no path"
+
+
+def test_integrate_base_names_the_conflict_holds_when_none_is_left_and_reports_a_refused_push(repo):  # noqa: F811
+    cut(repo, "init/i", "main")
+    commit(repo, "init/i", "shared.txt", "one\nTWO from the initiative\nthree\n")
+    commit(repo, "main", "shared.txt", "one\nTWO from the parent\nthree\n")
+
+    def base(paths, publish=None):
+        return ops.integrate_base(
+            repo, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="main",
+            paths=paths, publish=publish,
+        )
+
+    assert base([]) == (["shared.txt"], ""), "no paths given: the ones the conflicted merge marked are named"
+    assert base(["named.txt"]) == (["named.txt"], ""), "a second pass finds the parent merged and names the caller's paths"
+    nothing, held = base([])
+    assert nothing is None and held.startswith("nothing to resolve on epic/i/integrate"), held
+    refused, why = base(["shared.txt"], publish=lambda name: (False, "rejected\nmore"))
+    assert refused is None
+    assert why == "origin refused epic/i/integrate, the conflicted base of the rectify task: rejected"
+
+
+def test_bring_integrate_up_cuts_from_the_tip_and_says_why_it_could_not(repo):  # noqa: F811
+    cut(repo, "init/i", "main")
+    assert ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/integrate", branch="init/i") is None
+    held = ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/other", branch="init/missing")
+    assert held is not None and held.startswith("could not cut epic/i/other: "), held

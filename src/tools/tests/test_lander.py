@@ -142,6 +142,7 @@ class World:
         self.meta_of: dict[str, dict] = {}
         self.notes: list[tuple] = []
         self.rectified: list[tuple] = []
+        self.conflict_paths: list[list[str]] = []
         self.splits: list[tuple] = []
         self.logged: list[str] = []
         self.clock = 0
@@ -182,9 +183,10 @@ class World:
                 row["state"], row["pr"] = "done", pr
         return
 
-    def file_rectify(self, initiative, phase, title, body):
+    def file_rectify(self, initiative, phase, title, body, conflict_paths=()):
         task = f"{phase}-rectify-{len(self.rectified) + 1}"
         self.rectified.append((initiative, phase, title, body))
+        self.conflict_paths.append(list(conflict_paths))
         self.rows[initiative].append({"id": task, "phase": phase, "state": "ready", "needs": [], "title": title})
         return task
 
@@ -417,7 +419,24 @@ def test_a_refused_push_of_the_conflicted_branch_files_no_rectify_task_and_tells
     assert "refs/heads/init/i" in heads and "epic/i/integrate" not in heads, heads
 
 
-def test_an_integrate_branch_that_already_holds_the_parent_files_no_task_and_tells_the_chair(world: World) -> None:
+def test_a_push_refused_on_one_tick_is_pushed_and_filed_on_the_next(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    origin = world.add_origin(tmp_path)
+    hook = origin / "hooks" / "pre-receive"
+    hook.write_text('#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = refs/heads/epic/i/integrate ]; then echo "flaky" >&2; exit 1; fi\ndone\n')
+    hook.chmod(0o755)
+    _conflicting_land(world)
+    assert world.rectified == []
+    hook.unlink()
+    lander.run_once(world.ports)
+    assert len(world.rectified) == 1 and world.conflict_paths == [["shared.txt"]]
+    assert world.forge.calls.count(("push", "epic/i/integrate")) == 2
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "--branch", "epic/i/integrate", str(origin), str(clone)], check=True)
+    assert "<<<<<<<" in (clone / "shared.txt").read_text()
+
+
+def test_an_integrate_branch_that_already_holds_the_parent_still_files_the_task_for_the_known_conflicted_paths(world: World) -> None:
     world.start("i", [task("a", "p1")])
     world.build("i", "p1", "shared.txt", "one\nTWO from the initiative\nthree\n")
     commit(world.repo, "main", "shared.txt", "one\nTWO from main\nthree\n")
@@ -425,11 +444,9 @@ def test_an_integrate_branch_that_already_holds_the_parent_files_no_task_and_tel
     run(world.repo, "checkout", "-q", "epic/i/integrate")
     run(world.repo, "merge", "-q", "-X", "ours", "main")
     run(world.repo, "checkout", "-q", "main")
-    out = lander.run_once(world.ports)[-1]
-    assert world.rectified == [] and ("push", "epic/i/integrate") not in world.forge.calls
-    [(topic, payload)] = world.notes
-    assert topic == "needs_chair" and "nothing to resolve on epic/i/integrate" in payload["reason"], payload
-    assert any(payload["reason"] in line for line in out.events), out.events
+    lander.run_once(world.ports)
+    assert len(world.rectified) == 1 and world.conflict_paths == [["shared.txt"]], "the take-forward's paths survive a base that holds the parent"
+    assert world.notes == []
 
 
 def test_a_gate_failure_files_its_task_and_pushes_no_conflict_base(world: World) -> None:

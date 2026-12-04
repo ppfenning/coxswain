@@ -4,9 +4,10 @@ builder starts from the conflicted merge, markers and both sides present, so its
 Real `cox lander adopt --apply` and `cox lander once` against a real clone of a real bare origin and the store.
 
 Breadcrumb: the smoke sandbox runs the local forge, and `forge_local.push` answers "stays local until it merges" without
-pushing. So here the conflicted base is read from the lander's own clone, not from a fresh clone of origin. The push of
-`epic/<initiative>/integrate` to a real origin is covered in `src/tools/tests/test_lander.py` (a bare origin, a rejecting
-pre-receive hook); no smoke case reaches it until the local forge pushes that branch.
+pushing. So this case reaches the lander through `landing_ops.integrate_base` and the filed task's `extra`, with the
+conflicted base read from the lander's own clone. It does not reach the push, or the fetch of a branch only origin holds:
+those are covered in `src/tools/tests/test_lander.py` (a bare origin, a rejecting pre-receive hook, a second tick) and in
+`src/graphs/tests/test_landing_git.py` (`ensure_branch(fetch=True)` in a clone that has never seen the branch).
 """
 
 from __future__ import annotations
@@ -36,3 +37,8 @@ def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_an
     assert lines[opening + 1 : middle] == ["ship"], text  # what the initiative wrote to ship.txt in `_in_flight`
     assert lines[middle + 1 : closing] == ["main wrote this"], text
     assert _record(sandbox, "ship")["state"] == "conflicted"
+    row = sandbox.python_json(
+        "import json; from pathlib import Path; from agent_tools import lander_ports; from harness import store_queue; "
+        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); "
+        "print(json.dumps(next(r for r in store_queue.read(conn, 'ship') if r['task_id'] == 'integrate-rectify')))")
+    assert row["extra"]["conflict_paths"] == ["ship.txt"], row

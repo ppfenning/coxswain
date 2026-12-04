@@ -600,11 +600,11 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
         with WORKSPACE_WRITES:
             return cli._close_approved_item(str(item), runs_dir=runs_dir, by=name, merged=True, mode=mode)
 
-    def file_rectify(initiative: str, phase: str, title: str, body: str) -> str | None:
+    def file_rectify(initiative: str, phase: str, title: str, body: str, conflict_paths: Sequence[str]) -> str | None:
         with WORKSPACE_WRITES:
-            return _file_rectify(initiative, phase, title, body)
+            return _file_rectify(initiative, phase, title, body, conflict_paths)
 
-    def _file_rectify(initiative: str, phase: str, title: str, body: str) -> str | None:
+    def _file_rectify(initiative: str, phase: str, title: str, body: str, conflict_paths: Sequence[str]) -> str | None:
         """One ready task in `phase`, as a work file and a store row. The phase's branch is the tree it builds on."""
         from agent_tools import queue_export
         from harness import landing_ops
@@ -619,7 +619,8 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
             # The whole ticket goes to the store, text and all: the store is the board and the file is its copy.
             store_queue.upsert(store, {
                 "kind": "task", "initiative": initiative, "task_id": ident, "phase": phase, "state": "ready",
-                "needs": [], "surfaces": [], "title": title, "body": body, "extra": {"id": ident, "phase": phase},
+                "needs": [], "surfaces": [], "title": title, "body": body,
+                "extra": {"id": ident, "phase": phase, "conflict_paths": list(conflict_paths)},
                 "updated_at": now_stamp(), "updated_by": name,
             })
         except Exception as exc:

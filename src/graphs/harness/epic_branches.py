@@ -379,24 +379,17 @@ def _file_integrate(
     if still_open:
         return ident, ""
     branch, integrate = str(ctx.initiative_branch), ctx.phase_branch(INTEGRATE_PHASE)
-    tip, _, why = landing_git.ensure_branch(ctx.repo, integrate, branch)
-    if tip is None:
+    # The same base the lander makes. This run builds in `ctx.repo` itself, so there is nothing to publish.
+    known, why = landing_ops.integrate_base(
+        ctx.repo, initiative=ctx.initiative_id, integrate=integrate, branch=branch, parent=parent, parent_ref=parent_ref,
+        paths=paths, publish=None,
+    )
+    if known is None:
         return None, why
-    brought = landing_git.merge_into(
-        ctx.repo, branch=integrate, source=branch, message=f"{ctx.initiative_id}: bring {integrate} up to {branch}",
-    )
-    if not brought.ok:
-        return None, f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
-    marked = landing_git.conflict_commit(
-        ctx.repo, branch=integrate, source=parent_ref,
-        message=f"{ctx.initiative_id}: merge {parent} into {integrate} (conflicted, to rectify)",
-    )
-    if marked.status == "error":
-        return None, f"the integrate base could not be prepared: {marked.detail}"
     item: dict[str, object] = {
         "id": ident, "phase": INTEGRATE_PHASE, "state": "ready", "needs": [], "surfaces": [],
         "title": f"Integrate with {parent}: resolve the conflicts",
-        "body": landing_ops.rectify_body(parent, INTEGRATE_PHASE, paths or marked.paths, ""),
+        "body": landing_ops.rectify_body(parent, INTEGRATE_PHASE, known, ""),
     }
     path = _integrate_path(items, ident)
     try:
@@ -406,7 +399,8 @@ def _file_integrate(
             workstore.write_item(item, path)
         store_queue.upsert(ctx_store(ctx).conn, {
             "kind": "task", "initiative": ctx.initiative_id, "task_id": ident, "phase": INTEGRATE_PHASE, "state": "ready",
-            "needs": [], "surfaces": [], "title": item["title"], "body": item["body"], "extra": {"id": ident, "phase": INTEGRATE_PHASE},
+            "needs": [], "surfaces": [], "title": item["title"], "body": item["body"],
+            "extra": {"id": ident, "phase": INTEGRATE_PHASE, "conflict_paths": known},
             "updated_at": utc_now(), "updated_by": f"run:{ctx.run_id}",
         })
     except Exception as exc:
@@ -433,16 +427,16 @@ def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
     return reason
 
 
-def _rectify_paths(ctx: Ctx) -> list[str]:
-    """Edge. The conflicted paths the integrate phase's rectify tasks name, so the marker scan reads only them; empty
-    when the store cannot say, which scans every tracked file."""
+def _rectify_paths(ctx: Ctx) -> tuple[list[str], str]:
+    """Edge. (the conflicted paths the integrate phase's tasks carry, "") or ([], the store's error). No paths means no
+    conflict to scan for, and an error is the caller's to report: neither widens the scan to every tracked file."""
     try:
         from harness import store_queue  # not module level: see `mirror_read`
 
         rows = store_queue.read(ctx_store(ctx).conn, ctx.initiative_id)
-    except Exception:
-        return []
-    return sorted({p for r in rows if r["phase"] == INTEGRATE_PHASE for p in landing_ops.rectify_paths(str(r.get("body") or ""))})
+    except Exception as exc:
+        return [], f"{type(exc).__name__}: {exc}"
+    return landing_ops.conflict_paths(rows), ""
 
 
 def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
@@ -456,8 +450,12 @@ def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
         return None  # the phase already holds the initiative tip: the merged tree is the tree its own checks passed on
 
     def run(tree: Path) -> tuple[bool, str]:
-        if integrate and (left := landing_git.marked_hunks(tree, _rectify_paths(ctx))):
-            return False, landing_git.marker_reason(left)
+        if integrate:
+            conflicted, error = _rectify_paths(ctx)
+            if error:
+                return False, f"cannot read the integrate conflict paths: {error}"
+            if conflicted and (left := landing_git.marked_hunks(tree, conflicted)):
+                return False, landing_git.marker_reason(left)
         if not checks:
             return True, ""
         with repo_gate_lock(ctx.repo):
