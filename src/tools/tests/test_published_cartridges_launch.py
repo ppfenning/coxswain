@@ -1,7 +1,8 @@
 """A worker's local launch builds with the snapshot the chair published last, not its stale workspace cartridges.
 
 The fetch half only. The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` and the
-lane-worker launch that calls `_fetch_published_cartridges` are covered by smoke/test_worker_cartridge_snapshot.py.
+lane-worker launch that calls `_fetch_published_cartridges` are covered by smoke/test_worker_cartridge_snapshot.py:
+its three `published_cartridges` cases (publish fails, no `cartridges` directory, publish succeeds) run on Postgres.
 """
 
 from __future__ import annotations

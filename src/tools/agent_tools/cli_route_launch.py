@@ -939,7 +939,8 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
 
 def _fetch_published_cartridges(runs_dir: Path) -> None:
     """Edge. Make this workspace's `cartridges` hold the snapshot the chair published last: a worker's local launch builds
-    from them. Nothing published, or a fetch that fails, keeps the workspace copy after saying so."""
+    from them. The sha is the latest at claim time, not one pinned when the phase was queued, so a publish between the
+    two changes what the phase builds with. Nothing published, or a fetch that fails, keeps the workspace copy after saying so."""
     from agent_tools import cartridge_snapshot
 
     sha = cartridge_snapshot.latest_sha(runs_dir)
@@ -955,7 +956,9 @@ def _fetch_published_cartridges(runs_dir: Path) -> None:
 def published_cartridges(runs_dir: Path) -> str | None:
     """Edge. The sha of the chair's cartridges, published to the store, whether the workspace is in git or out of it:
     the store is shared and the workspace holds a cartridges directory. None keeps the copy by rsync.
-    A publish that fails also returns None, after saying so: the launch then copies them as before."""
+    A publish that fails also returns None, after saying so: the launch then copies them as before.
+    Publishing happens when a phase is queued, so a chair edit no phase followed is never published and the doctor
+    cannot warn about a worker that lacks it."""
     from agent_tools import cartridge_snapshot, courier_bus
 
     # Known gap, not a safeguard: the fetch step the sha buys writes with --replace into the host's `cartridges`

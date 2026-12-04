@@ -113,12 +113,3 @@ def test_a_link_is_kept_as_a_link(tmp_path: Path, store: Path) -> None:
     lane = tmp_path / "lane"
     cs.fetch(store, sha, lane)
     assert (lane / "base").is_symlink() and str((lane / "base").readlink()) == "../shared/base"
-
-
-def test_a_store_only_this_machine_has_publishes_nothing_for_a_lane(tmp_path: Path, store: Path) -> None:
-    from agent_tools import cli_route_launch
-
-    tree(tmp_path / "ws" / "cartridges", **{"team/cartridge.yaml": b"k: v\n"})
-    store.mkdir(parents=True)
-    assert cli_route_launch.published_cartridges(store) is None
-    assert cs.latest_sha(store) is None
