@@ -250,18 +250,10 @@ def test_marker_reason_names_each_file_and_every_range():
     )
 
 
-def test_marked_hunks_reads_every_tracked_text_file_of_a_tree(repo):
-    (repo / "bad.txt").write_text("\n".join([OPEN, "a", MID, "b", CLOSE]) + "\n")
-    (repo / "blob.bin").write_bytes(b"\xff\xfe\x00" + OPEN.encode())
-    (repo / "untracked.txt").write_text("\n".join([OPEN, MID, CLOSE]) + "\n")
-    run(repo, "add", "bad.txt", "blob.bin")
-    assert lg.marked_hunks(repo) == {"bad.txt": [(1, 5)]}
-
-
-def test_marked_hunks_with_only_reads_the_named_paths_and_skips_a_fixture_quoting_a_block(repo):
+def test_marked_hunks_reads_the_named_paths_and_skips_a_fixture_quoting_a_block(repo):
     block = "\n".join([OPEN, "a", MID, "b", CLOSE]) + "\n"
     (repo / "bad.txt").write_text(block)
     (repo / "fixture.txt").write_text(block)
-    run(repo, "add", "bad.txt", "fixture.txt")
-    assert lg.marked_hunks(repo, ["bad.txt"]) == {"bad.txt": [(1, 5)]}
-    assert sorted(lg.marked_hunks(repo)) == ["bad.txt", "fixture.txt"]
+    (repo / "blob.bin").write_bytes(b"\xff\xfe\x00" + OPEN.encode())
+    run(repo, "add", "bad.txt", "fixture.txt", "blob.bin")
+    assert lg.marked_hunks(repo, ["bad.txt", "blob.bin"]) == {"bad.txt": [(1, 5)]}

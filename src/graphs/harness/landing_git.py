@@ -152,14 +152,14 @@ def conflict_hunks(text: str) -> list[tuple[int, int]]:
             if close is not None]
 
 
-def marked_hunks(tree: Path | str, only: Sequence[str] = ()) -> dict[str, list[tuple[int, int]]]:
-    """Edge. Each tracked text file of `tree` that still holds a marker block -> the line ranges of its hunks, by path.
-    With `only`, just those paths are read, so a tracked file that quotes a marker block elsewhere never holds the land."""
+def marked_hunks(tree: Path | str, only: Sequence[str]) -> dict[str, list[tuple[int, int]]]:
+    """Edge. Each of the tracked text files `only` names that still holds a marker block -> the line ranges of its hunks.
+    Only the named conflicted paths are read, so a tracked file that quotes a marker block elsewhere never holds the land."""
     ok, listing = git(tree, "ls-files", "-z")
     if not ok:
         return {}
     found = {}
-    for name in sorted(p for p in listing.split("\0") if p and (not only or p in only)):
+    for name in sorted(p for p in listing.split("\0") if p and p in only):
         try:
             text = (Path(tree) / name).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
