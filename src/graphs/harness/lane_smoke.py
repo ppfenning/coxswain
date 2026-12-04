@@ -13,10 +13,13 @@ nothing but skips; a later lane of the phase on the same host, at the same tip, 
 `reused` row naming that run instead of running the suite again. A lane on another host runs it. Legitimate platform
 skips beside real passes do not stop reuse. A failure is never reused.
 
-How a failed smoke ends is the worker's (`phase_pick.lane_verdict`): no review, and the phase is not parked `built`.
-A real failure finishes the phase `failed` at once, since a retry would run the same commands on the same tip. A
-harness fault (a check that could not run, `checks.is_harness_fault`) goes back to the queue once; a second one at
-the same tip finishes it `failed`.
+How a failed smoke ends depends on what failed. A failed check that ran (`ok` false, `harness_fault` false) is a
+real failure, and the checks already re-ran a flake, so the row is evidence for the phase review and a revision can
+fix it. A review that approves the phase over such a failure is written as a quarantine (`review_loop.recorded`), and
+a second consistent failure after a revision is reviewed again until the cap or the budget quarantines the phase. A
+harness fault (a check that could not run or timed out, `checks.is_harness_fault`) goes to no review: the lane stops,
+and the worker (`phase_pick.lane_verdict`) sends the phase back to the queue once; a second one at the same tip
+finishes it `failed`.
 """
 
 from __future__ import annotations

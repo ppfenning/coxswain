@@ -74,3 +74,33 @@ def test_a_reviewer_that_fails_or_abstains_decides_nothing(cartridge) -> None:
     placeholder = {"verdict": "revise", "findings": [], "rationale": ""}
     abstained = phase_review.run(args(cartridge, "review_phase"), ScriptedRunner({"review_phase": placeholder}))
     assert abstained["verdict"] == "" and "placeholder" in abstained["harness_fault"]
+
+
+FAILING_SMOKE = {"verdict": "failed", "checks": [
+    {"name": "unit", "cmd": "pytest -q smoke", "passed": False, "exit_code": 1, "outcome": "2 failed",
+     "failed": ["smoke/test_a.py::test_one", "smoke/test_b.py::test_two"],
+     "output_tail": "collected 9 items\nFAILED smoke/test_a.py::test_one\nFAILED smoke/test_b.py::test_two"},
+    {"name": "retry", "cmd": "pytest -q smoke/slow", "passed": True, "exit_code": 0,
+     "flaky": ["smoke/test_slow.py::test_race"]},
+    {"name": "lint", "cmd": "ruff check", "passed": True, "exit_code": 0},
+]}
+
+
+def test_a_failing_check_names_its_failing_tests_and_a_flaky_one_is_not_a_failure() -> None:
+    assert phase_review._smoke_rows(FAILING_SMOKE) == [
+        {"source": "harness_verify", "command": "pytest -q smoke",
+         "output": "failed (exit 1): 2 failed\nfailing tests:\nsmoke/test_a.py::test_one\nsmoke/test_b.py::test_two\n"
+                   "output tail:\ncollected 9 items\nFAILED smoke/test_a.py::test_one\nFAILED smoke/test_b.py::test_two"},
+        {"source": "harness_verify", "command": "pytest -q smoke/slow",
+         "output": "passed (exit 0)\nflaky (passed on re-run, not a failure): smoke/test_slow.py::test_race"},
+        {"source": "harness_verify", "command": "ruff check", "output": "passed (exit 0)"},
+    ]
+
+
+def test_one_check_stays_under_the_cap_and_keeps_the_end_of_its_output() -> None:
+    smoke = {"checks": [{"cmd": "pytest", "passed": False, "exit_code": 1, "outcome": "x" * 900,
+                         "failed": [f"smoke/test_{n}.py::test_case_with_a_long_name" for n in range(100)],
+                         "output_tail": [f"line {n} " + "y" * 200 for n in range(50)]}]}
+    (row,) = phase_review._smoke_rows(smoke)
+    assert len(row["output"]) <= 1500
+    assert row["output"].endswith("line 49 " + "y" * 200) and "line 0 " not in row["output"]

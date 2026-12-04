@@ -9,7 +9,8 @@ approves or quarantines the phase. `next` reads where that stands from three fac
   the chair reopens a finished phase (work came back to it) it writes a `reopened` row (`REOPENED`), and every round
   up to it belongs to an episode that is over. So a reopened phase never finishes on the `approve` of the last one;
 - what git shows (`Progress.revisions`: the rounds whose revision commit is on the phase branch) and what the lane has
-  seen pass (`Progress.smoked`: the rounds whose smoke passed at the branch's current tip);
+  seen run (`Progress.smoked`: the rounds whose smoke passed, or failed in a way the review can judge, at the
+  branch's current tip);
 - the revision budget: at most `cap` review rounds an episode, and, when the phase has a budget (`budget` > 0), the
   money the episode's rounds and revisions have spent (`spent`).
 
@@ -18,9 +19,10 @@ the one after the last row, whatever it was.
 
 A revise whose revision the budget cannot buy is not a revision: the lane records that round as a quarantine with
 `BUDGET_SPENT` as its reason (`recorded`), so the store holds the verdict that finished the phase and the worker
-reads it as every other round's. A revise the budget stops buying only after it was written (the revision's own
-cost spent the rest, or the budget or cap was lowered) gets a quarantine round of its own (`unwritten`), for the same
-reason.
+reads it as every other round's. A review that approves a phase whose smoke at that tip failed is recorded as a
+quarantine with `APPROVED_FAILING` as its reason, never as the approve. A revise the budget stops buying only after
+it was written (the revision's own cost spent the rest, or the budget or cap was lowered) gets a quarantine round of
+its own (`unwritten`), for the same reason.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Literal, cast
 
 __all__ = [
+    "APPROVED_FAILING",
     "BUDGET_SPENT",
     "CAP",
     "QUARANTINE_TASK",
@@ -50,6 +53,7 @@ __all__ = [
 CAP = 3  # review rounds an episode may hold
 REOPENED = "reopened"  # the chair's row that closes an episode when it reopens the phase
 BUDGET_SPENT = "revision budget spent"
+APPROVED_FAILING = "the review approved a phase whose smoke had failed"
 # The chair's reaction to a quarantined phase: one `queue_phases` change per task (`store_api.phase_changes_on`), whose
 # quarantine carries the cause triage reads, the review's.
 QUARANTINE_TASK = "quarantine_task"
@@ -74,7 +78,7 @@ class Round:
 @dataclass(frozen=True)
 class Progress:
     """What the lane knows besides the rounds: the rounds whose revision commit git shows on the phase branch, and the
-    rounds whose smoke passed at the branch's current tip."""
+    rounds whose smoke has run at the branch's current tip, passed or failed in a way the review judges."""
 
     revisions: frozenset[int] = frozenset()
     smoked: frozenset[int] = frozenset()
@@ -159,9 +163,12 @@ def unwritten(rounds: Sequence[Round], step: Step) -> Round | None:
 
 
 def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, progress: Progress, cap: int = CAP,
-             spent: float = 0.0, budget: float = 0.0) -> tuple[str, str]:
+             spent: float = 0.0, budget: float = 0.0, smoke_failed: bool = False) -> tuple[str, str]:
     """The (verdict, reason) the lane writes for round `number`, whose review said `verdict`: as it said, except a
-    revise the budget cannot buy (`next` would finish it), which is written as the quarantine it comes to."""
+    revise the budget cannot buy (`next` would finish it), which is written as the quarantine it comes to, and an
+    approve while the smoke at that tip failed (`smoke_failed`), which is written as a quarantine."""
+    if verdict == "approve" and smoke_failed:
+        return "quarantine", f"{APPROVED_FAILING}: {reason}" if reason else APPROVED_FAILING
     if verdict != "revise":
         return verdict, reason
     step = next([*rounds, Round(number, "revise", reason)], progress, cap, spent, budget)
