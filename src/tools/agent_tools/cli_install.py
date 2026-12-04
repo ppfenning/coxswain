@@ -19,7 +19,6 @@ from agent_tools.cli_chair_service import (
     _chair_service_environment_file,
     _chair_unit_inputs,
     _ChairUnitRefusal,
-    _write_private,
 )
 from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none
 from agent_tools.cli_lazy import (
@@ -43,6 +42,7 @@ from agent_tools.cli_lazy import (
     upgrade_plan,
 )
 from agent_tools.cli_setup_store import _unit_env_loaded
+from agent_tools.file_modes import write_unit_text
 
 
 def _migrate_kind(path: Path) -> str:
@@ -571,7 +571,7 @@ def _edge_refresh_units() -> str | None:
         if refreshed == text:
             continue
         try:
-            path.write_text(refreshed, encoding="utf-8")
+            write_unit_text(path, refreshed)
         except OSError as exc:
             return f"could not refresh {path}: {exc}"
         killed += [path.name] * (with_kill != text)
@@ -770,7 +770,7 @@ def _upgrade_timer_install(a: argparse.Namespace) -> int:
     files = upgrade_edge.schedule_files(sys.platform, Path.home(), resolved.cox, resolved.profile, resolved.path,
                                         a.interval_minutes, resolved.env_file)
     for path, text in files:
-        _write_private(path, text)
+        write_unit_text(path, text)
         print(path)
     print("\n".join(upgrade_edge.activation_lines(sys.platform, files[0][0])))
     channel = _upgrade_channel(a)
