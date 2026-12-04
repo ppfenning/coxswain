@@ -2,17 +2,19 @@
 
 The unit tests pass strings to `apply_edit`. Here the environment variable, the flag, the file and the store row must
 agree: an edit that names a denied host is refused with exit 2 and neither the file nor the row changes,
-`--placeholder-names` applies it with host-a and host-b in place of the names, and with the variable unset the
-edit is as it was.
+`--placeholder-names` applies it with each name's stable placeholder in place of the name, and with the variable
+unset the edit is as it was.
 """
 
 from dataclasses import replace
 
+from agent_tools.route_names import placeholder_for_name
 from smoke import plan
 
 DENY = "acme-box|globex-node"
 NAMED = "The run failed on globex-node after acme-box took the job.\nacme-box again."
-PLACED = "The run failed on host-b after host-a took the job.\nhost-a again."
+ACME, GLOBEX = placeholder_for_name("acme-box"), placeholder_for_name("globex-node")
+PLACED = f"The run failed on {GLOBEX} after {ACME} took the job.\n{ACME} again."
 TASK_FILE = "work/ship/p1/t1.md"
 INTAKE_FILE = "intake/n1.md"
 TASK = {"state": "todo", "title": "First task", "id": "t1", "phase": "p1", "repo": "app"}
@@ -57,13 +59,13 @@ def test_a_task_ticket_body_title_and_note_naming_a_denied_host_are_each_refused
         _refused(sandbox, ("ship", "t1"), ticket, "t1", "--initiative", "ship", *option)
 
 
-def test_placeholder_names_applies_a_task_edit_with_host_a_and_host_b(sandbox):
+def test_placeholder_names_applies_a_task_edit_with_the_stable_placeholders(sandbox):
     ticket, _ = _imported(sandbox)
     done = _denying(sandbox).cox("route", "edit", "t1", "--title", "Fix acme-box", "--body", NAMED, "--placeholder-names")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "host-a for acme-box" in done.stdout and "host-b for globex-node" in done.stdout, done.stdout
+    assert f"{ACME} for acme-box" in done.stdout and f"{GLOBEX} for globex-node" in done.stdout, done.stdout
     text = ticket.read_text(encoding="utf-8")
-    assert "title: Fix host-a" in text and PLACED in text, text
+    assert f"title: Fix {ACME}" in text and PLACED in text, text
     assert "acme-box" not in text and "globex-node" not in text, text
     assert PLACED in sandbox.store_row("ship", "t1")["body"]
 
@@ -75,7 +77,16 @@ def test_placeholder_names_appends_a_note_with_each_name_in_its_placeholder(sand
     assert PLACED in ticket.read_text(encoding="utf-8") and "acme-box" not in ticket.read_text(encoding="utf-8")
 
 
-def test_placeholder_names_applies_an_intake_edit_with_host_a_and_host_b(sandbox):
+def test_placeholder_names_gives_a_name_the_same_placeholder_alone_and_beside_another(sandbox):
+    ticket, _ = _imported(sandbox)
+    alone = _denying(sandbox).cox("route", "edit", "t1", "--body", "only acme-box", "--placeholder-names")
+    both = _denying(sandbox).cox("route", "edit", "t1", "--body", NAMED, "--placeholder-names")
+    assert alone.returncode == 0 and both.returncode == 0, alone.stdout + both.stdout
+    assert f"{ACME} for acme-box" in alone.stdout and f"{ACME} for acme-box" in both.stdout, alone.stdout + both.stdout
+    assert PLACED in ticket.read_text(encoding="utf-8")
+
+
+def test_placeholder_names_applies_an_intake_edit_with_the_stable_placeholders(sandbox):
     _, intake = _imported(sandbox)
     done = _denying(sandbox).cox("route", "edit", "n1", "--body", NAMED, "--placeholder-names")
     assert done.returncode == 0, done.stdout + done.stderr
@@ -87,4 +98,5 @@ def test_with_the_variable_unset_the_edit_keeps_the_name_as_written(sandbox):
     ticket, _ = _imported(sandbox)
     done = sandbox.cox("route", "edit", "t1", "--body", NAMED)
     assert done.returncode == 0, done.stdout + done.stderr
+    assert "names rule skipped: COXSWAIN_CLEAN_DENY is not set" in done.stderr, done.stderr
     assert NAMED in ticket.read_text(encoding="utf-8")

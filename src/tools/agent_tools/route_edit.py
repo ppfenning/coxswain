@@ -593,35 +593,6 @@ def pick_ticket(rows: Sequence[Mapping[str, Any]], id: str, initiative: str | No
     return tickets[0]
 
 
-class NamesGate(NamedTuple):
-    title: str | None
-    body: str | None
-    note: str | None
-    pairs: list[tuple[str, str]]  # (name, placeholder) replaced, in order
-    refusal: str | None
-
-
-def names_gate(deny: str, replace: bool, title: str | None, body: str | None, note: str | None) -> NamesGate:
-    """Pure. The names rule of `route_names` over whichever of `title`, `body` and `note` are given.
-
-    An empty `deny` changes nothing. A hit is the one refusal line, or with `replace` every given text rewritten so the
-    same name takes the same placeholder in all three. A pattern that does not compile is refused whatever `replace` says."""
-    labelled = [(label, text) for label, text in (("title", title), ("body", body), ("note", note)) if text is not None]
-    given = [text for _, text in labelled]
-    if not deny or not given:
-        return NamesGate(title, body, note, [], None)
-    joined = "\n".join(given)
-    if not replace:
-        labels = [label for label, _ in labelled]
-        subject = "the " + (f"{', '.join(labels[:-1])} or {labels[-1]}" if len(labels) > 1 else labels[0])
-        return NamesGate(title, body, note, [], route_names.gate(deny, joined, "", False, subject=subject)[3])
-    if unusable := route_names.bad_pattern(deny):
-        return NamesGate(title, body, note, [], unusable)
-    found = [None if text is None else route_names.replace_names(deny, text, joined) for text in (title, body, note)]
-    swapped = [None if hit is None else hit[0] for hit in found]
-    return NamesGate(swapped[0], swapped[1], swapped[2], next(hit[2] for hit in found if hit is not None), None)
-
-
 def _with_names(result: EditResult, pairs: Sequence[tuple[str, str]]) -> EditResult:
     """Pure: an exit 0 `result` with a `host-a for acme-box` line for each (name, placeholder) pair replaced."""
     lines = [f"{placeholder} for {name}" for name, placeholder in pairs]
@@ -630,15 +601,17 @@ def _with_names(result: EditResult, pairs: Sequence[tuple[str, str]]) -> EditRes
 
 def _read_gate(
     body: str | None, body_file: str | None, deny: str, replace: bool, title: str | None, note: str | None
-) -> NamesGate | EditResult:
-    """Edge: the `--body-file` text, else `body`, through `names_gate` with `title` and `note`; or the failure to read the
-    file, or the refusal."""
+) -> tuple[dict[str, str], list[tuple[str, str]]] | EditResult:
+    """Edge: the given texts keyed `title`, `body` and `note` and the (name, placeholder) pairs replaced, after the names
+    rule of `route_names` over `title`, the `--body-file` text else `body`, and `note`; or the failure to read the file, or
+    the refusal. A text that was not given is not a key."""
     try:
         text = Path(body_file).read_text(encoding="utf-8").removesuffix("\n") if body is None and body_file is not None else body
     except OSError as exc:
         return EditResult(f"cannot read: {exc}", FAILED)
-    gated = names_gate(deny, replace, title, text, note)
-    return EditResult(gated.refusal, REFUSED) if gated.refusal else gated
+    given = {label: value for label, value in (("title", title), ("body", text), ("note", note)) if value is not None}
+    texts, pairs, refusal = route_names.gate(deny, given, replace)
+    return EditResult(refusal, REFUSED) if refusal else (texts, pairs)
 
 
 def apply_edit(
@@ -673,7 +646,7 @@ def apply_edit(
     `deny` is the regex of `.github/check_clean.py` as a string, never read from the environment here. A title, body,
     `--body-file` text or note that matches it is refused before anything is written, `dry_run` included, once the options
     and the target pass; the file is read there, so an unknown id or a bad option speaks before 'cannot read'. With
-    `placeholder_names` the names are replaced instead (`names_gate`), and an exit 0 result says which.
+    `placeholder_names` the names are replaced instead (`route_names.gate`), and an exit 0 result says which.
     A move to done also records the task's merged PR on its newest run record: `pr`, else the one `gh` finds.
     `after` sets, or with an empty list clears, the ids a queued intake waits on; it is refused anywhere else.
     `link` sets or replaces a queued intake's link with its issue fields, or with an empty string clears all three;
@@ -705,10 +678,11 @@ def apply_edit(
         gated = _read_gate(body, body_file, deny, placeholder_names, title, note)
         if isinstance(gated, EditResult):
             return gated
+        texts, pairs = gated
         return _with_names(_edit_task(
-            runs_dir, ws, dict(ticket), title=gated.title, body=gated.body, surfaces=surfaces, state=state,
-            dry_run=dry_run, now=now, rebuild=rebuild, force=force, pr=pr, user_note=gated.note, initiative_live=initiative_live,
-        ), gated.pairs)
+            runs_dir, ws, dict(ticket), title=texts.get("title"), body=texts.get("body"), surfaces=surfaces, state=state,
+            dry_run=dry_run, now=now, rebuild=rebuild, force=force, pr=pr, user_note=texts.get("note"), initiative_live=initiative_live,
+        ), pairs)
     if note is not None:
         return EditResult("--note applies to a task ticket, not an intake or an initiative", REFUSED)
     if surfaces is not None or state is not None:
@@ -735,20 +709,22 @@ def apply_edit(
     gated = _read_gate(body, body_file, deny, placeholder_names, title, None)
     if isinstance(gated, EditResult):
         return gated
+    texts, pairs = gated
+    new_title, new_body = texts.get("title"), texts.get("body")
     try:
         current = path.read_text(encoding="utf-8")
     except OSError as exc:
         return EditResult(f"cannot read: {exc}", FAILED)
     if route.parse_frontmatter(current)[0] == {}:
         return EditResult(f"{path} has no frontmatter to edit", REFUSED)
-    if is_intake and gated.body is not None:
-        refusal = intake_reach_refusal(current, gated.body, gated.title)
+    if is_intake and new_body is not None:
+        refusal = intake_reach_refusal(current, new_body, new_title)
         if refusal is not None:
             return EditResult(refusal, REFUSED)
     new_text, diff = plan_edit(
-        current, title=gated.title, body=gated.body, repo=repo, path=str(path.relative_to(ws)), after=after, link=link, epic=epic
+        current, title=new_title, body=new_body, repo=repo, path=str(path.relative_to(ws)), after=after, link=link, epic=epic
     )
     if dry_run or not diff:
-        return _with_names(EditResult(diff, DONE), gated.pairs)
+        return _with_names(EditResult(diff, DONE), pairs)
     failure = _rewrite(path, runs_dir, is_intake, new_text)
-    return _with_names(EditResult(diff, DONE) if failure is None else EditResult(failure, FAILED), gated.pairs)
+    return _with_names(EditResult(diff, DONE) if failure is None else EditResult(failure, FAILED), pairs)
