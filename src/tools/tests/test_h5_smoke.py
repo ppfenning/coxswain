@@ -198,6 +198,7 @@ def _migrate_unit_text(machine: dict, path: str) -> str:
                                    str(machine["profile"]), path)
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="cox setup migrate rewrites systemd units only on Linux (cli_migrate: linux = sys.platform.startswith)")
 @pytest.mark.parametrize("umask", ["002", "022"])
 def test_setup_migrate_apply_leaves_the_rewritten_unit_at_0644(machine: dict, umask: str) -> None:
     """Done when: `cox setup migrate --apply`, run as a real child under `umask`, rewrites a chair unit whose PATH names
@@ -213,6 +214,7 @@ def test_setup_migrate_apply_leaves_the_rewritten_unit_at_0644(machine: dict, um
     assert stat.S_IMODE(laid["unit"].stat().st_mode) == 0o644
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="cox setup migrate rewrites systemd units only on Linux (cli_migrate: linux = sys.platform.startswith)")
 @pytest.mark.parametrize("umask", ["002", "022"])
 def test_setup_migrate_apply_leaves_the_rewritten_drop_in_at_0644(machine: dict, umask: str) -> None:
     """Done when: the same real child rewrites the chair unit's PATH drop-in, and it ends at exactly 0644."""
