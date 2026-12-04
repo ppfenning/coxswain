@@ -129,3 +129,35 @@ def test_the_row_lists_every_failed_id_across_checks_with_the_tail_and_log():
         "name": "unit", "passed": False, "outcome": "failed", "exit_code": 1,
         "failed": ["t/test_b.py::test_y", "t/test_b.py::test_z"], "output_tail": "FAILED t/test_b.py::test_y\n",
         "log": "checks/p1/_phase/2.log"}
+
+
+def _timed(duration, host="host-a", cmds=("pytest -q smoke",), ok=True, **extra):
+    return {"ok": ok, "result_json": {"host": host, "cmds": list(cmds), "duration_s": duration, **extra}}
+
+
+def test_the_usual_is_the_median_of_earlier_passed_timed_rows_on_this_host_and_these_commands():
+    rows = [_timed(200), _timed(240), _timed(1400), _timed(260, host="host-b"), _timed(9, ok=False),
+            _timed(9, cmds=("other",)), _timed(9, reused_from="run-1"), {"ok": True, "result_json": {"host": "host-a"}}]
+    assert lane_smoke.usual_s(rows, "host-a", ["pytest -q smoke"]) == 240.0
+
+
+def test_fewer_than_three_timed_rows_or_no_host_is_no_usual():
+    rows = [_timed(200), _timed(240)]
+    assert lane_smoke.usual_s(rows, "host-a", ["pytest -q smoke"]) is None
+    assert lane_smoke.usual_s([*rows, _timed(250)], "", ["pytest -q smoke"]) is None
+    assert lane_smoke.usual_s([], "host-a", []) is None
+
+
+def test_a_run_over_three_times_its_usual_is_slow_and_one_under_is_not():
+    assert lane_smoke.timing(1464, 240) == {"duration_s": 1464, "usual_s": 240, "slow": True}
+    assert lane_smoke.timing(700, 240)["slow"] is False
+    assert lane_smoke.timing(720, 240)["slow"] is False  # exactly three times is not over it
+    assert lane_smoke.timing(5000, None) == {"duration_s": 5000, "usual_s": None, "slow": False}
+
+
+def test_the_result_carries_the_timing_keys_only_when_the_run_was_timed():
+    smoke = lane_smoke.Smoke(True, "passed", reusable=True)
+    timed = lane_smoke.result_json("t1", ["c"], "host-a", smoke, [PASS], run_timing=lane_smoke.timing(30.5, None))
+    assert (timed["duration_s"], timed["usual_s"], timed["slow"]) == (30.5, None, False)
+    reused = lane_smoke.result_json("t1", ["c"], "host-a", smoke, [PASS], reused_from="run-1")
+    assert not {"duration_s", "usual_s", "slow"} & set(reused)

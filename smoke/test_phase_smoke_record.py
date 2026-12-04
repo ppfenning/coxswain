@@ -61,6 +61,7 @@ def test_a_test_that_fails_once_and_passes_on_the_serial_rerun_is_named_under_fl
     result = _smoke_result(sandbox, row["run_id"])
     assert result["flakes"] == ["test_record.py::test_flaky"], result
     assert result["failed"] == [] and result["reason"] == "", result
+    assert isinstance(result["duration_s"], int | float) and result["slow"] is False, result  # timed, no usual yet
     (check,) = result["checks"]
     assert check["passed"] is True and check["flaky"] == ["test_record.py::test_flaky"], check
     assert "test_record.py::test_flaky passed on serial rerun" in check["note"], check

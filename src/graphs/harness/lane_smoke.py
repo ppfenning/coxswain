@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from statistics import median
 from typing import Literal, cast
 
 from harness.checks import is_harness_fault, quarantine_reason
@@ -86,12 +87,38 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
     return Smoke(False, "failed", prefix + reason, harness_fault=is_harness_fault(reason))
 
 
+SLOW_FACTOR = 3  # a run is slow when it took more than this many times its host's usual
+USUAL_MIN_ROWS = 3  # earlier timed runs a host needs before it has a usual
+
+
+def usual_s(rows: Sequence[Mapping[str, object]], host: str, cmds: Sequence[str]) -> float | None:
+    """The median `duration_s` of earlier passed, non-reused `smoke` rows run on `host` with exactly `cmds`, or None
+    when fewer than three have one. No host has no usual."""
+    times = [
+        float(d)
+        for row in rows
+        for result in [row.get("result_json")]
+        if host and row.get("ok") in (1, True) and isinstance(result, Mapping) and not result.get("reused_from")
+        and result.get("host") == host and result.get("cmds") == list(cmds)
+        for d in [result.get("duration_s")]
+        if isinstance(d, int | float) and not isinstance(d, bool)
+    ]
+    return float(median(times)) if len(times) >= USUAL_MIN_ROWS else None
+
+
+def timing(duration_s: float, usual: float | None) -> dict[str, object]:
+    """A run's timing as the `smoke` row keeps it: `duration_s`, `usual_s`, and `slow`, true only when a usual exists
+    and the run took more than three times it. Information only: it never says whether the smoke passed."""
+    return {"duration_s": duration_s, "usual_s": usual, "slow": usual is not None and duration_s > SLOW_FACTOR * usual}
+
+
 def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results: Sequence[Mapping[str, object]],
-                reused_from: str = "") -> dict[str, object]:
+                reused_from: str = "", run_timing: Mapping[str, object] | None = None) -> dict[str, object]:
     """The `smoke` row's result: the tip, commands and host it ran on (what `reusable` matches on), the reason,
     whether it is a harness fault and whether it may be reused, and each check as `{name, passed, outcome, exit_code}`
     plus its `output_tail`, `failed`, `flaky`, `note` and `log` when it has them. `flakes` and `failed` list every
-    flaky and every failed id across the checks."""
+    flaky and every failed id across the checks. `run_timing` (`timing`) adds `duration_s`, `usual_s` and `slow`; a
+    reused row has none."""
     return {
         "tip": tip,
         "cmds": list(cmds),
@@ -103,6 +130,7 @@ def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results:
         "failed": [i for r in results for i in _ids(r.get("failed"))],
         "checks": [_check_row(r) for r in results],
         **({"reused_from": reused_from} if reused_from else {}),
+        **(dict(run_timing) if run_timing else {}),
     }
 
 
