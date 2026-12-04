@@ -28,7 +28,7 @@ _SCOPE_QUARANTINE = {"task_id": "p", "initiative": "m", "cause": "scope", "harne
 def _facts(**overrides) -> Facts:
     base = {
         "lease": {"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [],
@@ -105,7 +105,7 @@ def test_a_quarantined_unstarted_initiative_launches_no_epic_and_the_lane_goes_t
 
 def test_a_hard_stop_returns_lands_and_needs_chair_and_no_launches():
     facts = _facts(
-        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5},
         approved=[_approved("t1")],
         initiatives=[_initiative("i"), _initiative("j")],
         quarantines=[
@@ -120,20 +120,9 @@ def test_a_hard_stop_returns_lands_and_needs_chair_and_no_launches():
     ]
 
 
-def test_go_degraded_blocks_every_launch_but_keeps_lands_and_needs_chair():
-    facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": True},
-        approved=[_approved("t1")],
-        initiatives=[_initiative("i")],
-        quarantines=[{"task_id": "p", "initiative": "m", "cause": "scope", "harness_failures": 0}],
-        intake=["n1", "n2"],
-    )
-    assert _kinds(plan_tick(facts)) == ["land_phase", "needs_chair"]
-
-
 def test_launch_cap_keeps_the_first_relaunches_in_order_and_drops_the_paired_clear_of_the_rest():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 2},
         initiatives=[_initiative("a"), _initiative("b"), _initiative("c")],
         run_exited={"a": True, "b": True, "c": True},
     )
@@ -172,7 +161,7 @@ def test_relaunches_stop_at_the_free_lanes_of_this_machine():
 
 def test_a_harness_retry_counts_against_the_launch_cap():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1},
         quarantines=[
             {"task_id": "q1", "initiative": "a", "cause": "harness", "harness_failures": 1, "has_patch": False, "rescue_failed": False},
             {"task_id": "q2", "initiative": "b", "cause": "harness", "harness_failures": 1, "has_patch": False, "rescue_failed": False},
@@ -199,13 +188,13 @@ def _staling(monkeypatch, actions: list[dict]) -> None:
 
 def test_a_rescue_counts_against_the_launch_cap(monkeypatch):
     _recovering(monkeypatch, [_RESCUE, _RETRY])
-    facts = _facts(limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False})
+    facts = _facts(limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1})
     assert plan_tick(facts) == [{**_RESCUE, "epoch": 7}]
 
 
 def test_a_rescue_is_dropped_at_the_hard_stop_while_needs_chair_passes(monkeypatch):
     _recovering(monkeypatch, [_RESCUE, _NEEDS_CHAIR_BARE])
-    facts = _facts(limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False})
+    facts = _facts(limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5})
     assert plan_tick(facts) == [{**_NEEDS_CHAIR_BARE, "epoch": 7}]
 
 
@@ -216,10 +205,10 @@ _RELAUNCH = {"kind": "relaunch", "initiative": "a"}
 def test_a_tune_lanes_is_kept_at_the_hard_stop_and_is_not_counted_against_the_launch_cap(monkeypatch):
     _recovering(monkeypatch, [_RELAUNCH, _RETRY])
     monkeypatch.setattr("agent_tools.chair_plan.plan_tune", lambda facts, now: [_TUNE])
-    stopped = _facts(limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False})
+    stopped = _facts(limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 1})
     held = [a for a in plan_tick(stopped, _NOW) if a["kind"] != "housekeeping"]
     assert held == [{**_TUNE, "epoch": 7}]
-    capped = _facts(limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False})
+    capped = _facts(limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1})
     kinds = [a["kind"] for a in plan_tick(capped, _NOW)]
     assert (kinds.count("tune_lanes"), kinds.count("relaunch") + kinds.count("retry")) == (1, 1)
 
@@ -234,7 +223,7 @@ def test_a_stale_to_draft_passes_through_uncounted_while_a_retry_is_capped_norma
     _recovering(monkeypatch, [_RETRY])
     _staling(monkeypatch, [_STALE])
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1},
         last_housekeeping_at="2026-09-27T11:00:00+00:00",
     )
     assert plan_tick(facts, _NOW) == [{**_STALE, "epoch": 7}, {**_RETRY, "epoch": 7}]
@@ -244,7 +233,7 @@ def test_a_stale_to_draft_is_kept_at_the_hard_stop_alongside_needs_chair(monkeyp
     _recovering(monkeypatch, [{"kind": "relaunch", "initiative": "a"}, _RETRY, _NEEDS_CHAIR_BARE])
     _staling(monkeypatch, [_STALE])
     facts = _facts(
-        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5},
         last_housekeeping_at="2026-09-27T11:00:00+00:00",
     )
     assert plan_tick(facts, _NOW) == [{**_STALE, "epoch": 7}, {**_NEEDS_CHAIR_BARE, "epoch": 7}]
@@ -583,7 +572,7 @@ def test_a_remote_candidate_plans_only_needs_chair_regardless_of_usr1_sent():
 
 def test_a_stalled_run_passes_through_plan_tick_uncounted_at_the_hard_stop():
     facts = _facts(
-        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 0, "go_degraded": False},
+        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 0},
         stall_candidates=[_stall_candidate()],
         last_housekeeping_at="2026-09-27T11:00:00+00:00",
     )
@@ -701,13 +690,13 @@ def test_plan_tick_stamps_the_idle_stall_action_with_the_lease_epoch():
 
 
 def test_the_idle_stall_action_passes_the_hard_stop_and_a_zero_launch_cap():
-    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 0, "go_degraded": False}
+    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 0}
     facts = _facts(limits=limits, idle_stall=_idle_inputs(), last_housekeeping_at=_QUIET_HOUSEKEEPING)
     assert [a["cause"] for a in plan_tick(facts, _NOW)] == ["idle_stall"]
 
 
 def test_the_idle_stall_action_is_not_counted_against_the_launch_cap():
-    limits = {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False}
+    limits = {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 2}
     facts = _facts(
         limits=limits,
         initiatives=[_initiative("a"), _initiative("b"), _initiative("c")],
@@ -727,7 +716,7 @@ def test_the_idle_stall_action_is_not_counted_against_the_launch_cap():
 
 def test_free_lanes_is_the_launch_cap_minus_kept_launches_when_the_cap_binds():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 3, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 3},
         dispatch={"max_in_flight": 9, "live_runs": 0, "hosts": []},
         initiatives=[_initiative("a"), _unstarted("b"), _unstarted("c"), _unstarted("d")],
         run_exited={"a": True},
@@ -761,7 +750,7 @@ def test_free_lanes_is_max_in_flight_minus_live_minus_kept_when_dispatch_binds()
 
 def test_dispatch_lanes_are_counted_after_the_kept_launches():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5},
         dispatch={"max_in_flight": 3, "live_runs": 0, "hosts": []},
         initiatives=[_initiative("a"), _unstarted("b"), _unstarted("c"), _unstarted("d")],
         run_exited={"a": True},
@@ -789,7 +778,6 @@ def test_launch_cap_is_zero_when_a_smoke_hold_is_present():
         "weekly_fraction": 0.1,
         "hard_stop_fraction": 0.9,
         "launch_cap": 3,
-        "go_degraded": False,
         "smoke_hold": {
             "land": {"repo": "r", "pr": 1, "commit": "abc123"},
             "failing_command": ["pytest", "-q"],
@@ -806,7 +794,6 @@ def test_launch_cap_is_unaffected_when_smoke_hold_is_none():
         "weekly_fraction": 0.1,
         "hard_stop_fraction": 0.9,
         "launch_cap": 3,
-        "go_degraded": False,
         "smoke_hold": None,
     }
     assert _launch_cap(limits) == 3
@@ -814,7 +801,7 @@ def test_launch_cap_is_unaffected_when_smoke_hold_is_none():
 
 def test_a_negative_launch_cap_launches_nothing():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": -1, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": -1},
         initiatives=[_initiative("a"), _initiative("b")],
     )
     assert plan_tick(facts) == []
@@ -842,7 +829,7 @@ _NEEDS_CHAIR = [{"kind": "needs_chair", "initiative": "m", "task_id": "p", "caus
 
 def test_needs_chair_passes_through_at_the_hard_stop():
     facts = _facts(
-        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5},
         quarantines=[_SCOPE_QUARANTINE],
     )
     assert plan_tick(facts) == _NEEDS_CHAIR
@@ -850,7 +837,14 @@ def test_needs_chair_passes_through_at_the_hard_stop():
 
 def test_needs_chair_passes_through_under_go_degraded():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": True},
+        limits={
+            "hard_stop": False,
+            "weekly_fraction": 0.5,
+            "hard_stop_fraction": 0.9,
+            "launch_cap": 5,
+            "tier_ceiling": "standard",
+            "effort_ceiling": "high",
+        },
         quarantines=[_SCOPE_QUARANTINE],
     )
     assert plan_tick(facts) == _NEEDS_CHAIR
@@ -901,7 +895,7 @@ def _login_host(name: str, login_ok: bool | None = None, checked_at: str | None 
 
 def test_needs_chair_login_lapsed_passes_through_at_the_hard_stop():
     facts = _facts(
-        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        limits={"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5},
         login_hosts=[_login_host("host-a", login_ok=False, checked_at=_NOW.isoformat())],
     )
     assert plan_tick(facts) == [{"kind": "needs_chair", "host": "host-a", "cause": "login_lapsed", "epoch": 7}]
@@ -1296,7 +1290,7 @@ def test_a_naive_last_beat_is_not_lost():
 
 
 def test_a_dead_pid_at_the_hard_stop_reaches_the_chair_as_a_lost_run_does():
-    stop = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False}
+    stop = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5}
     assert plan_tick(_remote(pid_probe=_probe(False, 11), limits=stop), _NOW) == plan_tick(
         _remote(lost_runs={"a": "a-3"}, limits=stop), _NOW
     )
@@ -1476,7 +1470,7 @@ def test_a_widened_task_loses_its_needs_chair_and_a_sibling_task_keeps_its_own()
 def test_a_widen_ticket_is_not_counted_against_the_launch_cap_and_takes_its_tasks_retry_with_it():
     harness = {"cause": "harness", "harness_failures": 1, "has_patch": False, "rescue_failed": False}
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1},
         quarantines=[
             {"task_id": "t1", "initiative": "b", **harness},
             {"task_id": "t2", "initiative": "a", **harness},
@@ -1564,7 +1558,7 @@ def test_closing_leaves_the_facts_unchanged_and_absent_facts_plan_nothing():
 
 
 def test_a_close_initiative_is_stamped_and_survives_the_hard_stop():
-    stopped_limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False}
+    stopped_limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5}
     open_tick = _facts(todo_initiatives=[_todo("i", "done")])
     stopped = _facts(todo_initiatives=[_todo("i", "done")], limits=stopped_limits)
     assert plan_tick(open_tick) == [{**_closing("i", "done"), "epoch": 7}]
