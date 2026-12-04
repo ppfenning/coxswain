@@ -79,7 +79,7 @@ def test_a_child_that_ignores_sigterm_is_killed_after_the_grace():
         assert stubborn.stdout is not None and stubborn.stdout.readline().strip() == "ready"
         me = os.getpid()
         unit_children.stop_children(grace=0.5, ps=lambda: f"{stubborn.pid} {me} {stubborn.pid}\n", leader=lambda: True)
-        stubborn.wait(timeout=10)  # on a loaded host the SIGKILL can land after stop_children's one-second reap window
+        stubborn.wait(timeout=10)  # on a loaded host the SIGKILL can land after the call's own one-second reap window
         assert _gone(stubborn.pid)
     finally:
         stubborn.kill()
