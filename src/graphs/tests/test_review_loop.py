@@ -157,3 +157,13 @@ def test_a_revision_declares_no_surfaces_so_its_checkpoint_never_stops_it_for_an
     task = review_loop.revision_task(1, output)
     assert task["surfaces"] == []
     assert _files_outside_surfaces(["src/app.py", "src/other.py", "smoke/test_app.py"], task["surfaces"]) == []
+
+
+def test_a_held_approve_with_findings_still_tells_the_builder_which_tests_are_red():
+    approve = {"phase": "p1", "verdict": "approve", "reason": "fine",
+               "review": {"findings": [{"detail": "rename the helper", "file": "lib/a.py"}]}}
+    red = {"verdict": "failed", "checks": [{"failed_tests": ["smoke/a.py::t1", "smoke/b.py::t2"]}]}
+    held = review_loop.held_by_smoke(approve, red)
+    body = str(review_loop.revision_task(1, dict(held))["body"])
+    assert "make these tests pass: smoke/a.py::t1, smoke/b.py::t2" in body
+    assert "- lib/a.py: rename the helper" in body

@@ -116,7 +116,7 @@ from harness import (
 )
 from harness.artifacts import mark_missing, scrub_tails, step_artifacts, tail_secrets
 from harness.check_gate import repo_gate_lock, tree_gate_checks
-from harness.checks import run_checks
+from harness.checks import named_test_ids, run_checks
 from harness.digest import build_digest
 from harness.epic_branches import LIFECYCLE, PhaseRunner, checks_env
 from harness.epic_build import (
@@ -827,16 +827,16 @@ SMOKE_SCRATCH = "@smoke"  # the smoke's scratch name: `@` keeps it apart from ev
 
 
 def _named_in_full(run_dir: Path, result: dict[str, object]) -> dict[str, object]:
-    """Edge. A failed check result with `failed_ids` read from its whole log (`log`, under `run_dir`), which is the run's
-    artifact: its `output_tail` keeps only the last 2000 characters, so a run with many failures would name some."""
+    """Edge. A failed check result with `failed_ids`: the test ids `checks.named_test_ids` reads from its whole log
+    (`log`, under `run_dir`, the run's artifact), else from its `output_tail`, which keeps only the last 2000 characters."""
+    if result.get("passed") is True:
+        return result
     log = result.get("log")
-    if result.get("passed") is True or not isinstance(log, str) or not log:
-        return result
     try:
-        text = (run_dir / log).read_text(encoding="utf-8", errors="replace")
+        text = (run_dir / log).read_text(encoding="utf-8", errors="replace") if isinstance(log, str) and log else ""
     except OSError:
-        return result
-    return {**result, "failed_ids": lane_smoke.named_test_ids(text)}
+        text = ""
+    return {**result, "failed_ids": named_test_ids(text or str(result.get("output_tail") or ""))}
 
 
 def _smoke(lane: Lane, tip: str, round_: int) -> bool:
@@ -859,8 +859,9 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     started = lane.now()
     with lane.store_lock:
         earlier_rows = store_phases.smoke_rows(lane.conn, c.initiative, c.phase)
+        host_rows = store_phases.smoke_rows_on_host(lane.conn, c.worker)
     prior = lane_smoke.reusable(earlier_rows, tip, cmds, c.worker)
-    usual = lane_smoke.usual_s(earlier_rows, c.worker)
+    usual = lane_smoke.usual_s(host_rows, c.worker)
     took = 0.0
     results: list[dict[str, object]] = []
     if prior is not None:

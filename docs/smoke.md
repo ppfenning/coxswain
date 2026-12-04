@@ -259,8 +259,8 @@ facts:
   which the row names as `log`. A
   failure whose tests all pass on one immediate serial re-run (`checks.run_checks`) is recorded as flaky, naming them,
   and does not finish the phase. A failure that names its tests and fails again goes to the phase review as evidence,
-  and an approve of that round is held as a revise. A smoke over three times the median of this phase's earlier passed
-  smokes on the same host is marked `slow` on its row and logged as `slow on host <name>` in the run log. The first smoke of a phase on a host is never `slow`. The whole `pytest -q -rs smoke` is in its initiative level. An old-model task reads the file as
+  and an approve of that round is held as a revise whose revision task opens with the failing test ids. A smoke over
+  three times the median of the passed smokes the same host ran, of any phase, is marked `slow` on its row and logged as `slow on host <name>` in the run log. A host with no passed smoke on record never has a `slow` one. The whole `pytest -q -rs smoke` is in its initiative level. An old-model task reads the file as
   one flat list, as before levels, and so still runs `pytest -q -rs smoke` in its own checks. A lane host with docker
   runs it against its own container. A host with no docker on PATH skips it and prints the reason. A host whose
   `docker` is on PATH but whose daemon does not answer fails, because that is a host fault a skip would hide. Set

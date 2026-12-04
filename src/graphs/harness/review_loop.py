@@ -177,7 +177,8 @@ def held_by_smoke(result: Mapping[str, object], smoke: Mapping[str, object]) -> 
     checks = [c for c in cast("list[object]", smoke.get("checks") or []) if isinstance(c, Mapping)]
     tests = [str(t) for c in checks for t in cast("list[object]", c.get("failed_tests") or [])]
     named = ", ".join(tests) if tests else "see the smoke row"
-    return {**result, "verdict": "revise", "reason": f"the phase smoke is red at this tip, so the approve is held: {named}"}
+    return {**result, "verdict": "revise", "smoke_failed": tests,
+            "reason": f"the phase smoke is red at this tip, so the approve is held: {named}"}
 
 
 def revision_id(phase: str, number: int) -> str:
@@ -237,7 +238,9 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
     passing. The next review round judges whether it went beyond what was asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
-    asks = _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
+    red = [str(t) for t in cast("list[object]", reviewer_output.get("smoke_failed") or [])]
+    held = ([f"the phase smoke is red at this tip; make these tests pass: {', '.join(red)}"] if red else [])
+    asks = [*held, *_asks(reviewer_output)] or [_text(reviewer_output.get("reason")) or "see the review"]
     body = "\n".join([
         f"Review round {number} of phase {phase} asked for one revision of the phase branch.",
         *([f"\nThe phase's goal: {goal}"] if goal else []),

@@ -519,7 +519,9 @@ def test_a_phase_smoke_failing_in_a_named_test_records_it_and_goes_to_the_review
         encoding="utf-8")
     sandbox.git(repo.path, "add", ".agent-checks")
     sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
-    answers = _answers({"t1": 1, "t2": 1, "t3": 1})
+    # The approving reviewer lists a finding, the ordinary case: the held revision must still name the red test.
+    finding = {"charter_principle": "fat", "file": "notes/t1.txt", "detail": "trim the note"}
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review={**APPROVE, "findings": [finding]})
     answers["build@p1-rev-1"] = {"patch": plan.new_file_patch("fixed.txt", "fixed"), "summary": "fixed",
                                  "files_touched": ["fixed.txt"], "commands_run": []}
     launchable.scripted(answers)
@@ -541,6 +543,10 @@ def test_a_phase_smoke_failing_in_a_named_test_records_it_and_goes_to_the_review
     assert second["reason"] == "" and second["reviewable"] is False, second
     assert _reviews(sandbox, row["run_id"]) == ["phase/review/1", "phase/review/2"]
     assert "review round 1" in _run_log(sandbox, row["run_id"]) and ": revise" in _run_log(sandbox, row["run_id"])
+    (rounds,) = _owner(sandbox, "SELECT revision_json::text FROM review_rounds WHERE initiative = %s "
+                                "ORDER BY decided_at LIMIT 1", args=(INITIATIVE,))[0]
+    body = json.loads(rounds[0])["body"]
+    assert "make these tests pass: wired_check.py::test_wired" in body and "trim the note" in body, body
 
 
 def test_a_phase_smoke_failing_a_test_that_passes_on_the_serial_rerun_is_recorded_as_flaky_and_spends_no_round(lane_machine):
@@ -574,8 +580,8 @@ def test_a_phase_smoke_failing_a_test_that_passes_on_the_serial_rerun_is_recorde
 
 
 def test_a_phase_smoke_over_three_times_the_hosts_usual_time_is_marked_slow_and_logged_on_the_host(lane_machine):
-    """An earlier passed smoke of the phase on this host took 0.01 s, so this one (a one-second check) is slow: its
-    row says so beside the usual time, the run log names the host, and the verdict is left as it is."""
+    """An earlier passed smoke of another phase on this host took 0.01 s, so this phase's first smoke (a one-second
+    check) is slow: its row says so beside the usual time, the run log names the host, and the verdict is left as it is."""
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     (repo.path / ".agent-checks").write_text("# level: phase\nsleep 1\n", encoding="utf-8")
     sandbox.git(repo.path, "add", ".agent-checks")
@@ -585,7 +591,7 @@ def test_a_phase_smoke_over_three_times_the_hosts_usual_time_is_marked_slow_and_
                     "result_json, finished_at, started_at, subject_sha, worker, claim_epoch, cost_usd, artifacts_json) "
                     "VALUES ('earlier-run', 'phase/smoke/1', %s, %s, '', 'smoke', 1, 1, 'passed', %s::jsonb, "
                     "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'earlier', %s, 0, 0, '[]')",
-           args=(INITIATIVE, PHASE, earlier, name))
+           args=("other-initiative", "other-phase", earlier, name))
     launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
     out = Worker(sandbox, env, "once", "--name", name).finished()
 

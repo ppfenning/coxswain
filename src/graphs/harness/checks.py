@@ -48,6 +48,7 @@ __all__ = [
     "flaky_note",
     "for_level",
     "is_harness_fault",
+    "named_test_ids",
     "old_model_checks",
     "output_excerpt",
     "outside_surface_files",
@@ -411,19 +412,22 @@ def _kill_and_collect(proc: subprocess.Popen[str], first: subprocess.TimeoutExpi
     return collected if collected else _text(first.stdout) + _text(first.stderr)
 
 
-_FAILED_ID_RE = re.compile(r"^FAILED (\S+::.*?)(?: - .*)?$", re.MULTILINE)
+_NAMED_ID_RE = re.compile(r"^(?:FAILED|ERROR) (\S+::.*?)(?: - .*)?$", re.MULTILINE)
 _COMMAND_SEPARATOR_RE = re.compile(r"&&|\|\||;|\|")
 _PYTEST_ERROR_RE = re.compile(r"^ERROR ", re.MULTILINE)
 
 
+def named_test_ids(output: str) -> list[str]:
+    """Node ids from pytest `FAILED <id>` and `ERROR <id>` lines (`-rfE`), in order and unique: what a smoke row names."""
+    return list(dict.fromkeys(_NAMED_ID_RE.findall(output)))
+
+
 def failed_test_ids(output: str) -> list[str]:
-    """Node ids from pytest `FAILED <id>` lines, in order and unique; `[]` when any `ERROR` line is present.
+    """`named_test_ids`, or `[]` when any `ERROR` line is present.
 
     An error (collection, fixture setup) is not a test a rerun by id can cover, so it forbids the rerun.
     """
-    if _PYTEST_ERROR_RE.search(output):
-        return []
-    return list(dict.fromkeys(_FAILED_ID_RE.findall(output)))
+    return [] if _PYTEST_ERROR_RE.search(output) else named_test_ids(output)
 
 
 def serial_rerun_cmd(cmd: str, ids: Sequence[str]) -> str | None:

@@ -50,6 +50,7 @@ __all__ = [
     "rollup_rows",
     "set_run",
     "smoke_rows",
+    "smoke_rows_on_host",
     "store_now",
     "suite_rows",
     "task_attempt_rows",
@@ -483,6 +484,19 @@ def smoke_rows(conn: Connection, initiative: str, phase: str, run_id: str = "") 
     """Edge. The phase's `smoke` step rows, of every run or only `run_id`'s, as {run_id, round, ok, verdict,
     subject_sha, result_json (decoded), finished_at, worker}, oldest first."""
     return _kind_rows(conn, "smoke", initiative, phase, run_id)
+
+
+def smoke_rows_on_host(conn: Connection, host: str, limit: int = 50) -> list[Row]:
+    """Edge. The newest `limit` passed `smoke` step rows `host` (the `worker` column) wrote, of every initiative and
+    phase, in the shape `smoke_rows` gives, oldest first: the baseline `lane_smoke.usual_s` takes its median over."""
+    p = conn.dialect.placeholder
+    columns = ("run_id", "round", "ok", "verdict", "subject_sha", "result_json", "finished_at", "worker")
+    rows = conn.query_all(
+        f"SELECT {', '.join(columns)} FROM step_results WHERE kind = {p} AND ok = 1 AND worker = {p} "
+        f"ORDER BY finished_at DESC, run_id DESC, step DESC LIMIT {int(limit)}",
+        ("smoke", host),
+    )
+    return [{**dict(zip(columns, r, strict=True)), "result_json": json_load(r[5])} for r in reversed(rows)]
 
 
 def task_attempt_rows(conn: Connection, initiative: str, phase: str, task: str) -> list[Row]:

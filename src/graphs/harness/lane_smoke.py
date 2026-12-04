@@ -23,14 +23,14 @@ that could not run, `checks.is_harness_fault`) goes back to the queue once; a se
 `failed`.
 
 A row also records how long the smoke took (`duration_s`) against the usual time (`usual_s`: the median of this phase's
-earlier passed smokes on the same host), and `slow` when that is over three times it. The lane logs a `slow on host`
+recent passed smokes on the same host, of any phase), and `slow` when that is over three times it. The lane logs a `slow on host`
 line naming the host: a load or Docker problem on the machine, which says nothing of the phase and changes no verdict.
-The first smoke of a phase on a host has no usual time, so it is never `slow`.
+A host with no passed smoke on record has no usual time, so its first is never `slow`. The flag stays on the smoke row,
+keyed by `host` (the worker's name): the store has no per-host field for it.
 """
 
 from __future__ import annotations
 
-import re
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -38,7 +38,7 @@ from typing import Literal
 
 from harness.checks import is_harness_fault, quarantine_reason
 
-__all__ = ["Smoke", "named_test_ids", "outcome", "result_json", "reusable", "skips_only", "slow", "usual_s"]
+__all__ = ["Smoke", "failing_tests", "outcome", "result_json", "reusable", "skips_only", "slow", "usual_s"]
 
 Verdict = Literal["passed", "failed", "none", "reused"]
 _PREFIX = "the phase smoke failed: "
@@ -61,22 +61,11 @@ class Smoke:
     flaky: tuple[str, ...] = ()
 
 
-_NAMED_RE = re.compile(r"^(?:FAILED|ERROR) (\S+::.*?)(?: - .*)?$", re.MULTILINE)
-
-
-def named_test_ids(output: str) -> list[str]:
-    """Node ids from pytest `FAILED <id>` and `ERROR <id>` lines (`-rfE`), in order and unique. Unlike
-    `checks.failed_test_ids`, an error does not hide the failures: a rerun by id is `run_checks`'s concern, naming is not."""
-    return list(dict.fromkeys(_NAMED_RE.findall(output)))
-
-
 def failing_tests(result: Mapping[str, object]) -> list[str]:
-    """The test ids a failed check names: `failed_ids` when the lane read them from the check's full log (the
-    `output_tail` keeps only the last 2000 characters), else the ones its `output_tail` names; `[]` when it names none."""
-    if result.get("passed") is True:
-        return []
+    """The test ids a failed check names: its `failed_ids`, which the lane read from the check's full log
+    (`phase_lane._named_in_full`); `[]` for a passed check or one that names none."""
     ids = result.get("failed_ids")
-    return [str(t) for t in ids] if isinstance(ids, list) and ids else named_test_ids(str(result.get("output_tail") or ""))
+    return [] if result.get("passed") is True or not isinstance(ids, list) else [str(t) for t in ids]
 
 
 def _flaky(results: Sequence[Mapping[str, object]]) -> tuple[str, ...]:
@@ -87,13 +76,13 @@ def _listed(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-def slow(duration_s: float, usual: float, factor: float = SLOW_FACTOR) -> bool:
-    """Whether a smoke of `duration_s` took more than `factor` times the `usual` seconds; never without a usual time."""
-    return usual > 0 and duration_s > factor * usual
+def slow(duration_s: float, usual: float) -> bool:
+    """Whether a smoke of `duration_s` took more than `SLOW_FACTOR` times the `usual` seconds; never without a usual time."""
+    return usual > 0 and duration_s > SLOW_FACTOR * usual
 
 
 def usual_s(rows: Sequence[Mapping[str, object]], host: str) -> float:
-    """The median `duration_s` of the passed smokes `host` ran in `rows` (stored `smoke` rows); 0 with none. A reused
+    """The median `duration_s` of the passed smokes `host` ran in `rows` (stored `smoke` rows, of any phase); 0 with none. A reused
     row ran nothing, and a row that recorded no duration says nothing."""
     seen = [float(d) for r in rows
             if r.get("ok") in (1, True) and isinstance(res := r.get("result_json"), Mapping)

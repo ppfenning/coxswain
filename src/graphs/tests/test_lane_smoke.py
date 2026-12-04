@@ -98,8 +98,8 @@ def test_a_pass_of_9_with_126_skipped_on_a_host_without_docker_is_never_reused_o
 
 SUMMARY = "FAILED smoke/test_a.py::test_one - assert 1 == 2\nFAILED smoke/test_b.py::test_two\n1 failed, 203 passed in 3.0s\n"
 NAMED = {"name": "smoke", "cmd": "pytest -q -rfEs smoke", "passed": False, "outcome": "failed", "exit_code": 1,
-         "output_tail": SUMMARY}
-UNNAMED = {**NAMED, "output_tail": "1 failed, 203 passed, 8 deselected in 1464.42s\n"}  # what `-rs` printed
+         "output_tail": SUMMARY, "failed_ids": ["smoke/test_a.py::test_one", "smoke/test_b.py::test_two"]}
+UNNAMED = {**NAMED, "output_tail": "1 failed, 203 passed, 8 deselected in 1464.42s\n", "failed_ids": []}  # what `-rs` printed
 
 
 def test_a_failure_naming_its_tests_is_reviewable_and_its_row_carries_the_ids_and_the_tail():
