@@ -122,7 +122,13 @@ def _in(path: str, *texts: str) -> list[tuple[str, str]]:
 
 
 def test_missing_commands_lists_the_phrases_no_line_holds():
-    lines = _in("cli.py", 'sub.add_parser("worker service install")', "def other(): pass")
+    lines = _in(
+        "cli.py",
+        'sub.add_parser("worker")',
+        'sub.add_parser("service")',
+        'sub.add_parser("install")',
+        "def other(): pass",
+    )
     assert missing_commands(["cox worker service install", "cox chair queue stop"], lines) == ("cox chair queue stop",)
 
 
@@ -130,7 +136,17 @@ def test_missing_commands_needs_whole_words_in_order():
     phrase = "cox worker service install"
     assert missing_commands([phrase], _in("a.py", "service worker install")) == (phrase,)
     assert missing_commands([phrase], _in("a.py", "worker service installer")) == (phrase,)
-    assert missing_commands([phrase], _in("a.py", "worker, then service, then install")) == ()
+    assert missing_commands([phrase], _in("a.py", "worker, then service, then install")) == (phrase,)
+
+
+def test_a_docstring_naming_the_words_is_not_registration():
+    lines = _in("store_ddl_0020.py", "`workers` is one row per worker service, written")
+    assert missing_commands(["cox worker service"], lines) == ("cox worker service",)
+
+
+def test_quoted_words_on_separate_lines_are_registration():
+    lines = _in("cli.py", "'worker'", '"service"', '"install"')
+    assert missing_commands(["cox worker service install"], lines) == ()
 
 
 STORE_CLI = _in(

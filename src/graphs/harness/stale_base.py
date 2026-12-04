@@ -117,11 +117,14 @@ def used_commands(body: str) -> tuple[str, ...]:
 
 
 def _word_pattern(word: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![\w-]){re.escape(word)}(?![\w-])")
+    return re.compile(rf"""(?<![\w-])["']{re.escape(word)}["'](?![\w-])""")
 
 
 def _file_holds(words: Sequence[str], lines: Iterable[str]) -> bool:
-    """True when the words, whole and in order, are found walking `lines` once; a line may hold several."""
+    """True when each word, as a quoted string literal and in order, is found walking `lines` once.
+
+    Only a quoted word is registration evidence; the same word in prose or a docstring does not count.
+    """
     patterns = [_word_pattern(w) for w in words]
     seen = 0
     for line in lines:
@@ -134,8 +137,9 @@ def _file_holds(words: Sequence[str], lines: Iterable[str]) -> bool:
 def missing_commands(phrases: Iterable[str], lines: Iterable[tuple[str, str]]) -> tuple[str, ...]:
     """The phrases no file holds. `lines` are (path, text) pairs in file order.
 
-    A file holds a phrase when it has every word after the program name, whole and in order, though not necessarily
-    on one line: nested commands are registered on separate lines (`add_parser("host")`, then `add_parser("beat")`).
+    A file holds a phrase when it has every word after the program name as a quoted string literal, in order, though
+    not necessarily on one line; prose and docstrings do not count. Nested commands are registered on separate lines
+    (`add_parser("host")`, then `add_parser("beat")`).
     """
     by_file: dict[str, list[str]] = {}
     for path, text in lines:

@@ -176,7 +176,9 @@ def test_a_patch_empty_build_using_a_command_no_file_holds_is_the_ticket_s(repo,
 
 
 def test_a_patch_empty_build_naming_a_command_a_tracked_file_holds_stays_no_work(repo, cart, tmp_path) -> None:
-    # check.py holds the line `import pathlib`, so the words after the program name are in a tracked file.
+    (repo / "held_stub.py").write_text('add_parser("import")\nadd_parser("pathlib")\n', encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "held command", cwd=repo)
     work = _command_task("Add `cox import pathlib` to the installer.")
     store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
     runner = FailingBuild("node 'build' failed: patch_empty")
@@ -206,6 +208,22 @@ def test_a_patch_empty_build_using_a_nested_command_the_cli_registers_stays_no_w
     assert entry["kind"] == "no_work"
     attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
     assert attempt[0] == "no_work"
+
+
+def test_a_patch_empty_build_naming_a_command_only_a_docstring_mentions_is_the_ticket_s(repo, cart, tmp_path) -> None:
+    (repo / "ddl_stub.py").write_text('"""`workers` is one row per worker service."""\n', encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "prose only", cwd=repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check the units that `cox worker service` writes.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-prose-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "stale_base"
+    assert entry["reason"].startswith("missing target:")
+    assert "cox worker service" in entry["reason"]
+    assert runner.builds == 1
 
 
 def test_a_command_named_only_in_docs_is_still_missing_from_the_base(repo, cart, tmp_path) -> None:
