@@ -12,21 +12,24 @@ import pytest
 
 from smoke import plan
 
-TEST_FILE = "tests/test_seam.py"
 REFUSAL = "The H10 check (docs/hardening.md) refused a patched seam added to a test"
 
 
 @pytest.mark.parametrize(
-    "number, seam",
-    [(1, '    monkeypatch.setattr(mod, "x", 1)'), (2, '    with mock.patch("mod.x", 1):')],
-    ids=["monkeypatch", "mock-patch"],
+    "number, test_file, seam",
+    [
+        (1, "tests/test_seam.py", '    monkeypatch.setattr(mod, "x", 1)'),
+        (2, "tests/test_seam.py", '    with mock.patch("mod.x", 1):'),
+        (3, "src/graphs/tests/support.py", '    monkeypatch.setattr(mod, "x", 1)'),
+    ],
+    ids=["monkeypatch", "mock-patch", "nested-tests-folder"],
 )
-def test_a_build_that_adds_a_patched_seam_to_a_test_is_refused_before_review(launchable, repo, number, seam):
+def test_a_build_that_adds_a_patched_seam_to_a_test_is_refused_before_review(launchable, repo, number, test_file, seam):
     sandbox = launchable.sandbox
     run_id = f"h10-{number}"
     result = sandbox.home / f"{run_id}.result.json"
-    patch = plan.new_file_patch(TEST_FILE, seam)
-    responses = plan.scripted_epic_responses(patch, [TEST_FILE])
+    patch = plan.new_file_patch(test_file, seam)
+    responses = plan.scripted_epic_responses(patch, [test_file])
     argv = [str(sandbox.install.python), str(sandbox.install.root / "shell.py"), "lifecycle",
             *launchable.harness_flags(), "--run-id", run_id, "--ticket", "Add a test",
             "--repo", str(repo.path), "--scripted", str(launchable.scripted(responses)), "--result-out", str(result)]

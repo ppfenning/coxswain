@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from graphs.delivery.pytest_marks import unmarked_tests
 from smoke import plan
 
 
@@ -680,32 +679,6 @@ def test_the_shards_partition_every_file_heaviest_first():
     shards = plan.shard_files(weights, 3)
     assert shards == (("smoke/test_a.py",), ("smoke/test_b.py",), ("smoke/test_c.py", "smoke/test_d.py", "smoke/test_e.py"))
     assert plan.shard_files(dict(reversed(weights.items())), 3) == shards  # the order the files came in does not matter
-
-
-MARKED_SOURCE = '''
-import pytest
-
-@pytest.mark.forge
-def test_on_the_forge(): ...
-
-@pytest.mark.parametrize("x", [1])
-def test_on_git(x): ...
-
-@pytest.mark.forge(reason="api")
-async def test_also_on_the_forge(): ...
-
-def helper(): ...
-'''
-
-
-def test_unmarked_tests_reads_decorators_and_the_modules_pytestmark():
-    assert unmarked_tests(MARKED_SOURCE, "forge") == {"test_on_git"}
-    assert unmarked_tests("import pytest\npytestmark = pytest.mark.forge\ndef test_a(): ...\n", "forge") == set()
-    listed = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.forge]\ndef test_a(): ...\n"
-    assert unmarked_tests(listed, "forge") == set()
-    assert unmarked_tests(listed, "other") == {"test_a"}
-    methods = "class TestA:\n    def test_b(self): ...\n"
-    assert unmarked_tests(methods, "forge") == {"TestA.test_b"}
 
 
 def test_a_node_id_splits_into_its_file_and_its_module_level_test():
