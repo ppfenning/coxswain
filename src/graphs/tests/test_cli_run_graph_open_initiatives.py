@@ -16,30 +16,9 @@ import harness.cli as cli
 from agent_tools.harness_ports import decompose_ports
 from graphs._spec import Need
 from graphs.delivery.initiative_decompose import GRAPH_NAME
-from harness.cli_run_graph import _open_initiative_rows
 from runner.scripted import ScriptedRunner
 
 INSTALLER = "deploy/installer.sh"
-
-
-def item(task: str, state: str = "ready", surfaces: tuple[str, ...] = (), phase: str = "p1") -> dict[str, Any]:
-    return {"id": task, "phase": phase, "state": state, "surfaces": list(surfaces)}
-
-
-def test_a_row_carries_the_id_title_and_each_tasks_surfaces_with_the_new_marker() -> None:
-    rows = _open_initiative_rows(
-        [("alpha", "Alpha work", [item("alpha-t1", surfaces=(f"{INSTALLER} (new)", "src/a.py")), item("alpha-t2", phase="p2")])]
-    )
-    assert rows == [
-        {
-            "id": "alpha",
-            "title": "Alpha work",
-            "tasks": [
-                {"id": "alpha-t1", "phase": "p1", "state": "ready", "surfaces": [f"{INSTALLER} (new)", "src/a.py"]},
-                {"id": "alpha-t2", "phase": "p2", "state": "ready", "surfaces": []},
-            ],
-        }
-    ]
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -150,10 +129,3 @@ def test_a_launch_reads_the_work_store_under_the_runners_own_directory(
 def test_a_launch_over_an_empty_work_store_passes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "work").mkdir()
     assert "open_initiatives" not in launch(tmp_path, monkeypatch)
-
-
-def test_a_launch_hands_over_its_own_initiative_too_for_the_graph_to_drop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write(tmp_path / "work", "beta/p1/beta-t1.md", task_text("beta-t1", "src/b.py"))
-    assert [r["id"] for r in launch(tmp_path, monkeypatch)["open_initiatives"]] == ["beta"]

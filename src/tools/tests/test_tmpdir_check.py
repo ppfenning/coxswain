@@ -119,9 +119,7 @@ def test_a_running_process_started_with_another_tmpdir_warns_until_it_restarts()
 def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one():
     from pathlib import Path
 
-    proc_environ = Path("/proc/self/environ")  # Linux only: macOS has no /proc, so only the literal cases run there
-    if proc_environ.exists():
-        assert tmpdir_check.environ_tmpdir(proc_environ.read_bytes()) == os.environ.get("TMPDIR", "/tmp")
+    assert tmpdir_check.environ_tmpdir(Path("/proc/self/environ").read_bytes()) == os.environ.get("TMPDIR", "/tmp")
     assert tmpdir_check.environ_tmpdir(b"A=1\0TMPDIR=/var/tmp/x\0B=2\0") == "/var/tmp/x"
     assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
 
