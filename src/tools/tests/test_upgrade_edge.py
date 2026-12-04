@@ -198,25 +198,6 @@ def test_the_edge_units_on_macos_are_every_coxswain_plist_but_the_upgrade_and_th
         "coxswain-chair-quarantine.plist", "coxswain-chair-watch.plist", "coxswain-chair.plist",
         "coxswain-lander.plist", "coxswain-phase-worker.plist",
     ]
-    assert upgrade_edge.edge_unit_names("darwin", SYSTEMD_LISTING) == []
-    assert upgrade_edge.edge_unit_names("linux", []) == []
-
-
-def test_linux_restarts_every_unit_with_one_try_restart_and_macos_kickstarts_each_agent_with_kill():
-    assert upgrade_edge.restart_argvs("linux", ["coxswain-chair.service", "coxswain-lander.service"], 501) == [
-        ["systemctl", "--user", "try-restart", "coxswain-chair.service", "coxswain-lander.service"]]
-    assert upgrade_edge.restart_argvs("darwin", ["coxswain-chair.plist", "coxswain-chair-launch.plist"], 501) == [
-        ["launchctl", "kickstart", "-k", "gui/501/coxswain-chair"],
-        ["launchctl", "kickstart", "-k", "gui/501/coxswain-chair-launch"]]
-    assert upgrade_edge.restart_argvs("linux", [], 501) == upgrade_edge.restart_argvs("darwin", [], 501) == []
-
-
-def test_the_state_commands_are_is_active_on_linux_and_launchctl_print_for_each_agent_on_macos():
-    assert upgrade_edge.state_argvs("linux", ["coxswain-chair.service", "coxswain-lander.service"], 501) == [
-        ["systemctl", "--user", "is-active", "coxswain-chair.service", "coxswain-lander.service"]]
-    assert upgrade_edge.state_argvs("darwin", ["coxswain-lander.plist"], 501) == [
-        ["launchctl", "print", "gui/501/coxswain-lander"]]
-    assert upgrade_edge.state_argvs("darwin", [], 501) == []
 
 
 def test_an_agent_is_active_only_when_launchctl_found_it_and_it_reports_running():

@@ -619,9 +619,12 @@ def _edge_restart(units: list[str], platform: str = sys.platform) -> str | None:
     refused = _edge_refresh_units()
     if refused is not None:
         return f"not restarting {' '.join(units)}: {refused}"
-    running = units
-    if platform == "darwin":  # kickstart starts an agent that was stopped, so only the running ones are named
-        running = [unit for unit, state in _edge_unit_states(units, platform).items() if state == "active"]
+    # kickstart starts an agent that was stopped, so on macOS only the running ones are named
+    running = (
+        [unit for unit, state in _edge_unit_states(units, platform).items() if state == "active"]
+        if platform == "darwin"
+        else units
+    )
     for argv in upgrade_edge.restart_argvs(platform, running, os.getuid()):
         code, out = _edge_run(argv)
         if code != 0:
