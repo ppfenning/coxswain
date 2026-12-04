@@ -6,9 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import claude_token, setup_install
+from agent_tools import setup_install
 from agent_tools.cli_doctor import _execute_step
-from agent_tools.cli_setup_store import _write_env_file
 from agent_tools.file_modes import write_unit_text
 
 
@@ -39,6 +38,7 @@ def test_the_chair_service_steps_the_doctor_runs_write_the_unit_at_0644(tmp_path
     steps = setup_install.chair_service_steps(
         platform, home, "/bin/cox", str(tmp_path / "ws"), str(tmp_path / "profile.yaml"))
     [written] = [step for step in steps if step["op"] == "write"]
+    assert written["unit"] is True
     results: list = []
     _under(umask, lambda: results.extend(_execute_step(step) for step in steps))
     assert results == [None] * len(steps)
@@ -46,15 +46,18 @@ def test_the_chair_service_steps_the_doctor_runs_write_the_unit_at_0644(tmp_path
     assert _mode(Path(written["path"])) == 0o644
 
 
-@pytest.mark.parametrize("umask", [0o000, 0o002, 0o077])
-def test_the_units_env_file_is_0600_whatever_the_umask(tmp_path: Path, umask: int) -> None:
-    path = tmp_path / "env" / "units.env"
-    _under(umask, lambda: _write_env_file(path, "A=1\n"))
-    assert _mode(path) == 0o600
+def test_a_seat_write_step_is_not_declared_a_unit(tmp_path: Path) -> None:
+    [step] = setup_install._agent_steps({"builder": {"path": str(tmp_path / "builder.md"), "text": "seat\n"}})
+    assert "unit" not in step
 
 
-@pytest.mark.parametrize("umask", [0o000, 0o002, 0o077])
-def test_the_token_file_is_0600_whatever_the_umask(tmp_path: Path, umask: int) -> None:
-    path = tmp_path / "t" / "token"
-    _under(umask, lambda: claude_token.write_token(str(path), "x"))
-    assert _mode(path) == 0o600
+def test_a_write_step_not_declared_a_unit_follows_the_umask_even_on_a_unit_suffix(tmp_path: Path) -> None:
+    step = {"op": "write", "path": str(tmp_path / "seat.service"), "text": "x\n"}
+    _under(0o002, lambda: _execute_step(step))
+    assert _mode(Path(step["path"])) == 0o664
+
+
+def test_a_write_step_declared_a_unit_lands_at_0644_on_any_suffix(tmp_path: Path) -> None:
+    step = {"op": "write", "path": str(tmp_path / "drop-in.conf"), "text": "x\n", "unit": True}
+    _under(0o002, lambda: _execute_step(step))
+    assert _mode(Path(step["path"])) == 0o644

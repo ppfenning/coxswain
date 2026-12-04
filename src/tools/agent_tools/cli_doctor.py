@@ -981,10 +981,10 @@ def _execute_step(step: dict) -> str | None:
         return _install_run(step)
     if op == "write":
         path = Path(step["path"])
-        if path.suffix in (".plist", ".service", ".timer"):
+        if step.get("unit"):
             write_unit_text(path, step["text"])
         else:
-            # The suffix, not a producer flag, selects the unit path; seat, profile and record files follow the umask.
+            # The producer's `unit` flag, not the suffix, selects the unit path; seat, profile and record files follow the umask.
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(step["text"], encoding="utf-8")
         print(f"write {path}")
