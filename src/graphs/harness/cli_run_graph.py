@@ -36,6 +36,7 @@ from graphs.delivery.initiative_decompose import (
     unexecuted_item_create_reason,
     withdrawal,
 )
+from graphs.delivery.open_initiatives import open_rows
 from harness.artifacts import artifacts_root
 from harness.autonomy import split_by_policy
 from harness.checks import all_passed, checks_evidence, run_checks
@@ -456,26 +457,17 @@ def _decompose_repo_trees(
     )
 
 
-_CLOSED_STATES = frozenset({workstore.DONE, workstore.DROPPED})
-
-
 def _open_initiative_rows(
     initiatives: Sequence[tuple[str, str, Sequence[Mapping[str, Any]]]], own: str | None
 ) -> list[dict[str, Any]]:
-    """Rows `{id, title, phases, tasks}` for each `(id, title, items)` other than `own`, done and dropped tasks left out.
+    """Rows `{id, title, phases, tasks}` for each `(id, title, items)` other than `own`.
 
-    An initiative with no task left is omitted.
+    `open_rows` drops the closed tasks and the initiatives left empty; `phases` come from the tasks that remain.
     """
-    kept = [
-        (ident, title, [t for t in items if str(t.get("state")) not in _CLOSED_STATES])
-        for ident, title, items in initiatives
-        if ident != own
-    ]
-    return [
+    shaped = [
         {
             "id": ident,
             "title": title,
-            "phases": sorted({str(t.get("phase") or "") for t in tasks} - {""}),
             "tasks": [
                 {
                     "id": str(t["id"]),
@@ -483,12 +475,13 @@ def _open_initiative_rows(
                     "state": str(t.get("state") or ""),
                     "surfaces": [str(s) for s in t.get("surfaces") or []],
                 }
-                for t in tasks
+                for t in items
             ],
         }
-        for ident, title, tasks in kept
-        if tasks
+        for ident, title, items in initiatives
+        if ident != own
     ]
+    return [{**row, "phases": sorted({t["phase"] for t in row["tasks"]} - {""})} for row in open_rows(shaped)]
 
 
 def _read_item_or_skip(path: Path) -> workstore.WorkItem | None:

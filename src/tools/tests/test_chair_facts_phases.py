@@ -102,6 +102,14 @@ def test_initiative_facts_carries_phases_only_when_rows_were_read():
     assert "phases" not in other
 
 
+def test_initiative_facts_passes_task_states_to_the_phases_so_a_foreign_need_holds_one():
+    rows = {"x": [_row("a", "p1", "ready", ["a.rs"], needs=["other-t1"])]}
+    (held,) = initiative_facts(_docket(), set(), rows=rows, task_states={"other-t1": "in_progress"})
+    (freed,) = initiative_facts(_docket(), set(), rows=rows, task_states={"other-t1": "done"})
+    assert "phases" not in held
+    assert [p["phase"] for p in freed["phases"]] == ["p1"]
+
+
 def test_a_scalar_requires_reads_as_one_capability_as_the_docket_reads_it():
     rows = [{**_row("a", "p1", "ready", ["a.rs"]), "requires": "gpu"}]
     (phase,) = phase_facts(rows, "ticket")

@@ -44,24 +44,14 @@ def test_a_row_carries_the_id_title_phases_and_each_tasks_surfaces_with_the_new_
     ]
 
 
-def test_a_done_task_and_a_dropped_task_are_left_out() -> None:
-    rows = _open_initiative_rows(
-        [("alpha", "A", [item("t1", "done"), item("t2", "dropped"), item("t3", "blocked", phase="p2")])], None
-    )
-    assert [(r["phases"], [t["id"] for t in r["tasks"]]) for r in rows] == [(["p2"], ["t3"])]
-
-
-def test_an_initiative_left_with_no_open_task_is_omitted() -> None:
-    assert _open_initiative_rows([("alpha", "A", [item("t1", "done")]), ("gamma", "G", [])], None) == []
+def test_phases_come_from_the_tasks_that_remain_open() -> None:
+    rows = _open_initiative_rows([("alpha", "A", [item("t1", "done", phase="p0"), item("t2", phase="p2")])], None)
+    assert [(r["phases"], [t["id"] for t in r["tasks"]]) for r in rows] == [(["p2"], ["t2"])]
 
 
 def test_the_initiative_being_decomposed_never_appears_in_its_own_rows() -> None:
     rows = _open_initiative_rows([("beta", "B", [item("b1")]), ("alpha", "A", [item("a1")])], "beta")
     assert [r["id"] for r in rows] == ["alpha"]
-
-
-def test_no_initiatives_yield_no_rows() -> None:
-    assert _open_initiative_rows([], "beta") == []
 
 
 def write(root: Path, rel: str, text: str) -> None:
