@@ -1,13 +1,14 @@
-"""`route edit` under a names rule. `names_gate` takes literals. `apply_edit` runs against the sqlite store double of
+"""`route edit` under a names rule. The names rule itself is tested in test_route_names.py. `apply_edit` runs against the sqlite store double of
 `board_store` and files in `tmp_path`. The refusals of a body, title and note, on a dry run too, run through the real
 command in smoke/test_route_edit_names.py; the cases here are the ones that file does not reach: a body file, the
 replacement on each kind of target and the order in which options and the body file speak."""
 
 import pytest
 
-from agent_tools import route_edit, run_store
+from agent_tools import route_edit, route_names, run_store
 
 DENY = "acme-box|globex-node"
+ACME, GLOBEX = route_names.placeholder_for_name("acme-box"), route_names.placeholder_for_name("globex-node")
 INTAKE = "---\nid: fix-it\ntitle: Old title\nrepo: r\n---\n\nOld body\n"
 TICKET = "---\nstate: todo\ntitle: Old title\nid: t1\nphase: p1\nrepo: r\n---\n\nOld body\n"
 INITIATIVE = "---\nid: ship\ntitle: Old title\nrepo: r\n---\n\nOld body\n"
@@ -41,42 +42,6 @@ def _body_file(tmp_path, text):
     return str(path)
 
 
-def test_names_gate_with_an_empty_pattern_or_no_text_changes_nothing():
-    assert route_edit.names_gate("", True, "acme-box", "globex-node", "acme-box") == ("acme-box", "globex-node", "acme-box", [], None)
-    assert route_edit.names_gate(DENY, False, None, None, None) == (None, None, None, [], None)
-
-
-def test_names_gate_with_no_name_in_the_text_changes_nothing():
-    assert route_edit.names_gate(DENY, False, "Fix it", "Body", None) == ("Fix it", "Body", None, [], None)
-
-
-def test_names_gate_refuses_a_name_in_any_one_text_and_names_them_all():
-    for given in (("acme-box", None, None), (None, "acme-box", None), (None, None, "acme-box")):
-        refusal = route_edit.names_gate(DENY, False, *given).refusal
-        assert refusal is not None and "names acme-box," in refusal and "--placeholder-names" in refusal
-    assert "acme-box, globex-node" in route_edit.names_gate(DENY, False, "globex-node", "acme-box", None).refusal
-
-
-def test_names_gate_says_which_texts_it_was_given():
-    assert route_edit.names_gate(DENY, False, None, None, "acme-box").refusal.startswith("refusing: the note names acme-box,")
-    assert route_edit.names_gate(DENY, False, None, "acme-box", None).refusal.startswith("refusing: the body names acme-box,")
-    assert route_edit.names_gate(DENY, False, "acme-box", "x", None).refusal.startswith("refusing: the title or body names acme-box,")
-    assert route_edit.names_gate(DENY, False, "x", "x", "acme-box").refusal.startswith("refusing: the title, body or note names")
-
-
-def test_names_gate_replaces_the_same_name_with_the_same_placeholder_in_every_text():
-    gated = route_edit.names_gate(DENY, True, "Fix globex-node", "acme-box then globex-node\nacme-box", "acme-box")
-    assert gated == ("Fix host-b", "host-a then host-b\nhost-a", "host-a", [("acme-box", "host-a"), ("globex-node", "host-b")], None)
-
-
-def test_names_gate_leaves_a_text_that_is_not_given_as_none():
-    assert route_edit.names_gate(DENY, True, "acme-box", None, None) == ("host-a", None, None, [("acme-box", "host-a")], None)
-
-
-def test_names_gate_refuses_a_pattern_that_does_not_compile_even_when_replacing():
-    assert "not a usable regex" in route_edit.names_gate("acme(", True, "x", None, None).refusal
-
-
 def test_a_body_file_naming_a_denied_host_is_refused(tmp_path, workspace):
     body = _body_file(tmp_path, "seen on globex-node\n")
     result = route_edit.apply_edit(tmp_path, tmp_path, "fix-it", body_file=body, live_runs=(), deny=DENY)
@@ -94,8 +59,8 @@ def test_placeholder_names_replaces_a_body_file_on_an_intake(tmp_path, workspace
     result = route_edit.apply_edit(
         tmp_path, tmp_path, "fix-it", body_file=body, live_runs=(), deny=DENY, placeholder_names=True
     )
-    assert result.code == route_edit.DONE and "host-a for acme-box" in result.text and "host-b for globex-node" in result.text
-    assert workspace["intake"].read_text(encoding="utf-8").endswith("\n\nseen on host-a and host-b\n")
+    assert result.code == route_edit.DONE and f"{ACME} for acme-box" in result.text and f"{GLOBEX} for globex-node" in result.text
+    assert workspace["intake"].read_text(encoding="utf-8").endswith(f"\n\nseen on {ACME} and {GLOBEX}\n")
 
 
 def test_placeholder_names_replaces_a_body_file_on_a_task_ticket(tmp_path, workspace):
@@ -103,7 +68,7 @@ def test_placeholder_names_replaces_a_body_file_on_a_task_ticket(tmp_path, works
     result = route_edit.apply_edit(
         tmp_path, tmp_path, "t1", initiative="ship", body_file=body, dry_run=True, live_runs=(), deny=DENY, placeholder_names=True
     )
-    assert result.code == route_edit.DONE and "seen on host-a" in result.text and "host-a for globex-node" in result.text
+    assert result.code == route_edit.DONE and f"seen on {GLOBEX}" in result.text and f"{GLOBEX} for globex-node" in result.text
     assert workspace["ticket"].read_text(encoding="utf-8") == TICKET
 
 
@@ -112,8 +77,8 @@ def test_placeholder_names_replaces_a_body_file_on_an_initiative(tmp_path, works
     result = route_edit.apply_edit(
         tmp_path, tmp_path, "ship", body_file=body, live_runs=(), deny=DENY, placeholder_names=True
     )
-    assert result.code == route_edit.DONE and "host-a for acme-box" in result.text
-    assert workspace["initiative"].read_text(encoding="utf-8").endswith("\n\nseen on host-a\n")
+    assert result.code == route_edit.DONE and f"{ACME} for acme-box" in result.text
+    assert workspace["initiative"].read_text(encoding="utf-8").endswith(f"\n\nseen on {ACME}\n")
 
 
 def test_a_bad_option_and_an_unknown_id_speak_before_an_unreadable_body_file(tmp_path, workspace):

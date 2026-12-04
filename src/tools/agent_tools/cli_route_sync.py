@@ -191,13 +191,13 @@ def _names_filing(title: str, body: str, replace: bool = False, flag_offered: bo
     printing the refusal. With `replace` each denied name is replaced and one line per replacement printed. With the
     variable unset the rule is off, and a notice on stderr says so."""
     deny = _deny_pattern()
-    (new_title, new_body), pairs, refusal = route_names.gate(deny, (("title", title), ("body", body)), replace, flag_offered)
+    texts, pairs, refusal = route_names.gate(deny, {"title": title, "body": body}, replace, flag_offered)
     if refusal:
         print(f"routing: {refusal}")
         return None
     for name, placeholder in pairs:
         print(f"{placeholder} for {name}")
-    return new_title or "", new_body or ""
+    return texts["title"], texts["body"]
 
 
 def _route_file_from_intake(a: argparse.Namespace, ws: Path, profile: dict) -> int:

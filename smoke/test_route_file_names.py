@@ -1,12 +1,15 @@
 """`cox route file` under a names rule: the installed command, run with COXSWAIN_CLEAN_DENY set to a made-up pattern.
 
 The unit tests of `route_names` pass strings. Here the environment variable, the flag and the written intake must agree:
-a denied name is refused with nothing written, `--placeholder-names` files host-a and host-b in its place, and with the
-variable unset filing is as it was and says the rule is off. The edit command is covered in test_route_edit_names.py.
+a denied name is refused with nothing written, `--placeholder-names` files each name's stable placeholder in its place, and
+with the variable unset filing is as it was and says the rule is off. The edit command is covered in test_route_edit_names.py.
 """
 
 from dataclasses import replace
 
+from agent_tools.route_names import placeholder_for_name
+
+ACME, GLOBEX = placeholder_for_name("acme-box"), placeholder_for_name("globex-node")
 DENY = "acme-box|globex-node"
 BODY = "The run failed on globex-node after acme-box took the job.\nacme-box again.\n"
 
@@ -33,13 +36,13 @@ def test_a_denied_name_is_refused_and_no_intake_is_written(launchable, repo, tmp
     assert _intakes(launchable) == []
 
 
-def test_placeholder_names_files_host_a_and_host_b_in_their_place(launchable, repo, tmp_path):
+def test_placeholder_names_files_the_stable_placeholders_in_their_place(launchable, repo, tmp_path):
     done = _file(launchable, repo, tmp_path, "second", "--placeholder-names")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert "host-a for acme-box" in done.stdout and "host-b for globex-node" in done.stdout, done.stdout
+    assert f"{ACME} for acme-box" in done.stdout and f"{GLOBEX} for globex-node" in done.stdout, done.stdout
     [written] = _intakes(launchable)
     text = written.read_text(encoding="utf-8")
-    assert "The run failed on host-b after host-a took the job." in text, text
+    assert f"The run failed on {GLOBEX} after {ACME} took the job." in text, text
     assert "acme-box" not in text and "globex-node" not in text, text
 
 

@@ -3,23 +3,32 @@
 Each line is searched with the deny regex and the matched text is the name. This reports every match on a line, where
 `check_clean.py` reports the first: a replacement needs them all, so the words listed here are a superset of the ones it
 flags. The `clean: allow` line marker is not honoured: it belongs to repo files, not to tickets. An empty pattern turns
-the rule off, and `skipped_notice` says so, as `check_clean.py` does.
+the rule off, and `skipped_notice` says so, as `check_clean.py` does. A replacement depends on the name alone, so the
+same host takes the same placeholder in every filing and edit.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Mapping, Sequence
 
 
-def _letters(n: int) -> str:
-    """Bijective base 26 of `n >= 1`: 1 is a, 26 is z, 27 is aa."""
-    return "" if n == 0 else _letters((n - 1) // 26) + chr(ord("a") + (n - 1) % 26)
+def placeholder_for_name(name: str, width: int = 3) -> str:
+    """host- and `width` letters taken from a sha256 of the lower-cased `name`: the same name gives the same placeholder."""
+    digest = hashlib.sha256(name.lower().encode("utf-8")).digest()
+    return "host-" + "".join(chr(ord("a") + byte % 26) for byte in digest[:width])
 
 
-def placeholder_for(index: int) -> str:
-    """The placeholder for the name at zero-based `index` in the sorted names: host-a, host-b, ..., host-z, host-aa."""
-    return f"host-{_letters(index + 1)}"
+def _settle(names: Sequence[str], widths: Mapping[str, int]) -> dict[str, str]:
+    marks = {name: placeholder_for_name(name, widths[name]) for name in names}
+    clashing = {name for name in names if list(marks.values()).count(marks[name]) > 1}
+    return marks if not clashing else _settle(names, {name: widths[name] + (name in clashing) for name in names})
+
+
+def placeholders(names: Sequence[str]) -> dict[str, str]:
+    """One placeholder per name. Names whose placeholders collide are lengthened by one letter, and only those names."""
+    return _settle(names, dict.fromkeys(names, 3))
 
 
 def skipped_notice(pattern: str) -> str | None:
@@ -51,27 +60,26 @@ def replace_names(pattern: str, mapping: Mapping[str, str], text: str) -> str:
 
 
 def gate(
-    pattern: str, texts: Sequence[tuple[str, str | None]], replace: bool, flag_offered: bool = True,
-) -> tuple[list[str | None], list[tuple[str, str]], str | None]:
-    """The texts to file, the (name, placeholder) pairs replaced, and the one refusal line or None.
+    pattern: str, texts: Mapping[str, str], replace: bool, flag_offered: bool = True,
+) -> tuple[dict[str, str], list[tuple[str, str]], str | None]:
+    """The texts to file under the same labels, the (name, placeholder) pairs replaced, and the one refusal line or None.
 
-    `texts` are (label, text) pairs; a text of None is not given and stays None. The names found across all the given
-    texts are sorted and numbered host-a, host-b and so on, so one name takes one placeholder in every text of this
-    filing. The numbering depends on which names this filing holds: the same name can take another placeholder in a later
-    filing or edit. A bad pattern refuses whatever `replace` says. Without `replace` the refusal names the words and,
+    `texts` maps a label to a text that was given; a text not given is left out and stays out. Each name found takes its
+    placeholder from `placeholders`, which depends on the name alone: one name takes one placeholder in every text,
+    filing and edit. A bad pattern refuses whatever `replace` says. Without `replace` the refusal names the words and,
     when `flag_offered`, the flag that would replace them."""
-    kept = [text for _, text in texts]
     unusable = bad_pattern(pattern)
     if unusable:
-        return kept, [], unusable
-    labels = [label for label, text in texts if text is not None]
-    names = matched_names(pattern, "\n".join(text for text in kept if text is not None))
+        return dict(texts), [], unusable
+    names = matched_names(pattern, "\n".join(texts.values()))
     if not names:
-        return kept, [], None
-    pairs = [(name, placeholder_for(i)) for i, name in enumerate(names)]
+        return dict(texts), [], None
+    marks = placeholders(names)
+    pairs = [(name, marks[name]) for name in names]
     if replace:
-        return [None if text is None else replace_names(pattern, dict(pairs), text) for text in kept], pairs, None
+        return {label: replace_names(pattern, marks, text) for label, text in texts.items()}, pairs, None
+    labels = list(texts)
     subject = "the " + (f"{', '.join(labels[:-1])} or {labels[-1]}" if len(labels) > 1 else labels[0])
     offer = ", or pass --placeholder-names to file with each name replaced" if flag_offered else ""
     line = f"refusing: {subject} names {', '.join(names)}, which the deny pattern refuses; write placeholders such as host-a and host-b instead{offer}"
-    return kept, [], line
+    return dict(texts), [], line
