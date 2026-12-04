@@ -3,7 +3,6 @@ import pytest
 from graphs.delivery.ticket_lint import (
     IdeaHeal,
     Problem,
-    forge_marked,
     heal_idea_reach,
     how_proven_problems,
     idea_reach_problems,
@@ -594,13 +593,6 @@ def test_a_line_naming_a_missing_file_or_no_file_is_a_problem():
 
 def test_an_empty_sources_mapping_does_not_turn_the_rule_off():
     assert "does not exist" in _proven("How this is proven: smoke/test_a.py runs it.", {})[0].detail
-
-
-def test_forge_marked_reads_lists_decorators_and_only_a_module_level_pytestmark():
-    assert forge_marked(SOURCES["smoke/test_forge_b.py"])
-    assert forge_marked(SOURCES["smoke/test_forge_c.py"])
-    assert not forge_marked(SOURCES["smoke/test_mixed_d.py"])
-    assert not forge_marked("import pytest\n\n\ndef test_x():\n    pytestmark = pytest.mark.forge\n")
 
 
 def test_lint_tickets_checks_how_proven_only_when_given_sources():

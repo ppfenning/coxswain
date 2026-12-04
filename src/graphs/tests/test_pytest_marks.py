@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from graphs.delivery.pytest_marks import only_marked, unmarked_tests
+from graphs.delivery.pytest_marks import only_marked
 
 HEAD = "import pytest\n"
 
@@ -24,8 +24,3 @@ HEAD = "import pytest\n"
 )
 def test_only_marked_counts_test_class_methods_and_class_level_marks(source: str, expected: bool) -> None:
     assert only_marked(source, "forge") is expected
-
-
-def test_unmarked_tests_names_a_method_as_its_class_and_name() -> None:
-    source = HEAD + "class TestA:\n    @pytest.mark.forge\n    def test_a(self): ...\n\n    def test_b(self): ...\n"
-    assert unmarked_tests(source, "forge") == {"TestA.test_b"}

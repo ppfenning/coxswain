@@ -22,7 +22,6 @@ from graphs.delivery.repo_layout import repo_key as layout_repo_key
 __all__ = [
     "IdeaHeal",
     "Problem",
-    "forge_marked",
     "heal_idea_reach",
     "how_proven_files",
     "how_proven_problems",
@@ -547,11 +546,6 @@ _HOW_PROVEN_FIX = (
 )
 
 
-def forge_marked(source: str) -> bool:
-    """True when every test of a smoke module carries the forge mark, so the phase smoke selects none of them."""
-    return only_marked(source, "forge")
-
-
 def _names_a_case(path: str) -> bool:
     return path.startswith("smoke/") or posixpath.basename(path).startswith("test_")
 
@@ -580,7 +574,7 @@ def _how_proven_detail(body: str, sources: Mapping[str, str]) -> str | None:
     if not named:
         return "How this is proven names no smoke case or test file"
     missing = [path for path, new in named if not new and path not in sources]
-    forge = [path for path, new in named if path.startswith("smoke/") and path in sources and forge_marked(sources[path])]
+    forge = [path for path, new in named if path.startswith("smoke/") and path in sources and only_marked(sources[path], "forge")]
     return (
         f"How this is proven names {missing[0]}, which does not exist" if missing
         else f"How this is proven names {forge[0]}, which the phase smoke does not select (forge mark)" if forge

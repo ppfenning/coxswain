@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from graphs.delivery.pytest_marks import unmarked_tests
 from smoke import plan
 
 
@@ -698,11 +699,13 @@ def helper(): ...
 
 
 def test_unmarked_tests_reads_decorators_and_the_modules_pytestmark():
-    assert plan.unmarked_tests(MARKED_SOURCE, "forge") == {"test_on_git"}
-    assert plan.unmarked_tests("import pytest\npytestmark = pytest.mark.forge\ndef test_a(): ...\n", "forge") == set()
+    assert unmarked_tests(MARKED_SOURCE, "forge") == {"test_on_git"}
+    assert unmarked_tests("import pytest\npytestmark = pytest.mark.forge\ndef test_a(): ...\n", "forge") == set()
     listed = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.forge]\ndef test_a(): ...\n"
-    assert plan.unmarked_tests(listed, "forge") == set()
-    assert plan.unmarked_tests(listed, "other") == {"test_a"}
+    assert unmarked_tests(listed, "forge") == set()
+    assert unmarked_tests(listed, "other") == {"test_a"}
+    methods = "class TestA:\n    def test_b(self): ...\n"
+    assert unmarked_tests(methods, "forge") == set()
 
 
 def test_a_node_id_splits_into_its_file_and_its_module_level_test():

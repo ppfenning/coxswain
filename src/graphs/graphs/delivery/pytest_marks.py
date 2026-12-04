@@ -55,9 +55,9 @@ def _module_tests(source: str) -> dict[str, frozenset[str]]:
 
 
 def unmarked_tests(source: str, mark: str) -> frozenset[str]:
-    """The tests of `source`, module-level functions and the methods of `Test` classes, that do not carry `mark`: not
-    from the module's `pytestmark`, the class's decorator or `pytestmark`, nor a decorator of their own."""
-    return frozenset(name for name, marks in _module_tests(source).items() if mark not in marks)
+    """The module-level test functions of `source` that do not carry `mark`: not from the module's `pytestmark`, nor a
+    decorator of their own. A node id of the phase smoke names no class method, so none is listed."""
+    return frozenset(name for name, marks in _module_tests(source).items() if "." not in name and mark not in marks)
 
 
 def only_marked(source: str, mark: str) -> bool:

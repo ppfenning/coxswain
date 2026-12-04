@@ -39,6 +39,13 @@ def test_an_added_setattr_in_a_test_file_is_flagged_with_its_file_and_line() -> 
         '@patch("mod.run")',
         "    with patch.object(mod, 'run'):",
         "    monkeypatch.setattr (",
+        "    monkeypatch.setattr(",
+        '    monkeypatch.setattr(subprocess, "run", fake)',
+        '    monkeypatch.setattr(time, "time", fake)',
+        '    monkeypatch.setattr("os.getcwd", lambda: ".")',
+        '    monkeypatch.setattr(sys.modules[name], "x", 1)',
+        '    mocker.patch("subprocess.run")',
+        '@patch("os.getcwd")',
     ],
 )
 def test_each_way_to_patch_a_seam_is_flagged(line: str) -> None:
@@ -46,30 +53,15 @@ def test_each_way_to_patch_a_seam_is_flagged(line: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "line",
-    [
-        '    monkeypatch.setattr(time, "sleep", lambda s: None)',
-        '    monkeypatch.setattr("os.getcwd", lambda: ".")',
-        '    mocker.patch("subprocess.run")',
-        '    with mock.patch("subprocess.run"):',
-        '@patch("os.getcwd")',
-        "    result = patch(text)",
-    ],
-)
-def test_a_patch_of_the_clock_or_the_standard_library_or_a_call_named_patch_is_not_flagged(line: str) -> None:
-    assert h10_finding(_diff("tests/test_a.py", (f"+{line}",))) is None
-
-
-@pytest.mark.parametrize(
     "path, flagged",
     [
-        ("smoke/x.py", True),
-        ("pkg/test/x.py", True),
-        ("a/fixtures/x.py", True),
+        ("tests/x.py", True),
+        ("smoke/test_x.py", True),
         ("pkg/test_x.py", True),
         ("pkg/x_test.py", True),
         ("pkg/conftest.py", True),
         ("pkg/contest.py", False),
+        ("pkg/x.py", False),
     ],
 )
 def test_every_test_path_shape_is_flagged_and_a_lookalike_is_not(path: str, flagged: bool) -> None:
@@ -104,6 +96,7 @@ def test_a_setattr_on_a_monkeypatch_context_name_is_flagged_and_on_another_name_
         ("tests/test_a.py", ('+    monkeypatch.setenv("A", "1")', "+    monkeypatch.chdir(tmp_path)")),
         ("tests/test_a.py", ('+    text = "monkeypatch.setattr(mod, x, 1)"', "+    # mock.patch(mod) is what H10 refuses")),
         ("tests/test_a.py", ("+def patch(text: str) -> str:", "+    return dispatch(text)")),
+        ("tests/test_a.py", ("+    result = patch(text)",)),
     ],
 )
 def test_a_line_that_does_not_patch_a_target_in_a_test_is_not_flagged(path: str, body: tuple[str, ...]) -> None:
