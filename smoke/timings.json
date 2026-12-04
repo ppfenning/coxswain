@@ -41,6 +41,7 @@
 "smoke/test_lander_phase_gate_env.py": 3.0,
 "smoke/test_lander_push.py": 10.2,
 "smoke/test_lander_record_auto.py": 22.8,
+"smoke/test_lander_removed_phase.py": 5.0,
 "smoke/test_lander_unreadable_record.py": 8.5,
 "smoke/test_lane_env_check.py": 0.0,
 "smoke/test_lane_merge.py": 53.6,

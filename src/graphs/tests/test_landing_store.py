@@ -124,6 +124,61 @@ def test_a_renewed_claim_is_not_reclaimed(conn):
     assert ls.claim(conn, ident, "lander-b", now=T9, lease_until="2026-11-12T12:00:00Z") is False
 
 
+GONE = "every task of the phase is dropped"
+
+
+def _queued(conn, phase="p1"):
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase=phase, repo="r", now=T0)
+    return ls.item_id(ls.PHASE_MERGE, "i1", phase)
+
+
+def test_a_queued_item_finishes_removed_with_its_reason_and_is_no_longer_claimable(conn):
+    ident = _queued(conn)
+    assert ls.finish_removed(conn, ident, now=T1, reason=GONE) is True
+    item = ls.get_item(conn, ident)
+    assert (item["state"], item["reason"], item["lease_until"], item["updated_at"]) == ("removed", GONE, "", T1)
+    assert ls.claim(conn, ident, "lander-a", now=T9, lease_until=T9) is False
+
+
+def test_a_claim_whose_lease_lapsed_finishes_removed(conn):
+    ident = _queued(conn)
+    ls.claim(conn, ident, "lander-a", now=T1, lease_until=T2)
+    assert ls.finish_removed(conn, ident, now=T9, reason=GONE) is True
+    assert ls.get_item(conn, ident)["state"] == "removed"
+
+
+def test_a_live_claim_is_left_to_its_worker(conn):
+    ident = _queued(conn)
+    ls.claim(conn, ident, "lander-a", now=T1, lease_until=T9)
+    assert ls.finish_removed(conn, ident, now=T2, reason=GONE) is False
+    item = ls.get_item(conn, ident)
+    assert (item["state"], item["claimed_by"], item["lease_until"]) == ("claimed", "lander-a", T9)
+
+
+def test_a_done_item_stays_done(conn):
+    ident = _queued(conn)
+    ls.claim(conn, ident, "lander-a", now=T1, lease_until=T2)
+    ls.finish(conn, ident, "lander-a", now=T1)
+    assert ls.finish_removed(conn, ident, now=T2, reason=GONE) is False
+    assert ls.get_item(conn, ident)["state"] == "done"
+
+
+def test_a_failed_item_stays_failed(conn):
+    ident = _queued(conn)
+    ls.claim(conn, ident, "lander-a", now=T1, lease_until=T2)
+    ls.fail(conn, ident, "lander-a", now=T1, error="merge conflict")
+    assert ls.finish_removed(conn, ident, now=T2, reason=GONE) is False
+    assert ls.get_item(conn, ident)["state"] == "failed"
+
+
+def test_a_removed_item_is_never_claimable():
+    assert ls.claimable([{"id": "a", "state": "removed", "lease_until": "", "queued_at": T0}], T9) == []
+
+
+def test_a_removed_item_is_not_waiting():
+    assert ls.oldest_waiting([{"id": "a", "state": "removed", "queued_at": T0}]) is None
+
+
 def test_a_failed_item_keeps_its_error_and_history_when_it_is_queued_again(conn):
     ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0)
     ident = ls.item_id(ls.PHASE_MERGE, "i1", "p1")
