@@ -83,18 +83,25 @@ def test_live_runs_are_counted_on_the_host_and_a_lane_with_no_host_belongs_to_th
 class _Clock:
     """A clock only a sleep moves, and a host row that reads `draining` with the live counts it is given in turn."""
 
-    def __init__(self, reads: list[tuple[bool, str | None]], counts: list[int | None]) -> None:
+    def __init__(self, reads: list[tuple[bool, str | None]], counts: list[int | None],
+                 write: tuple[int, str] = (0, "")) -> None:
         self.t = 0.0
         self.reads = reads
         self.counts = counts
+        self.write = write
+        self.written: list[str] = []
         self.sleeps = 0
 
     def sleep(self, seconds: float) -> None:
         self.t += seconds
         self.sleeps += 1
 
+    def record(self, argv: list[str]) -> tuple[int, str]:
+        self.written.append(argv[3])
+        return self.write
+
     def io(self) -> ud.DrainIO:
-        return ud.DrainIO(lambda host: self.reads.pop(0), lambda host: self.counts.pop(0), lambda argv: (0, ""),
+        return ud.DrainIO(lambda host: self.reads.pop(0), lambda host: self.counts.pop(0), self.record,
                           lambda: self.t, self.sleep)
 
 
@@ -102,6 +109,39 @@ def test_a_lane_count_that_goes_unreadable_mid_wait_is_waited_through_not_taken_
     clock = _Clock([(True, "draining")] * 3, [1, None, 0])
     assert ud.drain(clock.io(), "host-a", "draining", "tester", timeout_s=60.0, poll_s=5.0) == (ud.DRAINED, "")
     assert clock.sleeps == 2
+
+
+def test_a_drain_waits_for_a_claim_to_end_after_writing_draining():
+    clock = _Clock([(True, "draining")] * 4, [1, 1, 1, 0])
+    assert ud.drain(clock.io(), "host-a", "active", "tester", timeout_s=100.0, poll_s=5.0) == (ud.DRAINED, "")
+    assert clock.written == ["draining"] and clock.sleeps == 3
+
+
+def test_a_drain_with_a_claim_that_never_ends_times_out_at_the_timeout():
+    clock = _Clock([(True, "draining")] * 10, [1] * 10)
+    assert ud.drain(clock.io(), "host-a", "active", "tester", timeout_s=20.0, poll_s=5.0) == (ud.TIMED_OUT, "")
+    assert clock.t == 20.0
+
+
+def test_a_drain_whose_draining_write_is_refused_fails_before_any_poll():
+    clock = _Clock([], [], write=(1, "store refused"))
+    assert ud.drain(clock.io(), "host-a", "active", "tester") == (ud.FAILED, "store refused")
+    assert clock.sleeps == 0
+
+
+def test_the_drain_waits_less_than_the_timer_unit_runs_so_a_timeout_returns_the_row_before_systemd_kills_the_upgrade():
+    assert ud.DRAIN_TIMEOUT_S <= 20 * 60
+
+
+@pytest.mark.parametrize("state, by, read", [
+    ("draining", "edge-upgrade", "active"),
+    ("draining", "operator", "draining"),
+    ("draining", None, "draining"),
+    ("deploy_only", "edge-upgrade", "deploy_only"),
+    ("active", "edge-upgrade", "active"),
+])
+def test_a_draining_row_the_edge_upgrade_wrote_reads_as_active_and_any_other_is_left_as_it_is(state, by, read):
+    assert ud.own_state(state, by, "edge-upgrade") == read
 
 
 def test_a_store_that_cannot_be_read_does_not_drain_even_with_no_live_run_counted():

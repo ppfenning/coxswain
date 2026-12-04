@@ -17,7 +17,7 @@ DRAINED = "drained"
 TIMED_OUT = "timed_out"
 FAILED = "failed"  # the draining write itself was refused
 
-DRAIN_TIMEOUT_S = 1800.0
+DRAIN_TIMEOUT_S = 1200.0  # 20min: under the timer unit's 30min TimeoutStartSec (upgrade_edge.SERVICE_TIMEOUT), which would kill a longer wait with the row left draining
 POLL_S = 5.0
 
 _NOT_CLAIMING = ("draining", "deploy_only")  # states in which the chair places no new lane on the host
@@ -34,6 +34,11 @@ def drain_verdict(state: str | None, live_runs: int | None, elapsed_s: float, ti
 def was_active(state_before: str | None) -> bool:
     """Only a row that was active is written draining and activated afterwards; a host an operator drained or set deploy_only stays."""
     return state_before == "active"
+
+
+def own_state(state: str | None, updated_by: str | None, edge_by: str) -> str | None:
+    """A draining row the edge upgrade itself wrote (a run killed before it activated) is the upgrade's own, so it reads as active."""
+    return "active" if state == "draining" and updated_by == edge_by else state
 
 
 def begin_outcome(verdict: str, state_before: str | None) -> tuple[int | None, bool]:
@@ -111,13 +116,14 @@ def line_left_draining(host: str) -> str:
 
 @dataclass(frozen=True)
 class DrainIO:
-    """The edge's five seams, so the loop below runs on literals."""
+    """The edge's seams, so the loop below runs on literals."""
 
     read_state: Callable[[str], tuple[bool, str | None]]  # (store reachable, the row's state, None with no row)
     live_runs: Callable[[str], int | None]  # None when the lanes could not be read: never counted as no live run
     write: Callable[[list[str]], tuple[int, str]]  # the store CLI runner
     now: Callable[[], float]
     sleep: Callable[[float], None]
+    read_by: Callable[[str], str | None] = lambda host: None  # who last set the row's state, read once before the drain
 
 
 def set_state(io: DrainIO, host: str, state: str, by: str) -> tuple[int, str]:

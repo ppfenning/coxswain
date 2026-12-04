@@ -71,8 +71,8 @@ class Store:
             db.close()
         return None if row is None else row[0]
 
-    def set_state(self, state: str) -> None:
-        code, out = self.run(host_cmd.set_state_argv(HOST, state, "test"))
+    def set_state(self, state: str, by: str = "test") -> None:
+        code, out = self.run(host_cmd.set_state_argv(HOST, state, by))
         assert code == 0, out
         self.seen = state
 
@@ -415,40 +415,11 @@ def test_the_host_is_drained_before_the_move_and_activated_after_the_restart_and
     assert world.store.state == "active"
 
 
-def test_a_drain_waits_for_a_claim_to_end_after_writing_draining():
-    clock, written, polls = [0.0], [], []
-
-    def live_runs(host: str) -> int:
-        polls.append(clock[0])
-        return int(clock[0] < 12.0)
-
-    def write(argv: list[str]) -> tuple[int, str]:
-        written.append(argv[3])
-        return 0, ""
-
-    def sleep(seconds: float) -> None:
-        clock[0] += seconds
-
-    io = upgrade_drain.DrainIO(lambda host: (True, "draining"), live_runs, write, lambda: clock[0], sleep)
-    assert upgrade_drain.drain(io, "host-a", "active", "t", timeout_s=100.0, poll_s=5.0) == (upgrade_drain.DRAINED, "")
-    assert written == ["draining"] and polls == [0.0, 5.0, 10.0, 15.0]
-
-
-def test_a_drain_with_a_claim_that_never_ends_times_out_at_the_timeout():
-    clock = [0.0]
-
-    def sleep(seconds: float) -> None:
-        clock[0] += seconds
-
-    io = upgrade_drain.DrainIO(lambda host: (True, "draining"), lambda host: 1, lambda argv: (0, ""), lambda: clock[0], sleep)
-    assert upgrade_drain.drain(io, "host-a", "active", "t", timeout_s=20.0, poll_s=5.0) == (upgrade_drain.TIMED_OUT, "")
-    assert clock[0] == 20.0
-
-
-def test_a_drain_whose_draining_write_is_refused_fails_before_any_poll():
-    io = upgrade_drain.DrainIO(lambda host: (True, "active"), lambda host: 0, lambda argv: (1, "store refused"),
-                               lambda: 0.0, lambda seconds: None)
-    assert upgrade_drain.drain(io, "host-a", "active", "t") == (upgrade_drain.FAILED, "store refused")
+def test_a_row_a_killed_upgrade_left_draining_is_the_upgrades_own_so_the_next_run_activates_it(world: World, tmp_path: Path):
+    world.store.set_state("draining", by=cli_install._EDGE_DRAIN_BY)
+    assert _upgrade(tmp_path) == 0
+    assert world.events == [f"move:{B}", "restart", "doctor", "state:active"]
+    assert world.store.state == "active"
 
 
 def test_a_failed_rollback_leaves_the_row_draining_and_prints_the_line_that_activates_it(world: World, tmp_path: Path, capsys):

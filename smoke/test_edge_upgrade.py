@@ -127,4 +127,3 @@ def test_a_failed_upgrade_rolls_back_past_an_additive_store_migration(edge_machi
     assert not (machine.checkout / added).exists()
     record = _record(machine)
     assert (record["previous"], record["chosen"], record["outcome"]) == (base, newer, "rolled_back")
-

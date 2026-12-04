@@ -684,7 +684,7 @@ def _edge_drain_io(a: argparse.Namespace) -> DrainIO | None:
         return None
     local = socket.gethostname()
 
-    def read_state(host: str) -> tuple[bool, str | None]:
+    def read_column(host: str, column: str) -> tuple[bool, str | None]:
         try:
             opened = run_store.open_store(runs_dir)
         except (*run_store.db_error_types(), RuntimeError):
@@ -693,12 +693,18 @@ def _edge_drain_io(a: argparse.Namespace) -> DrainIO | None:
             return False, None
         conn, token = opened
         try:
-            found = conn.execute(f"SELECT state FROM hosts WHERE name = {token}", (host,)).fetchone()
+            found = conn.execute(f"SELECT {column} FROM hosts WHERE name = {token}", (host,)).fetchone()
         except run_store.db_error_types():
             return True, None  # no hosts table reads as no row, as `run_store.hosts` read it
         finally:
             conn.close()
-        return True, None if found is None else str(found["state"])
+        return True, None if found is None else str(found[column])
+
+    def read_state(host: str) -> tuple[bool, str | None]:
+        return read_column(host, "state")
+
+    def read_by(host: str) -> str | None:
+        return read_column(host, "updated_by")[1]
 
     def live_runs(host: str) -> int | None:
         # `live_lanes` reads an unreadable store as no lanes and has no connection to share, so the probe is its own open:
@@ -716,7 +722,7 @@ def _edge_drain_io(a: argparse.Namespace) -> DrainIO | None:
         lanes = [(lane.run, lane.host) for lane in run_store.live_lanes(runs_dir, _now_iso())]
         return upgrade_drain.live_run_count(lanes, host, local)
 
-    return upgrade_drain.DrainIO(read_state, live_runs, store_cli.runner(runs_dir), time.monotonic, time.sleep)
+    return upgrade_drain.DrainIO(read_state, live_runs, store_cli.runner(runs_dir), time.monotonic, time.sleep, read_by)
 
 
 def _edge_drain_begin(a: argparse.Namespace, units: list[str]) -> tuple[_EdgeDrain | None, int | None]:
@@ -729,13 +735,14 @@ def _edge_drain_begin(a: argparse.Namespace, units: list[str]) -> tuple[_EdgeDra
         return None, None
     host = socket.gethostname()
     io = _edge_drain_io(a)
-    reachable, state = (False, None) if io is None else io.read_state(host)
+    reachable, found = (False, None) if io is None else io.read_state(host)
     if io is None or not reachable:
         print(upgrade_drain.line_unreachable(host))
         return None, 2
-    if state is None:
+    if found is None:
         print(upgrade_drain.line_no_row(host))
         return None, None
+    state = upgrade_drain.own_state(found, io.read_by(host), _EDGE_DRAIN_BY)  # a row this upgrade left draining is its own
     held = _EdgeDrain(host, io, state)
     if a.dry_run:
         print(upgrade_drain.line_would_drain(host, state))
