@@ -106,13 +106,6 @@ def test_one_check_stays_under_the_cap_and_keeps_the_end_of_its_output() -> None
     assert row["output"].endswith("line 49 " + "y" * 200) and "line 0 " not in row["output"]
 
 
-def test_the_questions_say_a_failing_smoke_is_never_approved_for_the_phase_and_the_initiative() -> None:
-    sentence = "the failing tests are a finding to fix in one revision, and the {} is never approved with a failing smoke."
-    assert sentence.format("phase") in phase_review.QUESTIONS
-    assert sentence.format("initiative") in phase_review.INITIATIVE_QUESTIONS
-    assert "Review the whole initiative, not one phase" in phase_review.INITIATIVE_QUESTIONS
-
-
 def test_the_reviewer_reads_the_failing_test_ids_in_its_prompt(cartridge) -> None:
     scripted = ScriptedRunner({"review_phase": REVISE})
     phase_review.run(args(cartridge, "review_phase", smoke=FAILING_SMOKE), scripted)

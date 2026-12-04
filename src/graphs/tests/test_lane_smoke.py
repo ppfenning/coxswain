@@ -51,7 +51,7 @@ def test_the_row_result_names_the_tip_the_commands_the_host_and_each_check():
     result = lane_smoke.result_json("abc", ["pytest -q smoke", "./wired.sh"], "host-a", smoke, [PASS, FAIL])
     assert result == {
         "tip": "abc", "cmds": ["pytest -q smoke", "./wired.sh"], "host": "host-a", "reason": smoke.reason,
-        "harness_fault": False, "reviewable": True, "reusable": False, "flakes": [], "failed": [],
+        "harness_fault": False, "reusable": False, "flakes": [], "failed": [],
         "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0},
                    {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1,
                     "output_tail": "notes/t3.txt names no wiring\n"}],

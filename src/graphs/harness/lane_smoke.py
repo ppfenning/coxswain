@@ -92,7 +92,7 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
 def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results: Sequence[Mapping[str, object]],
                 reused_from: str = "") -> dict[str, object]:
     """The `smoke` row's result: the tip, commands and host it ran on (what `reusable` matches on), the reason,
-    whether it is a harness fault, whether it is reviewable and whether it may be reused, and each check as
+    whether it is a harness fault and whether it may be reused, and each check as
     `{name, passed, outcome, exit_code}` plus its `output_tail`, `failed`, `flaky`, `note` and `log` when it has them.
     `flakes` and `failed` list every flaky and every failed id across the checks."""
     return {
@@ -101,7 +101,6 @@ def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results:
         "host": host,
         "reason": smoke.reason,
         "harness_fault": smoke.harness_fault,
-        "reviewable": smoke.reviewable,
         "reusable": smoke.reusable,
         "flakes": list(_flaky_of(results)),
         "failed": [i for r in results for i in _ids(r.get("failed"))],

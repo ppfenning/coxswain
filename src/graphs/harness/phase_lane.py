@@ -826,15 +826,12 @@ def _attempt(lane: Lane, task: str, base: str, rebuild: bool = False) -> Rolled:
 SMOKE_SCRATCH = "@smoke"  # the smoke's scratch name: `@` keeps it apart from every task id (`epic_branches.scratch_dir`)
 
 
-SMOKE_PASSED, SMOKE_REVIEWABLE, SMOKE_STOP = "passed", "reviewable", "stop"
-
-
-def _smoke(lane: Lane, tip: str, round_: int) -> str:
+def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     """Edge. The phase smoke at `tip` before review round `round_`, in the phase worktree (checked out at `tip`): the
     level gate run once, or an earlier passing run of it on this host (the worker) at this tip reused
-    (`lane_smoke.reusable`), then the `smoke` step row. `SMOKE_PASSED`; `SMOKE_REVIEWABLE` for a failure that is not a
-    harness fault, which the review takes as evidence; else `SMOKE_STOP` (a harness fault, a stopping lane, and a lost
-    claim, which writes no row).
+    (`lane_smoke.reusable`), then the `smoke` step row. True when the lane carries on to the review: the smoke passed,
+    or it failed for a reason that is not a harness fault and the review takes it as evidence. False for a harness
+    fault, a stopping lane, and a lost claim, which writes no row.
 
     The phase worktree is in the lane's own clone when it has one (`_own_clone`), which has no venv; the tasks build
     in the shared checkout and their checks run under its venv. The smoke runs under that same venv: its `bin` is
@@ -859,7 +856,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> str:
                                         reused_from=str(prior.get("run_id") or ""))
     else:
         if lane.stopping():  # no check starts once the lane is stopping, and a lost claim writes no row
-            return SMOKE_STOP
+            return False
         if checks:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
             env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
@@ -883,8 +880,8 @@ def _smoke(lane: Lane, tip: str, round_: int) -> str:
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
              + ("" if written else "; its row was not written, the claim is gone"))
     if not written:
-        return SMOKE_STOP
-    return SMOKE_PASSED if smoke.ok else SMOKE_REVIEWABLE if smoke.reviewable else SMOKE_STOP
+        return False
+    return smoke.ok or smoke.reviewable
 
 
 # -- the review loop (L6) --------------------------------------------------------------------------------------------
@@ -1029,7 +1026,7 @@ def _review_phase(lane: Lane) -> bool:
                      + (f": {' '.join(step.reason.split())[:300]}" if step.reason else ""))
             return True
         if step.action == "smoke":
-            if _smoke(lane, tip, step.round) == SMOKE_STOP:
+            if not _smoke(lane, tip, step.round):
                 return False
             smoked.add((step.round, tip))
         elif step.action == "review":
