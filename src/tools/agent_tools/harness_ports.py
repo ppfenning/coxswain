@@ -7,9 +7,8 @@ imports this package.
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
 
 from agent_tools import draft_apply, follow_up_intake, route, run_store, store_cli
 from harness.decompose_ports import DecomposePorts
@@ -55,36 +54,6 @@ def resolve_repo(value: str, repos_root: Path, is_checkout: Callable[[Path], boo
     return None if isinstance(path, route.RepoRefused) else path
 
 
-def open_initiative_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Pure: queue rows grouped by initiative into `{id, title, phases, tasks}`; a task is `{id, phase, state, surfaces}`.
-
-    An initiative's title is the first task title that is not blank, since the queue holds tasks only."""
-    ids = sorted({str(r["initiative"]) for r in rows if r.get("initiative")})
-    return [
-        {
-            "id": i,
-            "title": next((str(r["title"]) for r in rows if r.get("initiative") == i and r.get("title")), ""),
-            "phases": sorted({str(r["phase"]) for r in rows if r.get("initiative") == i and r.get("phase")}),
-            "tasks": [
-                {
-                    "id": str(r["task_id"]),
-                    "phase": str(r.get("phase") or ""),
-                    "state": str(r.get("state") or ""),
-                    "surfaces": list(r.get("surfaces") or []),
-                }
-                for r in rows
-                if r.get("initiative") == i
-            ],
-        }
-        for i in ids
-    ]
-
-
-def open_initiatives(runs_dir: Path) -> list[dict[str, Any]]:
-    """Edge: the store's task rows as `open_initiative_rows`; empty when the store is unavailable."""
-    return open_initiative_rows(run_store.read_queue(runs_dir, kind="task"))
-
-
 def decompose_ports() -> DecomposePorts:
     return DecomposePorts(
         write_task=write_task,
@@ -94,5 +63,4 @@ def decompose_ports() -> DecomposePorts:
         resolve_repo=resolve_repo,
         is_checkout=route.is_git_checkout,
         file_follow_up=follow_up_intake.file_follow_up,
-        open_initiatives=open_initiatives,
     )

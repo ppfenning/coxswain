@@ -512,9 +512,9 @@ def _initiative_identity(directory: Path) -> tuple[str, str]:
     return str(meta.get("id") or directory.name), str(meta.get("title") or directory.name)
 
 
-def _work_store_open_initiatives(store_root: Path, own: str | None) -> list[dict[str, Any]]:
-    """Edge: list the work store's initiatives other than `own`, parse their files, and build the rows."""
-    parsed = [
+def _work_store_initiatives(store_root: Path) -> list[tuple[str, str, list[Any]]]:
+    """Edge: every initiative directory under the work store as `(id, title, items)`, unreadable files skipped."""
+    return [
         (
             *_initiative_identity(directory),
             [
@@ -523,9 +523,8 @@ def _work_store_open_initiatives(store_root: Path, own: str | None) -> list[dict
                 if item is not None
             ],
         )
-        for directory in sorted(p for p in store_root.glob("*") if p.is_dir() and p.name != own)
+        for directory in sorted(p for p in store_root.glob("*") if p.is_dir())
     ]
-    return _open_initiative_rows(parsed, own)
 
 
 def _decompose_open_initiatives(
@@ -536,7 +535,7 @@ def _decompose_open_initiatives(
         landing = landing_for(cartridge, "planned")
     except ContractViolation:
         return []
-    return _work_store_open_initiatives(workspace / landing, own)
+    return _open_initiative_rows(_work_store_initiatives(workspace / landing), own)
 
 
 def _file_decompose_follow_ups(

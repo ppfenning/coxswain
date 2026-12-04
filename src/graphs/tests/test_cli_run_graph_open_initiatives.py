@@ -79,9 +79,14 @@ class Parser:
         raise SystemExit(msg)
 
 
-def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Run the decompose arm of `_run_graph` for initiative `beta`; return the graph args the graph was handed."""
+def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner_cwd: Path | None = None) -> dict[str, Any]:
+    """Run the decompose arm of `_run_graph` for initiative `beta`; return the graph args the graph was handed.
+
+    The process directory is `tmp_path`; `runner_cwd`, when given, is the directory the runner reports as its own."""
     monkeypatch.chdir(tmp_path)
+    runner = ScriptedRunner({})
+    if runner_cwd is not None:
+        runner.cwd = runner_cwd
     seen: dict[str, Any] = {}
 
     def run(graph_args: dict[str, Any], runner: Any) -> dict[str, Any]:
@@ -118,7 +123,7 @@ def launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             "work_routing": {"states": {"planned": "work"}},
             "write_kinds": {},
         },
-        runner=ScriptedRunner({}),
+        runner=runner,
         run_id="r1",
         ports=decompose_ports(),
     )
@@ -148,6 +153,18 @@ def test_a_launch_passes_the_other_open_initiative_and_never_the_one_being_decom
         }
     ]
     assert "skipping unreadable work item" in caplog.text and "broken.md" in caplog.text
+
+
+def test_a_launch_reads_the_work_store_under_the_runners_own_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "ws"
+    write(workspace / "work", "alpha/p1/alpha-t1.md", task_text("alpha-t1", f"{INSTALLER} (new)"))
+    write(tmp_path / "work", "gamma/p1/gamma-t1.md", task_text("gamma-t1", "src/g.py"))
+
+    seen = launch(tmp_path, monkeypatch, runner_cwd=workspace)
+
+    assert [r["id"] for r in seen["open_initiatives"]] == ["alpha"]
 
 
 def test_a_launch_over_an_empty_work_store_passes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
