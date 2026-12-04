@@ -433,13 +433,33 @@ def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
     return reason
 
 
+def _rectify_paths(ctx: Ctx) -> list[str]:
+    """Edge. The conflicted paths the integrate phase's rectify tasks name, so the marker scan reads only them; empty
+    when the store cannot say, which scans every tracked file."""
+    try:
+        from harness import store_queue  # not module level: see `mirror_read`
+
+        rows = store_queue.read(ctx_store(ctx).conn, ctx.initiative_id)
+    except Exception:
+        return []
+    return sorted({p for r in rows if r["phase"] == INTEGRATE_PHASE for p in landing_ops.rectify_paths(str(r.get("body") or ""))})
+
+
 def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
-    """The level checks, to run on the merged tree when the merge joins the phase with work it has not seen."""
+    """The level checks, to run on the merged tree when the merge joins the phase with work it has not seen.
+
+    The integrate phase always gets a callable: its patch is the resolution of a conflict committed with markers, so its
+    merged tree is scanned for markers first, whatever the level checks are and whether or not the phase holds the tip."""
     checks = ctx.level_checks
-    if not checks or landing_git.is_ancestor(ctx.repo, ctx.pr_branch(), ctx.phase_branch(phase)):
+    integrate = phase == INTEGRATE_PHASE
+    if not integrate and (not checks or landing_git.is_ancestor(ctx.repo, ctx.pr_branch(), ctx.phase_branch(phase))):
         return None  # the phase already holds the initiative tip: the merged tree is the tree its own checks passed on
 
     def run(tree: Path) -> tuple[bool, str]:
+        if integrate and (left := landing_git.marked_hunks(tree, _rectify_paths(ctx))):
+            return False, landing_git.marker_reason(left)
+        if not checks:
+            return True, ""
         with repo_gate_lock(ctx.repo):
             results = run_checks(tree, checks, env=checks_env(ctx, {}, phase, "@merge"))
         return (not (reason := level_failure_reason(phase, results))), reason

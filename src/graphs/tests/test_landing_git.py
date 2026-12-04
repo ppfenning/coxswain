@@ -169,6 +169,32 @@ def test_a_conflict_commit_puts_the_markers_on_the_phase_branch_so_a_rectify_tas
     assert run(repo, "show", "init/i:shared.txt") == "one\nTWO from both\nthree"
 
 
+def test_a_branch_only_on_origin_is_fetched_and_cut_with_its_markers(repo, tmp_path):
+    origin = tmp_path / "origin.git"
+    run(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    lg.ensure_branch(repo, "epic/i/integrate", "main")
+    commit(repo, "epic/i/integrate", "shared.txt", "one\nTWO from the initiative\nthree\n")
+    commit(repo, "main", "shared.txt", "one\nTWO from the parent\nthree\n")
+    marked = lg.conflict_commit(repo, branch="epic/i/integrate", source="main", message="merge main (conflicted)")
+    assert (marked.status, marked.paths) == ("conflict", ("shared.txt",))
+    run(repo, "remote", "add", "origin", str(origin))
+    run(repo, "push", "origin", "main", "epic/i/integrate")
+    pushed = run(repo, "rev-parse", "epic/i/integrate")
+    assert run(origin, "rev-parse", "refs/heads/epic/i/integrate") == pushed
+
+    worker = tmp_path / "worker"
+    worker.mkdir()
+    run(worker, "init", "-b", "main")
+    run(worker, "remote", "add", "origin", str(origin))
+    run(worker, "fetch", "origin", "main")  # the worker has never fetched the integrate branch
+    assert lg.rev(worker, "refs/remotes/origin/epic/i/integrate") is None
+
+    assert lg.ensure_branch(worker, "epic/i/integrate", "origin/main") == (pushed, False, "")
+    text = run(worker, "show", "epic/i/integrate:shared.txt")
+    assert "<<<<<<<" in text and "=======" in text and ">>>>>>>" in text, text
+    assert "TWO from the initiative" in text and "TWO from the parent" in text, text
+
+
 def test_a_branch_holding_the_only_copy_of_a_recorded_commit_is_not_safe_to_delete(repo):
     lg.ensure_branch(repo, "init/i", "main")
     cut(repo, "epic/i/p1", "init/i")
@@ -176,3 +202,48 @@ def test_a_branch_holding_the_only_copy_of_a_recorded_commit_is_not_safe_to_dele
     assert lg.safe_to_delete(repo, "epic/i/p1", run(repo, "rev-parse", "init/i"), [p1_tip]) == [p1_tip]
     merged = lg.merge_into(repo, branch="init/i", source="epic/i/p1", message="merge p1")
     assert lg.safe_to_delete(repo, "epic/i/p1", merged.tip, [p1_tip]) == []
+
+
+OPEN, MID, CLOSE = "<" * 7 + " ours", "=" * 7, ">" * 7 + " theirs"
+
+
+def test_conflict_hunks_of_one_block_is_its_first_and_last_line():
+    text = "\n".join(["keep", OPEN, "a", MID, "b", CLOSE, "tail"]) + "\n"
+    assert lg.conflict_hunks(text) == [(2, 6)]
+
+
+def test_conflict_hunks_of_two_blocks_are_ordered_by_line():
+    text = "\n".join([OPEN, "a", MID, "b", CLOSE, "keep", "keep", OPEN, MID, CLOSE])
+    assert lg.conflict_hunks(text) == [(1, 5), (8, 10)]
+
+
+def test_conflict_hunks_of_an_unterminated_block_is_empty():
+    assert lg.conflict_hunks("\n".join(["x", OPEN, "a", MID, "b", "y"])) == []
+    assert lg.conflict_hunks("\n".join([OPEN, "a", "b", CLOSE])) == []
+
+
+def test_conflict_hunks_of_clean_text_is_empty():
+    assert lg.conflict_hunks("one\n" + "=" * 7 + "\ntwo\n") == []
+
+
+def test_marker_reason_names_each_file_and_every_range():
+    assert lg.marker_reason({"a.txt": [(1, 5), (8, 10)], "b/c.txt": [(3, 7)]}) == (
+        "conflict markers remain in a.txt lines 1-5, 8-10; b/c.txt lines 3-7; the integrate phase is not merged until they are resolved"
+    )
+
+
+def test_marked_hunks_reads_every_tracked_text_file_of_a_tree(repo):
+    (repo / "bad.txt").write_text("\n".join([OPEN, "a", MID, "b", CLOSE]) + "\n")
+    (repo / "blob.bin").write_bytes(b"\xff\xfe\x00" + OPEN.encode())
+    (repo / "untracked.txt").write_text("\n".join([OPEN, MID, CLOSE]) + "\n")
+    run(repo, "add", "bad.txt", "blob.bin")
+    assert lg.marked_hunks(repo) == {"bad.txt": [(1, 5)]}
+
+
+def test_marked_hunks_with_only_reads_the_named_paths_and_skips_a_fixture_quoting_a_block(repo):
+    block = "\n".join([OPEN, "a", MID, "b", CLOSE]) + "\n"
+    (repo / "bad.txt").write_text(block)
+    (repo / "fixture.txt").write_text(block)
+    run(repo, "add", "bad.txt", "fixture.txt")
+    assert lg.marked_hunks(repo, ["bad.txt"]) == {"bad.txt": [(1, 5)]}
+    assert sorted(lg.marked_hunks(repo)) == ["bad.txt", "fixture.txt"]

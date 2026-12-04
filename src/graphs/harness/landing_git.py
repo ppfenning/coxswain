@@ -96,11 +96,15 @@ def missing_from(repo: Path | str, tip: str, shas: Sequence[str]) -> list[str]:
 def ensure_branch(repo: Path | str, branch: str, parent_ref: str) -> tuple[str | None, bool, str]:
     """Cut `branch` at `parent_ref` when it does not exist. (its tip, whether this call created it, why not).
 
-    A branch that exists only on origin is brought local at that tip. An existing branch is never moved."""
+    A branch that exists only on origin is brought local at that tip, fetched first when this clone has never seen it.
+    An existing branch is never moved."""
     local = rev(repo, f"refs/heads/{branch}")
     if local:
         return local, False, ""
     remote = rev(repo, f"refs/remotes/origin/{branch}")
+    if remote is None:  # a failed fetch (no origin, or no such branch there) leaves the branch to be cut from the parent
+        git(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+        remote = rev(repo, f"refs/remotes/origin/{branch}")
     start = remote or rev(repo, parent_ref)
     if start is None:
         return None, False, f"cannot cut {branch}: {parent_ref} is not a commit"
@@ -128,8 +132,46 @@ def _move(repo: Path | str, branch: str, new: str, old: str) -> tuple[bool, str]
 
 
 def marked(text: str) -> bool:
-    """Pure. Whether `text` still holds a conflict marker line (`<<<<<<< ` or `>>>>>>> ` at a line's start)."""
+    """Pure. Whether `text` still holds a conflict marker line (`<<<<<<< ` or `>>>>>>> ` at a line's start). Looser than
+    `conflict_hunks` on purpose: a resolver's answer is refused on any marker line, the integrate scan only on a whole block."""
     return any(line.startswith(_MARKERS) or line in ("<<<<<<<", ">>>>>>>") for line in text.splitlines(keepends=True))
+
+
+def conflict_hunks(text: str) -> list[tuple[int, int]]:
+    """Pure. The (first, last) 1-based lines of each complete marker block in `text`, in line order. A block is an opening
+    `<<<<<<<` line, a `=======` line, then a closing `>>>>>>>` line; one missing any of the three is not a hunk."""
+    lines = text.splitlines()
+    opens = [i for i, line in enumerate(lines) if line == "<" * 7 or line.startswith("<" * 7 + " ")]
+    bounds = [*opens[1:], len(lines)]
+    spans = [(start, next((i for i in range(start + 1, stop) if lines[i] == "=" * 7), None), stop)
+             for start, stop in zip(opens, bounds)]
+    return [(start + 1, close + 1)
+            for start, sep, stop in spans if sep is not None
+            for close in [next((i for i in range(sep + 1, stop) if lines[i] == ">" * 7 or lines[i].startswith(">" * 7 + " ")), None)]
+            if close is not None]
+
+
+def marked_hunks(tree: Path | str, only: Sequence[str] = ()) -> dict[str, list[tuple[int, int]]]:
+    """Edge. Each tracked text file of `tree` that still holds a marker block -> the line ranges of its hunks, by path.
+    With `only`, just those paths are read, so a tracked file that quotes a marker block elsewhere never holds the land."""
+    ok, listing = git(tree, "ls-files", "-z")
+    if not ok:
+        return {}
+    found = {}
+    for name in sorted(p for p in listing.split("\0") if p and (not only or p in only)):
+        try:
+            text = (Path(tree) / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue  # a binary file, a submodule or a path git lists that is not a regular file
+        if hunks := conflict_hunks(text):
+            found[name] = hunks
+    return found
+
+
+def marker_reason(found: Mapping[str, Sequence[tuple[int, int]]]) -> str:
+    """Pure. The check failure that names each file with markers left and its line ranges."""
+    where = "; ".join(f"{name} lines {', '.join(f'{a}-{b}' for a, b in spans)}" for name, spans in found.items())
+    return f"conflict markers remain in {where}; the integrate phase is not merged until they are resolved"
 
 
 def answer_problem(files: Mapping[str, str], conflicted: Sequence[str]) -> str | None:
