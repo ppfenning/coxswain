@@ -84,6 +84,29 @@ def test_with_h10_puts_the_clean_text_first_and_returns_none_for_nothing() -> No
     assert with_h10(None, "") is None
 
 
+def test_a_patch_of_the_clock_or_the_standard_library_is_not_flagged() -> None:
+    body = ('+    monkeypatch.setattr(time, "sleep", lambda s: None)', '+    monkeypatch.setattr("os.getcwd", lambda: ".")')
+    assert h10_finding(_diff("tests/test_a.py", body)) is None
+
+
+def test_a_patch_of_the_codes_own_module_by_name_or_dotted_string_is_flagged() -> None:
+    body = ('+    monkeypatch.setattr("graphs.delivery.mod.x", 1)', '+    monkeypatch.setattr(mod, "x", 1)')
+    finding = h10_finding(_diff("tests/test_a.py", body)) or ""
+    assert "tests/test_a.py:1:" in finding and "tests/test_a.py:2:" in finding
+
+
+def test_a_setattr_on_a_monkeypatch_context_name_is_flagged() -> None:
+    body = ("+    with monkeypatch.context() as m:", '+        m.setattr(mod, "x", 1)', '+    other.setattr(mod, "x", 1)')
+    finding = h10_finding(_diff("tests/test_a.py", body)) or ""
+    assert "tests/test_a.py:2:" in finding and "tests/test_a.py:3:" not in finding
+
+
+def test_mocker_patch_of_the_codes_own_seam_is_flagged_and_of_the_standard_library_is_not() -> None:
+    assert h10_finding(_diff("tests/test_a.py", ('+    mocker.patch("graphs.delivery.mod.run")',)))
+    assert h10_finding(_diff("tests/test_a.py", ("+    mocker.patch.object(mod, 'run')",)))
+    assert h10_finding(_diff("tests/test_a.py", ('+    mocker.patch("subprocess.run")',))) is None
+
+
 def _build(build_response: dict, *lines: str) -> dict:
     patch = _diff("tests/test_a.py", (" import mod", *(f"+{line}" for line in lines)))
     return {**build_response, "patch": patch, "files_touched": ["tests/test_a.py"]}

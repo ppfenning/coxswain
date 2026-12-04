@@ -590,3 +590,26 @@ def test_lint_tickets_checks_how_proven_only_when_given_the_smoke_files():
     tasks = [_task(body="Do it.")]
     assert lint_tickets(tasks, [], [], "graphs") == []
     assert [p.rule for p in lint_tickets(tasks, [], [], "graphs", smoke_files=SMOKE)] == ["how_proven"]
+
+
+TESTS = frozenset({"src/graphs/tests/test_x.py"})
+
+
+def _proven_in(line: str):
+    return how_proven_problems([_task(body=f"Do it.\n{line}")], SMOKE, FORGE, TESTS)
+
+
+def test_a_line_naming_an_invented_unit_test_path_is_a_problem_when_the_test_files_are_known():
+    assert _proven_in("How this is proven: src/graphs/tests/test_x.py, literal inputs.") == []
+    assert "helpers/test_utils.py, which does not exist" in _proven_in("How this is proven: helpers/test_utils.py.")[0].detail
+    assert _proven_in("How this is proven: src/graphs/tests/test_y.py (new), literal inputs.") == []
+
+
+def test_a_path_that_only_contains_test_in_a_directory_name_is_not_a_test_file():
+    assert "names no smoke case or test file" in _proven_in("How this is proven: tests_data/helpers.py.")[0].detail
+
+
+def test_lint_tickets_passes_the_test_files_to_the_how_proven_check():
+    tasks = [_task(body="Do it.\nHow this is proven: helpers/test_utils.py.")]
+    problems = lint_tickets(tasks, [], [], "graphs", smoke_files=SMOKE, test_files=TESTS)
+    assert [p.rule for p in problems] == ["how_proven"]

@@ -550,14 +550,20 @@ def forge_marked(source: str) -> bool:
     return _FORGE_MARK.search(source) is not None
 
 
-def _how_proven_detail(body: str, smoke_files: frozenset[str], forge_files: frozenset[str]) -> str | None:
+def _how_proven_detail(
+    body: str, smoke_files: frozenset[str], forge_files: frozenset[str], test_files: frozenset[str] | None = None
+) -> str | None:
     line = _HOW_PROVEN.search(body)
     if line is None:
         return "the body has no line starting How this is proven"
     paths = [(m.group("path"), m.group("new") is not None) for m in _PY_PATH.finditer(line.group(0))]
     smoke = [(path, new) for path, new in paths if path.startswith("smoke/")]
     if not smoke:
-        return None if any("test_" in path for path, _ in paths) else "How this is proven names no smoke case or test file"
+        named = [(path, new) for path, new in paths if path.rsplit("/", 1)[-1].startswith("test_")]
+        if not named:
+            return "How this is proven names no smoke case or test file"
+        gone = [path for path, new in named if not new and test_files is not None and path not in test_files]
+        return f"How this is proven names {gone[0]}, which does not exist" if gone else None
     missing = [path for path, new in smoke if not new and path not in smoke_files]
     forge = [path for path, _ in smoke if path in forge_files]
     return (
@@ -568,10 +574,15 @@ def _how_proven_detail(body: str, smoke_files: frozenset[str], forge_files: froz
 
 
 def how_proven_problems(
-    tasks: Sequence[Mapping[str, Any]], smoke_files: frozenset[str], forge_files: frozenset[str]
+    tasks: Sequence[Mapping[str, Any]],
+    smoke_files: frozenset[str],
+    forge_files: frozenset[str],
+    test_files: frozenset[str] | None = None,
 ) -> list[Problem]:
-    """A task whose body lacks a How this is proven line, or whose line names a smoke case that is absent or forge-marked."""
-    details = [(task, _how_proven_detail(str(task.get("body") or ""), smoke_files, forge_files)) for task in tasks]
+    """A task whose body lacks a How this is proven line, or whose line names a smoke case or test file that is absent or forge-marked."""
+    details = [
+        (task, _how_proven_detail(str(task.get("body") or ""), smoke_files, forge_files, test_files)) for task in tasks
+    ]
     return [Problem(str(task["id"]), "how_proven", detail, _HOW_PROVEN_FIX) for task, detail in details if detail]
 
 
@@ -586,13 +597,14 @@ def lint_tickets(
     max_files_per_task: int = _DEFAULT_MAX_FILES,
     smoke_files: frozenset[str] | None = None,
     forge_files: frozenset[str] = frozenset(),
+    test_files: frozenset[str] | None = None,
 ) -> list[Problem]:
     # ticket_references imports Problem from this module, so it is imported here to avoid a cycle.
     from graphs.delivery.ticket_references import references_problems
 
     fixed_tasks = list(tasks)
     return [
-        *(how_proven_problems(fixed_tasks, smoke_files, forge_files) if smoke_files is not None else []),
+        *(how_proven_problems(fixed_tasks, smoke_files, forge_files, test_files) if smoke_files is not None else []),
         *_reach_problems(fixed_tasks, tree, repo, reach_allow),
         *_coupling_problems(fixed_tasks, tree),
         *_grant_problems(fixed_tasks, grants),

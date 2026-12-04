@@ -26,6 +26,7 @@
 "smoke/test_contract_store_bounds.py": 31.3,
 "smoke/test_contract_store_cli.py": 7.5,
 "smoke/test_dash_feed.py": 5.4,
+"smoke/test_decompose_how_proven.py": 6.0,
 "smoke/test_doctor_lane_prereqs.py": 1.2,
 "smoke/test_doctor_running_install.py": 0.9,
 "smoke/test_doctor_warm_postgres.py": 9.9,

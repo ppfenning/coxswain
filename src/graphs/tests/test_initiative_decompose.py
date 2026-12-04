@@ -1003,6 +1003,61 @@ def test_a_task_without_a_how_proven_line_is_rewritten_when_the_tree_has_smoke_c
     assert not any(n.startswith("how_proven") for n in task.get("lint") or [])
 
 
+LISTING = [{"repo": "", "path": p} for p in ("smoke/test_a.py", "smoke/test_forge.py", "src/graphs/tests/test_x.py", "README.md")]
+
+
+def test_smoke_kwargs_names_the_smoke_forge_and_test_files_of_a_listing() -> None:
+    texts = {"smoke/test_a.py": "x = 1\n", "smoke/test_forge.py": "pytestmark = pytest.mark.forge\n"}
+    assert initiative_decompose._smoke_kwargs(LISTING, texts) == {
+        "smoke_files": frozenset({"smoke/test_a.py", "smoke/test_forge.py"}),
+        "forge_files": frozenset({"smoke/test_forge.py"}),
+        "test_files": frozenset({"smoke/test_a.py", "smoke/test_forge.py", "src/graphs/tests/test_x.py"}),
+    }
+    assert initiative_decompose._smoke_kwargs([{"repo": "", "path": "README.md"}], {}) == {}
+
+
+def test_read_smoke_texts_reads_each_listed_smoke_module_under_the_checkout(tmp_path) -> None:
+    (tmp_path / "smoke").mkdir()
+    (tmp_path / "smoke" / "test_a.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "smoke" / "test_forge.py").write_text("pytestmark = pytest.mark.forge\n", encoding="utf-8")
+    listing = [{"repo": "", "path": "smoke/test_a.py"}, {"repo": "", "path": "smoke/test_forge.py"}, {"repo": "", "path": "README.md"}]
+    texts = initiative_decompose._read_smoke_texts(listing, str(tmp_path))
+    assert texts == {"smoke/test_a.py": "x = 1\n", "smoke/test_forge.py": "pytestmark = pytest.mark.forge\n"}
+    assert initiative_decompose._read_smoke_texts(listing, "") == {}
+
+
+def test_a_listed_smoke_module_that_cannot_be_read_is_refused_not_treated_as_unmarked(tmp_path) -> None:
+    with pytest.raises(ContractViolation, match="smoke/test_a.py"):
+        initiative_decompose._read_smoke_texts([{"repo": "", "path": "smoke/test_a.py"}], str(tmp_path))
+
+
+def test_a_forge_marked_smoke_case_read_from_the_checkout_is_sent_back_for_a_rewrite(cart, tmp_path) -> None:
+    (tmp_path / "smoke").mkdir()
+    (tmp_path / "smoke" / "test_forge.py").write_text("pytestmark = pytest.mark.forge\n", encoding="utf-8")
+    (tmp_path / "smoke" / "test_a.py").write_text("x = 1\n", encoding="utf-8")
+    tree = [{"repo": "", "path": "smoke/test_forge.py"}, {"repo": "", "path": "smoke/test_a.py"}]
+    forged = "b\nHow this is proven: smoke/test_forge.py runs the real command."
+    proven = "b\nHow this is proven: smoke/test_a.py runs the real command."
+    runner = ScriptedRunner({"decompose": [_one_ticket(forged), _one_ticket(proven)]})
+    result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart, "tree": tree, "checkout": str(tmp_path)}, runner)
+    assert [c["role"] for c in runner.calls] == ["decompose", "decompose"]
+    assert "forge mark" in runner.calls[-1]["prompt"]
+    assert next(t for t in result["tasks"] if t["id"] == "t1")["body"] == proven
+
+
+def test_a_launch_with_no_tree_reads_the_smoke_files_from_the_checkout_listing(cart, tmp_path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "smoke").mkdir()
+    (tmp_path / "smoke" / "test_a.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
+    proven = "b\nHow this is proven: smoke/test_a.py runs the real command."
+    runner = ScriptedRunner({"decompose": [_one_ticket("b"), _one_ticket(proven)]})
+    result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart, "checkout": str(tmp_path)}, runner)
+    assert [c["role"] for c in runner.calls] == ["decompose", "decompose"]
+    assert "t1: how_proven" in runner.calls[-1]["prompt"]
+    assert next(t for t in result["tasks"] if t["id"] == "t1")["body"] == proven
+
+
 def test_a_grant_problem_that_survives_the_rewrite_rides_on_its_ticket(cart) -> None:
     runner = ScriptedRunner({"decompose": [_one_ticket(RUFF_BODY), _one_ticket(RUFF_BODY)]})
     result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart}, runner)
