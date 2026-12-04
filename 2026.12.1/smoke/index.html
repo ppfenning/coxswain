@@ -7258,6 +7258,11 @@ into a scratch copy of the tree and confirming that they fail.</p>
 <td>A dry run that writes: its courier read once migrated the store (a <code>CREATE TABLE</code>, refused on a read-only store) and loaded <code>courier.jsonl</code> into the empty log. <code>schema_version</code> and every table's row count must not change. Both cases failed before the fix.</td>
 </tr>
 <tr>
+<td><code>test_chair_go_degraded_launch.py</code></td>
+<td><code>cox chair run --once</code> and the installed <code>cox route launch</code>, with the pacing verdict read from a cached ccusage block and the profile's <code>window_ceiling_usd</code></td>
+<td>A go_degraded verdict launching nothing, or launching without the verdict's tier and effort ceilings: the epic must start with both, recorded in <code>&lt;run&gt;.ceiling.json</code>. Under a stop verdict no <code>ship-*.launched.json</code> may be written, and <code>cox usage assess</code> must read the same spend as <code>stop</code>.</td>
+</tr>
+<tr>
 <td><code>test_chair_tick_cache.py</code></td>
 <td>the chair's store readers to Postgres's change counters</td>
 <td>A quiet tick that reads the store again, or a write that re-reads readers of other tables (H6).</td>
