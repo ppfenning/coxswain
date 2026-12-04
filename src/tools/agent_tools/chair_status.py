@@ -95,9 +95,11 @@ def all_live(queued: frozenset[str], kinds: Mapping[str, Standing]) -> bool:
     return all(kinds.get(kind, Standing("absent")).state == "live" for kind in queued)
 
 
-def weekly_stop_line(fraction: float, source: str) -> str:
-    """Pure. The weekly hard stop the verdict enforces and where it comes from: `weekly stop: 98% (cartridge)`."""
-    return f"weekly stop: {fraction:.0%} ({source})"
+def weekly_stop_line(fraction: float, source: str, rejected: object = None) -> str:
+    """Pure. The weekly hard stop the verdict enforces and where it comes from: `weekly stop: 98% (cartridge)`.
+    A cartridge value that failed validation is named after the source: `(default, cartridge value '98%' ignored)`."""
+    note = "" if rejected is None else f", cartridge value {rejected!r} ignored"
+    return f"weekly stop: {fraction:.0%} ({source}{note})"
 
 
 def status_lines(

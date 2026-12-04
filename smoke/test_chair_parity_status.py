@@ -181,11 +181,32 @@ def test_a_cartridge_weekly_stop_that_does_not_parse_is_named_the_default_and_wa
     _declare_cartridge(sandbox, "policy:\n  pacing:\n    weekly_hard_stop_fraction: '98%'\n")
     base_code, _ = _doctor_pacing(sandbox)
     status = sandbox.cox("chair", "status")
-    assert "weekly stop: 93% (default)" in status.stdout.splitlines(), status.stdout
+    assert "weekly stop: 93% (default, cartridge value '98%' ignored)" in status.stdout.splitlines(), status.stdout
     code, row = _doctor_pacing(sandbox)
     assert row is not None and row["warn"] is True and row["ok"] is True, row
-    assert "'98%' in the cartridge is not a number, so the verdict enforces 0.93" in row["detail"], row
+    assert "'98%' in the cartridge is not a fraction in (0, 1], so the verdict enforces 0.93" in row["detail"], row
     assert code == base_code
+
+
+def test_a_cartridge_weekly_stop_outside_zero_to_one_is_named_the_default_and_warned_about(sandbox):
+    _declare_weekly_stop(sandbox, 98)
+    base_code, _ = _doctor_pacing(sandbox)
+    status = sandbox.cox("chair", "status")
+    assert "weekly stop: 93% (default, cartridge value 98 ignored)" in status.stdout.splitlines(), status.stdout
+    code, row = _doctor_pacing(sandbox)
+    assert row is not None and row["warn"] is True and row["ok"] is True, row
+    assert "98 in the cartridge is not a fraction in (0, 1], so the verdict enforces 0.93" in row["detail"], row
+    assert code == base_code
+
+
+def test_a_cartridge_weekly_stop_that_does_not_parse_leaves_a_valid_file_stop_in_effect(sandbox):
+    _declare_cartridge(sandbox, "policy:\n  pacing:\n    weekly_hard_stop_fraction: '98%'\n")
+    _pacing_file(sandbox, 0.95)
+    status = sandbox.cox("chair", "status")
+    assert "weekly stop: 95% (file, cartridge value '98%' ignored)" in status.stdout.splitlines(), status.stdout
+    _, row = _doctor_pacing(sandbox)
+    assert row is not None and row["warn"] is True, row
+    assert "so the verdict enforces the file's 0.95 and not the default" in row["detail"], row
 
 
 def test_status_names_every_lease_and_says_which_listed_kind_has_no_worker(sandbox):

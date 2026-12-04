@@ -54,7 +54,7 @@ def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object]) -> pa
     cartridge's (`chair_max_in_flight`, 3 when absent)."""
     default = usage_window.DEFAULT_POLICY
     raw: dict[str, Any]  # values stay as the file or cartridge gave them; `_number_or` falls back on a malformed one
-    raw, _ = chair_cap.merge_pacing(chair_capacity.declared_pacing(profile), chair_capacity.pacing_file(runs_dir))
+    raw, _, _ = chair_cap.merge_pacing(chair_capacity.declared_pacing(profile), chair_capacity.pacing_file(runs_dir))
     return pacing.Policy(
         pace_thresholds=tuple(raw.get("pace_thresholds", default.pace_thresholds)),
         tier_ladder=tuple(raw.get("tier_ladder", default.tier_ladder)),
