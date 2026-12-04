@@ -9,7 +9,7 @@ _LAUNCHES = {"launch_epic", "launch_decompose", "relaunch", "retry"}
 
 
 def _facts(lane_fraction: float | None, hosts: list[dict], launch_cap: int = 4, **extra) -> dict:
-    limits = {"hard_stop": False, "weekly_fraction": 0.0, "hard_stop_fraction": 1.0, "launch_cap": launch_cap, "go_degraded": False}
+    limits = {"hard_stop": False, "weekly_fraction": 0.0, "hard_stop_fraction": 1.0, "launch_cap": launch_cap}
     return {
         "limits": limits if lane_fraction is None else {**limits, "lane_fraction": lane_fraction},
         "dispatch": {"max_in_flight": 4, "live_runs": 0, "hosts": hosts},

@@ -91,10 +91,12 @@ def _migrate_target_tag(checkout: Path, url: str, to: str | None) -> str | None:
 
 def _migrate_locations(locs):
     """Edge. The locations the migration works in: the folder of a `cox install --root` install, read from the
-    profile's harness_dir and holding the umbrella checkout, else the home's (`setup_migrate.install_locations`)."""
+    profile's harness_dir and holding the umbrella checkout, else the home's (`setup_migrate.install_locations`).
+    A checkout already under the home's installs folder wins over the profile's folder."""
     folder = setup_migrate.profile_install_folder(_migrate_profile(locs).get("harness_dir"), posixpath.dirname(locs.config))
     present = bool(folder) and Path(folder, setup_migrate.UMBRELLA).is_dir()
-    return setup_migrate.install_locations(locs, folder, present)
+    home_checkout = Path(setup_install.layout(locs.installs).checkout).is_dir()
+    return setup_migrate.install_locations(locs, folder, present, home_checkout)
 
 
 def _migrate_venv_current(checkout: Path) -> bool:
@@ -158,6 +160,12 @@ def _migrate_observe(locs, to: str | None = None) -> dict:
     drop_ins = _migrate_chair_drop_ins(unit_file.parent) if linux else ()
     claude_on_path = shutil.which("claude") is not None
     bins = _migrate_install_bins()
+    settings = {key: profile[key] for key in (*setup_migrate.SETTING_KEYS, setup_migrate.REPO_MAP_KEY) if key in profile}
+    foreign = [
+        folder
+        for folder in setup_migrate.foreign_candidates(settings, posixpath.dirname(locs.config))
+        if setup_migrate.read_is_monorepo(folder)
+    ]
     return {
         "checkout": {
             "kind": kind,
@@ -178,7 +186,8 @@ def _migrate_observe(locs, to: str | None = None) -> dict:
         "chair_unit": unit,
         "chair_unit_drop_ins": drop_ins,
         "chair_active": bool(drop_ins) and _migrate_chair_active(),
-        "settings": {key: profile[key] for key in (*setup_migrate.SETTING_KEYS, setup_migrate.REPO_MAP_KEY) if key in profile},
+        "settings": settings,
+        "foreign_checkouts": foreign,
         "home_record": record.strip() if record and record.strip() else None,
         "provider_profile_tracked": _migrate_profile_tracked(installs, profile.get("provider_profile")),
         "today": datetime.datetime.now(datetime.UTC).date().isoformat(),
@@ -466,10 +475,10 @@ def _migrate_run_host_step(step, locs) -> tuple[bool, str]:
     return False, f"unknown host step op: {step.op!r}"
 
 
-def _migrate_needs_preflight(plan, host_plan, hosts: bool) -> bool:
-    """Pure. True when a local step, or a host step under --hosts, does anything beyond skip and print."""
+def _migrate_needs_preflight(plan, host_plan) -> bool:
+    """Pure. True when a local step or a planned host step does anything beyond skip and print."""
     local = (step["op"] for step in plan)
-    remote = (step.op for group in host_plan for step in group) if hosts else ()
+    remote = (step.op for group in host_plan for step in group)
     return any(op not in ("skip", "print") for op in (*local, *remote))
 
 
@@ -725,10 +734,14 @@ def _setup_migrate(a: argparse.Namespace) -> int:
         return _migrate_finish(a, locs)
     observed = _migrate_observe(locs, getattr(a, "to", None))
     plan = setup_migrate.migrate_plan(observed, locs)
-    host_plan = setup_migrate_hosts.host_migrate_plan(_migrate_observe_hosts(locs), locs)
+    # Another host's row belongs to --hosts: without it no host row is read and the plan names this machine only.
+    host_plan = setup_migrate_hosts.host_migrate_plan(_migrate_observe_hosts(locs), locs) if a.hosts else []
     if not a.apply:
         print(setup_migrate.render_plan(plan))
-        print("\n".join(setup_migrate_hosts.render_hosts_plan(host_plan)))
+        if a.hosts:
+            print("\n".join(setup_migrate_hosts.render_hosts_plan(host_plan)))
+        else:
+            print("other machines' hosts rows are not planned here; add --hosts to plan them")
         print("no changes made; run with --apply to migrate")
         return 0
     taken: list = []
@@ -752,7 +765,7 @@ def _setup_migrate(a: argparse.Namespace) -> int:
         stopped = run_steps(pre_lease, 1)
         if stopped is not None:
             return stopped
-        if _migrate_needs_preflight(plan, host_plan, a.hosts):
+        if _migrate_needs_preflight(plan, host_plan):
             leased = (*(n for n in setup_migrate.RETIRED if observed["components"].get(n) == "dir"), setup_migrate.UMBRELLA)
             taken = _migrate_acquire(runs_dir, [str(Path(locs.installs) / name) for name in leased], holder)
             lanes, chair_lease, host_rows = _migrate_read_holders(runs_dir, socket.gethostname())
@@ -772,7 +785,7 @@ def _setup_migrate(a: argparse.Namespace) -> int:
         failed = 0
         if not a.hosts:
             print("hosts: not touched; rerun with --apply --hosts on the chair's machine")
-        for group in host_plan if a.hosts else ():
+        for group in host_plan:
             for number, step in enumerate(group, 1):
                 done, text = _migrate_run_host_step(step, locs)
                 if not done:

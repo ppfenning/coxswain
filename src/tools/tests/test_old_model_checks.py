@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[3]
 # Main's `.agent-checks`, its command lines in order: what the carry, a land and every old-model task ran.
 MAIN_COMMANDS = [
     "cd src/tools && pytest -q -n auto", "cd src/graphs && pytest -q -n auto", "cd src/cartridges && pytest -q -n auto",
-    "pytest -q -rs smoke", "python .github/check_clean.py . --require-names", "python .github/check_unwired.py",
+    "pytest -q -rfEs smoke", "python .github/check_clean.py . --require-names", "python .github/check_unwired.py",
     "python .github/check_types.py",
 ]
 MAIN_TEXT = "# a comment\n" + "\n".join(MAIN_COMMANDS) + "\n\n# another\n"
@@ -30,7 +30,7 @@ def test_the_carry_runs_the_same_seven_commands_as_main_each_once():
     assert carry_commands(MAIN_TEXT) == MAIN_COMMANDS  # an unmarked file: every command line, in order, as before
     carried = carry_commands(_real())
     assert sorted(carried) == sorted(MAIN_COMMANDS) and len(carried) == len(MAIN_COMMANDS), carried
-    assert 'pytest -q -rs smoke -m "not forge"' not in carried  # the phase section is the phase lane's alone
+    assert 'pytest -q -rfEs smoke -m "not forge"' not in carried  # the phase section is the phase lane's alone
 
 
 def test_a_land_checks_what_main_checked_and_its_ticket_gate_is_the_cartridges_alone(tmp_path, monkeypatch):

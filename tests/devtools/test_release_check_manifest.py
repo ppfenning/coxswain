@@ -168,6 +168,7 @@ def test_gather_manifest_facts_reads_the_pages_and_notes_named_by_facts_plan(tmp
         "manifest": manifest,
         "manifest_path": str(manifest_path),
         "component_pages": {"cox": "cox is at v0.2.0"},
+        "component_page_files": {"cox": paths["component_docs"]["cox"]},
         "notes_page": "cox landed",
     }
 
@@ -221,6 +222,54 @@ def test_check_manifest_mirroring_the_umbrella_layout_has_zero_drift(tmp_path):
         **gather_manifest_facts(manifest, str(manifest_path), plan["component_docs"], plan["release_notes"]),
     }
     assert check_manifest(facts) == []
+
+
+def _gathered_facts(tmp_path, pages: dict[str, str]) -> dict:
+    manifest = {"coxswain": {"version": "0.2.0"}, "components": {"cox": {"tag": "v0.2.0"}}}
+    plan = facts_plan(str(tmp_path), manifest)
+    for rel, text in {**pages, "docs/releases/0.2.0.md": "cox landed"}.items():
+        page = tmp_path / rel
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text(text)
+    gathered = gather_manifest_facts(manifest, str(tmp_path / "manifest.toml"), plan["component_docs"], plan["release_notes"])
+    return {**plan, **gathered}
+
+
+def test_check_manifest_reads_a_page_that_exists_only_at_the_index_md_path(tmp_path):
+    facts = _gathered_facts(tmp_path, {"docs/components/cox/index.md": "cox is at v0.2.0"})
+    assert facts["component_pages"] == {"cox": "cox is at v0.2.0"}
+    assert check_manifest(facts) == []
+
+
+def test_check_manifest_falls_back_to_the_flat_md_page_keyed_by_component_name(tmp_path):
+    facts = _gathered_facts(tmp_path, {"docs/components/cox.md": "cox is at v0.2.0"})
+    assert facts["component_pages"] == {"cox": "cox is at v0.2.0"}
+    assert check_manifest(facts) == []
+
+
+def test_check_manifest_of_a_stale_flat_page_names_the_flat_file_it_read(tmp_path):
+    facts = _gathered_facts(tmp_path, {"docs/components/cox.md": "cox is at v0.1.0"})
+    flat = str(tmp_path / "docs" / "components" / "cox.md")
+    assert facts["component_page_files"] == {"cox": flat}
+    assert check_manifest(facts) == [
+        Drift("manifest", str(tmp_path / "manifest.toml"), None, flat, 1, f"update {flat} to v0.2.0"),
+    ]
+
+
+def test_check_manifest_with_neither_page_adds_the_index_md_path(tmp_path):
+    facts = _gathered_facts(tmp_path, {})
+    index = str(tmp_path / "docs" / "components" / "cox" / "index.md")
+    assert facts["component_pages"] == {}
+    assert check_manifest(facts) == [
+        Drift("manifest", str(tmp_path / "manifest.toml"), None, index, None, f"add {index} for cox"),
+    ]
+
+
+def test_check_manifest_default_page_path_for_a_component_without_a_planned_path_is_index_md():
+    facts = {"manifest": {"components": {"cox": {}}}, "component_pages": {}, "notes_page": "cox"}
+    assert [d.correction for d in check_manifest(facts)] == [
+        "add docs/components/cox/index.md for cox",
+    ]
 
 
 def test_check_manifest_asks_no_notes_mention_of_a_component_before_its_since_version():

@@ -231,7 +231,7 @@ GUARDED_MODULES = (
     "test_epic_waves",
     "test_epic_driver",
     "test_lane_workers",
-    "test_epic_lane_workers",
+    "test_epic_check_workers",
     "test_checks_workers",
     "test_epic_timeouts",
     "test_phase_runner",

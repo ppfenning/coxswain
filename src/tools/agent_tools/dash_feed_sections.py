@@ -91,7 +91,7 @@ def snapshot(
     at, chair, spend, machines, runs, queue, queue_total, inbox, inbox_total, watch, decisions=(), spend_series=(),
     history=(), history_today=None, *, chair_agents=None, spend_split=None, spend_sources=None, budget=None,
     epics=(), board=None, live=None, orchestration=None, operator_sessions=None, intake=(), schedule=None,
-    health=None,
+    health=None, workers=None,
 ) -> dict:
     """Assemble the schema-1 dash feed snapshot from its sections. `queue_total`/`inbox_total` are each
     section's filtered count before the 50-row cap, for coxtop to render "50 of N". `decisions` is the open
@@ -107,7 +107,8 @@ def snapshot(
     hosts table could not be read. `operator_sessions` is every operator session's rows per window; the key is absent
     when it is None. `schedule` is the published schedule object, passed through unchanged; the key is absent when it
     is None. `health` is the skipped-line counts per damaged log; it reads the zero block, 0 and an empty list,
-    when not given."""
+    when not given. `workers` is the worker standing rows (name, state, lanes, counted_lanes, beat_at, beat_age_s,
+    machine_id); the key is absent when it is None, because the store could not be read, never an empty list."""
     # coxswain-dash reads tests/fixtures/dash_feed_v1.json from this repository at a pinned commit (dash_contract).
     # `queue[].phases` is additive and the schema stays 1: a coxtop that does not know the field ignores it.
     # So are `runs[].tasks`, `runs[].landed` and `runs[].quarantined`, which `_runs_v1` adds to each run row.
@@ -143,6 +144,7 @@ def snapshot(
         "health": _copy_health(_ZERO_HEALTH if health is None else health),
         **({} if operator_sessions is None else {"operator_sessions": operator_sessions}),
         **({} if schedule is None else {"schedule": schedule}),
+        **({} if workers is None else {"workers": workers}),
     }
 
 
