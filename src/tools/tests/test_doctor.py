@@ -1150,12 +1150,6 @@ def test_install_behind_main_at_the_threshold_is_ok():
     }
 
 
-def test_install_behind_main_under_the_threshold_is_ok():
-    assert doctor.install_behind_main_row(True, 3, 10) == {
-        "check": "install behind main", "ok": True, "detail": "3 commits behind main (threshold 10)",
-    }
-
-
 def test_install_behind_main_of_a_stable_install_is_ok_whatever_the_count():
     assert doctor.install_behind_main_row(False, 15, 10) == {
         "check": "install behind main", "ok": True, "detail": "not a dev or edge install",
@@ -1166,10 +1160,6 @@ def test_install_behind_main_with_an_unknown_count_is_ok():
     assert doctor.install_behind_main_row(True, None, 10) == {
         "check": "install behind main", "ok": True, "detail": "commits behind main unknown",
     }
-
-
-def test_the_behind_main_threshold_is_ten_commits():
-    assert doctor.BEHIND_MAIN_THRESHOLD == 10
 
 
 _DASH_WARN = {

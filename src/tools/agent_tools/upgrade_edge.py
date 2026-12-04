@@ -275,17 +275,13 @@ def edge_unit_names(platform: str, names: Sequence[str]) -> list[str]:
     })
 
 
-def _launchd_target(unit: str, uid: int) -> str:
-    return f"gui/{uid}/{unit.removesuffix('.plist')}"
-
-
 def restart_argvs(platform: str, units: Sequence[str], uid: int) -> list[list[str]]:
     """The commands that restart `units`: one `systemctl --user try-restart` for all of them (it leaves a stopped unit
     stopped), or on darwin one `launchctl kickstart -k` each, which kills the running agent and starts it again."""
     if not units:
         return []
     if platform == "darwin":
-        return [["launchctl", "kickstart", "-k", _launchd_target(unit, uid)] for unit in units]
+        return [["launchctl", "kickstart", "-k", f"gui/{uid}/{unit.removesuffix('.plist')}"] for unit in units]
     return [["systemctl", "--user", "try-restart", *units]]
 
 
@@ -295,7 +291,7 @@ def state_argvs(platform: str, units: Sequence[str], uid: int) -> list[list[str]
     if not units:
         return []
     if platform == "darwin":
-        return [["launchctl", "print", _launchd_target(unit, uid)] for unit in units]
+        return [["launchctl", "print", f"gui/{uid}/{unit.removesuffix('.plist')}"] for unit in units]
     return [["systemctl", "--user", "is-active", *units]]
 
 

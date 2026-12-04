@@ -528,7 +528,7 @@ def _edge_added_migrations(checkout: Path, head: str, target: str) -> _AddedMigr
     return _AddedMigrations(added, additive, upgrade_edge.tolerates_additive(rule[1]))
 
 
-def _edge_units() -> list[str]:
+def _edge_units(platform: str = sys.platform) -> list[str]:
     """Edge. Every coxswain unit this machine has a file for: the service files in the user systemd directory, or the
     plists in ~/Library/LaunchAgents, minus the upgrade's own and the chair watchdog's (`upgrade_edge.edge_unit_names`),
     then the five queue workers' instances while their template is installed (C6). The upgrade restarts the running
@@ -536,8 +536,8 @@ def _edge_units() -> list[str]:
     from agent_tools.cli_chair_units import queue_unit_names
 
     home = Path.home()
-    folder = upgrade_edge.schedule_paths(sys.platform, home)[0].parent
-    listed = upgrade_edge.edge_unit_names(sys.platform, [path.name for path in folder.iterdir()] if folder.is_dir() else [])
+    folder = upgrade_edge.schedule_paths(platform, home)[0].parent
+    listed = upgrade_edge.edge_unit_names(platform, [path.name for path in folder.iterdir()] if folder.is_dir() else [])
     return [*listed, *(name for name in queue_unit_names(home) if name not in listed)]
 
 
@@ -607,7 +607,7 @@ def _edge_reload_pending(units: list[str]) -> bool:
     return any(line.strip() == "NeedDaemonReload=yes" for line in out.splitlines())
 
 
-def _edge_restart(units: list[str]) -> str | None:
+def _edge_restart(units: list[str], platform: str = sys.platform) -> str | None:
     """Edge. Restarts only the units that are running, so a unit stopped on purpose stays stopped: `systemctl --user
     try-restart` does so itself, and on macOS the agents `launchctl print` does not show running are left out before
     `launchctl kickstart -k`. None on success or with no unit, else why it failed.
@@ -620,21 +620,21 @@ def _edge_restart(units: list[str]) -> str | None:
     if refused is not None:
         return f"not restarting {' '.join(units)}: {refused}"
     running = units
-    if sys.platform == "darwin":  # kickstart starts an agent that was stopped, so only the running ones are named
-        running = [unit for unit, state in _edge_unit_states(units).items() if state == "active"]
-    for argv in upgrade_edge.restart_argvs(sys.platform, running, os.getuid()):
+    if platform == "darwin":  # kickstart starts an agent that was stopped, so only the running ones are named
+        running = [unit for unit, state in _edge_unit_states(units, platform).items() if state == "active"]
+    for argv in upgrade_edge.restart_argvs(platform, running, os.getuid()):
         code, out = _edge_run(argv)
         if code != 0:
             return f"{' '.join(argv)} exited {code}: {out.strip()}"
     return None
 
 
-def _edge_unit_states(units: list[str]) -> dict[str, str]:
+def _edge_unit_states(units: list[str], platform: str = sys.platform) -> dict[str, str]:
     """Edge. `active` or another word for each unit, in order. systemd: what `systemctl --user is-active` prints, and a
     unit it printed nothing for is absent; its exit code is not read, as it is nonzero when any unit is not active.
     launchd: `upgrade_edge.launchd_state` of `launchctl print`, for every unit."""
-    argvs = upgrade_edge.state_argvs(sys.platform, units, os.getuid())
-    if sys.platform == "darwin":
+    argvs = upgrade_edge.state_argvs(platform, units, os.getuid())
+    if platform == "darwin":
         return {unit: upgrade_edge.launchd_state(*_edge_run(argv)) for unit, argv in zip(units, argvs, strict=True)}
     lines = (line.strip() for argv in argvs for line in _edge_run(argv)[1].splitlines() if line.strip())
     return dict(zip(units, lines, strict=False))

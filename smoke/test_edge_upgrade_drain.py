@@ -3,9 +3,9 @@
 No forge: the machine's origin is a bare git repository on disk (`conftest.local_edge_machine`), so the phase smoke
 (`-m "not forge"`) selects this case. The move runs for real: git, `uv sync`, the tool reinstall and the moved
 checkout's own doctor. Two stand-ins, since a sandbox has neither: a `gh` that reports CI green for the origin's two
-commits, and a `systemctl` that answers for one lander unit file and reads the hosts row from the store when
-`try-restart` is called, so the case sees the row as the restart sees it. It proves the drain order for that one
-unit, not the unit set.
+commits, and a `systemctl` that answers for the unit files in the sandbox and reads the hosts row from the store when
+`try-restart` is called, so the case sees the row as the restart sees it. One case has the lander's unit file only; the
+other has every coxswain unit and shows which units restart between the drain and the activation.
 """
 
 import json
@@ -19,8 +19,13 @@ import pytest
 
 UPGRADE_TIMEOUT_S = 900
 LANDER_UNIT = "[Service]\nExecStart=/bin/true\n\n[Install]\nWantedBy=default.target\n"
+# No `coxswain-chair.service`: the moved checkout's doctor fails a required row on that unit's PATH, which a sandbox cannot satisfy.
+RESTARTED = ("coxswain-lander.service", "coxswain-phase-worker.service",
+             *(f"coxswain-chair@{kind}.service" for kind in ("housekeeping", "watch", "quarantine", "decompose", "launch")))
+LEFT_ALONE = ("coxswain-upgrade.service", "coxswain-upgrade.timer", "coxswain-chair-watchdog.service",
+              "coxswain-chair-watchdog.timer")
 
-# `systemctl --user <verb> ...` for one lander unit that is running: it records the hosts row's state at `try-restart`.
+# `systemctl --user <verb> ...` for units that are running: it records the hosts row's state and the units at `try-restart`.
 SYSTEMCTL = """#!{python}
 import sys
 
@@ -36,7 +41,7 @@ elif args[1] == "try-restart":
     with psycopg.connect({url!r}, connect_timeout=10) as conn:
         state = conn.execute("SELECT state FROM hosts WHERE name = %s", ({host!r},)).fetchone()[0]
     with open({log!r}, "a", encoding="utf-8") as out:
-        out.write("restart " + state + "\\n")
+        out.write(" ".join(["restart", state, *units]) + "\\n")
 """
 
 # `gh run list ... --json headSha,status,conclusion`: one passing push run per commit.
@@ -61,13 +66,14 @@ def _script(path, text: str) -> None:
     path.chmod(0o755)
 
 
-def _prepare(machine) -> tuple[str, str, object]:
-    """One lander unit file, the `systemctl` and `gh` stand-ins and an active hosts row; returns (store url, host, restart log)."""
+def _prepare(machine, unit_files: tuple[str, ...] = ("coxswain-lander.service",), text: str = LANDER_UNIT) -> tuple[str, str, object]:
+    """A file of `text` per `unit_files`, the `systemctl` and `gh` stand-ins and an active hosts row; returns (store url, host, restart log)."""
     sandbox, url, host = machine.sandbox, machine.sandbox.store_url, socket.gethostname()
     base, newer = machine.origin.base, machine.origin.newer
     unit_dir = sandbox.home / ".config" / "systemd" / "user"
     unit_dir.mkdir(parents=True, exist_ok=True)
-    (unit_dir / "coxswain-lander.service").write_text(LANDER_UNIT, encoding="utf-8")
+    for name in unit_files:
+        (unit_dir / name).write_text(text, encoding="utf-8")
     log = sandbox.home / "systemctl.log"
     _script(sandbox.home / ".local" / "bin" / "systemctl", SYSTEMCTL.format(python=sys.executable, url=url, host=host, log=str(log)))
     runs = json.dumps([{"headSha": sha, "status": "completed", "conclusion": "success"} for sha in (newer, base)])
@@ -137,6 +143,21 @@ def test_the_host_is_draining_when_the_units_restart_and_active_after_and_a_live
     assert upgrade.returncode == 0, output
     assert f"edge: upgraded {base[:12]} -> {newer[:12]}" in output
     assert machine.head() == newer
-    assert log.read_text(encoding="utf-8").splitlines() == ["restart draining"]
+    assert log.read_text(encoding="utf-8").splitlines() == ["restart draining coxswain-lander.service"]
+    assert _host_state(url, host) == "active"
+    assert f"edge: host {host} is active again" in output
+
+
+def test_every_coxswain_unit_restarts_while_the_host_drains_and_the_upgrades_own_and_the_watchdogs_are_left_alone(
+    local_edge_machine,
+):
+    machine = local_edge_machine
+    url, host, log = _prepare(machine, (*RESTARTED[:2], "coxswain-chair@.service", *LEFT_ALONE))
+    done = _cox_upgrade(machine.sandbox)
+    output = done.stdout + done.stderr
+    assert done.returncode == 0, output
+    assert machine.head() == machine.origin.newer
+    # One restart, of every unit found, while the row was draining; the upgrade's own and the watchdog's are not in it.
+    assert log.read_text(encoding="utf-8").splitlines() == [" ".join(["restart", "draining", *RESTARTED])]
     assert _host_state(url, host) == "active"
     assert f"edge: host {host} is active again" in output

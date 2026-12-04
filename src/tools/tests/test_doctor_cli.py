@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import claude_token, cli
+from agent_tools import claude_token, cli, store_cli
 from agent_tools.cli import _run_core_probe, main
 
 
@@ -703,11 +703,12 @@ def _seed_behind_main(tmp_path, count):
     installs = cli.home_paths.resolve_here(None).installs
     name = Path(cli.setup_install.layout(installs).checkout).name
     versions = json.dumps({"checkouts": {name: {"branch": "main", "behind_main": count}}})
-    conn = sqlite3.connect(tmp_path / "workspace" / "runs" / "cox.db")
-    conn.execute("CREATE TABLE hosts (name TEXT, ssh TEXT, capacity INTEGER, state TEXT, beat_at TEXT, versions_json TEXT)")
-    conn.execute("INSERT INTO hosts VALUES (?, ?, 3, 'active', '2026-12-03T00:00:00Z', ?)", (socket.gethostname(), socket.gethostname(), versions))
-    conn.commit()
-    conn.close()
+    run = store_cli.runner(tmp_path / "workspace" / "runs")
+    host = socket.gethostname()
+    for argv in (["host", "upsert", host, "--ssh", host, "--capacity", "3", "--by", "test"],
+                 ["host", "beat", host, "--versions", versions]):
+        code, out = run(argv)
+        assert code == 0, out
 
 
 def test_an_edge_install_whose_hosts_row_reports_fifteen_behind_warns_without_failing(tmp_path, monkeypatch, capsys):

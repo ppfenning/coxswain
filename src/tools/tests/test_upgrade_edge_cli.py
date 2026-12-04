@@ -7,6 +7,7 @@ import argparse
 import dataclasses
 import getpass
 import json
+import os
 import socket
 import sqlite3
 import sys
@@ -643,26 +644,67 @@ EXTRA_UNITS = ("coxswain-chair@.service", "coxswain-phase-worker.service", "coxs
 QUEUE_INSTANCES = [f"coxswain-chair@{kind}.service" for kind in ("housekeeping", "watch", "quarantine", "decompose", "launch")]
 
 
-def _extra_units(tmp_path: Path) -> None:
-    for name in EXTRA_UNITS:
-        (_units(tmp_path) / name).write_text(CURRENT_UNIT)
+def _home_with(tmp_path: Path, monkeypatch, directory: Path, names: tuple[str, ...]) -> None:
+    """HOME under `tmp_path` holding an empty file for each of `names` in `directory`, relative to HOME."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    (home / directory).mkdir(parents=True)
+    for name in names:
+        (home / directory / name).write_text("", encoding="utf-8")
 
 
-def test_an_upgrade_restarts_the_chair_lander_queue_units_and_phase_worker_and_leaves_the_upgrade_and_watchdog_alone(
-    world: World, tmp_path: Path
+def test_the_edge_units_on_linux_are_the_chair_lander_phase_worker_and_five_queue_instances_not_the_upgrade_or_watchdog(
+    tmp_path: Path, monkeypatch
 ):
-    _extra_units(tmp_path)
-    assert _upgrade(tmp_path) == 0
-    assert world.restarts() == [["systemctl", "--user", "try-restart", "coxswain-chair.service",
-                                 "coxswain-lander.service", "coxswain-phase-worker.service", *QUEUE_INSTANCES]]
-    assert world.doctors() == 1
+    _home_with(tmp_path, monkeypatch, Path(".config/systemd/user"), ("coxswain-chair.service", "coxswain-lander.service", *EXTRA_UNITS))
+    assert cli_install._edge_units("linux") == ["coxswain-chair.service", "coxswain-lander.service",
+                                                 "coxswain-phase-worker.service", *QUEUE_INSTANCES]
 
 
-def test_an_edge_dry_run_names_every_unit_it_would_restart(world: World, tmp_path: Path, capsys):
-    _extra_units(tmp_path)
-    assert _upgrade(tmp_path, "--dry-run") == 0
-    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("would restart:"))
-    assert line.startswith("would restart: coxswain-chair.service, coxswain-lander.service, coxswain-phase-worker.service, ")
-    assert all(unit in line for unit in QUEUE_INSTANCES)
-    assert "coxswain-upgrade" not in line and "watchdog" not in line
-    assert world.restarts() == []
+def test_without_the_queue_template_the_edge_units_are_only_the_service_files(tmp_path: Path, monkeypatch):
+    _home_with(tmp_path, monkeypatch, Path(".config/systemd/user"), ("coxswain-chair.service", "coxswain-phase-worker.service"))
+    assert cli_install._edge_units("linux") == ["coxswain-chair.service", "coxswain-phase-worker.service"]
+
+
+AGENTS = ("coxswain-chair.plist", "coxswain-phase-worker.plist", "coxswain-upgrade.plist", "coxswain-chair-watchdog.plist")
+# `launchctl`: `print` reports the chair agent running and any other agent stopped, `kickstart` is logged; each call is logged.
+LAUNCHCTL = """#!/bin/sh
+echo "$*" >> {log}
+if [ "$1" = print ]; then
+  case "$2" in
+    */coxswain-chair) echo "state = running" ;;
+    *) echo "state = waiting" ;;
+  esac
+fi
+"""
+
+
+def _launchd_home(tmp_path: Path, monkeypatch) -> Path:
+    """HOME holding the agents' plists and a `launchctl` stand-in first on PATH; returns the stand-in's call log."""
+    _home_with(tmp_path, monkeypatch, Path("Library/LaunchAgents"), AGENTS)
+    bin_dir, log = tmp_path / "bin", tmp_path / "launchctl.log"
+    bin_dir.mkdir()
+    script = bin_dir / "launchctl"
+    script.write_text(LAUNCHCTL.format(log=log), encoding="utf-8")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    return log
+
+
+def test_the_edge_units_on_macos_are_the_plists_but_the_upgrade_and_watchdog(tmp_path: Path, monkeypatch):
+    _launchd_home(tmp_path, monkeypatch)
+    assert cli_install._edge_units("darwin") == ["coxswain-chair.plist", "coxswain-phase-worker.plist"]
+
+
+def test_the_launchd_states_are_active_for_a_running_agent_and_inactive_for_a_stopped_one(tmp_path: Path, monkeypatch):
+    _launchd_home(tmp_path, monkeypatch)
+    units = cli_install._edge_units("darwin")
+    assert cli_install._edge_unit_states(units, "darwin") == {
+        "coxswain-chair.plist": "active", "coxswain-phase-worker.plist": "inactive"}
+
+
+def test_a_macos_restart_kickstarts_the_running_agent_and_never_starts_the_stopped_one(tmp_path: Path, monkeypatch):
+    log = _launchd_home(tmp_path, monkeypatch)
+    assert cli_install._edge_restart(cli_install._edge_units("darwin"), "darwin") is None
+    kickstarts = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("kickstart")]
+    assert kickstarts == [f"kickstart -k gui/{os.getuid()}/coxswain-chair"]
