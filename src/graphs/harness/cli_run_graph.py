@@ -36,7 +36,6 @@ from graphs.delivery.initiative_decompose import (
     unexecuted_item_create_reason,
     withdrawal,
 )
-from graphs.delivery.open_initiatives import open_rows
 from harness.artifacts import artifacts_root
 from harness.autonomy import split_by_policy
 from harness.checks import all_passed, checks_evidence, run_checks
@@ -458,11 +457,11 @@ def _decompose_repo_trees(
 
 
 def _open_initiative_rows(
-    initiatives: Sequence[tuple[str, str, Sequence[Mapping[str, Any]]]], own: str | None
+    initiatives: Sequence[tuple[str, str, Sequence[Mapping[str, Any]]]],
 ) -> list[dict[str, Any]]:
-    """Rows `{id, title, phases, tasks}` for each `(id, title, items)` other than `own`.
+    """Rows `{id, title, phases, tasks}` for each `(id, title, items)`; shaping only.
 
-    `open_rows` drops the closed tasks and the initiatives left empty; `phases` come from the tasks that remain.
+    The decompose graph owns the filters: it drops closed tasks, empty initiatives and its own initiative.
     """
     shaped = [
         {
@@ -479,9 +478,8 @@ def _open_initiative_rows(
             ],
         }
         for ident, title, items in initiatives
-        if ident != own
     ]
-    return [{**row, "phases": sorted({t["phase"] for t in row["tasks"]} - {""})} for row in open_rows(shaped)]
+    return [{**row, "phases": sorted({t["phase"] for t in row["tasks"]} - {""})} for row in shaped]
 
 
 def _read_item_or_skip(path: Path) -> workstore.WorkItem | None:
@@ -520,15 +518,13 @@ def _work_store_initiatives(store_root: Path) -> list[tuple[str, str, list[Any]]
     ]
 
 
-def _decompose_open_initiatives(
-    cartridge: Mapping[str, Any], workspace: Path, own: str | None
-) -> list[dict[str, Any]]:
-    """Edge: the open initiatives under the cartridge's planned landing in `workspace`; empty when it routes none."""
+def _decompose_open_initiatives(cartridge: Mapping[str, Any], workspace: Path) -> list[dict[str, Any]]:
+    """Edge: the initiatives under the cartridge's planned landing in `workspace`; empty when it routes none."""
     try:
         landing = landing_for(cartridge, "planned")
     except ContractViolation:
         return []
-    return _open_initiative_rows(_work_store_initiatives(workspace / landing), own)
+    return _open_initiative_rows(_work_store_initiatives(workspace / landing))
 
 
 def _file_decompose_follow_ups(
@@ -1157,9 +1153,7 @@ def _run_graph(
                 graph_args["repo_trees"] = trees
             # an explicit --open-initiatives file wins; otherwise the work store says what else is in flight
             if "open_initiatives" not in graph_args:
-                others = _decompose_open_initiatives(
-                    cartridge, Path(getattr(runner, "cwd", None) or Path.cwd()), graph_args.get("initiative_id")
-                )
+                others = _decompose_open_initiatives(cartridge, Path(getattr(runner, "cwd", None) or Path.cwd()))
                 if others:
                     graph_args["open_initiatives"] = others
         try:

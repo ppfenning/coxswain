@@ -139,6 +139,12 @@ def test_a_foreign_need_the_model_wrote_is_kept_and_an_unknown_one_is_dropped(ca
     assert by_id(result, "beta-b")["needs_dropped"] == ["beta-alpha-t2", "beta-ghost-t1"]
 
 
+def test_the_graph_drops_its_own_initiative_from_the_rows_it_is_handed(cart) -> None:
+    tasks = [plan_task("b", [INSTALLER], ["alpha-t1"])]
+    result = decompose(cart, tasks, rows=ROWS, initiative_id="alpha")
+    assert by_id(result, "alpha-b")["needs"] == []
+
+
 def test_the_adversary_cannot_strip_a_kept_foreign_need(cart) -> None:
     challenge = {
         "spurious_edges": [{"task": "b", "needs": "alpha-t1", "why_not_real": "x"}],

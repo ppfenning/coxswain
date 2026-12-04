@@ -2,7 +2,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agent_tools import chair_read_docket, pacing
+from agent_tools import chair_phase_queue, chair_read_docket, pacing
 from agent_tools.chair import lease_holder
 from agent_tools.chair_facts import (
     FactsDeps,
@@ -104,10 +104,15 @@ def test_initiative_facts_carries_phases_only_when_rows_were_read():
 
 def test_initiative_facts_passes_task_states_to_the_phases_so_a_foreign_need_holds_one():
     rows = {"x": [_row("a", "p1", "ready", ["a.rs"], needs=["other-t1"])]}
-    (held,) = initiative_facts(_docket(), set(), rows=rows, task_states={"other-t1": "in_progress"})
-    (freed,) = initiative_facts(_docket(), set(), rows=rows, task_states={"other-t1": "done"})
-    assert "phases" not in held
-    assert [p["phase"] for p in freed["phases"]] == ["p1"]
+
+    def queued(other_state: str) -> list[tuple[str, str]]:
+        docket = {"initiatives": [{**_docket()["initiatives"][0], "lane_model": "phase"}]}
+        (facts,) = initiative_facts(docket, set(), rows=rows, task_states={"other-t1": other_state})
+        return [(str(w["initiative"]), str(w["phase"])) for w in chair_phase_queue.rows([facts], lane_prereqs=False)]
+
+    assert queued("ready") == []
+    assert queued("in_progress") == []
+    assert queued("done") == [("x", "p1")]
 
 
 def test_a_scalar_requires_reads_as_one_capability_as_the_docket_reads_it():
