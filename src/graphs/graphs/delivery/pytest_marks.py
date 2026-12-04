@@ -64,7 +64,6 @@ def unmarked_tests(source: str, mark: str) -> frozenset[str]:
 def only_marked(source: str, mark: str) -> bool:
     """True when `source` has a test and every test carries `mark`. A module that does not parse is not marked."""
     try:
-        tests = _module_tests(source)
+        return bool(_module_tests(source)) and not unmarked_tests(source, mark)
     except SyntaxError:
         return False
-    return bool(tests) and all(mark in marks for marks in tests.values())
