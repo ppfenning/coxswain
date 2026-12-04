@@ -308,11 +308,12 @@ def test_an_upgrade_that_moves_nothing_still_refreshes_the_unit_and_restarts_not
 
 
 def test_a_release_upgrade_refreshes_the_unit_too(world: World, tmp_path: Path):
-    (tmp_path / "profile.yaml").write_text("team: example\n")
+    _stable(tmp_path)
     (_units(tmp_path) / "coxswain-chair.service").write_text(LEGACY_UNIT)
     assert _upgrade(tmp_path) == 0
     assert "KillMode=process" in (_units(tmp_path) / "coxswain-chair.service").read_text()
-    assert world.calls == [RELOAD]
+    assert world.calls.count(RELOAD) == 1
+    assert world.calls.index(RELOAD) < world.calls.index(world.restarts()[0])
 
 
 def test_a_dry_run_refreshes_nothing(world: World, tmp_path: Path):
@@ -520,13 +521,69 @@ def test_to_on_an_edge_machine_is_the_explicit_path_with_no_ci_lookup(world: Wor
     assert not any(argv[:2] == ["gh", "run"] for argv in world.calls)
 
 
-def test_a_stable_machine_upgrades_exactly_as_before(world: World, tmp_path: Path):
-    (tmp_path / "profile.yaml").write_text("team: example\n")
+def _stable(tmp_path: Path) -> None:
+    (tmp_path / "profile.yaml").write_text(f"team: example\nworkspace_dir: {tmp_path / 'ws'}\n")
+
+
+def test_a_stable_machine_upgrades_exactly_as_before_when_it_has_no_units(world: World, tmp_path: Path, capsys):
+    _stable(tmp_path)
+    for unit in _units(tmp_path).iterdir():
+        unit.unlink()
+    world.store.make_unreachable()
     assert _upgrade(tmp_path) == 0
-    # The one call is the unit refresh's read-only question; the units are current, so nothing is written or reloaded.
-    assert world.moves == [(None, False)]
-    assert world.calls == [["systemctl", "--user", "show", "-p", "NeedDaemonReload", "coxswain-chair.service",
-                            "coxswain-lander.service"]]
+    assert world.moves == [(None, False)] and world.calls == [] and world.events == [f"move:{None}"]
+    out = capsys.readouterr().out
+    assert "drain" not in out and "restart" not in out and "active" not in out
+
+
+def test_a_hand_upgrade_drains_moves_restarts_every_unit_then_activates(world: World, tmp_path: Path):
+    _stable(tmp_path)
+    assert _upgrade(tmp_path) == 0
+    assert world.events == ["state:draining", f"move:{None}", "restart", "state:active"]
+    assert world.restarts() == [["systemctl", "--user", "try-restart", "coxswain-chair.service", "coxswain-lander.service"]]
+    assert world.doctors() == 0 and _record(tmp_path) is None
+
+
+def test_an_upgrade_given_a_target_drains_moves_restarts_then_activates(world: World, tmp_path: Path):
+    assert _upgrade(tmp_path, "--to", "2026.11.8") == 0
+    assert world.events == ["state:draining", "move:2026.11.8", "restart", "state:active"]
+    assert world.store.state == "active"
+
+
+def test_a_hand_upgrade_whose_move_fails_activates_the_host_and_returns_the_moves_code(world: World, tmp_path: Path):
+    _stable(tmp_path)
+    world.move_exits = {None: 3}
+    assert _upgrade(tmp_path) == 3
+    assert world.events == ["state:draining", f"move:{None}", "state:active"]
+    assert world.restarts() == [] and _record(tmp_path) is None
+
+
+def test_a_hand_upgrade_whose_restart_fails_leaves_the_row_draining_and_prints_the_line_that_activates_it(
+    world: World, tmp_path: Path, capsys
+):
+    _stable(tmp_path)
+    (_units(tmp_path) / "coxswain-chair.service").write_text(LEGACY_UNIT)
+    world.reload_exit = 1  # the unit refresh fails, so nothing restarts
+    assert _upgrade(tmp_path) == 1
+    assert world.events == ["state:draining", f"move:{None}"]
+    assert world.store.state == "draining"
+    assert f"run `cox host activate {HOST}`" in capsys.readouterr().out
+
+
+def test_a_hand_upgrade_that_cannot_reach_the_store_refuses_before_the_move(world: World, tmp_path: Path, capsys):
+    _stable(tmp_path)
+    world.store.make_unreachable()
+    assert _upgrade(tmp_path) == 2
+    assert world.moves == [] and "cannot be read" in capsys.readouterr().out
+
+
+def test_a_hand_upgrade_dry_run_names_the_drain_the_restart_set_and_the_activate(world: World, tmp_path: Path, capsys):
+    _stable(tmp_path)
+    assert _upgrade(tmp_path, "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert world.store.state == "active" and world.events == [] and world.moves == [(None, True)]
+    assert out.index(f"would drain host {HOST}") < out.index("would restart: coxswain-chair.service, coxswain-lander.service")
+    assert out.index("would restart:") < out.index(f"would activate host {HOST}")
 
 
 def test_the_scheduled_upgrade_does_nothing_on_a_stable_machine(world: World, tmp_path: Path, capsys):
@@ -558,6 +615,7 @@ def test_upgrade_to_a_commit_moves_the_checkout_by_the_release_path(tmp_path: Pa
     root = tmp_path / "installs"
     (root / "coxswain").mkdir(parents=True)
     (root / "coxswain" / "manifest.toml").write_text(MANIFEST)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # a machine with no unit files: nothing drains or restarts
     monkeypatch.setattr(cli, "_checkout_facts", lambda path: {"present": True, "tag": "v2026.11.8", "dirty": False})
     monkeypatch.setattr(cli, "_load_lazy_modules", lambda: None)
     monkeypatch.setattr(cli.setup_receipts, "read_tool_extras", lambda tool_dir, package: ())

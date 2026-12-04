@@ -5,8 +5,9 @@ The machine is installed as `cox setup install` lays a home out (`conftest.edge_
 cloned from the sandbox forge at the older of two commits on main, its venv synced by uv and `cox` a uv tool editable
 from it. Both commits are reported green on the forge, so the upgrade's CI query (`forge_forgejo.green_commits`, picked
 for an origin on the forge's host) chooses the newer one. The move runs for real: git, `uv sync`, the tool reinstall
-and the moved checkout's own doctor. Nothing is stubbed: no unit file exists, so no unit restarts. The drain order and
-the unit set that restarts are `test_edge_upgrade_drain.py`, which needs no forge.
+and the moved checkout's own doctor. Nothing is stubbed: no unit file exists, so no unit restarts, except in the hand
+upgrade case, which lays the unit files and the `systemctl` stand-in of `test_edge_upgrade_drain.py` down. The drain
+order and the unit set that restarts on the edge path are that file's, which needs no forge.
 """
 
 import json
@@ -16,6 +17,7 @@ import subprocess
 import pytest
 
 from smoke import plan
+from smoke.test_edge_upgrade_drain import _host_state, _prepare
 
 pytestmark = pytest.mark.forge
 
@@ -100,6 +102,28 @@ def test_a_hand_run_upgrade_reads_the_forge_settings_from_the_units_env_file(edg
     assert f"edge: upgraded {base[:12]} -> {newer[:12]}" in output
     assert env[plan.FORGEJO_TOKEN_ENV] not in output
     assert edge_machine.head() == newer
+
+
+def test_a_hand_upgrade_restarts_every_unit_file_and_leaves_the_host_active(edge_machine):
+    # A stable machine given a target: the hand path. The `systemctl` stand-in logs the hosts row's state at each restart.
+    url, host, log = _prepare(edge_machine, ("coxswain-lander.service", "coxswain-phase-worker.service"))
+    profile = edge_machine.sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    edge = profile.read_text(encoding="utf-8")
+    assert "upgrade_channel: edge\n" in edge
+    profile.write_text(edge.replace("upgrade_channel: edge\n", "upgrade_channel: stable\n"), encoding="utf-8")
+    newer = edge_machine.origin.newer
+
+    done = edge_machine.cox("upgrade", "--to", newer, timeout=UPGRADE_TIMEOUT_S)
+
+    output = done.stdout + done.stderr
+    assert done.returncode == 0, output
+    assert edge_machine.head() == newer
+    # One restart naming every unit file, made while the row was draining, then the row active again.
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        "restart draining coxswain-lander.service coxswain-phase-worker.service"]
+    assert _host_state(url, host) == "active"
+    assert f"edge: host {host} is active again" in output
+    assert not edge_machine.record.exists()  # a hand upgrade writes no edge record
 
 
 def test_a_failed_upgrade_rolls_back_past_an_additive_store_migration(edge_machine_additive):
