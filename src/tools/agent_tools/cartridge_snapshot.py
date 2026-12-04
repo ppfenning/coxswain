@@ -95,9 +95,9 @@ def _tree_or_none(root: Path | None) -> Files | None:
 
 def read_snapshot_record(runs_dir: Path) -> dict[str, str | None]:
     """Edge: `snapshot_record` of the marker under `runs_dir` and the snapshot directory that marker names, the one a
-    worker last built with, plus `local`, the sha of the workspace's own `cartridges`. A remote lane host's fetch fills
-    that directory and creates no snapshot directory, so a marker with no snapshot directory reads the workspace
-    copy as what the host built with. An absent or unreadable one reads as None; never raises."""
+    worker last built with, plus `local`, the sha of the workspace's own `cartridges`. `on_disk` reads the snapshot
+    directory only, on a local or a remote host, never the workspace copy. An absent or unreadable one reads as None;
+    never raises."""
     runs = Path(runs_dir)
     try:
         marker: str | None = (runs / _FETCHED).read_text(encoding="utf-8")
@@ -106,8 +106,7 @@ def read_snapshot_record(runs_dir: Path) -> dict[str, str | None]:
     fetched = (marker or "").strip()
     local = _tree_or_none(runs.parent / "cartridges")
     built = _tree_or_none(snapshot_dir(runs, fetched)) if fetched else None
-    files = built if built is not None else (local if fetched else None)
-    return {**snapshot_record(marker, files), "local": sha_of(local) if local else None}
+    return {**snapshot_record(marker, built), "local": sha_of(local) if local else None}
 
 
 def snapshot_dir(runs_dir: Path, sha: str) -> Path:

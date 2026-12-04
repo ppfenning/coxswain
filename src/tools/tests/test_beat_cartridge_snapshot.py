@@ -73,17 +73,6 @@ def test_the_record_reads_the_snapshot_directory_the_marker_names_not_the_worksp
     assert read_snapshot_record(runs) == {"fetched": built, "on_disk": built, "local": local}
 
 
-def test_a_remote_host_whose_fetch_filled_the_workspace_copy_reads_that_copy_as_what_it_built_with(tmp_path):
-    runs = tmp_path / "ws" / "runs"
-    runs.mkdir(parents=True)
-    copy = tmp_path / "ws" / "cartridges"  # `cox route cartridges fetch --into <workspace>/cartridges`: no snapshot directory
-    copy.mkdir()
-    (copy / "a.md").write_text("new")
-    held = sha_of(read_tree(copy))
-    (runs / _FETCHED).write_text(held + "\n")
-    assert read_snapshot_record(runs) == {"fetched": held, "on_disk": held, "local": held}
-
-
 def test_an_edited_snapshot_directory_differs_from_the_sha_its_marker_names(tmp_path):
     runs = tmp_path / "runs"
     runs.mkdir()

@@ -460,6 +460,8 @@ def _route_launch(a: argparse.Namespace) -> int:
         from agent_tools import cartridge_snapshot
 
         launch_profile = {**launch_profile, "cartridges_dir": str(cartridge_snapshot.snapshot_dir(runs_dir, snapshot_sha))}
+    elif getattr(a, "cartridges_dir", None):  # a remote lane's launch: the chair's fetch wrote the snapshot there
+        launch_profile = {**launch_profile, "cartridges_dir": a.cartridges_dir}
     harness_python = str(install_root.harness_python(harness_dir)) if harness_dir else None
     result_path = runs_dir / f"{run_id}.result.json"
     argv = route.harness_argv(
@@ -977,9 +979,8 @@ def published_cartridges(runs_dir: Path) -> str | None:
     cannot warn about a worker that lacks it."""
     from agent_tools import cartridge_snapshot, courier_bus
 
-    # Known gap, not a safeguard: the fetch step the sha buys writes with --replace into the host's `cartridges`
-    # directory, so a lane host's uncommitted edit in a tracked workspace is overwritten by the snapshot. The rsync it
-    # replaces mirrored with --delete and did the same. A guard that refuses instead is a separate work item.
+    # The fetch step the sha buys writes with --replace into the host's own snapshot directory, so a lane host's
+    # workspace `cartridges`, edited or stale, is neither read nor overwritten.
     folder = _workspace_cartridges(runs_dir)  # the same directory the rsync copies
     if folder is None or not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
         return None

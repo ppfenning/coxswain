@@ -122,6 +122,27 @@ def test_a_worker_that_built_from_a_stale_copy_shows_the_snapshot_it_built_with_
     assert line.endswith(f"cartridges {built[:12]}"), listed.stdout
 
 
+def test_a_remote_style_fetch_into_the_snapshot_directory_is_what_the_host_list_and_the_doctor_read(launchable, repo):
+    sandbox = launchable.sandbox
+    name = socket.gethostname()
+    _, built, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")  # the workspace copy stays stale
+    fetched = sandbox.cox(  # the step `launch_plan` runs over ssh on a lane host: the snapshot directory, with the marker
+        "route", "cartridges", "fetch", "--sha", built, "--into", str(_snapshot_folder(sandbox, built)), "--replace",
+    )
+    assert fetched.returncode == 0, fetched.stdout + fetched.stderr
+    added = sandbox.cox("host", "add", name, "--ssh", "host-a.invalid", "--capacity", "1")
+    assert added.returncode == 0, added.stdout + added.stderr
+    beat = sandbox.cox("host", "beat")
+    assert beat.returncode == 0, beat.stdout + beat.stderr
+    listed = sandbox.cox("host", "list")
+    line = next(row for row in listed.stdout.splitlines() if row.startswith(name))
+    assert line.endswith(f"cartridges {built[:12]}"), listed.stdout
+    doctor = sandbox.cox("setup", "doctor", "--json", timeout=300)
+    row = next(r for r in json.loads(doctor.stdout)["rows"] if r["check"] == "lane host cartridges")
+    assert f"{name} holds cartridges" not in row["detail"], row
+
+
 def test_a_failed_snapshot_fetch_refuses_the_launch_and_leaves_the_claim_recoverable(launchable, repo):
     sandbox = launchable.sandbox
     _, queued, _ = _queue_a_phase_after_a_cartridge_change(launchable)
