@@ -28,10 +28,9 @@ def _file(tmp_path: Path, body: dict[str, object]) -> None:
 
 
 def test_weekly_stop_line_names_the_value_and_the_source() -> None:
-    assert weekly_stop_line({"weekly_hard_stop_fraction": 0.98}, "cartridge", 0.93) == "weekly stop: 98% (cartridge)"
-    assert weekly_stop_line({"weekly_hard_stop_fraction": 0.95}, "file", 0.93) == "weekly stop: 95% (file)"
-    assert weekly_stop_line({}, "default", 0.93) == "weekly stop: 93% (default)"
-    assert weekly_stop_line({"weekly_hard_stop_fraction": True}, "file", 0.93) == "weekly stop: 93% (file)"
+    assert weekly_stop_line(0.98, "cartridge") == "weekly stop: 98% (cartridge)"
+    assert weekly_stop_line(0.95, "file") == "weekly stop: 95% (file)"
+    assert weekly_stop_line(0.93, "default") == "weekly stop: 93% (default)"
 
 
 def test_drift_lists_differing_and_missing_keys_weekly_stop_first() -> None:
