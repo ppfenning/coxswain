@@ -163,6 +163,15 @@ def _queue_proof(a: argparse.Namespace) -> tuple[chair_kinds.QueueProof | None, 
     return chair_kinds.QueueProof(lease, holder, epoch), ""
 
 
+def fitted_notes(asked: tuple[str | None, str | None], applied: tuple[str | None, str | None]) -> list[str]:
+    """A routing note per axis whose asked ceiling `--fit-ceilings` lowered or dropped, so a ceiling is never fitted away silently."""
+    return [
+        f"routing: ceiling fitted: {axis} {want} -> {got or 'none (the profile declares no such axis)'}"
+        for axis, want, got in zip(("tier", "effort"), asked, applied)
+        if want is not None and want != got
+    ]
+
+
 def _ceiling_overlay(a: argparse.Namespace, profile: dict) -> tuple[dict | None, tuple[str | None, str | None], int | None]:
     """Edge. `(overlaid provider profile, applied (tier, effort), exit code)` for a launch's ceilings; the profile is
     None and the pair is `(None, None)` when no ceiling is asked for, and the code is set when the launch is refused.
@@ -179,7 +188,10 @@ def _ceiling_overlay(a: argparse.Namespace, profile: dict) -> tuple[dict | None,
     if not isinstance(parsed, dict):
         print(f"routing: no provider profile to apply a ceiling to at {provider_path}")
         return None, (None, None), 2
-    applied = route.fit_ceilings(parsed, a.tier_ceiling, a.effort_ceiling) if a.fit_ceilings else (a.tier_ceiling, a.effort_ceiling)
+    asked = (a.tier_ceiling, a.effort_ceiling)
+    applied = route.fit_ceilings(parsed, *asked) if a.fit_ceilings else asked
+    for note in fitted_notes(asked, applied):
+        print(note)
     overlaid = route.overlay(parsed, *applied)
     if isinstance(overlaid, str):
         print(overlaid)

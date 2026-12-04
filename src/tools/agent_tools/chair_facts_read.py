@@ -447,7 +447,6 @@ def limits_facts(
         "lane_fraction": lane_fraction,
         "weekly_target_fraction": pace.target_fraction if pace is not None else None,
         "weekly_pace": pace.verdict if pace is not None else "not_judged",
-        "go_degraded": assessment.verdict == "go_degraded",
         "five_hour_fraction": assessment.spent_fraction,
         "window_start_day": window_start_day(weekly.start) if weekly is not None else None,
         "window_source": window_source,

@@ -5,7 +5,7 @@
 "smoke/test_chair_decompose_once.py": 21.6,
 "smoke/test_chair_dry_run_read_only.py": 2.2,
 "smoke/test_chair_fetch_exit_quarantined.py": 1.8,
-"smoke/test_chair_go_degraded_launch.py": 5.0,
+"smoke/test_chair_go_degraded_launch.py": 24.0,
 "smoke/test_chair_idle_alarm.py": 10.3,
 "smoke/test_chair_launch_queue.py": 22.9,
 "smoke/test_chair_parity_status.py": 15.4,

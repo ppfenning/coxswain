@@ -11,7 +11,7 @@ _LAUNCH_KINDS = {"launch_epic", "launch_decompose", "relaunch", "retry", "rescue
 
 
 def _limits(cap: int, **extra) -> dict:
-    return {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": cap, "go_degraded": False, **extra}
+    return {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": cap, **extra}
 
 
 def _hosts(*names: str, capacity: int = 3) -> list[dict]:

@@ -33,7 +33,7 @@ from tests.test_chair_plan import _facts
 _NOW = datetime(2026, 11, 7, 2, 30, tzinfo=UTC)
 _IDS = [f"i{n:02}" for n in range(11)]
 _STARTED = 4  # i00..i03 are in flight (started); i04..i10 have never run
-_LIMITS = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "go_degraded": False}
+_LIMITS = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9}
 _CARRIED = {
     "id": "t1", "initiative": "i00", "repo": "repo-a", "phase": "p", "phase_done": True, "needs": [], "run": "i00-1",
     "needs_fetch": False,
