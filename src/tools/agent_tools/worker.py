@@ -116,6 +116,11 @@ def refused(returncode: int, output: str) -> bool:
     return returncode == 2 and any(marker in output for marker in REFUSALS)
 
 
+def _last_line(text: str) -> str:
+    """The last non-blank line of `text`, "" when it has none."""
+    return next((line for line in reversed(text.splitlines()) if line.strip()), "")
+
+
 def launch_verdict(returncode: int, output: str, attempts: int,
                    prior: str = "") -> tuple[phase_pick.Verdict, machine_refusal.Refusal | None]:
     """The nack for a launch that exited before its lane started, and the refusal of this machine's that caused it, if
@@ -127,7 +132,7 @@ def launch_verdict(returncode: int, output: str, attempts: int,
 
     The network refund has no cap of its own, unlike `machine_refusal.REFUNDS`: output that reports a network error for
     another reason is refunded each time."""
-    last = next((line for line in reversed(output.splitlines()) if line.strip()), "")
+    last = _last_line(output)
     found = machine_refusal.of(returncode, output)
     if found is not None:
         return machine_refusal.verdict(found, attempts, prior), found
@@ -189,8 +194,7 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
     if (not decided and claim.row.get("kind") != initiative_review.KIND and smoke is not None and not smoke.ok
             and network_fault.is_network_error(smoke.reason)):
-        last = next((line for line in reversed(smoke.reason.splitlines()) if line.strip()), "")
-        return phase_pick.refusal(f"the check hit a network error: {last}", attempts_of(claim))
+        return phase_pick.refusal(f"the check hit a network error: {_last_line(smoke.reason)}", attempts_of(claim))
     refunds = phase_pick.refunds_of(prior)[0]
     refund = bool(facts.lost) and phase_pick.lost_refund(prior, facts.checked)
     attempts = attempts_of(claim) - (1 if refund else 0)

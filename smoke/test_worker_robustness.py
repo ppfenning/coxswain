@@ -99,6 +99,31 @@ def test_a_launch_that_exits_on_a_network_error_leaves_the_phase_ready_with_its_
     _no_ssh(calls)
 
 
+CHECK_LINE = "fatal: unable to access the forge: Could not resolve host: forge.example"
+
+
+def test_a_phase_check_that_fails_on_a_network_error_leaves_the_phase_ready_with_its_attempt_unspent(launchable, repo):
+    """The task builds and rolls up; the phase smoke (the cartridge's `level_checks`) then reports the outage."""
+    sandbox, calls = _ssh_trap(launchable.sandbox)
+    path = launchable.cartridges / TEAM / "cartridge.yaml"
+    cartridge = json.loads(path.read_text(encoding="utf-8"))
+    cartridge["landing_areas"]["level_checks"] = [{"name": "offline", "cmd": f'echo "{CHECK_LINE}" >&2; exit 1'}]
+    path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
+    _queued(launchable, sandbox)
+    worker = Worker(sandbox, "run", "--name", "offline-check")
+    try:
+        row = _until(lambda: (r := _row(sandbox)) and r["state"] == "ready" and r["claim_epoch"] >= 1
+                     and r["reason"].startswith("the check hit a network error") and r, 240, "the claim to go back")
+        assert row["state"] == "ready" and row["attempts"] == 0, row  # claimed, its attempt refunded
+        assert "Could not resolve host: forge.example" in row["reason"], row
+        assert "(no attempt counted)" in worker.said(), worker.said()
+    finally:
+        worker.signal(signal.SIGINT)
+        worker.proc.wait(timeout=60)
+        worker.kill()
+    _no_ssh(calls)
+
+
 def _deaf_cartridge(launchable, marks) -> None:
     """The phase cartridge with a check that records its pid, ignores TERM (its sleep inherits the ignore) and sleeps
     far past any lease."""
