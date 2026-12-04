@@ -45,7 +45,7 @@ from graphs.delivery.decompose_size import (
 from graphs.delivery.decompose_split import split_foreign
 from graphs.delivery.phase_split import split_same_phase_needs
 from graphs.delivery.repo_layout import repo_key
-from graphs.delivery.ticket_lint import Problem, heal_idea_reach, lint_tickets
+from graphs.delivery.ticket_lint import Problem, forge_marked, heal_idea_reach, lint_tickets
 from graphs.delivery.ticket_lint import lint_refusal_text as _lint_refusal_text
 from harness.surface_heal import heal_bare_filenames, heal_new_markers, notes_out_of_surfaces
 from runner.decision_log import RouterDecision
@@ -539,7 +539,33 @@ def _contract_fixture_rule(
 
 # ticket_lint reports these as advisory. Here they are refusals: a ticket naming a command the build
 # was not granted, or a file in another repository, must not be stored ready.
-_REWRITE_RULES = frozenset({"grant", "cross_repo"})
+_REWRITE_RULES = frozenset({"grant", "cross_repo", "how_proven"})
+
+
+def _read_smoke_texts(listing: Sequence[Mapping[str, Any]], checkout: str) -> dict[str, str]:
+    """The source of each listed smoke module under `checkout`; empty when there is no checkout.
+
+    The edge: a listed file that cannot be read is a refusal naming it, not a file that is not forge-marked.
+    """
+    if not checkout:
+        return {}
+    root = Path(checkout).expanduser()
+    texts: dict[str, str] = {}
+    for path in sorted({str(row["path"]) for row in listing if str(row.get("path", "")).startswith("smoke/test_")}):
+        try:
+            texts[path] = (root / path).read_text(encoding="utf-8")
+        except OSError as error:
+            raise ContractViolation(f"cannot read the smoke case {path} under {root}: {error}") from error
+    return texts
+
+
+def _smoke_kwargs(listing: Sequence[Mapping[str, Any]], texts: Mapping[str, str]) -> dict[str, frozenset[str]]:
+    """The smoke files, the forge-marked ones among them and the test files of `listing`; empty when it holds no test file."""
+    paths = [str(row["path"]) for row in listing if row.get("path")]
+    smoke = frozenset(p for p in paths if p.startswith("smoke/test_"))
+    tests = frozenset(p for p in paths if posixpath.basename(p).startswith("test_") and p.endswith(".py"))
+    forge = frozenset(p for p in smoke if forge_marked(texts.get(p, "")))
+    return {"smoke_files": smoke, "forge_files": forge, "test_files": tests} if tests else {}
 
 
 def _is_refusal(problem: Problem) -> bool:
@@ -1097,8 +1123,6 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     # A path the idea itself puts outside the repo is rewritten and noted; only an idea with nothing else is refused, before any model call.
     idea_frontmatter, idea_body = split_frontmatter(str(idea))
     reach_allow = _reach_allow(args, idea_frontmatter)
-    # An empty allow-list is lint_tickets' own default, so it is left unpassed.
-    allow_kwargs = {"reach_allow": reach_allow} if reach_allow else {}
     heal = heal_idea_reach(idea_body, tree, repo_name, reach_allow)
     if heal.refusal is not None:
         raise LintRefusal(heal.refusal)
@@ -1219,6 +1243,12 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
 
     # Own listing: the stack tree when given, else the checkout's tracked files. Read once, reused for named artifacts.
     own_listing = tree or repo_listing(str(args.get("checkout") or repo_name))
+    # An empty allow-list is lint_tickets' own default, so it is left unpassed. The smoke files come from the own listing,
+    # read under the checkout, so a launch that passes no --tree is still held to the How this is proven rule.
+    allow_kwargs: dict[str, Any] = {
+        **({"reach_allow": reach_allow} if reach_allow else {}),
+        **_smoke_kwargs(own_listing, _read_smoke_texts(own_listing, str(args.get("checkout") or ""))),
+    }
 
     # A task whose files live in another registered repository is moved out before the lint can see a foreign
     # surface: the lint's cross-repo rewrite would send the whole plan back to the model.
@@ -1427,7 +1457,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
 
     # A test, migration or script the body names but surfaces omit is the most common layout refusal, and the fix is
     # mechanical when the name points at one file: add it, and say so on the ticket.
-    # Launches pass no --tree, so a bare test name could never resolve; the checkout's own listing stands in, here only.
+    # Launches pass no --tree, so the checkout's own listing stands in: for a bare test name here, and for the smoke files above.
     # `repo` (--target-repo) is often unset on a launch; `checkout` is the harness's own --repo, the seats' readable copy.
     named_tree = own_listing
     tasks = [with_named_artifacts(t, named_tree) for t in tasks]
