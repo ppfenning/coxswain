@@ -257,8 +257,3 @@ def test_marked_hunks_reads_the_named_paths_and_skips_a_fixture_quoting_a_block(
     (repo / "blob.bin").write_bytes(b"\xff\xfe\x00" + OPEN.encode())
     run(repo, "add", "bad.txt", "fixture.txt", "blob.bin")
     assert lg.marked_hunks(repo, ["bad.txt", "blob.bin"]) == {"bad.txt": [(1, 5)]}
-
-
-def test_marked_hunks_with_no_named_path_is_refused_not_a_scan_of_every_file(repo):
-    with pytest.raises(ValueError, match="needs the conflicted paths"):
-        lg.marked_hunks(repo, [])

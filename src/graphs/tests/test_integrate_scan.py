@@ -20,9 +20,15 @@ def _store() -> Store:
     return Store(open_store("sqlite:///:memory:", "2026-12-04T00:00:00+00:00"))
 
 
-def _ctx(tmp_path: Path, store: Store | None) -> epic.Ctx:
+def _git(repo: Path, *args: str, check: bool = True) -> str:
+    done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=repo, check=check,
+                          capture_output=True, text=True)
+    return done.stdout
+
+
+def _ctx(tmp_path: Path, store: Store | None, repo: Path | None = None) -> epic.Ctx:
     return epic.Ctx(
-        repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="r1", date="2026-12-04", max_parallel=1,
+        repo=repo or tmp_path, cartridge={}, runner=None, specs={}, run_id="r1", date="2026-12-04", max_parallel=1,
         ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
         assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main", store=store,
     )
@@ -79,11 +85,6 @@ def test_an_integrate_row_with_no_conflict_paths_passes_a_tree_that_holds_a_mark
 FAILING_LEVEL = [{"name": "level", "cmd": "exit 1"}]
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=repo, check=True,
-                   capture_output=True)
-
-
 def _level_ctx(tmp_path: Path, store: Store, *, initiative_ahead: bool) -> epic.Ctx:
     """A repo whose `init/x` is the initiative tip and whose integrate branch holds it, or lags one commit behind it."""
     repo = tmp_path / "repo"
@@ -106,13 +107,16 @@ def _level_ctx(tmp_path: Path, store: Store, *, initiative_ahead: bool) -> epic.
     )
 
 
-def test_a_gate_failure_integrate_task_on_the_initiative_tip_does_not_rerun_the_level_checks(tmp_path: Path) -> None:
+def test_a_gate_failure_integrate_task_on_the_initiative_tip_still_runs_the_level_checks(tmp_path: Path) -> None:
+    """The merged tree holds the parent's content, which the initiative's checks never saw."""
     store = _store()
     _file_integrate_row(store, [])
     ctx = _level_ctx(tmp_path, store, initiative_ahead=False)
     assert ctx.level_checks == FAILING_LEVEL
     check = epic_branches._merge_checks(ctx, "integrate")
-    assert check is not None and check(tmp_path) == (True, ""), "the phase holds the tip, so its own checks stand"
+    assert check is not None
+    passed, _reason = check(tmp_path)
+    assert not passed
 
 
 def test_a_gate_failure_integrate_task_behind_the_initiative_tip_runs_the_level_checks(tmp_path: Path) -> None:
