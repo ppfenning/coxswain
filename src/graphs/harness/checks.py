@@ -595,11 +595,12 @@ def run_checks(
             and not _has_python_tests(worktree)
         )
         exit_code = proc.returncode
-        flaky = failed_test_ids(combined) if exit_code == 1 and error is None else []
-        if flaky and _serial_rerun_passes(cmd, flaky, worktree, env, limit):
+        first_failures = failed_test_ids(combined) if exit_code == 1 and error is None else []
+        if first_failures and _serial_rerun_passes(cmd, first_failures, worktree, env, limit):
             exit_code = 0  # the check counts as passed; `flaky` and `note` keep the first failure visible
+            flaky, failed = first_failures, []
         else:
-            flaky = []
+            flaky, failed = [], first_failures
         passed = True if no_tests_ran else exit_code == 0
         outcome = "skipped" if no_tests_ran else check_outcome(exit_code, error)
         results.append(
@@ -611,6 +612,7 @@ def run_checks(
                 "error": error,
                 "exit_code": exit_code,
                 **({"flaky": flaky, "note": flaky_note(flaky)} if flaky else {}),
+                "failed": failed,
                 "counts": _parse_counts(combined),
                 "output_tail": combined[-_TAIL_CHARS:],
                 "excerpt": output_excerpt(combined),

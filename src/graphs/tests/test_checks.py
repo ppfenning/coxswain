@@ -162,6 +162,30 @@ def test_run_checks_pytest_exit_1_is_a_failure_regardless_of_test_files(tmp_path
     assert result["passed"] is False
 
 
+def test_run_checks_a_test_that_fails_once_and_passes_alone_is_flaky_and_not_failed(tmp_path) -> None:
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    marker = tmp_path / "ran-once"
+    (tests_dir / "test_once.py").write_text(
+        "from pathlib import Path\n\n\ndef test_x():\n"
+        f"    marker = Path({str(marker)!r})\n    first = not marker.exists()\n    marker.touch()\n    assert not first\n",
+        encoding="utf-8")
+    [result] = run_checks(tmp_path, [{"name": "tests", "cmd": f"{_PYTEST_Q} -rf"}])
+    assert result["passed"] is True
+    assert result["flaky"] == ["tests/test_once.py::test_x"]
+    assert result["failed"] == []
+
+
+def test_run_checks_a_test_that_fails_every_time_names_its_id_under_failed(tmp_path) -> None:
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir()
+    (tests_dir / "test_always.py").write_text("def test_x():\n    assert False\n", encoding="utf-8")
+    [result] = run_checks(tmp_path, [{"name": "tests", "cmd": f"{_PYTEST_Q} -rf"}])
+    assert result["passed"] is False
+    assert result["failed"] == ["tests/test_always.py::test_x"]
+    assert "flaky" not in result
+
+
 def test_run_checks_unrunnable_cmd_is_a_harness_fault_not_a_failure(tmp_path) -> None:
     missing = tmp_path / "no-such-worktree"
     checks = [{"name": "ghost", "cmd": "true"}]
