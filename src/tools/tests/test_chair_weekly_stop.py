@@ -31,8 +31,12 @@ def test_weekly_stop_line_names_the_value_and_the_source() -> None:
     assert weekly_stop_line(0.98, "cartridge") == "weekly stop: 98% (cartridge)"
     assert weekly_stop_line(0.95, "file") == "weekly stop: 95% (file)"
     assert weekly_stop_line(0.93, "default") == "weekly stop: 93% (default)"
-    assert weekly_stop_line(0.93, "default", "98%") == "weekly stop: 93% (default, cartridge value '98%' ignored)"
-    assert weekly_stop_line(0.95, "file", 98) == "weekly stop: 95% (file, cartridge value 98 ignored)"
+    assert weekly_stop_line(0.93, "default", ["cartridge value '98%' ignored"]) == (
+        "weekly stop: 93% (default, cartridge value '98%' ignored)"
+    )
+    assert weekly_stop_line(0.93, "default", ["cartridge value None ignored", "file value 98 ignored"]) == (
+        "weekly stop: 93% (default, cartridge value None ignored, file value 98 ignored)"
+    )
 
 
 def test_drift_lists_differing_and_missing_keys_weekly_stop_first() -> None:
@@ -74,6 +78,21 @@ def test_status_line_for_a_malformed_value_names_the_default_the_verdict_enforce
     profile = _profile(tmp_path, "policy:\n  pacing:\n    weekly_hard_stop_fraction: '98%'\n")
     assert _qu_weekly_stop_line(tmp_path / "ws" / "runs", profile) == "weekly stop: 93% (default, cartridge value '98%' ignored)"
     assert _resolved_pacing_policy(tmp_path / "ws" / "runs", profile).weekly_hard_stop_fraction == 0.93
+
+
+def test_status_line_and_doctor_agree_on_a_null_cartridge_stop(tmp_path: Path) -> None:
+    profile = _profile(tmp_path, "policy:\n  pacing:\n    weekly_hard_stop_fraction: ~\n")
+    assert _qu_weekly_stop_line(tmp_path / "ws" / "runs", profile) == "weekly stop: 93% (default, cartridge value None ignored)"
+    (row,) = _doctor_pacing_rows(profile)
+    assert row["warn"] is True and "None in the cartridge is not a fraction in (0, 1], so the verdict enforces 0.93" in row["detail"]
+
+
+def test_status_line_and_doctor_agree_on_a_file_stop_outside_the_range(tmp_path: Path) -> None:
+    _file(tmp_path, {"weekly_hard_stop_fraction": 98})
+    profile = _profile(tmp_path, "policy:\n  dispatch:\n    max_in_flight: 2\n")
+    assert _qu_weekly_stop_line(tmp_path / "ws" / "runs", profile) == "weekly stop: 93% (default, file value 98 ignored)"
+    (row,) = _doctor_pacing_rows(profile)
+    assert row["warn"] is True and "98 in policy.pacing.json is not a fraction in (0, 1], so the verdict enforces 0.93" in row["detail"]
 
 
 def test_doctor_warns_when_the_cartridge_weekly_stop_does_not_parse(tmp_path: Path) -> None:
