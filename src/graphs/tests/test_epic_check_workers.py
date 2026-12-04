@@ -36,11 +36,6 @@ BOTH = pytest.mark.parametrize(("environ", "workers", "gate"), CASES, ids=IDS)
 TASK_SHARE = pytest.mark.parametrize(("environ", "workers"), [(e, w) for e, w, _ in CASES], ids=IDS)
 
 
-def _states_workers(result: dict, workers: str) -> None:
-    """The count a result carries as a field, absent when the child environment stated none."""
-    assert (result.get("workers") == workers) if workers else ("workers" not in result)
-
-
 def _work() -> dict:
     work = initiative(two_phases=False)
     next(i for i in work["items"] if i["id"] == "t1-probe")["verify"] = [PRINT]
@@ -58,7 +53,7 @@ def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, en
     for task in result["tasks"]:
         (check,) = task["change_facts"]["checks"]
         assert printed in check["output_tail"]
-        _states_workers(check, workers)
+        assert check.get("workers") == workers
     evidence = {row["check"]: row["output"] for t in result["tasks"] for row in t["evidence"]}
     assert f"workers: {workers}" in evidence["checks:probe"]
     assert printed in evidence["verify:1"]
@@ -66,7 +61,7 @@ def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, en
 
     (level,) = result["phases"][0]["level_checks"]
     assert f"workers=[{gate}]" in level["output_tail"]
-    _states_workers(level, gate)
+    assert level.get("workers") == gate
     assert fixed.read_text().strip() == f"[{workers}]"
 
 
