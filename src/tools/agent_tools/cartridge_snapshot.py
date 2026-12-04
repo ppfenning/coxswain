@@ -21,7 +21,6 @@ from typing import Any
 
 Files = dict[str, dict[str, Any]]  # path -> {"text": str} or {"b64": str} (plus "x": True when executable), or {"link": target}
 
-CARTRIDGES = "cartridges"  # the folder of a workspace that holds the team cartridges
 _FETCHED = ".cartridges-fetched"  # under runs/: the sha this machine's cartridges directory was last written from
 
 _SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".ruff_cache"})
@@ -101,7 +100,7 @@ def read_snapshot_record(runs_dir: Path, root: Path) -> dict[str, str | None]:
 
 def cartridges_dir(workspace: Path) -> Path:
     """Pure: the directory a launch's fetch writes and the beat reads, so the two cannot name different ones."""
-    return Path(workspace) / CARTRIDGES
+    return Path(workspace) / "cartridges"
 
 
 def _conn(runs_dir: Path) -> Any:

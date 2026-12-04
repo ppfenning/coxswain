@@ -60,6 +60,7 @@ def test_a_lane_ends_with_exactly_the_published_files(tmp_path: Path, store: Pat
     (source / "team/hooks/check.sh").chmod(0o755)
     sha = cs.publish(store, source, by="chair-host")
     assert cs.publish(store, source, by="chair-host") == sha, "the same files are the same snapshot"
+    assert cs.latest_sha(store) == sha, "a worker's launch fetches the snapshot published last"
     lane = tree(tmp_path / "lane", **{"team/cartridge.yaml": b"k: old\n", "team/stale/left.md": b"stale\n"})
     with pytest.raises(PermissionError, match="no fetch put there"):
         cs.fetch(store, sha, lane)
@@ -121,7 +122,3 @@ def test_a_store_only_this_machine_has_publishes_nothing_for_a_lane(tmp_path: Pa
     store.mkdir(parents=True)
     assert cli_route_launch.published_cartridges(store) is None
     assert cs.latest_sha(store) is None
-
-
-def test_the_cartridges_directory_is_the_cartridges_folder_of_the_workspace(tmp_path: Path) -> None:
-    assert cs.cartridges_dir(tmp_path) == tmp_path / "cartridges"

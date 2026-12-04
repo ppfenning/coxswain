@@ -1,19 +1,17 @@
-"""A worker's local launch builds with the snapshot the chair published last, not its stale workspace cartridges."""
+"""A worker's local launch builds with the snapshot the chair published last, not its stale workspace cartridges.
+
+The fetch half only. The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` and the
+lane-worker launch that calls `_fetch_published_cartridges` are covered by smoke/test_worker_cartridge_snapshot.py.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-from test_cli_launch_on import (  # noqa: F401  (the two underscore fixtures are autouse)
-    _logged_in_host,
-    _no_ccusage,
-    _setup,
-)
 
 from agent_tools import cartridge_snapshot as cs
 from agent_tools import cli_route_launch as crl
-from agent_tools.cli import main
 
 pytestmark = pytest.mark.usefixtures("board_store")  # the launches read the store's rows; sqlite is its double
 
@@ -50,30 +48,3 @@ def test_a_worker_with_no_published_snapshot_keeps_its_workspace_cartridges(work
     before = cs.read_tree(workspace / "cartridges")
     crl._fetch_published_cartridges(workspace / "runs")
     assert cs.read_tree(workspace / "cartridges") == before
-
-
-def _stale_after_publish(tmp_path: Path) -> tuple[list[str], Path, str]:
-    """The chair's workspace of `_setup`, its cartridges published, then rewound to the stale copy a worker holds."""
-    ws, _, argv = _setup(tmp_path)
-    folder = ws / "cartridges"
-    _write(folder, "team/cartridge.yaml", b"k: new\n")
-    published = cs.publish(ws / "runs", folder)
-    _write(folder, "team/cartridge.yaml", b"k: stale\n")
-    assert main([*argv, "--local", "--no-claim", "--dry-run"]) == 0  # loads the initiative's rows, which a worker's view reads
-    return argv, folder, published
-
-
-def test_an_epic_launch_on_a_worker_ends_with_the_published_cartridges(tmp_path: Path) -> None:
-    argv, folder, published = _stale_after_publish(tmp_path)
-    assert main([*argv, "--local", "--no-claim", "--phase", "p1", "--lane-worker", "w1", "--claim-epoch", "4"]) == 0
-    assert cs.sha_of(cs.read_tree(folder)) == published
-
-
-def test_a_decompose_launch_leaves_the_workspace_cartridges_alone(tmp_path: Path) -> None:
-    argv, folder, published = _stale_after_publish(tmp_path)
-    value = lambda flag: argv[argv.index(flag) + 1]  # noqa: E731
-    decompose = ["route", "launch", "decompose", "--profile", value("--profile"),
-                 "--idea", "a small idea", "--initiative-id", "idea", "--local", "--no-claim"]
-    before = cs.read_tree(folder)
-    main(decompose)
-    assert cs.read_tree(folder) == before and cs.sha_of(before) != published
