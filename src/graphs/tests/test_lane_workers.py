@@ -150,3 +150,9 @@ def test_checks_env_names_no_worker_count_and_keeps_the_lane_tmpdir_when_no_shar
 def test_checks_env_gives_a_task_check_the_task_share_not_the_gate_share(tmp_path):
     ctx = _ctx(tmp_path, {}, lane_workers=2, gate_workers=5)
     assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "2"
+
+
+def test_checks_env_keeps_an_operators_worker_count_in_every_call(tmp_path):
+    ctx = _ctx(tmp_path, {XDIST_VAR: "7"}, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "7"
+    assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "7"
