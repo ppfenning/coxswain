@@ -409,19 +409,6 @@ def test_an_edge_dry_run_plans_the_move_and_restarts_runs_and_records_nothing(wo
     assert world.restarts() == [] and world.doctors() == 0 and _record(tmp_path) is None
 
 
-def test_the_host_is_drained_before_the_move_and_activated_after_the_restart_and_the_doctor(world: World, tmp_path: Path):
-    assert _upgrade(tmp_path) == 0
-    assert world.events == ["state:draining", f"move:{B}", "restart", "doctor", "state:active"]
-    assert world.store.state == "active"
-
-
-def test_a_row_a_killed_upgrade_left_draining_is_the_upgrades_own_so_the_next_run_activates_it(world: World, tmp_path: Path):
-    world.store.set_state("draining", by=cli_install._EDGE_DRAIN_BY)
-    assert _upgrade(tmp_path) == 0
-    assert world.events == [f"move:{B}", "restart", "doctor", "state:active"]
-    assert world.store.state == "active"
-
-
 def test_a_failed_rollback_leaves_the_row_draining_and_prints_the_line_that_activates_it(world: World, tmp_path: Path, capsys):
     world.doctor_fails_at, world.move_exits = {B}, {C: 2}
     assert _upgrade(tmp_path) == 1

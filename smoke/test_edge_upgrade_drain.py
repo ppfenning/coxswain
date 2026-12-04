@@ -61,8 +61,8 @@ def _script(path, text: str) -> None:
     path.chmod(0o755)
 
 
-def test_the_host_is_draining_when_the_units_restart_and_active_after_and_a_live_claim_is_waited_for(local_edge_machine):
-    machine = local_edge_machine
+def _prepare(machine) -> tuple[str, str, object]:
+    """One lander unit file, the `systemctl` and `gh` stand-ins and an active hosts row; returns (store url, host, restart log)."""
     sandbox, url, host = machine.sandbox, machine.sandbox.store_url, socket.gethostname()
     base, newer = machine.origin.base, machine.origin.newer
     unit_dir = sandbox.home / ".config" / "systemd" / "user"
@@ -76,6 +76,39 @@ def test_the_host_is_draining_when_the_units_restart_and_active_after_and_a_live
                             "--store-url", url)
     assert added.returncode == 0, added.stdout + added.stderr
     assert _host_state(url, host) == "active"
+    return url, host, log
+
+
+def _cox_upgrade(sandbox) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(sandbox.home / ".local" / "bin" / "cox"), "upgrade"], env=sandbox.env, cwd=sandbox.home,
+                          capture_output=True, text=True, timeout=UPGRADE_TIMEOUT_S)
+
+
+def test_a_run_that_moves_nothing_activates_a_row_the_killed_upgrade_left_draining_and_leaves_an_operators(local_edge_machine):
+    machine = local_edge_machine
+    sandbox = machine.sandbox
+    url, host, _log = _prepare(machine)
+    first = _cox_upgrade(sandbox)  # no live claim: moves to `newer`, so the next run finds head == target
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert machine.head() == machine.origin.newer
+    # An upgrade killed after its move and sync left the row draining, written by the edge upgrade.
+    _sql(url, "UPDATE hosts SET state = 'draining', updated_by = 'edge-upgrade' WHERE name = %s", host)
+    again = _cox_upgrade(sandbox)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert "nothing to do" in again.stdout
+    assert _host_state(url, host) == "active"
+    assert f"edge: host {host} is active again" in again.stdout
+    _sql(url, "UPDATE hosts SET state = 'draining', updated_by = 'operator' WHERE name = %s", host)
+    held = _cox_upgrade(sandbox)
+    assert held.returncode == 0, held.stdout + held.stderr
+    assert _host_state(url, host) == "draining"
+
+
+def test_the_host_is_draining_when_the_units_restart_and_active_after_and_a_live_claim_is_waited_for(local_edge_machine):
+    machine = local_edge_machine
+    sandbox = machine.sandbox
+    base, newer = machine.origin.base, machine.origin.newer
+    url, host, log = _prepare(machine)
     # A lane live on this host, as a worker's run holds it: an unexpired lease and a run row naming the host.
     now = datetime.now(UTC).isoformat()
     _sql(url, "INSERT INTO leases (name, holder, epoch, heartbeat_at, expires_at) VALUES ('runs:claim', 'smoke', 1, %s, "

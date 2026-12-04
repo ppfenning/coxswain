@@ -7,7 +7,7 @@ passed in through `DrainIO`; the core never reads either.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from agent_tools import host_cmd
@@ -39,6 +39,13 @@ def was_active(state_before: str | None) -> bool:
 def own_state(state: str | None, updated_by: str | None, edge_by: str) -> str | None:
     """A draining row the edge upgrade itself wrote (a run killed before it activated) is the upgrade's own, so it reads as active."""
     return "active" if state == "draining" and updated_by == edge_by else state
+
+
+def release_on_noop(state: str | None, updated_by: str | None, edge_by: str, record: Mapping | None) -> bool:
+    """Whether a run that moves nothing activates the row: it is draining, the edge upgrade wrote that (a run killed
+    after its move, before it activated), and the last record is not one that left the row draining on purpose."""
+    held_on_purpose = record is not None and record.get("outcome") in (NOT_ROLLED_BACK, ROLLBACK_FAILED)
+    return state == "draining" and updated_by == edge_by and not held_on_purpose
 
 
 def begin_outcome(verdict: str, state_before: str | None) -> tuple[int | None, bool]:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from agent_tools import upgrade_drain as ud
+from agent_tools import upgrade_edge
 
 
 def test_a_draining_row_with_no_live_run_is_drained():
@@ -129,8 +130,28 @@ def test_a_drain_whose_draining_write_is_refused_fails_before_any_poll():
     assert clock.sleeps == 0
 
 
+def _seconds(systemd_span: str) -> int:
+    return int(systemd_span.removesuffix("min")) * 60
+
+
 def test_the_drain_waits_less_than_the_timer_unit_runs_so_a_timeout_returns_the_row_before_systemd_kills_the_upgrade():
-    assert ud.DRAIN_TIMEOUT_S <= 20 * 60
+    assert _seconds("30min") == 1800
+    assert _seconds(upgrade_edge.SERVICE_TIMEOUT) > ud.DRAIN_TIMEOUT_S
+
+
+@pytest.mark.parametrize("state, by, record, released", [
+    ("draining", "edge-upgrade", None, True),
+    ("draining", "edge-upgrade", {"outcome": "upgraded"}, True),
+    ("draining", "edge-upgrade", {"outcome": "not_rolled_back"}, False),
+    ("draining", "edge-upgrade", {"outcome": "rollback_failed"}, False),
+    ("draining", "operator", None, False),
+    ("draining", None, None, False),
+    ("active", "edge-upgrade", None, False),
+    ("deploy_only", "edge-upgrade", None, False),
+    (None, None, None, False),
+])
+def test_a_run_that_moves_nothing_activates_only_a_row_the_edge_upgrade_left_draining_and_not_on_purpose(state, by, record, released):
+    assert ud.release_on_noop(state, by, "edge-upgrade", record) is released
 
 
 @pytest.mark.parametrize("state, by, read", [

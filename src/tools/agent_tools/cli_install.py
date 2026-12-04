@@ -761,6 +761,24 @@ def _edge_drain_begin(a: argparse.Namespace, units: list[str]) -> tuple[_EdgeDra
     return None, code
 
 
+def _edge_release_own_drain(a: argparse.Namespace, last: dict | None) -> None:
+    """Edge. A run that moves nothing still activates a row an earlier edge upgrade left draining (killed after its
+    move and sync, so this run sees the commit already in place). Never changes the exit code."""
+    from agent_tools import upgrade_drain
+
+    if not _edge_units():
+        return
+    io = _edge_drain_io(a)
+    host = socket.gethostname()
+    reachable, state = (False, None) if io is None else io.read_state(host)
+    if io is None or not reachable or not upgrade_drain.release_on_noop(state, io.read_by(host), _EDGE_DRAIN_BY, last):
+        return
+    if a.dry_run:
+        print(upgrade_drain.line_would_activate(host, "active"))
+        return
+    print(upgrade_drain.line_activation(host, upgrade_drain.activate(io, host, _EDGE_DRAIN_BY) == 0))
+
+
 def _edge_drain_finish(a: argparse.Namespace, held: _EdgeDrain | None, outcome: str) -> None:
     """Edge. Performs `upgrade_drain.end_decision`: activates the row, or leaves it draining and prints the line that
     reactivates it. A refused write is a warning with the line that does it by hand, never a change to the exit code."""
@@ -812,6 +830,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
             print(f"edge: warning: {refused}")
         if upgrade_edge.needs_resync(verdict, _edge_venv_check(checkout)):
             return _edge_resync(a, head)
+        _edge_release_own_drain(a, last)
         return 0
     change = _edge_added_migrations(checkout, head, target)
     if isinstance(change, str):
