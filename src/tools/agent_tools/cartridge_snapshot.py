@@ -22,6 +22,7 @@ from typing import Any
 Files = dict[str, dict[str, Any]]  # path -> {"text": str} or {"b64": str} (plus "x": True when executable), or {"link": target}
 
 _FETCHED = ".cartridges-fetched"  # under runs/: the sha this machine's cartridges directory was last written from
+_PUBLISHED = "cartridges.published"  # under runs/: the sha this workspace last published; its cartridges are authored here
 
 _SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".ruff_cache"})
 
@@ -125,7 +126,15 @@ def publish(runs_dir: Path, root: Path, by: str | None = None, at: str | None = 
         store_cartridges.touch(conn, sha, when)
     else:
         store_cartridges.put(conn, sha, when, by or socket.gethostname(), json.dumps(files, sort_keys=True))
+    marker = Path(runs_dir) / _PUBLISHED
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(sha + "\n", encoding="utf-8")
     return sha
+
+
+def publishes_here(runs_dir: Path) -> bool:
+    """Edge: true when this workspace has published its cartridges, so they are authored here and a fetch must not replace them."""
+    return (Path(runs_dir) / _PUBLISHED).is_file()
 
 
 def latest_sha(runs_dir: Path) -> str | None:

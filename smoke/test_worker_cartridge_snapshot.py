@@ -90,13 +90,20 @@ def _a_stale_worker_runs_the_phase(sandbox, folder, before):
     """Rewind the worker's copy to `k: old`, run `cox worker once` and check it claimed the phase."""
     (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")  # the worker's copy, behind the chair's
     (folder / "team" / "builders.md").unlink(missing_ok=True)
+    (sandbox.workspace / "runs" / "cartridges.published").unlink()  # the sandbox's one workspace stands for a worker's, which never published
     assert _held(sandbox, folder)[1] == before
+    return _worker_once(sandbox)
+
+
+def _worker_once(sandbox):
+    """Run `cox worker once` in the sandbox workspace, check it claimed the phase; its output."""
     worker = subprocess.run(
         [str(sandbox.install.cox), "worker", "once", "--name", "w1"], env=sandbox.env, cwd=sandbox.workspace,
         text=True, capture_output=True, timeout=300, check=False,
     )
     assert worker.returncode == 0, worker.stdout + worker.stderr
     assert "w1 claimed ship/p1" in worker.stdout + worker.stderr, worker.stdout + worker.stderr
+    return worker.stdout + worker.stderr
 
 
 def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when_the_phase_was_queued(launchable, repo):
@@ -104,6 +111,16 @@ def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when
     _a_stale_worker_runs_the_phase(launchable.sandbox, folder, before)
     assert _held(launchable.sandbox, folder)[1] == after
     assert (folder / "team" / "builders.md").read_text(encoding="utf-8") == "new context for builders\n"
+
+
+def test_a_worker_on_the_chairs_own_workspace_keeps_the_chairs_edit_made_after_the_queue(launchable, repo):
+    _, queued, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    sandbox = launchable.sandbox
+    (folder / "team" / "cartridge.yaml").write_text("k: edited after the queue\n", encoding="utf-8")  # the chair's edit, unpublished
+    assert _held(sandbox, folder)[1] != queued
+    _worker_once(sandbox)  # the same workspace: the chair publishes here, so the worker must not fetch into it
+    assert (folder / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: edited after the queue\n"
+    assert _held(sandbox, folder)[1] != queued
 
 
 REPUBLISH = """import json

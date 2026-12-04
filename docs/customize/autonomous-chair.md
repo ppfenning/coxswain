@@ -408,9 +408,14 @@ A phase worker fetches the latest published snapshot into its own
 workspace `cartridges/` directory before it launches the epic graph. A
 decompose launch on a worker does not fetch and uses the workspace copy.
 The fetch overwrites the directory, so an uncommitted edit to the cartridges
-in a worker's workspace is lost. Nothing guards against this yet. When
-nothing is published, the worker builds with the workspace copy. When the
-fetch fails, the worker prints a message and does the same.
+in a worker's workspace is lost. A workspace that publishes is never fetched
+into: publishing writes `cartridges.published` in its `runs/` directory, and
+a worker launched there prints `cartridges: this workspace publishes them;
+building with its own copy` and builds with the files it has. That keeps the
+chair's own edits when a local worker shares its workspace. A worker's own
+uncommitted edits, in a workspace that has never published, are still
+replaced. When nothing is published, the worker builds with the workspace
+copy. When the fetch fails, the worker prints a message and does the same.
 
 ```sh
 cox route cartridges publish             # prints the sha

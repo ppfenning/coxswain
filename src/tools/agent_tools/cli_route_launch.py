@@ -940,13 +940,17 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
 def _fetch_published_cartridges(runs_dir: Path) -> None:
     """Edge. Make this workspace's `cartridges` hold the snapshot the chair published last: a worker's local launch builds
     from them. The sha is the latest at claim time, not one pinned when the phase was queued, so a publish between the
-    two changes what the phase builds with. Nothing published, or a fetch that fails, keeps the workspace copy after saying so."""
+    two changes what the phase builds with. A workspace that publishes its cartridges (the chair's) is never fetched into:
+    it builds with its own copy. Nothing published, or a fetch that fails, keeps the workspace copy after saying so."""
     from agent_tools import cartridge_snapshot
 
+    if cartridge_snapshot.publishes_here(runs_dir):
+        print("cartridges: this workspace publishes them; building with its own copy")
+        return
     sha = cartridge_snapshot.latest_sha(runs_dir)
     if sha is None:
         return
-    # Known gap, not a safeguard: --replace overwrites an uncommitted edit in this workspace's cartridges.
+    # The publish marker guards the chair's workspace only: --replace still overwrites a worker's own uncommitted edit.
     try:
         cartridge_snapshot.fetch(runs_dir, sha, cartridge_snapshot.cartridges_dir(runs_dir.parent), replace=True)
     except (OSError, LookupError, ValueError) as exc:
