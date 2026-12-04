@@ -130,13 +130,13 @@ def _qu_install(a: argparse.Namespace, platform: str, home: Path, uid: int, run:
         print("\n".join(f"would run: {shlex.join(step.argv)}" for step in steps))
         return 0
     from agent_tools.cli_chair_service import _make_agent_tmpdir
-    from agent_tools.file_modes import UNIT_MODE, write_text_at_mode
+    from agent_tools.file_modes import write_unit_text
 
     for path, text in files:
         if platform == "darwin":
             _make_agent_tmpdir(text)
         if path in changed:
-            write_text_at_mode(path, text, UNIT_MODE)
+            write_unit_text(path, text)
             print(f"wrote {path}")
         else:
             print(f"unchanged {path}")

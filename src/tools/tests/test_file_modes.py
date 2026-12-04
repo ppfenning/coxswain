@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from agent_tools.cli_doctor import _execute_step
-from agent_tools.file_modes import UNIT_MODE, write_text_at_mode
+from agent_tools.file_modes import write_unit_text
 
 
 def _mode(path: Path) -> int:
@@ -17,7 +17,7 @@ def _mode(path: Path) -> int:
 def _written_under(umask: int, path: Path) -> None:
     previous = os.umask(umask)
     try:
-        write_text_at_mode(path, "text\n", UNIT_MODE)
+        write_unit_text(path, "text\n")
     finally:
         os.umask(previous)
 
@@ -38,12 +38,24 @@ def test_a_rewrite_of_an_owner_only_file_ends_at_the_unit_mode(tmp_path: Path) -
     assert _mode(path) == 0o644
 
 
-def test_a_doctor_write_step_on_a_service_path_is_the_unit_mode_under_umask_002(tmp_path: Path) -> None:
-    path = tmp_path / "u" / "x.service"
-    previous = os.umask(0o002)
+def _doctor_wrote(step: dict, umask: int) -> None:
+    previous = os.umask(umask)
     try:
-        _execute_step({"op": "write", "path": str(path), "text": "t\n"})
+        assert _execute_step(step) is None
     finally:
         os.umask(previous)
+
+
+@pytest.mark.parametrize("name", ["x.service", "x.timer", "x.plist", "x.unitlike"])
+def test_a_doctor_write_step_declared_a_unit_is_0644_under_umask_002_whatever_its_suffix(tmp_path: Path, name: str) -> None:
+    path = tmp_path / "u" / name
+    _doctor_wrote({"op": "write", "path": str(path), "text": "t\n", "unit": True}, 0o002)
     assert _mode(path) == 0o644
+    assert path.read_text(encoding="utf-8") == "t\n"
+
+
+def test_a_doctor_write_step_not_declared_a_unit_follows_the_umask_even_on_a_unit_suffix(tmp_path: Path) -> None:
+    path = tmp_path / "u" / "seat.service"
+    _doctor_wrote({"op": "write", "path": str(path), "text": "t\n"}, 0o077)
+    assert _mode(path) == 0o600
     assert path.read_text(encoding="utf-8") == "t\n"

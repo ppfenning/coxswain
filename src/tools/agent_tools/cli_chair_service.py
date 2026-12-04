@@ -52,7 +52,7 @@ from agent_tools.cli_leader import _is_chair_run_command, _pid_command
 from agent_tools.cli_route import _courier_profile
 from agent_tools.cli_runs import _leader_heartbeat_minutes, _leader_runs_dir_or_refuse
 from agent_tools.cli_runs_fetch import _holder_label
-from agent_tools.file_modes import UNIT_MODE, write_text_at_mode
+from agent_tools.file_modes import write_unit_text
 
 
 def _chair_run(a: argparse.Namespace) -> int:
@@ -402,7 +402,7 @@ def _chair_service_install(a: argparse.Namespace, path: Path) -> int:
     if isinstance(text, _ChairUnitRefusal):
         print(text.message)
         return 2
-    write_text_at_mode(path, text, UNIT_MODE)
+    write_unit_text(path, text)
     print(path)
     print("\n".join(chair_service.systemctl_lines()))
     return 0
@@ -726,7 +726,7 @@ def _chair_watchdog_install(a: argparse.Namespace) -> int:
         return 2
     plan = _watchdog_install_plan(sys.platform, Path.home(), resolved, a.interval_minutes)
     for path, text in plan:
-        write_text_at_mode(path, text, UNIT_MODE)
+        write_unit_text(path, text)
         print(path)
     print("\n".join(_watchdog_activation_lines(sys.platform, plan[0][0])))
     return 0
