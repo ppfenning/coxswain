@@ -636,3 +636,33 @@ def test_install_timer_takes_an_environment_file_in_name_value_form(unit_home: P
     assert cli.main(["upgrade", "--install-timer", "--profile", profile, "--environment-file", str(plain)]) == 0
     service = unit_home / ".config" / "systemd" / "user" / upgrade_edge.SERVICE_NAME
     assert f"EnvironmentFile=-{plain}" in service.read_text().splitlines()
+
+
+EXTRA_UNITS = ("coxswain-chair@.service", "coxswain-phase-worker.service", "coxswain-upgrade.service",
+               "coxswain-upgrade.timer", "coxswain-chair-watchdog.service", "coxswain-chair-watchdog.timer")
+QUEUE_INSTANCES = [f"coxswain-chair@{kind}.service" for kind in ("housekeeping", "watch", "quarantine", "decompose", "launch")]
+
+
+def _extra_units(tmp_path: Path) -> None:
+    for name in EXTRA_UNITS:
+        (_units(tmp_path) / name).write_text(CURRENT_UNIT)
+
+
+def test_an_upgrade_restarts_the_chair_lander_queue_units_and_phase_worker_and_leaves_the_upgrade_and_watchdog_alone(
+    world: World, tmp_path: Path
+):
+    _extra_units(tmp_path)
+    assert _upgrade(tmp_path) == 0
+    assert world.restarts() == [["systemctl", "--user", "try-restart", "coxswain-chair.service",
+                                 "coxswain-lander.service", "coxswain-phase-worker.service", *QUEUE_INSTANCES]]
+    assert world.doctors() == 1
+
+
+def test_an_edge_dry_run_names_every_unit_it_would_restart(world: World, tmp_path: Path, capsys):
+    _extra_units(tmp_path)
+    assert _upgrade(tmp_path, "--dry-run") == 0
+    line = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("would restart:"))
+    assert line.startswith("would restart: coxswain-chair.service, coxswain-lander.service, coxswain-phase-worker.service, ")
+    assert all(unit in line for unit in QUEUE_INSTANCES)
+    assert "coxswain-upgrade" not in line and "watchdog" not in line
+    assert world.restarts() == []

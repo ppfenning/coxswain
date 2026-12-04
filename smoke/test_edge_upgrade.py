@@ -5,8 +5,9 @@ The machine is installed as `cox setup install` lays a home out (`conftest.edge_
 cloned from the sandbox forge at the older of two commits on main, its venv synced by uv and `cox` a uv tool editable
 from it. Both commits are reported green on the forge, so the upgrade's CI query (`forge_forgejo.green_commits`, picked
 for an origin on the forge's host) chooses the newer one. The move runs for real: git, `uv sync`, the tool reinstall
-and the moved checkout's own doctor. Nothing is stubbed. No chair or lander unit file exists, so no unit restarts.
-The drain order is `test_edge_upgrade_drain.py`, which needs no forge.
+and the moved checkout's own doctor. Nothing is stubbed except `systemctl`, which a sandbox lacks: no unit file exists in
+the cases that do not write one, so no unit restarts there; the unit-set case writes the files and a `systemctl`
+that logs what it is asked. The drain order is `test_edge_upgrade_drain.py`, which needs no forge.
 """
 
 import json
@@ -20,6 +21,20 @@ from smoke import plan
 pytestmark = pytest.mark.forge
 
 UPGRADE_TIMEOUT_S = 900
+UNIT = "[Service]\nExecStart=/bin/true\n\n[Install]\nWantedBy=default.target\n"
+UNITS_RUNNING = ("coxswain-chair.service", "coxswain-lander.service", "coxswain-phase-worker.service",
+                 *(f"coxswain-chair@{kind}.service" for kind in ("housekeeping", "watch", "quarantine", "decompose", "launch")))
+UNITS_LEFT_ALONE = ("coxswain-upgrade.service", "coxswain-upgrade.timer", "coxswain-chair-watchdog.service",
+                    "coxswain-chair-watchdog.timer")
+
+# `systemctl --user <verb> ...`: every unit it is asked about is active and loaded, and each call is logged.
+SYSTEMCTL = """#!/bin/sh
+echo "$*" >> LOG
+case "$2" in
+  is-active) shift 2; for unit in "$@"; do echo active; done ;;
+  show) shift 4; for unit in "$@"; do echo NeedDaemonReload=no; done ;;
+esac
+"""
 
 
 def _record(machine) -> dict:
@@ -77,6 +92,32 @@ def test_a_required_doctor_failure_rolls_the_upgrade_back(edge_machine):
     assert again.returncode == 0, again.stdout + again.stderr
     assert f"edge: {newer[:12]} was rolled back or failed" in again.stdout
     assert edge_machine.head() == base
+
+
+def test_an_upgrade_restarts_every_coxswain_unit_it_finds_and_leaves_the_upgrades_own_and_the_watchdogs_alone(edge_machine):
+    sandbox = edge_machine.sandbox
+    unit_dir = sandbox.home / ".config" / "systemd" / "user"
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    for name in (*UNITS_RUNNING[:3], "coxswain-chair@.service", *UNITS_LEFT_ALONE):
+        (unit_dir / name).write_text(UNIT, encoding="utf-8")
+    log = sandbox.home / "systemctl.log"
+    script = sandbox.home / ".local" / "bin" / "systemctl"
+    script.write_text(SYSTEMCTL.replace("LOG", str(log)), encoding="utf-8")
+    script.chmod(0o755)
+    host = socket.gethostname()
+    added = sandbox.harness("harness.store_cli", "host", "upsert", host, "--ssh", host, "--capacity", "1", "--by", "smoke",
+                            "--store-url", sandbox.store_url)
+    assert added.returncode == 0, added.stdout + added.stderr
+    base, newer = edge_machine.origin.base, edge_machine.origin.newer
+
+    done = edge_machine.cox("upgrade", timeout=UPGRADE_TIMEOUT_S)
+
+    output = done.stdout + done.stderr
+    assert done.returncode == 0, output
+    assert f"edge: upgraded {base[:12]} -> {newer[:12]}" in output
+    restarts = [line for line in log.read_text(encoding="utf-8").splitlines() if line.startswith("--user try-restart")]
+    assert restarts == [f"--user try-restart {' '.join(UNITS_RUNNING)}"]
+    assert not any(name in line for name in UNITS_LEFT_ALONE for line in restarts)
 
 
 def test_a_hand_run_upgrade_reads_the_forge_settings_from_the_units_env_file(edge_machine):

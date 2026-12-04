@@ -255,6 +255,56 @@ def schedule_paths[Home: PurePath](platform: str, home: Home) -> list[Home]:
     return [unit_dir / SERVICE_NAME, unit_dir / TIMER_NAME]
 
 
+_UNIT_PREFIX = "coxswain-"
+# The upgrade's own schedule and the chair watchdog's: they run the upgrade or watch the chair, so restarting them
+# would cut the upgrade off or hide the restart from the watchdog.
+_NOT_RESTARTED = frozenset({
+    SERVICE_NAME, TIMER_NAME, PLIST_NAME,
+    chair_service.WATCHDOG_SERVICE_NAME, chair_service.WATCHDOG_TIMER_NAME, chair_service.WATCHDOG_PLIST_NAME,
+})
+
+
+def edge_unit_names(platform: str, names: Sequence[str]) -> list[str]:
+    """The units an edge upgrade restarts, from the file names in the user unit directory (`schedule_paths`' parent):
+    every `coxswain-*.plist` on darwin, every `coxswain-*.service` elsewhere, sorted, minus the upgrade's own and the
+    chair watchdog's. A systemd template (`coxswain-chair@.service`) is no unit that runs, so it is not named."""
+    suffix = ".plist" if platform == "darwin" else ".service"
+    return sorted({
+        name for name in names
+        if name.startswith(_UNIT_PREFIX) and name.endswith(suffix) and "@." not in name and name not in _NOT_RESTARTED
+    })
+
+
+def _launchd_target(unit: str, uid: int) -> str:
+    return f"gui/{uid}/{unit.removesuffix('.plist')}"
+
+
+def restart_argvs(platform: str, units: Sequence[str], uid: int) -> list[list[str]]:
+    """The commands that restart `units`: one `systemctl --user try-restart` for all of them (it leaves a stopped unit
+    stopped), or on darwin one `launchctl kickstart -k` each, which kills the running agent and starts it again."""
+    if not units:
+        return []
+    if platform == "darwin":
+        return [["launchctl", "kickstart", "-k", _launchd_target(unit, uid)] for unit in units]
+    return [["systemctl", "--user", "try-restart", *units]]
+
+
+def state_argvs(platform: str, units: Sequence[str], uid: int) -> list[list[str]]:
+    """The commands that read whether `units` run: one `systemctl --user is-active` for all of them, or on darwin one
+    `launchctl print` each (`launchd_state` reads its answer)."""
+    if not units:
+        return []
+    if platform == "darwin":
+        return [["launchctl", "print", _launchd_target(unit, uid)] for unit in units]
+    return [["systemctl", "--user", "is-active", *units]]
+
+
+def launchd_state(code: int, output: str) -> str:
+    """`active` when `launchctl print` found the agent and it reports `state = running`, else `inactive`: the two words
+    `systemctl is-active` prints for a unit that runs or does not, so the doctor judges both platforms alike."""
+    return "active" if code == 0 and any(line.strip() == "state = running" for line in output.splitlines()) else "inactive"
+
+
 def schedule_files[Home: PurePath](
     platform: str, home: Home, cox: str, profile: str, path: str, minutes: int, environment_file: str | None,
 ) -> list[tuple[Home, str]]:

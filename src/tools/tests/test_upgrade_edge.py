@@ -168,3 +168,59 @@ def test_upgrade_to_takes_a_commit_as_given_and_a_version_as_its_release_tag():
     assert upgrade_plan.target_ref("ABCDEF1") == "abcdef1"
     assert upgrade_plan.target_ref("2026.11.8") == "v2026.11.8"
     assert upgrade_plan.target_ref("v0.47.0") == "v0.47.0"
+
+
+QUEUE_KINDS = ("housekeeping", "watch", "quarantine", "decompose", "launch")
+SYSTEMD_LISTING = [
+    "coxswain-chair.service", "coxswain-chair@.service", "coxswain-lander.service", "coxswain-phase-worker.service",
+    *(f"coxswain-chair@{kind}.service" for kind in QUEUE_KINDS),
+    "coxswain-upgrade.service", "coxswain-upgrade.timer",
+    "coxswain-chair-watchdog.service", "coxswain-chair-watchdog.timer", "other.service", "default.target.wants",
+]
+LAUNCHD_LISTING = [
+    "coxswain-chair.plist", "coxswain-lander.plist", "coxswain-phase-worker.plist",
+    *(f"coxswain-chair-{kind}.plist" for kind in QUEUE_KINDS),
+    "coxswain-upgrade.plist", "coxswain-chair-watchdog.plist", "com.example.other.plist",
+]
+
+
+def test_the_edge_units_on_linux_are_every_coxswain_service_but_the_upgrade_the_watchdog_and_the_template():
+    assert upgrade_edge.edge_unit_names("linux", SYSTEMD_LISTING) == [
+        "coxswain-chair.service", "coxswain-chair@decompose.service", "coxswain-chair@housekeeping.service",
+        "coxswain-chair@launch.service", "coxswain-chair@quarantine.service", "coxswain-chair@watch.service",
+        "coxswain-lander.service", "coxswain-phase-worker.service",
+    ]
+
+
+def test_the_edge_units_on_macos_are_every_coxswain_plist_but_the_upgrade_and_the_watchdog():
+    assert upgrade_edge.edge_unit_names("darwin", LAUNCHD_LISTING) == [
+        "coxswain-chair-decompose.plist", "coxswain-chair-housekeeping.plist", "coxswain-chair-launch.plist",
+        "coxswain-chair-quarantine.plist", "coxswain-chair-watch.plist", "coxswain-chair.plist",
+        "coxswain-lander.plist", "coxswain-phase-worker.plist",
+    ]
+    assert upgrade_edge.edge_unit_names("darwin", SYSTEMD_LISTING) == []
+    assert upgrade_edge.edge_unit_names("linux", []) == []
+
+
+def test_linux_restarts_every_unit_with_one_try_restart_and_macos_kickstarts_each_agent_with_kill():
+    assert upgrade_edge.restart_argvs("linux", ["coxswain-chair.service", "coxswain-lander.service"], 501) == [
+        ["systemctl", "--user", "try-restart", "coxswain-chair.service", "coxswain-lander.service"]]
+    assert upgrade_edge.restart_argvs("darwin", ["coxswain-chair.plist", "coxswain-chair-launch.plist"], 501) == [
+        ["launchctl", "kickstart", "-k", "gui/501/coxswain-chair"],
+        ["launchctl", "kickstart", "-k", "gui/501/coxswain-chair-launch"]]
+    assert upgrade_edge.restart_argvs("linux", [], 501) == upgrade_edge.restart_argvs("darwin", [], 501) == []
+
+
+def test_the_state_commands_are_is_active_on_linux_and_launchctl_print_for_each_agent_on_macos():
+    assert upgrade_edge.state_argvs("linux", ["coxswain-chair.service", "coxswain-lander.service"], 501) == [
+        ["systemctl", "--user", "is-active", "coxswain-chair.service", "coxswain-lander.service"]]
+    assert upgrade_edge.state_argvs("darwin", ["coxswain-lander.plist"], 501) == [
+        ["launchctl", "print", "gui/501/coxswain-lander"]]
+    assert upgrade_edge.state_argvs("darwin", [], 501) == []
+
+
+def test_an_agent_is_active_only_when_launchctl_found_it_and_it_reports_running():
+    running = "gui/501/coxswain-lander = {\n\tstate = running\n\tpid = 412\n}\n"
+    assert upgrade_edge.launchd_state(0, running) == "active"
+    assert upgrade_edge.launchd_state(0, running.replace("running", "waiting")) == "inactive"
+    assert upgrade_edge.launchd_state(113, "Could not find service") == "inactive"
