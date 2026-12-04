@@ -139,6 +139,17 @@ def test_a_launch_that_exits_on_a_network_error_is_a_refunded_retry_that_sets_no
     assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
 
 
+def test_a_failed_smoke_that_hit_a_network_error_is_a_refunded_retry_and_any_other_is_still_failed():
+    down = "the phase smoke failed: fatal: unable to access the forge: Could not resolve host: forge.example"
+    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, down))
+    found = worker.lane_verdict(_claim_attempts(phase_pick.MAX_ATTEMPTS), facts)
+    other = worker.lane_verdict(_claim(), worker.LaneFacts(
+        ("t1",), ("t1",), None, phase_pick.SmokeSeen(False, "the phase smoke failed: wiring")))
+    assert found.kind == "retry" and found.refund is True, found
+    assert found.reason == f"the check hit a network error: {down}", found
+    assert (other.kind, other.outcome, other.refund) == ("quarantine", "failed", False), other
+
+
 def test_a_launch_that_exits_2_for_another_reason_is_still_a_counted_retry():
     found, refusal = worker.launch_verdict(2, "routing: ship has no phase p9; phases: p1\n", 1)
     assert refusal is None

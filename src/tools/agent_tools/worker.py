@@ -125,9 +125,8 @@ def launch_verdict(returncode: int, output: str, attempts: int,
     (`refused`) gives it back refunded after the backoff, and so does output that reports a network error (no
     repository is set aside); anything else is a failed launch, a counted attempt.
 
-    Only a launch's output is classified for a network error. A failing check or smoke is not classified in this phase
-    and spends an attempt as before. The network refund has no cap of its own, unlike `machine_refusal.REFUNDS`: output
-    that reports a network error for another reason is refunded each time."""
+    The network refund has no cap of its own, unlike `machine_refusal.REFUNDS`: output that reports a network error for
+    another reason is refunded each time."""
     last = next((line for line in reversed(output.splitlines()) if line.strip()), "")
     found = machine_refusal.of(returncode, output)
     if found is not None:
@@ -181,8 +180,17 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     `phase_pick.LOST_REFUNDS` times an episode (`phase_pick.lost_refund`). What the store holds still decides an ack
     or a real failure; any retry, including one the attempts would otherwise have ended, goes back with the attempt
     refunded (`phase_pick.refusal`) and the episode's count one up on the row's reason. A loss at the first check, or
-    one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up."""
+    one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up.
+
+    A phase review that has not decided, whose failed smoke reports a network error (`network_fault.is_network_error` on
+    the smoke's reason), goes back refunded after the backoff like a launch that hit one."""
     prior = str(claim.row.get("reason") or "")
+    smoke = facts.smoke
+    decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
+    if (not decided and claim.row.get("kind") != initiative_review.KIND and smoke is not None and not smoke.ok
+            and network_fault.is_network_error(smoke.reason)):
+        last = next((line for line in reversed(smoke.reason.splitlines()) if line.strip()), "")
+        return phase_pick.refusal(f"the check hit a network error: {last}", attempts_of(claim))
     refunds = phase_pick.refunds_of(prior)[0]
     refund = bool(facts.lost) and phase_pick.lost_refund(prior, facts.checked)
     attempts = attempts_of(claim) - (1 if refund else 0)
