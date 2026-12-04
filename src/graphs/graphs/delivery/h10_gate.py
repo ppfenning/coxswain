@@ -8,6 +8,7 @@ check's, so the round is a revise with the label `clean check`.
 from __future__ import annotations
 
 import re
+import sys
 from itertools import dropwhile
 
 from graphs.delivery.lifecycle_patch import _patch_sections, is_test_path
@@ -16,29 +17,45 @@ from graphs.delivery.lifecycle_patch import _patch_sections, is_test_path
 _PATCH_CALL = re.compile(r"""^[^"'`#]*\b(?P<owner>\w+)\.(?P<call>setattr|patch(?:\.object)?)\s*\((?P<rest>.*)$""")
 # A bare `patch` counts only as a decorator or a `with` item, so a function that happens to be named `patch` is not one.
 _BARE_PATCH = re.compile(r"""^\s*(?:@|(?:async\s+)?with\s+)patch(?:\.object)?\s*\((?P<rest>.*)$""")
+_TARGET_ROOT = re.compile(r"""^\s*["']?([A-Za-z_]\w*)""")
 _CONTEXT_NAME = re.compile(r"""^\s*with\s+monkeypatch\.context\(\)\s+as\s+(\w+)""")
 # The most hits a refusal quotes; the rest are counted, as `clean_gate` does.
 _MAX_HITS = 20
+_TEST_DIRS = frozenset({"tests", "test", "smoke", "fixtures"})
 _HUNK_START = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
 _H10_RULE = (
     "Test the logic as a pure function and pass it literal inputs. Drive an edge through the real store double or a "
     "temporary git repo, not a patched seam. Prove the wiring with a smoke case that runs the real command and that "
-    "the phase smoke selects."
+    "the phase smoke selects. A patch of the clock or the standard library is not refused."
 )
+
+
+def _is_gated_path(path: str) -> bool:
+    """A test file by name (`is_test_path`), or any file under a `tests`, `test`, `smoke` or `fixtures` folder."""
+    return is_test_path(path) or any(folder in _TEST_DIRS for folder in path.split("/")[:-1])
 
 
 def _is_seam_call(line: str, context_names: frozenset[str] = frozenset()) -> bool:
     """True when `line` patches a seam of the code's own: `monkeypatch.setattr`, the `setattr` of a name bound by
     `monkeypatch.context()`, `mocker.patch`, `mock.patch`, or a bare `patch` as a decorator or `with` item, with no
-    quote, backtick or `#` before the call. The target is not read: every patch counts.
+    quote, backtick or `#` before the call.
+
+    A target whose root is a standard-library module (`time`, `os`) is an edge patch, not a seam. A target the line
+    does not name, as in a call split over lines, counts as a seam.
     """
     if line.lstrip().startswith(("def ", "class ")):
         return False
     found, bare = _PATCH_CALL.match(line), _BARE_PATCH.match(line)
     if found is not None:
         owner, call = found.group("owner"), found.group("call")
-        return owner in ("mocker", "mock") if call != "setattr" else owner == "monkeypatch" or owner in context_names
-    return bare is not None
+        patches = owner in ("mocker", "mock") if call != "setattr" else owner == "monkeypatch" or owner in context_names
+        rest = found.group("rest")
+    elif bare is not None:
+        patches, rest = True, bare.group("rest")
+    else:
+        return False
+    target = _TARGET_ROOT.match(rest)
+    return patches and (target is None or target.group(1) not in sys.stdlib_module_names)
 
 
 def _added_hits(section: str) -> tuple[tuple[int, str], ...]:
@@ -71,7 +88,7 @@ def h10_finding(patch: str) -> str | None:
     hits = tuple(
         f"{path}:{number}: {text}"
         for path, section in _patch_sections(patch).items()
-        if is_test_path(path)
+        if _is_gated_path(path)
         for number, text in _added_hits(section)
     )
     if not hits:

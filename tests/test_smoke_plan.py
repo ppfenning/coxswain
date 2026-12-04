@@ -705,7 +705,7 @@ def test_unmarked_tests_reads_decorators_and_the_modules_pytestmark():
     assert unmarked_tests(listed, "forge") == set()
     assert unmarked_tests(listed, "other") == {"test_a"}
     methods = "class TestA:\n    def test_b(self): ...\n"
-    assert unmarked_tests(methods, "forge") == set()
+    assert unmarked_tests(methods, "forge") == {"TestA.test_b"}
 
 
 def test_a_node_id_splits_into_its_file_and_its_module_level_test():

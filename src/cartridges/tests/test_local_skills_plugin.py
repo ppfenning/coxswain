@@ -162,7 +162,7 @@ def test_build_in_worktree_states_the_h10_test_rules() -> None:
     assert "reachable only behind the forge mark is not run by the phase check" in text
     assert "`monkeypatch.setenv` for HOME or similar environment is not a seam" in text
     assert "The harness flags an added `monkeypatch.setattr`, `mocker.patch`, `mock.patch` or `@patch` in a test" in text
-    assert "in a test before review, whatever it patches" in text
+    assert "unless it patches the clock or the standard library" in text
 
 
 def test_plan_task_names_tmp_path_for_test_paths() -> None:
