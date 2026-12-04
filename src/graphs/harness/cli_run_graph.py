@@ -1152,10 +1152,11 @@ def _run_graph(
             )
             if trees:
                 graph_args["repo_trees"] = trees
-            # the work store says what else is in flight
-            others = _decompose_open_initiatives(cartridge, Path(getattr(runner, "cwd", None) or Path.cwd()))
-            if others:
-                graph_args["open_initiatives"] = others
+            # an explicit --open-initiatives file wins; otherwise the work store says what else is in flight
+            if "open_initiatives" not in graph_args:
+                others = _decompose_open_initiatives(cartridge, Path(getattr(runner, "cwd", None) or Path.cwd()))
+                if others:
+                    graph_args["open_initiatives"] = others
         try:
             result = spec.run(graph_args, runner)
         except LintRefusal as exc:

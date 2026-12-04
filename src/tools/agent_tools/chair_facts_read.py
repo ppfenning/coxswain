@@ -719,7 +719,8 @@ def phase_facts(
     """The phases of one initiative that can start a lane under `land_at`, each with its ready tasks and their surfaces.
 
     A task id in `claimed` (a live lease holds it) is not ready, so a phase left with none is not listed.
-    A need on a task of another initiative holds the phase until `foreign_states` shows that task done or dropped.
+    A need on a task of another initiative holds the phase until `foreign_states` shows that task done or no row left.
+    A dropped task never adds its code, so it keeps the phase held.
     `requires` is read as the docket reads it: a scalar `requires: gpu` is `["gpu"]`."""
     by_id = {str(r["id"]): r for r in rows}
     free = {phase: [i for i in ids if i not in claimed] for phase, ids in launchable_phases(rows, land_at, foreign_states).items()}
@@ -878,7 +879,8 @@ def schedule_phases(
     """Every phase of one initiative that is not complete, in first-appearance order, with its parents and surfaces.
 
     Parents are the phases a task of this phase still needs. A need on a task of another initiative is no parent
-    phase; it holds the phase until `foreign_states` shows it done or dropped, as `phase_facts` reads it.
+    phase; it holds the phase until `foreign_states` shows it done or no row left, as `phase_facts` reads it.
+    A dropped task never adds its code, so it keeps the phase held.
     A phase is `running` only when its (initiative, phase)
     pair is in `live_phases`; a task in progress with no such pair reads `waiting`. Surfaces are those
     of the phase's open tasks, ready or not; `ticket_surfaces` keeps ready ones only."""
