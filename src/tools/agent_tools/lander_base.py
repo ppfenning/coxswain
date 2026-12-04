@@ -79,7 +79,7 @@ class ForgePort(Protocol):
     def update_pr(self, repo: Path, title: str, body: str, *, head: str) -> tuple[bool, str]: ...
 
 
-def _no_rectify(initiative: str, phase: str, title: str, body: str) -> str | None:
+def _no_rectify(initiative: str, phase: str, title: str, body: str, conflict_paths: Sequence[str]) -> str | None:
     return None
 
 
@@ -125,7 +125,8 @@ class Ports:
     checks: Callable[[Path, Path, str], tuple[bool, str]]  # (repo, tree, "level" | PHASE_GATE | "ticket") -> passed, output
     mark_merged: Callable[[str, str, str], None]  # initiative, task, the initiative tip that holds it
     mark_done: Callable[[str, str, str], str | None]  # initiative, task, pr url -> why it was refused, or None
-    file_rectify: Callable[[str, str, str, str], str | None] = _no_rectify  # initiative, phase, title, body -> task id
+    # initiative, phase, title, body, the conflicted paths -> task id
+    file_rectify: Callable[[str, str, str, str, Sequence[str]], str | None] = _no_rectify
     split_blocked: Callable[[str, Sequence[str]], str | None] = _no_split  # initiative, phases -> follow-up id
     notify: Callable[[str, Mapping[str, object]], None] = _no_notify
     # The initiative's checkout on this machine. The record's own `repo` is the path on the host that cut the branch.

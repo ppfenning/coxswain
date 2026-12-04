@@ -189,10 +189,28 @@ def test_a_branch_only_on_origin_is_fetched_and_cut_with_its_markers(repo, tmp_p
     run(worker, "fetch", "origin", "main")  # the worker has never fetched the integrate branch
     assert lg.rev(worker, "refs/remotes/origin/epic/i/integrate") is None
 
-    assert lg.ensure_branch(worker, "epic/i/integrate", "origin/main") == (pushed, False, "")
+    cut_locally = lg.ensure_branch(worker, "epic/i/other", "origin/main")
+    assert cut_locally[1] is True and lg.rev(worker, "refs/remotes/origin/epic/i/other") is None
+    assert lg.ensure_branch(worker, "epic/i/integrate", "origin/main", fetch=True) == (pushed, False, "")
     text = run(worker, "show", "epic/i/integrate:shared.txt")
     assert "<<<<<<<" in text and "=======" in text and ">>>>>>>" in text, text
     assert "TWO from the initiative" in text and "TWO from the parent" in text, text
+
+
+def test_without_fetch_a_branch_only_origin_has_is_cut_from_the_parent_and_a_failed_fetch_does_the_same(repo, tmp_path):
+    origin = tmp_path / "origin.git"
+    run(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    lg.ensure_branch(repo, "epic/i/integrate", "main")
+    commit(repo, "epic/i/integrate", "only.txt", "origin only\n")
+    run(repo, "remote", "add", "origin", str(origin))
+    run(repo, "push", "origin", "epic/i/integrate")
+    run(repo, "branch", "-D", "epic/i/integrate")
+    run(repo, "update-ref", "-d", "refs/remotes/origin/epic/i/integrate")  # the push left a tracking ref; this clone has not seen it
+    base = run(repo, "rev-parse", "main")
+    assert lg.ensure_branch(repo, "epic/i/integrate", "main") == (base, True, ""), "no fetch, so origin's copy is unseen"
+    run(repo, "branch", "-D", "epic/i/integrate")
+    run(repo, "remote", "set-url", "origin", str(tmp_path / "no-such-origin.git"))
+    assert lg.ensure_branch(repo, "epic/i/integrate", "main", fetch=True) == (base, True, ""), "a fetch that fails cuts from the parent"
 
 
 def test_a_branch_holding_the_only_copy_of_a_recorded_commit_is_not_safe_to_delete(repo):

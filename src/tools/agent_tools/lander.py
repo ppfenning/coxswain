@@ -743,7 +743,7 @@ def _send_back(ports: Ports, record: lr.LandingRecord, phase: str, done: ops.Pha
             ports.notify("needs_chair", {"initiative": initiative, "phase": phase, "reason": merged.detail})
             return [f"phase {phase} of {initiative}: could not prepare the rectify base: {merged.detail}"]
         body = ops.rectify_body(branch, phase, (), done.detail)
-    task = ports.file_rectify(initiative, phase, title, body)
+    task = ports.file_rectify(initiative, phase, title, body, ())
     if task is None:
         ports.notify("needs_chair", {"initiative": initiative, "phase": phase, "reason": done.detail})
         return [f"phase {phase} of {initiative} is conflicted and no rectify task could be filed: {done.detail}"]
@@ -1063,36 +1063,30 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
     initiative, branch, parent = record_text(record, "initiative"), record_text(record, "branch"), record_text(record, "parent")
     repo, phase = ports_repo(ports, record), lr.INTEGRATE_PHASE
     integrate = ops.phase_branch(initiative, phase)
-    tip, _, why = lg.ensure_branch(repo, integrate, branch)
-    if tip is None:
-        ports.notify("needs_chair", {"initiative": initiative, "reason": why})
-        return [f"{initiative}: could not cut {integrate}: {why}"]
-    brought = lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
-    if not brought.ok:
-        reason = f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
-        ports.notify("needs_chair", {"initiative": initiative, "reason": reason})
-        return [f"{initiative}: {reason}"]
+    known: Sequence[str] = ()
     if cause == "conflict":
-        marked = lg.conflict_commit(repo, branch=integrate, source=parent_ref_of(repo, parent),
-                                    message=f"{initiative}: merge {parent} into {integrate} (conflicted, to rectify)")
-        if marked.status == "error":
-            ports.notify("needs_chair", {"initiative": initiative, "reason": marked.detail})
-            return [f"{initiative}: could not prepare the integrate base: {marked.detail}"]
-        if not marked.paths:
-            reason = f"nothing to resolve on {integrate}: it already holds {parent}"
-            ports.notify("needs_chair", {"initiative": initiative, "reason": reason})
-            return [f"{initiative}: {reason}"]
         # The host that builds the rectify task fetches this branch from origin; unpublished, it cuts a clean one.
-        pushed, why = ports.forge.push(repo, integrate)
-        if not pushed:
-            failure = why.splitlines()[0] if why else "push failed"
-            reason = f"origin refused {integrate}, the conflicted base of the rectify task: {failure}"
+        found, held = ops.integrate_base(
+            repo, initiative=initiative, integrate=integrate, branch=branch, parent=parent, parent_ref=parent_ref_of(repo, parent),
+            paths=paths, publish=lambda name: ports.forge.push(repo, name),
+        )
+        if found is None:
+            ports.notify("needs_chair", {"initiative": initiative, "reason": held})
+            return [f"{initiative}: {held}"]
+        known = found
+        title, body = f"Integrate with {parent}: resolve the conflicts", ops.rectify_body(parent, phase, known, "")
+    else:
+        tip, _, why = lg.ensure_branch(repo, integrate, branch, fetch=True)
+        if tip is None:
+            ports.notify("needs_chair", {"initiative": initiative, "reason": why})
+            return [f"{initiative}: could not cut {integrate}: {why}"]
+        brought = lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
+        if not brought.ok:
+            reason = f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
             ports.notify("needs_chair", {"initiative": initiative, "reason": reason})
             return [f"{initiative}: {reason}"]
-        title, body = f"Integrate with {parent}: resolve the conflicts", ops.rectify_body(parent, phase, paths or marked.paths, "")
-    else:
         title, body = f"Integrate with {parent}: the gate checks fail", ops.rectify_body(parent, phase, (), detail)
-    task = ports.file_rectify(initiative, phase, title, body)
+    task = ports.file_rectify(initiative, phase, title, body, known)
     if task is None:
         ports.notify("needs_chair", {"initiative": initiative, "reason": detail})
         return [f"{initiative} cannot land and no integrate task could be filed: {detail}"]

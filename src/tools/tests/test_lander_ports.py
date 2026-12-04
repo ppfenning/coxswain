@@ -204,6 +204,16 @@ def test_a_rectify_task_is_filed_once_as_a_ready_work_file_and_a_store_row(ws: P
     assert (ws / "work" / "demo" / "integrate" / "integrate-rectify.md").is_file()
 
 
+def test_an_integrate_task_carries_its_conflicted_paths_in_its_store_extra(ports) -> None:
+    from harness import store_queue
+
+    body = "Fix it.\n\n```\n- `x`\n```"  # a line that looks like a path, in the body, is not one
+    assert ports.file_rectify("demo", "integrate", "Integrate with main", body, ["a.txt", "d/b.toml"]) == "integrate-rectify"
+    row = next(r for r in store_queue.read(ports.conn, "demo") if r["task_id"] == "integrate-rectify")
+    assert row["extra"]["conflict_paths"] == ["a.txt", "d/b.toml"]
+    assert landing_ops.conflict_paths(store_queue.read(ports.conn, "demo")) == ["a.txt", "d/b.toml"]
+
+
 def test_reading_the_records_for_the_chair_leaves_no_trace_and_never_raises(tmp_path: Path, ws: Path, ports) -> None:
     from harness import landing_store
 

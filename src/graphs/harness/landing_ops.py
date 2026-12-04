@@ -318,9 +318,46 @@ def rectify_task(phase: str, tasks: Sequence[Mapping[str, Any]]) -> tuple[str, b
     return ident, False
 
 
-def rectify_paths(body: str) -> list[str]:
-    """Pure. The conflicted paths a rectify body lists, one per bulleted backticked line, in order; empty for a checks-only body."""
-    return [line[3:-1] for line in body.splitlines() if line.startswith("- `") and line.endswith("`")]
+def conflict_paths(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Pure. The conflicted paths the `integrate` rows carry in their `extra`, sorted and without repeats; a row filed
+    for a failed check, or with no `extra`, names none."""
+    return sorted({
+        str(p) for r in rows if str(r.get("phase")) == lr.INTEGRATE_PHASE
+        for p in ((r.get("extra") or {}).get("conflict_paths") or [])
+    })
+
+
+def integrate_base(
+    repo: Path | str, *, initiative: str, integrate: str, branch: str, parent: str, parent_ref: str,
+    paths: Sequence[str], publish: Callable[[str], tuple[bool, str]] | None,
+) -> tuple[list[str] | None, str]:
+    """Edge. Make the `integrate` branch hold the conflicted merge of the parent: (the conflicted paths, "") or (None, why it holds).
+
+    The branch is cut from the initiative tip (fetched from origin when only origin has it), brought up to the tip, and
+    the parent is committed on it with its markers. `paths` are the ones the caller knows conflict: a second pass finds
+    the parent already merged and `conflict_commit` names none, so `paths` are what is left to name. With `publish` the
+    branch is pushed, so the host that builds the task fetches the conflicted base; a refused push holds the land and
+    the next pass pushes again."""
+    tip, _, why = lg.ensure_branch(repo, integrate, branch, fetch=True)
+    if tip is None:
+        return None, f"could not cut {integrate}: {why}"
+    brought = lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
+    if not brought.ok:
+        return None, f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
+    marked = lg.conflict_commit(
+        repo, branch=integrate, source=parent_ref, message=f"{initiative}: merge {parent} into {integrate} (conflicted, to rectify)",
+    )
+    if marked.status == "error":
+        return None, f"the integrate base could not be prepared: {marked.detail}"
+    known = list(paths) or list(marked.paths)
+    if not known:
+        return None, f"nothing to resolve on {integrate}: it already holds {parent}"
+    if publish is not None:
+        pushed, failed = publish(integrate)
+        if not pushed:
+            first = failed.splitlines()[0] if failed else "push failed"
+            return None, f"origin refused {integrate}, the conflicted base of the rectify task: {first}"
+    return known, ""
 
 
 def rectify_body(branch: str, phase: str, paths: Sequence[str], check_output: str) -> str:

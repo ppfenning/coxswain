@@ -1,4 +1,6 @@
 """The phase merge over a real repo and a real store: the record, the queue item and the branch move together."""
+import subprocess
+
 import pytest
 
 from core import landing_record as lr
@@ -340,7 +342,63 @@ def test_a_lost_branch_lease_stops_the_merge_before_it_pushes(conn, repo, how): 
     assert ls.get_item(conn, "phase_merge:i:p1")["state"] == "failed"
 
 
-def test_rectify_paths_reads_back_the_paths_rectify_body_lists():
-    body = ops.rectify_body("init/x", "integrate", ["a.txt", "d/b.toml"], "")
-    assert ops.rectify_paths(body) == ["a.txt", "d/b.toml"]
-    assert ops.rectify_paths(ops.rectify_body("init/x", "integrate", [], "1 failed")) == []
+def test_conflict_paths_are_the_integrate_rows_extra_and_never_read_from_a_body():
+    fenced = ops.rectify_body("init/x", "integrate", [], "- `x`\n1 failed")
+    rows = [
+        {"phase": "integrate", "body": fenced, "extra": {"conflict_paths": ["b.toml", "a.txt"]}},
+        {"phase": "integrate", "body": fenced, "extra": {"conflict_paths": ["a.txt"]}},
+        {"phase": "integrate", "body": fenced},
+        {"phase": "p1", "extra": {"conflict_paths": ["other.txt"]}},
+    ]
+    assert ops.conflict_paths(rows) == ["a.txt", "b.toml"]
+    assert ops.conflict_paths(rows[2:3]) == [], "a gate-failure row, with a '- `x`' line in its output, names no path"
+
+
+def test_integrate_base_takes_the_conflicted_branch_only_origin_holds_and_names_the_paths(tmp_path):
+    def sh(path, *args):
+        done = subprocess.run(["git", "-C", str(path), "-c", "user.email=t@invalid", "-c", "user.name=t", *args],
+                              capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    origin, source, worker = tmp_path / "origin.git", tmp_path / "source", tmp_path / "worker"
+    sh(tmp_path, "init", "--bare", "-b", "main", str(origin))
+    source.mkdir()
+    sh(source, "init", "-b", "main")
+    (source / "shared.txt").write_text("one\ntwo\nthree\n")
+    sh(source, "add", "--all")
+    sh(source, "commit", "-m", "base")
+    base = sh(source, "rev-parse", "HEAD")
+    sh(source, "branch", "epic/i/integrate")
+    sh(source, "checkout", "-q", "epic/i/integrate")
+    (source / "shared.txt").write_text("one\nTWO from the initiative\nthree\n")
+    sh(source, "commit", "-am", "initiative")
+    sh(source, "checkout", "-q", "main")
+    (source / "shared.txt").write_text("one\nTWO from the parent\nthree\n")
+    sh(source, "commit", "-am", "parent")
+    marked = lg.conflict_commit(source, branch="epic/i/integrate", source="main", message="merge main (conflicted)")
+    assert marked.status == "conflict"
+    sh(source, "remote", "add", "origin", str(origin))
+    sh(source, "push", "origin", "main", "epic/i/integrate")
+    pushed = sh(source, "rev-parse", "epic/i/integrate")
+
+    worker.mkdir()
+    sh(worker, "init", "-b", "main")
+    sh(worker, "remote", "add", "origin", str(origin))
+    sh(worker, "fetch", "origin", "main")
+    sh(worker, "branch", "init/i", base)
+    assert lg.rev(worker, "refs/remotes/origin/epic/i/integrate") is None
+
+    known, why = ops.integrate_base(
+        worker, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="origin/main",
+        paths=["shared.txt"], publish=None,
+    )
+    assert (known, why) == (["shared.txt"], "")
+    assert sh(worker, "rev-parse", "epic/i/integrate") == pushed, "the builder's base is origin's conflicted branch, not a clean cut"
+    text = sh(worker, "show", "epic/i/integrate:shared.txt")
+    assert "<<<<<<<" in text and "TWO from the initiative" in text and "TWO from the parent" in text, text
+
+    nothing, held = ops.integrate_base(
+        worker, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="origin/main",
+        paths=[], publish=None,
+    )
+    assert nothing is None and held.startswith("nothing to resolve on epic/i/integrate"), held
