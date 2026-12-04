@@ -34,7 +34,7 @@ def lane_workers_from(environ: Mapping[str, str], cores: int, max_parallel: int 
     capacity = _positive_int(environ.get(LANE_CAPACITY_VAR))
     if capacity is None and max_parallel < 2:
         return None
-    return task_gate_workers(cores, capacity or 1, max_parallel)[0]
+    return lane_workers(cores, (capacity or 1) * max(max_parallel, 1))
 
 
 def workers_env(environ: Mapping[str, str], workers: int) -> dict[str, str]:

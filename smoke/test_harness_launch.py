@@ -20,6 +20,7 @@ import time
 import pytest
 
 from smoke import plan
+from smoke.conftest import TEAM
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -171,6 +172,10 @@ def test_an_epic_level_check_prints_the_gate_share_or_the_task_share_without_a_c
     so a capacity of 1 gives it all 12, where a task check gets 4 (3 parallel tasks); with none stated it gets 4."""
     sandbox = launchable.sandbox
     sandbox.env["PYTHON_CPU_COUNT"] = str(CORES)
+    path = launchable.cartridges / TEAM / "cartridge.yaml"  # only this test needs the level check
+    cartridge = json.loads(path.read_text(encoding="utf-8"))
+    cartridge["landing_areas"]["level_checks"] = list(plan.level_checks(str(sandbox.home / "level-workers.txt")))
+    path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
     provider = sandbox.home / ".config" / "agent-tools" / "provider.yaml"
     provider.write_text(provider.read_text(encoding="utf-8") + f"max_parallel: {PARALLEL}\n", encoding="utf-8")
     # `cox route launch epic` states its own capacity unless the variable is set, even empty.

@@ -56,8 +56,7 @@ def test_the_same_check_passes_when_the_worker_scales_its_timeouts_by_three(lane
     row = _row(sandbox)
     smoke, result = _smoke_result(sandbox, row["run_id"])
     assert (smoke["ok"], result["harness_fault"], result["reusable"]) == (1, False, True), result
-    # the row keeps the unscaled command (beside the `level-workers` check every launchable cartridge carries)
-    assert [c for c in result["cmds"] if c.startswith("sleep")] == [f"sleep {SLEEP_S}"], result
+    assert result["cmds"] == [f"sleep {SLEEP_S}"], result  # the row keeps the unscaled command
     log = _run_log(sandbox, row["run_id"])
     assert "the phase smoke's timeouts are scaled by 3" in log and "timed out" not in log, log
     assert (row["state"], row["outcome"]) == ("finished", "approved"), row

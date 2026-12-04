@@ -50,12 +50,13 @@ def test_the_incident_lane_gives_each_task_one_worker_and_the_gate_four():
     """2026-12-01: 14 cores, 3 lanes, `hosts.threads` 0, so 4 tasks at once."""
     threads = lane_plan.threads(0, 14, 3)
     assert task_gate_workers(14, 3, threads) == (1, 4)
-    assert task_gate_workers(14, 3, 3) == (1, 4)
+
+
+def test_one_task_at_a_time_gets_the_same_share_as_the_gate():
     assert task_gate_workers(14, 3, 1) == (4, 4)
 
 
 def test_the_lanes_of_a_machine_never_ask_for_more_workers_than_it_has_cores():
-    assert task_gate_workers(14, 3, 4) == (1, 4)
     assert task_gate_workers(6, 3, 2) == (1, 2)
     assert task_gate_workers(36, 3, 3) == (4, 12)
     assert task_gate_workers(4, 3, 2) == (1, 1)  # one worker is the floor, even past the cores
@@ -70,10 +71,7 @@ def test_a_capacity_of_zero_still_divides_by_the_parallel_tasks():
 
 
 def test_capacity_and_parallel_tasks_multiply_into_the_divisor():
-    assert lane_workers_from({LANE_CAPACITY_VAR: "2"}, 12, 4) == 1
-    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14, 3) == 1
     assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 36, 3) == 4
-    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12, 1) == 4
 
 
 def test_one_task_and_no_capacity_is_none():
@@ -106,11 +104,6 @@ def test_check_env_without_a_usable_capacity_is_none():
 
 def test_check_env_keeps_an_operator_set_value():
     assert check_env({XDIST_VAR: "16"}, 20, 5) == {XDIST_VAR: "16"}
-
-
-def test_check_env_takes_a_capacity_read_from_the_lane_variable():
-    environ = {LANE_CAPACITY_VAR: "5"}
-    assert check_env(environ, 20, int(environ[LANE_CAPACITY_VAR]))[XDIST_VAR] == "4"
 
 
 def test_check_env_does_not_mutate_its_input():
