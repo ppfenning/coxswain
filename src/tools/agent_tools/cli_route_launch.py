@@ -936,7 +936,7 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
     """Edge. "cartridges" when the chair's workspace (`runs_dir.parent`, the rsync cwd of `_remote_edge`) holds one, else None."""
     from agent_tools import cartridge_snapshot
 
-    return "cartridges" if cartridge_snapshot.cartridges_dir(runs_dir.parent).is_dir() else None
+    return cartridge_snapshot.CARTRIDGES if cartridge_snapshot.cartridges_dir(runs_dir.parent).is_dir() else None
 
 
 def _fetch_published_cartridges(runs_dir: Path) -> None:

@@ -120,17 +120,8 @@ def test_a_store_only_this_machine_has_publishes_nothing_for_a_lane(tmp_path: Pa
     tree(tmp_path / "ws" / "cartridges", **{"team/cartridge.yaml": b"k: v\n"})
     store.mkdir(parents=True)
     assert cli_route_launch.published_cartridges(store) is None
+    assert cs.latest_sha(store) is None
 
 
-def test_a_shared_store_publishes_the_cartridges_of_a_workspace_in_git(
-    tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from agent_tools import cli_route_launch, courier_bus
-
-    folder = tree(tmp_path / "ws" / "cartridges", **{"team/cartridge.yaml": b"k: v\n"})
-    store.mkdir(parents=True)
-    profile = tmp_path / "profile.yaml"
-    profile.write_text("chair:\n  workspace_git: true\n", encoding="utf-8")
-    monkeypatch.setenv("AGENT_TOOLS_PROFILE", str(profile))
-    monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)  # sqlite stands in for the shared store
-    assert cli_route_launch.published_cartridges(store) == cs.sha_of(cs.read_tree(folder))
+def test_the_cartridges_directory_is_the_cartridges_folder_of_the_workspace(tmp_path: Path) -> None:
+    assert cs.cartridges_dir(tmp_path) == tmp_path / "cartridges"

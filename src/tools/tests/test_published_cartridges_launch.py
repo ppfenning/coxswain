@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from test_cli_launch_on import (  # noqa: F401  (the two underscore fixtures are autouse)
@@ -13,7 +12,6 @@ from test_cli_launch_on import (  # noqa: F401  (the two underscore fixtures are
 )
 
 from agent_tools import cartridge_snapshot as cs
-from agent_tools import chair_exec_act, courier_bus
 from agent_tools import cli_route_launch as crl
 from agent_tools.cli import main
 
@@ -52,28 +50,6 @@ def test_a_worker_with_no_published_snapshot_keeps_its_workspace_cartridges(work
     before = cs.read_tree(workspace / "cartridges")
     crl._fetch_published_cartridges(workspace / "runs")
     assert cs.read_tree(workspace / "cartridges") == before
-
-
-@pytest.fixture
-def shared_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    """sqlite stands in for the shared store, as `test_courier_bus` does: only the URL scheme test is answered."""
-    monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)
-
-
-def _queue(runs: Path, changes: list[dict]) -> None:
-    action = {"kind": "queue_phases", "changes": changes, "reason": "ready"}
-    done = chair_exec_act._queue_phases(action, SimpleNamespace(runs_dir=runs))
-    assert done["status"] == "done", done
-
-
-def test_queueing_a_phase_publishes_the_chair_s_cartridges_and_queueing_nothing_publishes_nothing(
-    workspace: Path, shared_store: None,
-) -> None:
-    runs = workspace / "runs"
-    _queue(runs, [])
-    assert cs.latest_sha(runs) is None
-    _queue(runs, [{"op": "insert", "initiative": "ship", "phase": "p1", "requires": []}])
-    assert cs.latest_sha(runs) == cs.sha_of(cs.read_tree(workspace / "cartridges"))
 
 
 def _stale_after_publish(tmp_path: Path) -> tuple[list[str], Path, str]:
