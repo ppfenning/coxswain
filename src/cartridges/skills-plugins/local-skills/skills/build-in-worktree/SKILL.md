@@ -91,5 +91,6 @@ changed and why in two sentences, and command output a reviewer can trust.
   The review is green, then CI's clean check fails the test job, and the task
   costs a quarantine and a hand fix.
 - The same H10 pattern reintroduced on each revision round, which costs the
-  whole revision budget. The harness flags an added `monkeypatch.setattr` in a
-  test before review, so fix it in the first round.
+  whole revision budget. The harness flags an added `monkeypatch.setattr`,
+  `mocker.patch`, `mock.patch` or `@patch` in a test before review, whatever it
+  patches, so fix it in the first round.

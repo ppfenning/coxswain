@@ -1,3 +1,5 @@
+import pytest
+
 from graphs.delivery.ticket_lint import (
     IdeaHeal,
     Problem,
@@ -552,64 +554,56 @@ def test_heal_gives_no_refusal_for_a_whitespace_only_body():
     assert heal_idea_reach("  \n ", _TREE, "graphs") == IdeaHeal("  \n ", (), None)
 
 
-SMOKE = frozenset({"smoke/test_a.py", "smoke/test_forge_b.py"})
-FORGE = frozenset({"smoke/test_forge_b.py"})
+_TEST = "def test_a() -> None:\n    pass\n"
+SOURCES = {
+    "smoke/test_a.py": _TEST,
+    "smoke/test_forge_b.py": "import pytest\n\npytestmark = [\n    pytest.mark.slow,\n    pytest.mark.forge,\n]\n\n" + _TEST,
+    "smoke/test_forge_c.py": "import pytest\n\n\n@pytest.mark.forge\n" + _TEST,
+    "smoke/test_mixed_d.py": "import pytest\n\npytestmark = other  # forge\n\n" + _TEST,
+    "src/graphs/tests/test_x.py": _TEST,
+}
 
 
-def _proven(line: str):
-    return how_proven_problems([_task(body=f"Do it.\n{line}")], SMOKE, FORGE)
+def _proven(line: str, sources=SOURCES):
+    return how_proven_problems([_task(body=f"Do it.\n{line}")], sources)
 
 
 def test_a_body_without_a_how_proven_line_is_a_how_proven_problem():
-    (problem,) = how_proven_problems([_task(body="Do it.")], SMOKE, FORGE)
+    (problem,) = how_proven_problems([_task(body="Do it.")], SOURCES)
     assert (problem.task, problem.rule) == ("t1", "how_proven")
     assert "no line starting How this is proven" in problem.detail
 
 
-def test_a_line_naming_an_existing_unforged_smoke_case_or_a_new_one_passes():
+def test_a_line_naming_an_existing_selected_case_a_unit_test_or_a_new_file_passes():
     assert _proven("How this is proven: `smoke/test_a.py` runs the real command.") == []
+    assert _proven("How this is proven: smoke/test_mixed_d.py runs the real command.") == []
     assert _proven("How this is proven: smoke/test_new.py (new) runs the real command.") == []
-
-
-def test_a_line_naming_a_missing_or_forge_marked_smoke_case_is_a_problem():
-    assert "does not exist" in _proven("How this is proven: smoke/test_gone.py runs it.")[0].detail
-    assert "forge mark" in _proven("How this is proven: smoke/test_forge_b.py runs it.")[0].detail
-
-
-def test_a_line_naming_a_unit_test_file_passes_and_one_naming_no_file_does_not():
     assert _proven("How this is proven: src/graphs/tests/test_x.py, literal inputs.") == []
+
+
+@pytest.mark.parametrize("name", ["test_forge_b", "test_forge_c"])
+def test_a_smoke_case_whose_tests_all_carry_the_forge_mark_is_a_problem(name):
+    assert "forge mark" in _proven(f"How this is proven: smoke/{name}.py runs it.")[0].detail
+
+
+def test_a_line_naming_a_missing_file_or_no_file_is_a_problem():
+    assert "does not exist" in _proven("How this is proven: smoke/test_gone.py runs it.")[0].detail
+    assert "helpers/test_utils.py, which does not exist" in _proven("How this is proven: helpers/test_utils.py.")[0].detail
     assert "names no smoke case or test file" in _proven("How this is proven: by hand.")[0].detail
 
 
-def test_forge_marked_reads_only_a_module_level_pytestmark():
-    assert forge_marked("import pytest\n\npytestmark = pytest.mark.forge\n")
-    assert not forge_marked("import pytest\n\n\ndef test_x():\n    pytestmark = 1\n    # forge\n")
+def test_an_empty_sources_mapping_does_not_turn_the_rule_off():
+    assert "does not exist" in _proven("How this is proven: smoke/test_a.py runs it.", {})[0].detail
 
 
-def test_lint_tickets_checks_how_proven_only_when_given_the_smoke_files():
+def test_forge_marked_reads_lists_decorators_and_only_a_module_level_pytestmark():
+    assert forge_marked(SOURCES["smoke/test_forge_b.py"])
+    assert forge_marked(SOURCES["smoke/test_forge_c.py"])
+    assert not forge_marked(SOURCES["smoke/test_mixed_d.py"])
+    assert not forge_marked("import pytest\n\n\ndef test_x():\n    pytestmark = pytest.mark.forge\n")
+
+
+def test_lint_tickets_checks_how_proven_only_when_given_sources():
     tasks = [_task(body="Do it.")]
     assert lint_tickets(tasks, [], [], "graphs") == []
-    assert [p.rule for p in lint_tickets(tasks, [], [], "graphs", smoke_files=SMOKE)] == ["how_proven"]
-
-
-TESTS = frozenset({"src/graphs/tests/test_x.py"})
-
-
-def _proven_in(line: str):
-    return how_proven_problems([_task(body=f"Do it.\n{line}")], SMOKE, FORGE, TESTS)
-
-
-def test_a_line_naming_an_invented_unit_test_path_is_a_problem_when_the_test_files_are_known():
-    assert _proven_in("How this is proven: src/graphs/tests/test_x.py, literal inputs.") == []
-    assert "helpers/test_utils.py, which does not exist" in _proven_in("How this is proven: helpers/test_utils.py.")[0].detail
-    assert _proven_in("How this is proven: src/graphs/tests/test_y.py (new), literal inputs.") == []
-
-
-def test_a_path_that_only_contains_test_in_a_directory_name_is_not_a_test_file():
-    assert "names no smoke case or test file" in _proven_in("How this is proven: tests_data/helpers.py.")[0].detail
-
-
-def test_lint_tickets_passes_the_test_files_to_the_how_proven_check():
-    tasks = [_task(body="Do it.\nHow this is proven: helpers/test_utils.py.")]
-    problems = lint_tickets(tasks, [], [], "graphs", smoke_files=SMOKE, test_files=TESTS)
-    assert [p.rule for p in problems] == ["how_proven"]
+    assert [p.rule for p in lint_tickets(tasks, [], [], "graphs", sources={})] == ["how_proven"]

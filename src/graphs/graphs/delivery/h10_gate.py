@@ -1,4 +1,4 @@
-"""The builder-side twin of `clean_gate`: refuse a patch that adds `monkeypatch.setattr` to a test, before review.
+"""The builder-side twin of `clean_gate`: refuse a patch that adds `monkeypatch.setattr` or a `mock.patch` to a test.
 
 docs/hardening.md H10 rejects such a test at review; this finds it in the patch text, so the builder is told in its
 next prompt and no reviewer is paid for a round that cannot pass. `lifecycle_propose` joins the finding to the clean
@@ -8,14 +8,12 @@ check's, so the round is a revise with the label `clean check`.
 from __future__ import annotations
 
 import re
-import sys
 from itertools import dropwhile
 
 from graphs.delivery.lifecycle_patch import _patch_sections
 
-# The owner, the call and the rest of the line after its `(`; nothing quoted, backticked or commented may come before it.
-_PATCH_CALL = re.compile(r"""^[^"'`#]*\b(?P<owner>\w+)\.(?P<call>setattr|patch(?:\.object)?)\s*\((?P<rest>.*)$""")
-_TARGET_ROOT = re.compile(r"""^\s*["']?([A-Za-z_]\w*)""")
+# The owner (none for a bare `patch(`) and the call; nothing quoted, backticked or commented may come before it.
+_PATCH_CALL = re.compile(r"""^[^"'`#]*?(?:\b(?P<owner>\w+)\.)?\b(?P<call>setattr|patch(?:\.object)?)\s*\(""")
 _CONTEXT_NAME = re.compile(r"""^\s*with\s+monkeypatch\.context\(\)\s+as\s+(\w+)""")
 # The most hits a refusal quotes; the rest are counted, as `clean_gate` does.
 _MAX_HITS = 20
@@ -24,7 +22,7 @@ _HUNK_START = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
 _H10_RULE = (
     "Test the logic as a pure function and pass it literal inputs. Drive an edge through the real store double or a "
     "temporary git repo, not a patched seam. Prove the wiring with a smoke case that runs the real command and that "
-    "the phase smoke selects. A patch of the clock or the standard library is not refused."
+    "the phase smoke selects."
 )
 
 
@@ -39,21 +37,18 @@ def _is_test_path(path: str) -> bool:
 
 
 def _is_seam_call(line: str, context_names: frozenset[str] = frozenset()) -> bool:
-    """True when `line` patches a seam of the code's own: `monkeypatch.setattr`, the `setattr` of a name bound by
-    `monkeypatch.context()`, or `mocker.patch`, with no quote, backtick or `#` before the call.
+    """True when `line` patches a target: `monkeypatch.setattr`, the `setattr` of a name bound by `monkeypatch.context()`,
+    or `mocker.patch`, `mock.patch` and a bare `patch(`, with no quote, backtick or `#` before the call.
 
-    A target whose root is a standard-library module (`time`, `os`) is an edge patch, not a seam. A target the line
-    does not name, as in a call split over lines, counts as a seam.
+    Any target counts, the standard library's too: a wrapper of its call inside the code's own function is a seam.
     """
     found = _PATCH_CALL.match(line)
-    if found is None:
+    if found is None or line.lstrip().startswith(("def ", "class ")):
         return False
     owner, call = found.group("owner"), found.group("call")
-    is_setattr = call == "setattr" and (owner == "monkeypatch" or owner in context_names)
-    if not (is_setattr or (owner == "mocker" and call != "setattr")):
-        return False
-    target = _TARGET_ROOT.match(found.group("rest"))
-    return target is None or target.group(1) not in sys.stdlib_module_names
+    if call == "setattr":
+        return owner == "monkeypatch" or owner in context_names
+    return owner in (None, "mocker", "mock")
 
 
 def _added_hits(section: str) -> tuple[tuple[int, str], ...]:
@@ -79,7 +74,7 @@ def _added_hits(section: str) -> tuple[tuple[int, str], ...]:
 
 
 def h10_finding(patch: str) -> str | None:
-    """The refusal for added `monkeypatch.setattr` lines in test files of `patch`; None when there is none.
+    """The refusal for added `monkeypatch.setattr` and `mock.patch` lines in test files of `patch`; None when there is none.
 
     Quotes the first `_MAX_HITS` as `file:line: text` and counts the rest.
     """

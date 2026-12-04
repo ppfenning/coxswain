@@ -21,12 +21,16 @@ from runner import ScriptedRunner
 from runner.decision_log import RouterDecision
 from runner.tier_resolution import Hints
 
+# Every launch is held to the How this is proven rule, so a ticket body names a new test file.
+PROVEN_LINE = "How this is proven: smoke/case_b.py (new)."
+PROVEN = f"b\n{PROVEN_LINE}"
+
 DECOMPOSITION = {
     "phases": [{"id": "p1", "goal": "foundations"}, {"id": "p2", "goal": "cutover"}],
     "tasks": [
-        {"id": "t1", "phase": "p1", "title": "schema probe", "body": "b", "needs": [], "surfaces": ["schema"]},
-        {"id": "t2", "phase": "p1", "title": "bench harness", "body": "b", "needs": ["t1"], "surfaces": []},
-        {"id": "t3", "phase": "p2", "title": "cutover", "body": "b", "needs": ["t1", "t2"], "surfaces": ["migration"]},
+        {"id": "t1", "phase": "p1", "title": "schema probe", "body": PROVEN, "needs": [], "surfaces": ["schema"]},
+        {"id": "t2", "phase": "p1", "title": "bench harness", "body": PROVEN, "needs": ["t1"], "surfaces": []},
+        {"id": "t3", "phase": "p2", "title": "cutover", "body": PROVEN, "needs": ["t1", "t2"], "surfaces": ["migration"]},
     ],
     "rationale": "multi-phase",
 }
@@ -59,8 +63,8 @@ def test_a_same_phase_edge_is_split_and_the_move_is_recorded(cart) -> None:
     stub = {
         "phases": [{"id": "p1", "goal": "g1"}, {"id": "p2", "goal": "g2"}],
         "tasks": [
-            {"id": "a", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": []},
-            {"id": "b", "phase": "p1", "title": "b", "body": "b", "needs": ["a"], "surfaces": []},
+            {"id": "a", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": []},
+            {"id": "b", "phase": "p1", "title": "b", "body": PROVEN, "needs": ["a"], "surfaces": []},
         ],
         "rationale": "r",
     }
@@ -75,8 +79,8 @@ def test_a_decomposition_with_no_same_phase_edge_records_no_moves(cart) -> None:
     stub = {
         "phases": [{"id": "p1", "goal": "g1"}, {"id": "p2", "goal": "g2"}],
         "tasks": [
-            {"id": "a", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": []},
-            {"id": "b", "phase": "p2", "title": "b", "body": "b", "needs": ["a"], "surfaces": []},
+            {"id": "a", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": []},
+            {"id": "b", "phase": "p2", "title": "b", "body": PROVEN, "needs": ["a"], "surfaces": []},
         ],
         "rationale": "r",
     }
@@ -290,7 +294,7 @@ def test_default_slug_mode_applies_no_ordinal_validation_but_still_drops_a_forei
                 "id": "schema-probe",
                 "phase": "p1",
                 "title": "schema probe",
-                "body": "b",
+                "body": PROVEN,
                 "needs": ["phantom"],
                 "surfaces": [],
             },
@@ -358,7 +362,7 @@ def test_a_near_miss_phase_is_corrected_and_the_evidence_names_it(cart) -> None:
                 "id": "t1",
                 "phase": "faulthandler-signl",
                 "title": "dump stacks",
-                "body": "b",
+                "body": PROVEN,
                 "needs": [],
                 "surfaces": [],
             },
@@ -382,7 +386,7 @@ def test_a_phase_too_far_from_its_declared_phase_fails_the_node(cart) -> None:
                 "id": "t1",
                 "phase": "faulthandring-signal",
                 "title": "dump stacks",
-                "body": "b",
+                "body": PROVEN,
                 "needs": [],
                 "surfaces": [],
             },
@@ -399,7 +403,7 @@ def test_a_phase_equidistant_from_two_declared_phases_fails_the_node(cart) -> No
     ambiguous = {
         "phases": [{"id": "pax", "goal": "a"}, {"id": "pbx", "goal": "b"}],
         "tasks": [
-            {"id": "t1", "phase": "p1x", "title": "x", "body": "b", "needs": [], "surfaces": []},
+            {"id": "t1", "phase": "p1x", "title": "x", "body": PROVEN, "needs": [], "surfaces": []},
         ],
         "rationale": "ambiguous phase",
     }
@@ -484,8 +488,8 @@ def test_a_cycle_from_the_decomposer_is_refused(cart) -> None:
     cyclic = {
         **DECOMPOSITION,
         "tasks": [
-            {"id": "a", "phase": "p1", "title": "a", "body": "b", "needs": ["b"], "surfaces": []},
-            {"id": "b", "phase": "p1", "title": "b", "body": "b", "needs": ["a"], "surfaces": []},
+            {"id": "a", "phase": "p1", "title": "a", "body": PROVEN, "needs": ["b"], "surfaces": []},
+            {"id": "b", "phase": "p1", "title": "b", "body": PROVEN, "needs": ["a"], "surfaces": []},
         ],
     }
     with pytest.raises(ContractViolation, match="could ever become ready"):
@@ -554,7 +558,7 @@ def test_apply_surface_resolutions_does_not_mutate_its_argument() -> None:
 def test_a_tree_with_unresolved_surfaces_and_no_adversary_quarantines_the_run(cart) -> None:
     decomposition = {
         **DECOMPOSITION,
-        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["foo", "bar"]}],
+        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["foo", "bar"]}],
     }
     runner = ScriptedRunner({"decompose": decomposition})
     with pytest.raises(ContractViolation, match="unbuildable") as exc:
@@ -572,7 +576,7 @@ def test_the_adversary_gets_an_unbuildable_challenge_naming_task_and_prose(cart)
     tree = [{"repo": "graphs", "path": "graphs/schema.py"}]
     decomposition = {
         **DECOMPOSITION,
-        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["widget-thing"]}],
+        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["widget-thing"]}],
     }
     correction = {
         "corrections": [{"task": "t1", "surface": "widget-thing", "replacement": "schema.py"}],
@@ -592,7 +596,7 @@ def test_the_adversary_gets_an_unbuildable_challenge_naming_task_and_prose(cart)
 def test_a_second_unresolved_set_after_the_adversarys_attempt_quarantines_the_run(cart) -> None:
     decomposition = {
         **DECOMPOSITION,
-        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["widget-thing"]}],
+        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["widget-thing"]}],
     }
     bad_correction = {
         "corrections": [{"task": "t1", "surface": "widget-thing", "replacement": "still-prose"}],
@@ -615,7 +619,7 @@ def test_a_misplaced_test_surface_is_corrected_to_the_real_tests_path(cart) -> N
                 "id": "t1",
                 "phase": "p1",
                 "title": "a",
-                "body": "b",
+                "body": PROVEN,
                 "needs": [],
                 "surfaces": ["agent_tools/tests/test_route.py"],
             }
@@ -644,7 +648,7 @@ def test_a_misplaced_test_surface_is_corrected_to_the_real_tests_path(cart) -> N
 def test_a_missing_non_test_surface_fails_the_node_as_invalid_output(cart) -> None:
     decomposition = {
         **DECOMPOSITION,
-        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["graphs/nope.py"]}],
+        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["graphs/nope.py"]}],
     }
     runner = ScriptedRunner({"decompose": decomposition})
     with pytest.raises(ContractViolation, match="graphs/nope.py"):
@@ -693,7 +697,7 @@ def test_a_surface_already_marked_new_is_unchanged_and_not_counted_as_prose() ->
 def test_decompose_marks_a_missing_module_new_end_to_end(cart) -> None:
     decomposition = {
         **DECOMPOSITION,
-        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["pkg/b.py"]}],
+        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["pkg/b.py"]}],
     }
     result = initiative_decompose.run(
         {"run_id": "r", "date": "d", "cartridge": cart, "idea": "x", "tree": MARK_TREE},
@@ -713,7 +717,7 @@ def _ordering_run(cart, tasks: list[dict]) -> tuple[dict, dict]:
 
 
 def _unit(task_id: str, needs: list[str], surfaces: list[str]) -> dict:
-    return {"id": task_id, "phase": "p1", "title": task_id, "body": "b", "needs": needs, "surfaces": surfaces}
+    return {"id": task_id, "phase": "p1", "title": task_id, "body": PROVEN, "needs": needs, "surfaces": surfaces}
 
 
 def test_two_unordered_same_phase_tasks_sharing_a_file_are_ordered_and_noted(cart) -> None:
@@ -750,8 +754,8 @@ def test_a_needs_entry_naming_a_task_absent_from_the_plan_is_dropped(cart) -> No
     decomposition = {
         **DECOMPOSITION,
         "tasks": [
-            {"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": []},
-            {"id": "t2", "phase": "p1", "title": "b", "body": "b", "needs": ["t1", "ghost"], "surfaces": []},
+            {"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": []},
+            {"id": "t2", "phase": "p1", "title": "b", "body": PROVEN, "needs": ["t1", "ghost"], "surfaces": []},
         ],
     }
     result = decompose(cart, decomposition)
@@ -772,8 +776,8 @@ def test_a_task_whose_surfaces_span_two_repos_is_split_one_per_repo(cart) -> Non
     decomposition = {
         **DECOMPOSITION,
         "tasks": [
-            {"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["schema.py", "epic.py"]},
-            {"id": "t2", "phase": "p1", "title": "b", "body": "b", "needs": ["t1"], "surfaces": []},
+            {"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["schema.py", "epic.py"]},
+            {"id": "t2", "phase": "p1", "title": "b", "body": PROVEN, "needs": ["t1"], "surfaces": []},
         ],
     }
     runner = ScriptedRunner({"decompose": decomposition})
@@ -893,7 +897,7 @@ def test_a_reach_problem_comes_back_through_apply_corrections_as_a_refusal(cart)
     decomposition = {
         **DECOMPOSITION,
         "tasks": [
-            {"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["~/scratch/notes.md"]}
+            {"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["~/scratch/notes.md"]}
         ],
     }
     correction = {
@@ -938,8 +942,8 @@ def test_a_coupling_problem_comes_back_through_apply_corrections_as_a_refusal(ca
     decomposition = {
         **DECOMPOSITION,
         "tasks": [
-            {"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["tests/test_x.py"]},
-            {"id": "t2", "phase": "p1", "title": "b", "body": "b", "needs": [], "surfaces": ["tests/test_x.py"]},
+            {"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["tests/test_x.py"]},
+            {"id": "t2", "phase": "p1", "title": "b", "body": PROVEN, "needs": [], "surfaces": ["tests/test_x.py"]},
         ],
     }
     correction = {
@@ -956,8 +960,9 @@ def test_a_coupling_problem_comes_back_through_apply_corrections_as_a_refusal(ca
     assert surfaces["t2"] == ["tests/test_y.py"]
 
 
-def _one_ticket(body: str, surfaces: list[str] | None = None) -> dict:
-    task = {"id": "t1", "phase": "p1", "title": "a", "body": body, "needs": [], "surfaces": surfaces or []}
+def _one_ticket(body: str, surfaces: list[str] | None = None, *, line: bool = True) -> dict:
+    proven = body if "How this is proven" in body or not line else f"{body}\n{PROVEN_LINE}"
+    task = {"id": "t1", "phase": "p1", "title": "a", "body": proven, "needs": [], "surfaces": surfaces or []}
     return {**DECOMPOSITION, "tasks": [task]}
 
 
@@ -974,7 +979,7 @@ def test_a_grant_refusal_is_rewritten_by_decompose_and_the_clean_rewrite_is_stor
     assert "t1: grant" in rewrite_call["prompt"]
     assert "pytest" in rewrite_call["prompt"]
     task = next(t for t in result["tasks"] if t["id"] == "t1")
-    assert task["body"] == PYTEST_BODY
+    assert task["body"] == f"{PYTEST_BODY}\n{PROVEN_LINE}"
     assert not task.get("lint")
     assert any(p["target"] == "t1" for p in result["proposals"])
 
@@ -994,7 +999,7 @@ def test_a_cross_repo_refusal_is_rewritten_by_decompose_and_the_clean_rewrite_is
 def test_a_task_without_a_how_proven_line_is_rewritten_when_the_tree_has_smoke_cases(cart) -> None:
     tree = [{"repo": "", "path": "smoke/test_a.py"}]
     proven = "b\nHow this is proven: smoke/test_a.py runs the real command."
-    runner = ScriptedRunner({"decompose": [_one_ticket("b"), _one_ticket(proven)]})
+    runner = ScriptedRunner({"decompose": [_one_ticket("b", line=False), _one_ticket(proven)]})
     result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart, "tree": tree}, runner)
     assert [c["role"] for c in runner.calls] == ["decompose", "decompose"]
     assert "t1: how_proven" in runner.calls[-1]["prompt"]
@@ -1003,38 +1008,21 @@ def test_a_task_without_a_how_proven_line_is_rewritten_when_the_tree_has_smoke_c
     assert not any(n.startswith("how_proven") for n in task.get("lint") or [])
 
 
-LISTING = [{"repo": "", "path": p} for p in ("smoke/test_a.py", "smoke/test_forge.py", "src/graphs/tests/test_x.py", "README.md")]
-
-
-def test_smoke_kwargs_names_the_smoke_forge_and_test_files_of_a_listing() -> None:
-    texts = {"smoke/test_a.py": "x = 1\n", "smoke/test_forge.py": "pytestmark = pytest.mark.forge\n"}
-    assert initiative_decompose._smoke_kwargs(LISTING, texts) == {
-        "smoke_files": frozenset({"smoke/test_a.py", "smoke/test_forge.py"}),
-        "forge_files": frozenset({"smoke/test_forge.py"}),
-        "test_files": frozenset({"smoke/test_a.py", "smoke/test_forge.py", "src/graphs/tests/test_x.py"}),
-    }
-    assert initiative_decompose._smoke_kwargs([{"repo": "", "path": "README.md"}], {}) == {}
-
-
-def test_read_smoke_texts_reads_each_listed_smoke_module_under_the_checkout(tmp_path) -> None:
+def test_read_sources_reads_only_the_existing_test_files_the_lines_name(tmp_path) -> None:
     (tmp_path / "smoke").mkdir()
     (tmp_path / "smoke" / "test_a.py").write_text("x = 1\n", encoding="utf-8")
-    (tmp_path / "smoke" / "test_forge.py").write_text("pytestmark = pytest.mark.forge\n", encoding="utf-8")
-    listing = [{"repo": "", "path": "smoke/test_a.py"}, {"repo": "", "path": "smoke/test_forge.py"}, {"repo": "", "path": "README.md"}]
-    texts = initiative_decompose._read_smoke_texts(listing, str(tmp_path))
-    assert texts == {"smoke/test_a.py": "x = 1\n", "smoke/test_forge.py": "pytestmark = pytest.mark.forge\n"}
-    assert initiative_decompose._read_smoke_texts(listing, "") == {}
-
-
-def test_a_listed_smoke_module_that_cannot_be_read_is_refused_not_treated_as_unmarked(tmp_path) -> None:
-    with pytest.raises(ContractViolation, match="smoke/test_a.py"):
-        initiative_decompose._read_smoke_texts([{"repo": "", "path": "smoke/test_a.py"}], str(tmp_path))
+    (tmp_path / "smoke" / "test_other.py").write_text("y = 2\n", encoding="utf-8")
+    listing = [{"repo": "", "path": p} for p in ("smoke/test_a.py", "smoke/test_other.py", "smoke/test_gone.py", "README.md")]
+    tasks = [{"id": "t1", "body": "b\nHow this is proven: smoke/test_a.py, smoke/test_gone.py and smoke/test_new.py (new)."}]
+    assert initiative_decompose._read_sources(tasks, listing, str(tmp_path)) == {"smoke/test_a.py": "x = 1\n"}
+    assert initiative_decompose._read_sources(tasks, listing, "") == {"smoke/test_a.py": "", "smoke/test_gone.py": ""}
 
 
 def test_a_forge_marked_smoke_case_read_from_the_checkout_is_sent_back_for_a_rewrite(cart, tmp_path) -> None:
     (tmp_path / "smoke").mkdir()
-    (tmp_path / "smoke" / "test_forge.py").write_text("pytestmark = pytest.mark.forge\n", encoding="utf-8")
-    (tmp_path / "smoke" / "test_a.py").write_text("x = 1\n", encoding="utf-8")
+    forged_text = "import pytest\n\n\n@pytest.mark.forge\ndef test_forged() -> None:\n    pass\n"
+    (tmp_path / "smoke" / "test_forge.py").write_text(forged_text, encoding="utf-8")
+    (tmp_path / "smoke" / "test_a.py").write_text("def test_a() -> None:\n    pass\n", encoding="utf-8")
     tree = [{"repo": "", "path": "smoke/test_forge.py"}, {"repo": "", "path": "smoke/test_a.py"}]
     forged = "b\nHow this is proven: smoke/test_forge.py runs the real command."
     proven = "b\nHow this is proven: smoke/test_a.py runs the real command."
@@ -1051,7 +1039,7 @@ def test_a_launch_with_no_tree_reads_the_smoke_files_from_the_checkout_listing(c
     (tmp_path / "smoke" / "test_a.py").write_text("x = 1\n", encoding="utf-8")
     subprocess.run(["git", "-C", str(tmp_path), "add", "."], check=True)
     proven = "b\nHow this is proven: smoke/test_a.py runs the real command."
-    runner = ScriptedRunner({"decompose": [_one_ticket("b"), _one_ticket(proven)]})
+    runner = ScriptedRunner({"decompose": [_one_ticket("b", line=False), _one_ticket(proven)]})
     result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart, "checkout": str(tmp_path)}, runner)
     assert [c["role"] for c in runner.calls] == ["decompose", "decompose"]
     assert "t1: how_proven" in runner.calls[-1]["prompt"]
@@ -1090,7 +1078,10 @@ def test_a_grant_and_a_reach_hit_go_to_the_rewrite_then_the_adversary_correction
     ]
     assert "t1: reach" in runner.calls[-1]["prompt"]
     task = next(t for t in result["tasks"] if t["id"] == "t1")
-    assert (task["body"], task["surfaces"]) == (PYTEST_BODY, ["graphs/notes.py"])
+    assert (task["body"], task["surfaces"]) == (
+        f"{PYTEST_BODY}\n{PROVEN_LINE}\n\nSurfaces: `graphs/notes.py`.",
+        ["graphs/notes.py"],
+    )
 
 
 def test_a_single_ticket_with_a_grant_hit_keeps_its_body_and_carries_the_note(cart) -> None:
@@ -1112,7 +1103,7 @@ def test_the_refusal_reason_names_each_refused_ticket_and_rule_once() -> None:
 
 
 def test_a_size_problem_is_recorded_as_a_lint_entry_not_a_refusal(cart) -> None:
-    body = " ".join(["word"] * 750)
+    body = " ".join(["word"] * 744) + f"\n{PROVEN_LINE}"
     decomposition = {
         **DECOMPOSITION,
         "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": body, "needs": [], "surfaces": []}],
@@ -1127,7 +1118,7 @@ def test_a_size_problem_is_recorded_as_a_lint_entry_not_a_refusal(cart) -> None:
 
 
 def test_a_size_advisory_lands_under_lint_and_never_in_surfaces(cart) -> None:
-    runner = ScriptedRunner({"decompose": [_one_ticket(" ".join(["word"] * 750), ["graphs/schema.py"])]})
+    runner = ScriptedRunner({"decompose": [_one_ticket(" ".join(["word"] * 743) + " graphs/schema.py", ["graphs/schema.py"])]})
     result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart}, runner)
     lint_entry = "size: body is 750 words (point at a spec file in the repository)"
     task = next(t for t in result["tasks"] if t["id"] == "t1")
@@ -1152,7 +1143,7 @@ def test_a_non_path_entry_in_surfaces_is_dropped_to_lint(cart) -> None:
                 "id": "t1",
                 "phase": "p1",
                 "title": "a",
-                "body": "b",
+                "body": f"Edit graphs/schema.py and pkg/mod.py.\n{PROVEN_LINE}",
                 "needs": [],
                 "surfaces": ["graphs/schema.py", "pkg/mod.py (new)", "widget-thing", advisory],
             },
@@ -1167,7 +1158,7 @@ def test_a_non_path_entry_in_surfaces_is_dropped_to_lint(cart) -> None:
 def _decompose_for(cart, repo: str, surfaces: list[str]) -> dict:
     decomposition = {
         **DECOMPOSITION,
-        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": surfaces}],
+        "tasks": [{"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": surfaces}],
     }
     return initiative_decompose.run(
         {"run_id": "r", "date": "2026-08-30", "cartridge": cart, "idea": "x", "repo": repo},
@@ -1194,7 +1185,7 @@ def test_a_title_carrying_a_colon_round_trips_through_yaml(cart) -> None:
     title = "Pure steward core: evidence-bar check and proposal rendering for the ceiling case"
     decomposition = {
         **DECOMPOSITION,
-        "tasks": [{"id": "t1", "phase": "p1", "title": title, "body": "b", "needs": [], "surfaces": []}],
+        "tasks": [{"id": "t1", "phase": "p1", "title": title, "body": PROVEN, "needs": [], "surfaces": []}],
     }
     result = decompose(cart, decomposition)
     ticket = next(p for p in result["proposals"] if p["target"] == "t1")
@@ -1328,7 +1319,7 @@ def test_every_adversary_call_keeps_the_deep_literal(cart) -> None:
         ("edge and lint refusal", ["~/scratch/notes.md"], [], reach),
     ]
     for name, surfaces, tree, correction in scenarios:
-        tasks = [{"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": surfaces}]
+        tasks = [{"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": surfaces}]
         answers = {
             "decompose": {**DECOMPOSITION, "tasks": tasks},
             "review_adversary": [ACCEPTED, {"corrections": [correction], "summary": "ok"}],
@@ -1368,7 +1359,7 @@ def _adversary_runs(cart, **extra):
     ]
     runners = []
     for surfaces, tree, correction in scenarios:
-        tasks = [{"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": surfaces}]
+        tasks = [{"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": surfaces}]
         answers = {
             "decompose": {**DECOMPOSITION, "tasks": tasks},
             "review_adversary": [ACCEPTED, {"corrections": [correction], "summary": "ok"}],
@@ -1410,7 +1401,7 @@ def _settings_task(task_id, side, repo, needs=(), surfaces=()):
         "id": task_id,
         "phase": "p1",
         "title": task_id,
-        "body": "b",
+        "body": PROVEN,
         "needs": list(needs),
         "surfaces": list(surfaces),
         "repo": repo,
@@ -1620,9 +1611,9 @@ def test_the_task_ticket_goes_through_ticket_lint(cart, monkeypatch) -> None:
     seen: list[list[str]] = []
     real = initiative_decompose.lint_tickets
 
-    def spy(tasks, *rest):
+    def spy(tasks, *rest, **named):
         seen.append([t["id"] for t in tasks])
-        return real(tasks, *rest)
+        return real(tasks, *rest, **named)
 
     monkeypatch.setattr(initiative_decompose, "lint_tickets", spy)
     _sized(cart, {"size": TASK_VERDICT})
@@ -1738,7 +1729,7 @@ def _deploy_script(tmp_path) -> str:
 
 
 def _decompose_naming(path: str) -> dict:
-    task = {"id": "t1", "phase": "p1", "title": "a", "body": f"run {path} once", "needs": [], "surfaces": []}
+    task = {"id": "t1", "phase": "p1", "title": "a", "body": f"run {path} once\n{PROVEN_LINE}", "needs": [], "surfaces": []}
     return {**DECOMPOSITION, "tasks": [task]}
 
 
@@ -1821,7 +1812,7 @@ def test_an_intake_reach_allow_prefix_lets_the_idea_reach_decompose_and_admits_a
     intake = {
         "id": "i",
         "title": "t",
-        "body": "b",
+        "body": PROVEN,
         "checks": [],
         "frontmatter": {"reach_allow": [str(tmp_path / "deploy")]},
     }
@@ -1925,7 +1916,7 @@ def test_a_reach_problem_with_no_adversary_rides_on_the_ticket_without_a_second_
     plan = {
         **DECOMPOSITION,
         "tasks": [
-            {"id": "t1", "phase": "p1", "title": "a", "body": "b", "needs": [], "surfaces": ["~/scratch/notes.md"]}
+            {"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": ["~/scratch/notes.md"]}
         ],
     }
     runner = ScriptedRunner({"decompose": plan})
