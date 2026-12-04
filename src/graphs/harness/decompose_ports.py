@@ -29,5 +29,3 @@ class DecomposePorts:
     is_checkout: Callable[[Path], bool]
     # (runs_dir, workspace, follow_up, after=, date=, home=) -> the filed intake's relative path, or None.
     file_follow_up: Callable[..., str | None]
-    # runs_dir -> the `{id, title, phases, tasks}` rows of every initiative with work in the store.
-    open_initiatives: Callable[[Path], Sequence[Mapping[str, Any]]]
