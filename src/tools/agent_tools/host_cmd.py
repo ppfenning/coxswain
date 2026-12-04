@@ -92,14 +92,14 @@ def shadowed(profile_hosts: Sequence[LaneHost], table_names: Sequence[str]) -> l
 
 
 def cartridge_snapshot_of(row: Row | None) -> dict[str, str | None]:
-    """The `{fetched, on_disk}` snapshot shas a host's own beat recorded; both None when it never beat with them."""
+    """The `{fetched, on_disk}` shas of the snapshot a host last built with, as its own beat recorded them; both None when it never beat with them."""
     raw = _versions(row).get("cartridge_snapshot") if row is not None else None
     held = raw if isinstance(raw, Mapping) else {}
     return {key: held[key] if isinstance(held.get(key), str) else None for key in ("fetched", "on_disk")}
 
 
 def snapshot_label(row: Row | None) -> str:
-    """The first 12 characters of the snapshot the host holds on disk, `none recorded` when its beat has no record."""
+    """The first 12 characters of the snapshot the host last built with, `none recorded` when its beat has no record."""
     held = cartridge_snapshot_of(row)["on_disk"]
     return held[:12] if held else "none recorded"
 
@@ -483,11 +483,11 @@ def _checkout_env(run: Run, repo: str) -> tuple[str, CheckoutEnvEntry]:
 def beat_versions(
     run: Run, package_version: str | None, harness_dir: str | None, cartridges_dir: str | None,
     workspace_dir: str | None = None, repos: Sequence[str] = (),
-    runs_dir: str | Path | None = None, snapshot_dir: str | Path | None = None,
+    runs_dir: str | Path | None = None,
 ) -> dict:
     """This machine's versions, plus its workspace_dir, checkout paths, host facts, live host load, load record, per-checkout branch
     and commits-behind-main, per-checkout lock and synced hashes, per-checkout corrupt ref paths, and the cartridge snapshot last
-    fetched beside the sha of the files held. `cox --version` text if it answers, else the package version."""
+    last built with: the sha its marker names beside the sha of that snapshot directory's files. `cox --version` text if it answers, else the package version."""
     def tag(directory: str | None) -> str | None:
         return _out(run, ["git", "-C", directory, "describe", "--tags"]) if directory else None
 
@@ -501,8 +501,7 @@ def beat_versions(
         CHECKOUT_ENV_KEY: dict(_checkout_env(run, repo) for repo in repos),
         "ref_faults": _ref_faults(repos),
         "cartridge_snapshot": (
-            read_snapshot_record(Path(runs_dir), Path(snapshot_dir))
-            if runs_dir and snapshot_dir else {"fetched": None, "on_disk": None}
+            read_snapshot_record(Path(runs_dir)) if runs_dir else {"fetched": None, "on_disk": None}
         ),
     }
 

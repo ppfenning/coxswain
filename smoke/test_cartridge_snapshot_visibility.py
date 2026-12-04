@@ -1,52 +1,43 @@
-"""`cox worker status` and `cox setup doctor` show the cartridge snapshot a lane host holds, end to end.
+"""`cox worker status` and `cox setup doctor` show the cartridge snapshot a worker built with, end to end.
 
-A real installed `cox` against the test's store. The chair publishes new cartridges. `host-a` beat holding an older
-snapshot, as a worker with a stale local copy does. The status line must name the sha the host last fetched, and the
-doctor's `lane host cartridges` row must warn and name the host. The row's rules have unit tests in
+A real installed `cox` against the test's store. A phase is queued after a cartridge change and a worker whose own copy
+is stale runs it with `cox worker once`; this machine's host row then beats. The status line must name the snapshot the
+worker built with, not its stale copy, and the doctor's `lane host cartridges` row must stay quiet. When the chair
+publishes newer cartridges the row must warn and name the host. The row's rules have unit tests in
 src/tools/tests/test_doctor.py. `cox setup doctor --json` is the command that reaches the row.
 """
 
-import hashlib
 import json
+import socket
 
 import pytest
 
-psycopg = pytest.importorskip("psycopg")
+from smoke.test_worker_cartridge_snapshot import _beat_after_a_stale_worker_built
 
-HOST = "host-a"
-BEAT = "2026-12-01T00:00:00Z"
-OLD = hashlib.sha256(b"old cartridges").hexdigest()
+pytest.importorskip("psycopg")
 
 
-def _beat(sandbox, snapshot: dict) -> None:
-    added = sandbox.cox("host", "add", HOST, "--ssh", "host-a.invalid", "--capacity", "1")
-    assert added.returncode == 0, added.stdout + added.stderr
-    done = sandbox.harness(
-        "harness.store_cli", "--store-url", sandbox.store_url, "host", "beat", HOST,
-        "--versions", json.dumps({"cartridge_snapshot": snapshot}),
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    with psycopg.connect(sandbox.store_url, connect_timeout=10) as conn:
-        conn.execute(
-            "INSERT INTO workers (name, capabilities_json, lanes, threads, state, version, doctor_json, doctor_at, "
-            "started_at, beat_at, machine_id) VALUES (%s, '[]', 1, 0, 'up', '', '{}', %s, %s, %s, 'machine-a')",
-            (HOST, BEAT, BEAT, BEAT),
-        )
+def _row(sandbox):
+    doctor = sandbox.cox("setup", "doctor", "--json", timeout=300)
+    return next(r for r in json.loads(doctor.stdout)["rows"] if r["check"] == "lane host cartridges")
 
 
-def test_a_stale_host_is_shown_by_worker_status_and_warned_by_the_doctor(sandbox):
-    (sandbox.workspace / "runs").mkdir(parents=True, exist_ok=True)
-    sandbox.write("cartridges/team/cartridge.yaml", "k: new\n")
-    published = sandbox.cox("route", "cartridges", "publish", "--into", str(sandbox.workspace / "cartridges"))
-    assert published.returncode == 0, published.stdout + published.stderr
-    new = published.stdout.strip().splitlines()[-1]
-    assert new != OLD
-    _beat(sandbox, {"fetched": OLD, "on_disk": OLD})
+def test_the_status_and_the_doctor_follow_the_snapshot_a_stale_worker_built_with(launchable, repo):
+    sandbox = launchable.sandbox
+    name = socket.gethostname()
+    built, folder = _beat_after_a_stale_worker_built(launchable)
 
     status = sandbox.cox("worker", "status")
     assert status.returncode == 0, status.stdout + status.stderr
-    assert f"worker {HOST}: up" in status.stdout and f"cartridges {OLD}" in status.stdout, status.stdout
+    line = next(row for row in status.stdout.splitlines() if row.startswith(f"worker {name}:"))
+    assert line.endswith(f"cartridges {built}"), status.stdout
 
-    doctor = sandbox.cox("setup", "doctor", "--json", timeout=300)
-    row = next(r for r in json.loads(doctor.stdout)["rows"] if r["check"] == "lane host cartridges")
-    assert row["warn"] is True and HOST in row["detail"] and new[:12] in row["detail"], row
+    assert "warn" not in _row(sandbox), "the worker holds the chair's latest published cartridges"
+
+    (folder / "team" / "cartridge.yaml").write_text("k: newer\n", encoding="utf-8")
+    published = sandbox.cox("route", "cartridges", "publish", "--into", str(folder))
+    assert published.returncode == 0, published.stdout + published.stderr
+    newer = published.stdout.strip().splitlines()[-1]
+    assert newer != built
+    row = _row(sandbox)
+    assert row["warn"] is True and name in row["detail"] and newer[:12] in row["detail"], row

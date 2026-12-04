@@ -1,10 +1,10 @@
 """A worker builds with the cartridge snapshot the chair published, and `cox host list` shows the one it holds.
 
-Real installed `cox` against the test's store. The first test: the chair publishes a snapshot, this machine's worker
-directory is fetched to it with --replace and `cox host beat` records it; the list line must end with the new short
-sha. The second test: a chair tick queues a phase after a cartridge change, then `cox worker once` runs the phase's
-lane-worker launch, which writes the published digest to `runs/cartridge-snapshots/<sha12>` and builds from there. The
-drift warning is `cox setup doctor`'s `lane host cartridges` row, covered by smoke/test_cartridge_snapshot_visibility.py.
+Real installed `cox` against the test's store. A chair tick queues a phase after a cartridge change, then `cox worker
+once` runs the phase's lane-worker launch, which writes the published digest to `runs/cartridge-snapshots/<sha12>` and
+builds from there. `cox host beat` then records that snapshot, and the host list line must end with its short sha. A
+snapshot the launch cannot write refuses the launch and leaves the claim for the next worker. The status line and the
+drift warning are covered by smoke/test_cartridge_snapshot_visibility.py.
 
 The sandbox has one workspace, so the chair's and the worker's `cartridges` are the same folder: the test rewinds it to
 the stale copy between the queue and the worker, as a worker's own checkout would be behind the chair's. The worker
@@ -28,28 +28,6 @@ from pathlib import Path
 from agent_tools import cartridge_snapshot as cs
 print(json.dumps([cs.latest_sha(Path({runs!r})), cs.sha_of(cs.read_tree(Path({folder!r})))]))
 """
-
-
-def test_a_fetched_snapshot_is_shown_on_the_host_list_line(sandbox):
-    name = socket.gethostname()
-    held = sandbox.workspace / "cartridges"
-    chair = sandbox.home / "chair-cartridges"
-    (chair / "team").mkdir(parents=True)
-    (chair / "team" / "cartridge.yaml").write_text("k: new\n", encoding="utf-8")
-
-    published = sandbox.cox("route", "cartridges", "publish", "--into", str(chair))
-    assert published.returncode == 0, published.stdout + published.stderr
-    new = published.stdout.strip().splitlines()[-1]
-    added = sandbox.cox("host", "add", name, "--ssh", "host-a.invalid", "--capacity", "1")
-    assert added.returncode == 0, added.stdout + added.stderr
-
-    fetched = sandbox.cox("route", "cartridges", "fetch", "--sha", new, "--replace", "--into", str(held))
-    assert fetched.returncode == 0, fetched.stdout + fetched.stderr
-    beat = sandbox.cox("host", "beat")
-    assert beat.returncode == 0, beat.stdout + beat.stderr
-    listed = sandbox.cox("host", "list")
-    line = next(row for row in listed.stdout.splitlines() if row.startswith(name))
-    assert line.endswith(f"cartridges {new[:12]}"), listed.stdout
 
 
 def _held(sandbox, folder):
@@ -106,15 +84,56 @@ def _a_stale_worker_runs_the_phase(sandbox, folder, latest):
     assert _held(sandbox, folder)[1] == stale, "the worker builds from its snapshot directory and does not write the workspace copy"
 
 
-def _worker_once(sandbox):
-    """Run `cox worker once` in the sandbox workspace, check it claimed the phase; its output."""
+def _worker_once(sandbox, name="w1", must_exit_clean=True):
+    """Run `cox worker once` as `name` in the sandbox workspace, check it claimed the phase; its output."""
     worker = subprocess.run(
-        [str(sandbox.install.cox), "worker", "once", "--name", "w1"], env=sandbox.env, cwd=sandbox.workspace,
+        [str(sandbox.install.cox), "worker", "once", "--name", name], env=sandbox.env, cwd=sandbox.workspace,
         text=True, capture_output=True, timeout=300, check=False,
     )
-    assert worker.returncode == 0, worker.stdout + worker.stderr
-    assert "w1 claimed ship/p1" in worker.stdout + worker.stderr, worker.stdout + worker.stderr
+    if must_exit_clean:
+        assert worker.returncode == 0, worker.stdout + worker.stderr
+    assert f"{name} claimed ship/p1" in worker.stdout + worker.stderr, worker.stdout + worker.stderr
     return worker.stdout + worker.stderr
+
+
+def _beat_after_a_stale_worker_built(launchable):
+    """Queue a phase after a cartridge change, run a stale-copy worker named for this machine, register and beat this
+    machine's host row; (the sha the worker built with, the chair's cartridges folder). `cox worker status` joins a
+    worker to its host row by name, so the worker takes the machine's name."""
+    sandbox = launchable.sandbox
+    name = socket.gethostname()
+    _, built, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")  # the worker's copy, behind the chair's
+    stale = _held(sandbox, folder)[1]
+    assert stale != built
+    _worker_once(sandbox, name)
+    assert _held(sandbox, _snapshot_folder(sandbox, built))[1] == built
+    added = sandbox.cox("host", "add", name, "--ssh", "host-a.invalid", "--capacity", "1")
+    assert added.returncode == 0, added.stdout + added.stderr
+    beat = sandbox.cox("host", "beat")
+    assert beat.returncode == 0, beat.stdout + beat.stderr
+    return built, folder
+
+
+def test_a_worker_that_built_from_a_stale_copy_shows_the_snapshot_it_built_with_on_the_host_list_line(launchable, repo):
+    built, _ = _beat_after_a_stale_worker_built(launchable)
+    listed = launchable.sandbox.cox("host", "list")
+    line = next(row for row in listed.stdout.splitlines() if row.startswith(socket.gethostname()))
+    assert line.endswith(f"cartridges {built[:12]}"), listed.stdout
+
+
+def test_a_failed_snapshot_fetch_refuses_the_launch_and_leaves_the_claim_recoverable(launchable, repo):
+    sandbox = launchable.sandbox
+    _, queued, _ = _queue_a_phase_after_a_cartridge_change(launchable)
+    obstruction = _snapshot_folder(sandbox, queued)
+    obstruction.parent.mkdir(parents=True, exist_ok=True)
+    obstruction.write_text("a file where the snapshot directory goes\n", encoding="utf-8")
+    refused = _worker_once(sandbox, must_exit_clean=False)
+    assert "could not fetch snapshot" in refused, refused
+    assert obstruction.is_file(), "nothing was built into the snapshot directory"
+    obstruction.unlink()
+    _worker_once(sandbox)  # the claim was left recoverable: the next worker takes the phase and builds
+    assert _held(sandbox, _snapshot_folder(sandbox, queued))[1] == queued
 
 
 def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when_the_phase_was_queued(launchable, repo):
