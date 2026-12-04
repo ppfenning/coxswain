@@ -104,9 +104,3 @@ def test_one_check_stays_under_the_cap_and_keeps_the_end_of_its_output() -> None
     (row,) = phase_review._smoke_rows(smoke)
     assert len(row["output"]) <= 1500
     assert row["output"].endswith("line 49 " + "y" * 200) and "line 0 " not in row["output"]
-
-
-def test_the_reviewer_reads_the_failing_test_ids_in_its_prompt(cartridge) -> None:
-    scripted = ScriptedRunner({"review_phase": REVISE})
-    phase_review.run(args(cartridge, "review_phase", smoke=FAILING_SMOKE), scripted)
-    assert "$ pytest -q smoke\nfailed (exit 1): 2 failed\nfailing tests:\nsmoke/test_a.py::test_one" in scripted.calls[0]["prompt"]

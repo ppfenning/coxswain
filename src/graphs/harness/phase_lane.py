@@ -39,7 +39,7 @@ A worker claims a phase (`store_phases.claim_next`) and starts this lane under t
    rounds an episode, and the phase's `budget_usd` when it has one) is spent, which is a quarantine. Only the current
    episode's rounds count: a reopened phase never finishes on the last episode's verdict. The worker finishes the
    claim on the round (`phase_pick.lane_verdict`). A failed smoke that is not a harness fault is evidence for the
-   review (`lane_smoke.Smoke.reviewable`), and a review that approves over it is written as a quarantine
+   review (`lane_smoke.Smoke.harness_fault` is false), and a review that approves over it is written as a quarantine
    (`review_loop.recorded`); a harness fault writes no review, and the worker retries it once. A review that
    decided nothing (a node failed, both reviewers abstained) writes no round, and the next claim reviews again.
 
@@ -881,7 +881,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
              + ("" if written else "; its row was not written, the claim is gone"))
     if not written:
         return False
-    return smoke.ok or smoke.reviewable
+    return not smoke.harness_fault
 
 
 # -- the review loop (L6) --------------------------------------------------------------------------------------------
