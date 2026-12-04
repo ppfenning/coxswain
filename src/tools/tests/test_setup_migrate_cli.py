@@ -233,6 +233,7 @@ def test_a_dry_run_with_hosts_plans_both_other_hosts_rows(layout, capsys):
 
 def repos_profile(layout, repos) -> None:
     (repos / "src" / "graphs").mkdir(parents=True)
+    (repos / "pyproject.toml").write_text('[project]\nname = "coxswain"\n')
     layout.profile.write_text(
         "team: demo\n"
         f"cartridges_dir: {layout.cartridges}\n"
@@ -277,6 +278,16 @@ def test_applying_a_repos_checkout_profile_leaves_no_key_naming_the_repos_checko
     assert str(repos) not in text
     for key in ("harness_dir", "umbrella_dir"):
         assert f"{key}: {layout.checkout}" in text
+
+
+def test_a_profile_naming_a_team_src_folder_that_is_not_a_monorepo_is_left_alone(layout, tmp_path):
+    line = f"skills_roots: [{tmp_path}/team/src/cartridges/skills]\n"
+    (tmp_path / "team" / "src" / "cartridges" / "skills").mkdir(parents=True)
+    old = f"skills_roots: [{layout.installs}/coxswain-cartridges/skills-plugins]\n"
+    layout.profile.write_text(layout.profile.read_text().replace(old, line))
+    assert line in layout.profile.read_text()
+    assert run(apply=True) == 0
+    assert line in layout.profile.read_text()
 
 
 def test_a_home_install_checkout_wins_over_a_root_install_the_profile_names(layout, tmp_path, capsys):

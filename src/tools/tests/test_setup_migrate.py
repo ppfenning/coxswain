@@ -173,7 +173,8 @@ def naming_repos(steps) -> list[dict]:
     return [s for s in steps if REPOS in json.dumps({k: v for k, v in s.items() if k != "old"})]
 
 
-def test_foreign_pairs_pair_each_foreign_checkout_subdirectory_with_the_install_checkout():
+def test_foreign_pairs_pair_a_foreign_checkout_with_the_install_checkout_and_leave_every_other_folder():
+    confirmed = frozenset({REPOS})
     settings = {
         "skills_roots": [
             f"{REPOS}/src/cartridges/skills-plugins",
@@ -184,11 +185,12 @@ def test_foreign_pairs_pair_each_foreign_checkout_subdirectory_with_the_install_
         "harness_dir": f"{REPOS}/src/graphs",
         "umbrella_dir": REPOS,
     }
-    assert setup_migrate._foreign_pairs(settings, "/u", CO) == (
-        (f"{REPOS}/src/cartridges", f"{CO}/src/cartridges"),
-        (f"{REPOS}/src/graphs", f"{CO}/src/graphs"),
-    )
-    assert setup_migrate._foreign_pairs({"skills_roots": ["/opt/team/crew/seats"]}, "/u", CO) == ()
+    pairs = ((f"{REPOS}/src/cartridges", f"{CO}/src/cartridges"), (f"{REPOS}/src/graphs", f"{CO}/src/graphs"))
+    assert setup_migrate._foreign_pairs(settings, "/u", CO, confirmed) == pairs
+    umbrella_less = {"skills_roots": [f"{REPOS}/src/cartridges/skills-plugins"], "harness_dir": f"{REPOS}/src/graphs"}
+    assert setup_migrate._foreign_pairs(umbrella_less, "/u", CO, confirmed) == pairs
+    team = {"skills_roots": ["/opt/team/src/cartridges/skills"], "umbrella_dir": CO}
+    assert setup_migrate._foreign_pairs(team, "/u", CO, frozenset()) == ()
 
 
 def test_a_profile_naming_a_repos_checkout_is_rewritten_into_the_install_checkout():
@@ -197,7 +199,9 @@ def test_a_profile_naming_a_repos_checkout_is_rewritten_into_the_install_checkou
         "harness_dir": f"{REPOS}/src/graphs",
         "umbrella_dir": REPOS,
     }
-    steps = migrate_plan(layout_047(settings=settings, install_bins=REPOS_BINS, home_record=None), LOCS)
+    steps = migrate_plan(
+        layout_047(settings=settings, install_bins=REPOS_BINS, home_record=None, foreign_checkouts=[REPOS]), LOCS
+    )
     assert [s["op"] for s in steps] != ["skip"]
     assert any(s["op"] == "rewrite_setting" and s["key"] == "home_record" for s in steps)
     rewrites = {s["key"]: s["new"] for s in steps if s["op"] == "rewrite_profile_key"}
@@ -216,7 +220,7 @@ def test_a_profile_naming_a_repos_checkout_is_rewritten_whatever_its_umbrella_di
     settings = {"skills_roots": [f"{REPOS}/src/cartridges/skills-plugins"], "harness_dir": f"{REPOS}/src/graphs"}
     if umbrella is not None:
         settings["umbrella_dir"] = umbrella
-    steps = migrate_plan(layout_047(settings=settings), LOCS)
+    steps = migrate_plan(layout_047(settings=settings, foreign_checkouts=[REPOS]), LOCS)
     rewrites = {s["key"]: s["new"] for s in steps if s["op"] == "rewrite_profile_key"}
     assert rewrites["skills_roots"] == [f"{SRC_CART}/skills-plugins"]
     assert rewrites["harness_dir"] == f"{CO}/src/graphs"
@@ -224,7 +228,7 @@ def test_a_profile_naming_a_repos_checkout_is_rewritten_whatever_its_umbrella_di
 
 
 def test_foreign_pairs_of_a_crew_only_profile_is_empty():
-    assert setup_migrate._foreign_pairs({"skills_roots": ["/opt/team/crew/seats"]}, "/u", CO) == ()
+    assert setup_migrate._foreign_pairs({"skills_roots": ["/opt/team/crew/seats"]}, "/u", CO, frozenset({"/opt/team"})) == ()
 
 
 def test_a_root_install_retires_beside_itself_and_writes_no_home_record():
