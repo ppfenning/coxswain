@@ -45,14 +45,19 @@ def _snapshot(runs: Path, files: dict[str, bytes]) -> str:
 
 
 def test_a_missing_marker_or_directory_reads_without_raising(tmp_path):
-    assert read_snapshot_record(tmp_path / "runs") == {"fetched": None, "on_disk": None}
-    (tmp_path / _FETCHED).write_text("0123456789abcdef\n")
-    assert read_snapshot_record(tmp_path) == {"fetched": "0123456789abcdef", "on_disk": None}
+    none = {"fetched": None, "on_disk": None, "local": None}
+    assert read_snapshot_record(tmp_path / "runs") == none
+    runs = tmp_path / "ws" / "runs"
+    runs.mkdir(parents=True)
+    (runs / _FETCHED).write_text("0123456789abcdef\n")
+    assert read_snapshot_record(runs) == {**none, "fetched": "0123456789abcdef"}
 
 
 def test_an_unreadable_marker_gives_no_fetched_sha(tmp_path):
-    (tmp_path / _FETCHED).mkdir()
-    assert read_snapshot_record(tmp_path) == {"fetched": None, "on_disk": None}
+    runs = tmp_path / "ws" / "runs"
+    runs.mkdir(parents=True)
+    (runs / _FETCHED).mkdir()
+    assert read_snapshot_record(runs) == {"fetched": None, "on_disk": None, "local": None}
 
 
 def test_the_record_reads_the_snapshot_directory_the_marker_names_not_the_workspace_copy(tmp_path):
@@ -60,11 +65,23 @@ def test_the_record_reads_the_snapshot_directory_the_marker_names_not_the_worksp
     runs.mkdir()
     built = _snapshot(runs, {"a.md": b"new"})
     (runs / _FETCHED).write_text(built + "\n")
-    workspace_copy = tmp_path / "cartridges"  # a stale copy beside the runs: never read
+    workspace_copy = tmp_path / "cartridges"  # a stale copy beside the runs: reported as `local`, never as what was built with
     workspace_copy.mkdir()
     (workspace_copy / "a.md").write_text("old")
-    assert read_snapshot_record(runs) == {"fetched": built, "on_disk": built}
-    assert sha_of(read_tree(workspace_copy)) != built
+    local = sha_of(read_tree(workspace_copy))
+    assert local != built
+    assert read_snapshot_record(runs) == {"fetched": built, "on_disk": built, "local": local}
+
+
+def test_a_remote_host_whose_fetch_filled_the_workspace_copy_reads_that_copy_as_what_it_built_with(tmp_path):
+    runs = tmp_path / "ws" / "runs"
+    runs.mkdir(parents=True)
+    copy = tmp_path / "ws" / "cartridges"  # `cox route cartridges fetch --into <workspace>/cartridges`: no snapshot directory
+    copy.mkdir()
+    (copy / "a.md").write_text("new")
+    held = sha_of(read_tree(copy))
+    (runs / _FETCHED).write_text(held + "\n")
+    assert read_snapshot_record(runs) == {"fetched": held, "on_disk": held, "local": held}
 
 
 def test_an_edited_snapshot_directory_differs_from_the_sha_its_marker_names(tmp_path):
@@ -83,7 +100,7 @@ def test_the_beat_versions_report_the_snapshot_last_built_with(tmp_path):
     built = _snapshot(runs, {"a.md": b"new"})
     (runs / _FETCHED).write_text(built + "\n")
     versions = host_cmd.beat_versions(_no_answer, None, None, None, None, [], str(runs))
-    assert versions["cartridge_snapshot"] == {"fetched": built, "on_disk": built}
+    assert versions["cartridge_snapshot"] == {"fetched": built, "on_disk": built, "local": None}
     assert {"checkouts", "repos", "host_facts"} <= set(versions)
 
 
@@ -97,4 +114,4 @@ def test_the_beat_entry_point_reports_the_snapshot_the_launch_built_with_not_the
     (root / "a.md").write_text("old")
     argv = cli_host._beat_argv({"workspace_dir": str(workspace)}, "lane-a", workspace / "runs")
     recorded = json.loads(argv[argv.index("--versions") + 1])["cartridge_snapshot"]
-    assert recorded == {"fetched": built, "on_disk": built}
+    assert recorded == {"fetched": built, "on_disk": built, "local": sha_of(read_tree(root))}

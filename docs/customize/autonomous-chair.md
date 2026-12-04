@@ -430,11 +430,15 @@ a worker last used. Each worker line ends with `cartridges` and the sha its
 last fetch left, or `none`. A local edit to the worker's cartridges does not
 change that value. `cox host list` shows something else. It ends each host
 line with `cartridges` and the first 12 characters of the sha of the
-cartridges the host holds on disk now. The `lane host cartridges` row of
-`cox setup doctor` compares that on-disk sha with the latest published sha.
-It warns and names the host when they differ. A worker whose edited
-directory has diverged from its last fetch therefore warns in the doctor
-while `cox worker status` still shows the latest fetched sha.
+cartridges the host built with. A local worker builds from its own snapshot
+directory. A remote lane host's fetch fills the workspace `cartridges`
+directory, so that directory is what it built with. The `lane host
+cartridges` row of `cox setup doctor` compares two shas with the latest
+published sha: the one the host built with, and the one of the host's own
+workspace `cartridges`. It warns and names the host when either differs. A
+worker whose local copy is stale therefore warns in the doctor even when
+`cox worker status` shows that it built with the latest snapshot. A host
+that has not launched a phase reads as `none`.
 
 With a shared store the courier bus is the store's `courier_log` table, one
 bus for every machine, with git on or off. The first write loads what

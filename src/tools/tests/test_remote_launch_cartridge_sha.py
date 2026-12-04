@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from agent_tools.cartridge_snapshot import read_snapshot_record
 from agent_tools.lane_hosts import LaneHost
 from agent_tools.remote_argv import cartridges_fetch_argv, rsync_check_argv, rsync_push_argv, ssh_argv, sync_argv
 from agent_tools.remote_launch import LaunchError, launch_on_host, launch_plan
@@ -19,6 +22,18 @@ def test_the_plan_swaps_the_two_copies_for_one_fetch_after_the_harness_sync() ->
     assert plan[1] == ssh_argv("me@lane-a", sync_argv("/h")), "the harness first, so the host's cox knows the command"
     assert plan[2] == FETCH and plan[3] == ssh_argv("me@lane-a", sync_argv("/r"))
     assert FETCH[-1].endswith(f"cox route cartridges fetch --sha {SHA} --into /ws/cartridges --replace")
+
+
+def test_the_directory_the_launch_fetch_fills_is_the_one_the_hosts_beat_reads(tmp_path: Path) -> None:
+    plan = launch_plan(HOST, "init-x", "init-x-1", "l", repo="/r", harness_dir="/h", cartridges="cartridges", cartridge_sha=SHA)
+    into = plan[2][-1].split("--into ")[1].split()[0]
+    filled = tmp_path / Path(into).relative_to(HOST.workspace_dir)  # the same place, under a neutral workspace root
+    (tmp_path / "runs").mkdir()
+    filled.mkdir(parents=True)
+    (filled / "a.md").write_text("fetched")
+    (tmp_path / "runs" / ".cartridges-fetched").write_text(SHA + "\n")
+    held = read_snapshot_record(tmp_path / "runs")
+    assert held["fetched"] == SHA and held["on_disk"] is not None and held["on_disk"] == held["local"]
 
 
 def test_without_a_sha_the_plan_is_the_copy_it_always_was() -> None:

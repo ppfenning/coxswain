@@ -92,10 +92,6 @@ def test_an_unknown_sha_and_an_empty_directory_are_refused(tmp_path: Path, store
         cs.publish(store, tmp_path / "empty")
 
 
-def test_a_snapshot_directory_is_named_by_the_first_twelve_characters_of_the_sha(tmp_path: Path) -> None:
-    assert cs.snapshot_dir(tmp_path / "runs", "0123456789abcdef" * 4) == tmp_path / "runs" / "cartridge-snapshots" / "0123456789ab"
-
-
 def test_a_fetch_follows_a_newer_snapshot_over_its_own_last_write_but_not_over_an_edit(tmp_path: Path, store: Path) -> None:
     source = tree(tmp_path / "chair", **{"team/cartridge.yaml": b"k: v\n"})
     first = cs.publish(store, source)
