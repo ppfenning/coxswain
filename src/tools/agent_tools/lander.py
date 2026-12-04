@@ -1659,6 +1659,26 @@ def plan_pass(ports: Ports) -> list[Lane]:
     return lanes(records, without_unreadable(ls.claimable(ls.list_items(ports.conn), ports.now()), table.unreadable), where)
 
 
+DEAD_PHASE_REASON = "every task of the phase is dropped"
+
+
+def dead_phase(item: Row, tasks: Sequence[Row]) -> bool:
+    """Pure. Whether `item` is a phase merge whose phase has tasks and every one of them dropped: nothing is left to merge.
+
+    A row stranded before a removal finished its queue, or queued by a race with one, reads so. A phase with no tasks
+    is not dead here: it is merged, or refused, as before."""
+    if item.get("kind") != ls.PHASE_MERGE:
+        return False
+    mine = lr.phase_tasks(tasks, str(item.get("phase") or ""))
+    return bool(mine) and all(t.get("state") == "dropped" for t in mine)
+
+
+def _finish_dead(ports: Ports, item: Row) -> None:
+    """Edge. Finish a dead phase's merge item as removed, unclaimed and unperformed, and say so in one line."""
+    if ls.finish_removed(ports.conn, str(item["id"]), now=ports.now(), reason=DEAD_PHASE_REASON):
+        ports.log(f"{item['id']}: removed: {item['initiative']} phase {item['phase']}: {DEAD_PHASE_REASON}")
+
+
 def run_lane(ports: Ports, lane: Lane, *, phase_cap: int = 2, land_cap: int = 1, land_batch_size: int = 1) -> list[Outcome]:
     """One repository's share of a pass: sweep its initiatives, tell the chair of its stalled items, reconcile, then
     perform its items, oldest first, within the two caps. The caps count per repository, so no repository waits on
@@ -1690,9 +1710,12 @@ def run_lane(ports: Ports, lane: Lane, *, phase_cap: int = 2, land_cap: int = 1,
 
     # A phase merge left waiting (its branch has diverged from origin, a parent phase is not merged) did no work, so it
     # does not use the cap, as a waiting land does not: the oldest items would otherwise sit at the head of the queue
-    # every pass and no later phase would ever be reached.
+    # every pass and no later phase would ever be reached. Nor does one whose every task is dropped, finished as removed.
     worked = 0
     for item in claimable(ls.PHASE_MERGE):
+        if dead_phase(item, ports.tasks(str(item["initiative"]))):
+            _finish_dead(ports, item)  # no work: it neither claims nor uses the cap
+            continue
         if worked >= max(phase_cap, 0):
             break
         if report(perform(ports, item)).status != "waiting":
