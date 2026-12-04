@@ -7430,7 +7430,7 @@ options:
                       [--from-intake FROM_INTAKE] [--force] [--link LINK]
                       [--after AFTER] [--draft] [--ready] [--epic EPIC]
                       [--priority PRIORITY] [--target-release TARGET_RELEASE]
-                      [--kind KIND]
+                      [--kind KIND] [--placeholder-names]
 
 options:
   -h, --help            show this help message and exit
@@ -7460,6 +7460,11 @@ options:
                         version such as 2026.11.6
   --kind KIND           with --intake: what it is, one of idea, feature, bug
                         or hotfix; a hotfix or bug is queued first
+  --placeholder-names   file with each name the COXSWAIN_CLEAN_DENY pattern
+                        refuses replaced by a placeholder such as host-qzx; a
+                        name takes the same placeholder every time, whatever
+                        its case, unless two names in one filing collide and
+                        one is lengthened; not with --from-intake
 </code></pre></div>
 <h2 id="priority">priority</h2>
 <div class="highlight"><pre><span></span><code>usage: cox route priority [-h] [--profile PROFILE] [--set N | --up | --down |
@@ -7613,8 +7618,8 @@ options:
                       [--body-file BODY_FILE] [--note NOTE] [--repo REPO]
                       [--initiative INITIATIVE] [--surfaces SURFACES]
                       [--state STATE] [--pr PR] [--rebuild] [--force]
-                      [--link LINK] [--after AFTER] [--epic EPIC] [--dry-run]
-                      [--profile PROFILE]
+                      [--link LINK] [--after AFTER] [--epic EPIC]
+                      [--placeholder-names] [--dry-run] [--profile PROFILE]
                       id
 
 positional arguments:
@@ -7650,6 +7655,11 @@ options:
                         comma-separated; an empty value clears the list
   --epic EPIC           initiative only: join the epic with this id, or none
                         to leave it
+  --placeholder-names   replace each name the COXSWAIN_CLEAN_DENY pattern
+                        refuses in the title, body and note with a placeholder
+                        such as host-qzx, the same for a name every time
+                        whatever its case unless two names in one edit collide
+                        and one is lengthened, instead of refusing the edit
   --dry-run             print the diff and write nothing
   --profile PROFILE
 </code></pre></div>
