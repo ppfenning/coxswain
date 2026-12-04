@@ -544,10 +544,11 @@ _REWRITE_RULES = frozenset({"grant", "cross_repo", "how_proven"})
 
 def _read_sources(tasks: Sequence[Mapping[str, Any]], listing: Sequence[Mapping[str, Any]], checkout: str) -> dict[str, str]:
     """The source of each existing test file the How this is proven lines of `tasks` name: tracked in `listing` and read
-    under `checkout`. Without a checkout the listing alone says a file exists, and its source is empty.
+    under `checkout`. Without a checkout the listing alone says a file exists, and its source is empty, so the forge
+    check, which reads the source, is skipped there.
 
-    The edge: a named file that is untracked, or tracked but gone from the worktree, is left out, and the lint
-    reports it as missing. The lint runs on every launch, with an empty mapping when nothing named exists.
+    The edge: a named file that is untracked, or tracked but gone from the worktree, is left out, and the lint reports
+    it as missing. A file that is there but cannot be read is a refusal naming it, not a missing file.
     """
     tracked = {str(row["path"]) for row in listing if row.get("path")}
     root = Path(checkout).expanduser() if checkout else None
@@ -555,9 +556,20 @@ def _read_sources(tasks: Sequence[Mapping[str, Any]], listing: Sequence[Mapping[
     for path in sorted(how_proven_files(tasks) & tracked):
         try:
             sources[path] = (root / path).read_text(encoding="utf-8") if root else ""
-        except OSError:
+        except FileNotFoundError:
             continue
+        except OSError as error:
+            raise ContractViolation(f"cannot read the test file {path} under {root}: {error}") from error
     return sources
+
+
+def _has_python_tests(listing: Sequence[Mapping[str, Any]]) -> bool:
+    """True when `listing` tracks a Python test file; a repository without one is not held to the How this is proven rule."""
+    return any(
+        posixpath.basename(str(row["path"])).startswith("test_") and str(row["path"]).endswith(".py")
+        for row in listing
+        if row.get("path")
+    )
 
 
 def _is_refusal(problem: Problem) -> bool:
@@ -1240,9 +1252,10 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     checkout = str(args.get("checkout") or "")
 
     def lint(current: Sequence[Mapping[str, Any]]) -> list[Problem]:
-        # The test files come from the own listing, read under the checkout, for the tasks as they stand now, so every
-        # launch is held to the How this is proven rule, a launch that passes no --tree and a repository with no tests too.
-        sources = _read_sources(current, own_listing, checkout)
+        # The test files come from the own listing, read under the checkout, for the tasks as they stand now, so a launch
+        # that passes no --tree is held to the How this is proven rule. A repository with no Python test file is not:
+        # the lint names only `.py` files, so a task there could name none.
+        sources = _read_sources(current, own_listing, checkout) if _has_python_tests(own_listing) else None
         return lint_tickets(current, tree, grants, repo_name, sources=sources, **allow_kwargs)
 
     # A task whose files live in another registered repository is moved out before the lint can see a foreign

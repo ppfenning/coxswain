@@ -1015,7 +1015,24 @@ def test_read_sources_reads_only_the_existing_test_files_the_lines_name(tmp_path
     listing = [{"repo": "", "path": p} for p in ("smoke/test_a.py", "smoke/test_other.py", "smoke/test_gone.py", "README.md")]
     tasks = [{"id": "t1", "body": "b\nHow this is proven: smoke/test_a.py, smoke/test_gone.py and smoke/test_new.py (new)."}]
     assert initiative_decompose._read_sources(tasks, listing, str(tmp_path)) == {"smoke/test_a.py": "x = 1\n"}
+    # No checkout: the listing alone says a file exists, so its source is empty and the forge check, which reads it, is off.
     assert initiative_decompose._read_sources(tasks, listing, "") == {"smoke/test_a.py": "", "smoke/test_gone.py": ""}
+
+
+def test_a_tracked_test_file_that_cannot_be_read_is_a_refusal_naming_it(tmp_path) -> None:
+    (tmp_path / "smoke" / "test_dir.py").mkdir(parents=True)
+    listing = [{"repo": "", "path": "smoke/test_dir.py"}]
+    tasks = [{"id": "t1", "body": "b\nHow this is proven: smoke/test_dir.py runs the real command."}]
+    with pytest.raises(ContractViolation, match="cannot read the test file smoke/test_dir.py"):
+        initiative_decompose._read_sources(tasks, listing, str(tmp_path))
+
+
+def test_a_repository_with_no_python_test_file_is_not_held_to_how_this_is_proven(cart) -> None:
+    tree = [{"repo": "", "path": p} for p in ("src/ui/regatta.rs", "src/ui/snapshots/regatta.snap", "Cargo.toml")]
+    runner = ScriptedRunner({"decompose": [_one_ticket("b", ["src/ui/regatta.rs"], line=False)]})
+    result = initiative_decompose.run({**GRANT_ARGS, "cartridge": cart, "tree": tree}, runner)
+    assert [c["role"] for c in runner.calls] == ["decompose"]
+    assert not any(n.startswith("how_proven") for n in _lint_of(result, "t1"))
 
 
 def test_a_forge_marked_smoke_case_read_from_the_checkout_is_sent_back_for_a_rewrite(cart, tmp_path) -> None:

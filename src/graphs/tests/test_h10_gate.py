@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from graphs.delivery import lifecycle_propose
-from graphs.delivery.h10_gate import h10_finding
+from graphs.delivery.h10_gate import h10_finding, with_h10
 from runner import ScriptedRunner
 
 HIT = '    monkeypatch.setattr(mod, "x", 1)'
@@ -31,18 +31,63 @@ def test_an_added_setattr_in_a_test_file_is_flagged_with_its_file_and_line() -> 
     "line",
     [
         '    monkeypatch.setattr(mod, "x", 1)',
-        '    monkeypatch.setattr(time, "sleep", lambda s: None)',
-        '    monkeypatch.setattr("os.getcwd", lambda: ".")',
+        '    monkeypatch.setattr("graphs.delivery.mod.x", 1)',
         '    mocker.patch("graphs.delivery.mod.run")',
         "    mocker.patch.object(mod, 'run')",
-        '    with mock.patch("subprocess.run"):',
-        '    with unittest.mock.patch("subprocess.run"):',
+        '    with mock.patch("graphs.delivery.mod.run"):',
+        '    with unittest.mock.patch("graphs.delivery.mod.run"):',
         '@patch("mod.run")',
         "    with patch.object(mod, 'run'):",
+        "    monkeypatch.setattr (",
     ],
 )
-def test_each_way_to_patch_a_target_is_flagged(line: str) -> None:
+def test_each_way_to_patch_a_seam_is_flagged(line: str) -> None:
     assert h10_finding(_diff("tests/test_a.py", (f"+{line}",)))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '    monkeypatch.setattr(time, "sleep", lambda s: None)',
+        '    monkeypatch.setattr("os.getcwd", lambda: ".")',
+        '    mocker.patch("subprocess.run")',
+        '    with mock.patch("subprocess.run"):',
+        '@patch("os.getcwd")',
+        "    result = patch(text)",
+    ],
+)
+def test_a_patch_of_the_clock_or_the_standard_library_or_a_call_named_patch_is_not_flagged(line: str) -> None:
+    assert h10_finding(_diff("tests/test_a.py", (f"+{line}",))) is None
+
+
+@pytest.mark.parametrize(
+    "path, flagged",
+    [
+        ("smoke/x.py", True),
+        ("pkg/test/x.py", True),
+        ("a/fixtures/x.py", True),
+        ("pkg/test_x.py", True),
+        ("pkg/x_test.py", True),
+        ("pkg/conftest.py", True),
+        ("pkg/contest.py", False),
+    ],
+)
+def test_every_test_path_shape_is_flagged_and_a_lookalike_is_not(path: str, flagged: bool) -> None:
+    assert bool(h10_finding(_diff(path, (f"+{HIT}",)))) is flagged
+
+
+def test_more_than_twenty_hits_are_capped_and_counted() -> None:
+    finding = h10_finding(_diff("tests/test_a.py", tuple(f"+{HIT}  # {n}" for n in range(25)))) or ""
+    assert finding.count("tests/test_a.py:") == 20
+    assert "  +5 more" in finding
+
+
+def test_with_h10_puts_the_clean_text_first_and_returns_none_for_nothing() -> None:
+    patch = _diff("tests/test_a.py", (f"+{HIT}",))
+    assert (with_h10("clean text", patch) or "").startswith("clean text\n\nThe H10 check")
+    assert (with_h10(None, patch) or "").startswith("The H10 check")
+    assert with_h10("clean text", "") == "clean text"
+    assert with_h10(None, "") is None
 
 
 def test_a_setattr_on_a_monkeypatch_context_name_is_flagged_and_on_another_name_is_not() -> None:
@@ -92,3 +137,24 @@ def test_a_build_adding_a_setattr_is_a_revise_with_no_reviewer_and_the_retry_is_
     ]
     retry_prompt = next(c["prompt"] for c in scripted.calls if c["role"] == "build" and "Standing critique" in c["prompt"])
     assert f"tests/test_a.py:2: {HIT.strip()}" in retry_prompt
+
+
+def test_a_retry_that_still_adds_a_setattr_is_flagged_again_with_no_reviewer(
+    cartridge, plan_response, build_response
+) -> None:
+    builds = [
+        _build(build_response, HIT, "    assert mod.x == 1"),
+        _build(build_response, "def test_x_still_patched() -> None:", HIT.replace('"x", 1', '"y", 2'), "    assert mod.y == 2"),
+        _build(build_response, "def test_x_is_one_by_default() -> None:", "    assert mod.compute(1) == 1"),
+    ]
+    scripted = ScriptedRunner({"plan": plan_response, "build": builds, "review_charter": [APPROVE]})
+    result = lifecycle_propose.run(
+        {"run_id": "run-1", "date": "2026-12-02", "ticket": "TICKET-1", "cartridge": cartridge}, scripted
+    )
+
+    assert [(r["attempt"], r["source"]) for r in result["fix_loop"]["rounds"]] == [
+        (1, "clean check"),
+        (2, "clean check"),
+        (3, "review"),
+    ]
+    assert len([c for c in scripted.calls if c["role"] == "review_charter"]) == 1

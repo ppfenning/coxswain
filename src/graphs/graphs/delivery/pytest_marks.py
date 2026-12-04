@@ -21,25 +21,49 @@ def _mark_names(node: ast.expr) -> set[str]:
     return set()
 
 
-def unmarked_tests(source: str, mark: str) -> frozenset[str]:
-    """The module-level test functions of `source` that do not carry `mark`, neither from the module's `pytestmark` nor
-    from a decorator of their own."""
+def _assigned(body: list[ast.stmt]) -> frozenset[str]:
+    """The marks a `pytestmark = ...` assignment of `body` sets."""
+    return frozenset(
+        name
+        for statement in body
+        if isinstance(statement, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in statement.targets)
+        for name in _mark_names(statement.value)
+    )
+
+
+def _decorated(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> frozenset[str]:
+    return frozenset(name for decorator in node.decorator_list for name in _mark_names(decorator))
+
+
+def _tests(body: list[ast.stmt], inherited: frozenset[str]) -> dict[str, frozenset[str]]:
+    """Each test of `body` with the marks it carries: `test_` functions, and the `test_` methods of `Test` classes as
+    `Class.test_name`, which inherit the marks of the class's decorators and of its own `pytestmark`."""
+    found: dict[str, frozenset[str]] = {}
+    for statement in body:
+        if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and statement.name.startswith("test_"):
+            found[statement.name] = inherited | _decorated(statement)
+        elif isinstance(statement, ast.ClassDef) and statement.name.startswith("Test"):
+            marks = inherited | _decorated(statement) | _assigned(statement.body)
+            found |= {f"{statement.name}.{name}": own for name, own in _tests(statement.body, marks).items()}
+    return found
+
+
+def _module_tests(source: str) -> dict[str, frozenset[str]]:
     tree = ast.parse(source)
-    module = {name for statement in tree.body if isinstance(statement, ast.Assign)
-              and any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in statement.targets)
-              for name in _mark_names(statement.value)}
-    if mark in module:
-        return frozenset()
-    return frozenset(statement.name for statement in tree.body
-                     if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and statement.name.startswith("test_")
-                     and mark not in {name for decorator in statement.decorator_list for name in _mark_names(decorator)})
+    return _tests(tree.body, _assigned(tree.body))
+
+
+def unmarked_tests(source: str, mark: str) -> frozenset[str]:
+    """The tests of `source`, module-level functions and the methods of `Test` classes, that do not carry `mark`: not
+    from the module's `pytestmark`, the class's decorator or `pytestmark`, nor a decorator of their own."""
+    return frozenset(name for name, marks in _module_tests(source).items() if mark not in marks)
 
 
 def only_marked(source: str, mark: str) -> bool:
     """True when `source` has a test and every test carries `mark`. A module that does not parse is not marked."""
     try:
-        tree = ast.parse(source)
+        tests = _module_tests(source)
     except SyntaxError:
         return False
-    has_test = any(isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef) and s.name.startswith("test_") for s in tree.body)
-    return has_test and not unmarked_tests(source, mark)
+    return bool(tests) and all(mark in marks for marks in tests.values())
