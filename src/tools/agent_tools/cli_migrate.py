@@ -160,6 +160,12 @@ def _migrate_observe(locs, to: str | None = None) -> dict:
     drop_ins = _migrate_chair_drop_ins(unit_file.parent) if linux else ()
     claude_on_path = shutil.which("claude") is not None
     bins = _migrate_install_bins()
+    settings = {key: profile[key] for key in (*setup_migrate.SETTING_KEYS, setup_migrate.REPO_MAP_KEY) if key in profile}
+    foreign = [
+        folder
+        for folder in setup_migrate.foreign_candidates(settings, posixpath.dirname(locs.config))
+        if setup_migrate.read_is_monorepo(folder)
+    ]
     return {
         "checkout": {
             "kind": kind,
@@ -180,7 +186,8 @@ def _migrate_observe(locs, to: str | None = None) -> dict:
         "chair_unit": unit,
         "chair_unit_drop_ins": drop_ins,
         "chair_active": bool(drop_ins) and _migrate_chair_active(),
-        "settings": {key: profile[key] for key in (*setup_migrate.SETTING_KEYS, setup_migrate.REPO_MAP_KEY) if key in profile},
+        "settings": settings,
+        "foreign_checkouts": foreign,
         "home_record": record.strip() if record and record.strip() else None,
         "provider_profile_tracked": _migrate_profile_tracked(installs, profile.get("provider_profile")),
         "today": datetime.datetime.now(datetime.UTC).date().isoformat(),

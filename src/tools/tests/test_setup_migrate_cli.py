@@ -54,6 +54,7 @@ def _coxswain_origin(tmp_path):
 
 FAKE_UV = """#!/bin/sh
 case "$*" in *--check*) exit 0;; esac
+if [ "$1 $2" = "tool dir" ]; then echo "$FAKE_UV_TOOL_DIR"; exit 0; fi
 echo "$*" >> {log}
 if [ "$1" = sync ]; then
   d="$(pwd)/.venv/lib/python3.14/site-packages/coxswain-0.dist-info"
@@ -105,7 +106,8 @@ def layout(tmp_path, monkeypatch):
     monkeypatch.setenv("COXSWAIN_HOME", str(tmp_path / "coxhome"))
     for var in ("AGENT_TOOLS_PROFILE", "XDG_DATA_HOME", "XDG_STATE_HOME"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(cli, "_migrate_tool_dir", lambda: None)  # never let a test reach the real uv tool dir
+    # the fake uv prints nothing for `uv tool dir`, so no tool dir is observed and the real one is never reached
+    monkeypatch.delenv("FAKE_UV_TOOL_DIR", raising=False)
     calls = []
 
     def acquire(runs_dir, repo, holder, ttl):
@@ -231,6 +233,7 @@ def test_a_dry_run_with_hosts_plans_both_other_hosts_rows(layout, capsys):
 
 def repos_profile(layout, repos) -> None:
     (repos / "src" / "graphs").mkdir(parents=True)
+    (repos / "pyproject.toml").write_text('[project]\nname = "coxswain"\n')
     layout.profile.write_text(
         "team: demo\n"
         f"cartridges_dir: {layout.cartridges}\n"
@@ -241,9 +244,19 @@ def repos_profile(layout, repos) -> None:
     (layout.user / ".config" / "agent-tools" / "home").unlink()
 
 
-def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys):
+def repos_tool(repos, tmp_path, monkeypatch) -> None:
+    """The `coxswain` uv tool editable from `repos`: its receipt in the tool dir the fake `uv tool dir` now names."""
+    tool_dir = tmp_path / "uvtools"
+    (tool_dir / "coxswain").mkdir(parents=True)
+    requirement = f'{{ name = "coxswain", editable = "{repos}", extras = ["postgres"] }}'
+    (tool_dir / "coxswain" / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{requirement}]\n")
+    monkeypatch.setenv("FAKE_UV_TOOL_DIR", str(tool_dir))
+
+
+def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys, monkeypatch):
     repos = tmp_path / "repos" / "coxswain"
     repos_profile(layout, repos)
+    repos_tool(repos, tmp_path, monkeypatch)
     assert run(dry_run=True) == 0
     out = capsys.readouterr().out
     assert "already final" not in out and "rewrite_setting home_record" in out
@@ -252,7 +265,41 @@ def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_chec
         assert any(f"rewrite_profile_key {key} " in line and "-> " in line and str(layout.checkout) in line.split(" -> ")[-1]
                    for line in out.splitlines())
     assert not [line for line in out.splitlines() if str(repos) in line.split(" -> ")[-1]]
-    assert not [line for line in out.splitlines() if " tool " in line and str(repos) in line]
+    installs = [line for line in out.splitlines() if "uv tool install" in line]
+    assert len(installs) == 1 and str(layout.checkout) in installs[0] and str(repos) not in installs[0]
+    assert layout.profile.read_text().count(str(repos)) == 3  # the dry run changed nothing
+
+
+def test_applying_a_repos_checkout_profile_leaves_no_key_naming_the_repos_checkout(layout, tmp_path, monkeypatch):
+    repos = tmp_path / "repos" / "coxswain"
+    repos_profile(layout, repos)
+    assert run(apply=True) == 0
+    text = layout.profile.read_text()
+    assert str(repos) not in text
+    for key in ("harness_dir", "umbrella_dir"):
+        assert f"{key}: {layout.checkout}" in text
+
+
+def test_a_profile_naming_a_team_src_folder_that_is_not_a_monorepo_is_left_alone(layout, tmp_path):
+    line = f"skills_roots: [{tmp_path}/team/src/cartridges/skills]\n"
+    (tmp_path / "team" / "src" / "cartridges" / "skills").mkdir(parents=True)
+    old = f"skills_roots: [{layout.installs}/coxswain-cartridges/skills-plugins]\n"
+    layout.profile.write_text(layout.profile.read_text().replace(old, line))
+    assert line in layout.profile.read_text()
+    assert run(apply=True) == 0
+    assert line in layout.profile.read_text()
+
+
+def test_a_home_install_checkout_wins_over_a_root_install_the_profile_names(layout, tmp_path, capsys):
+    root = tmp_path / "rootinstall"
+    (root / "coxswain").mkdir(parents=True)
+    layout.profile.write_text(layout.profile.read_text().replace(
+        f"harness_dir: {layout.installs}/coxswain-graphs", f"harness_dir: {root}/coxswain-graphs"))
+    assert run(dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert f"checkout {layout.checkout} at {TAG}" in out
+    assert str(root) not in "".join(line.split(" -> ")[-1] for line in out.splitlines() if " -> " in line)
+    assert not [line for line in out.splitlines() if line.startswith(("checkout", "1. checkout")) and str(root) in line]
 
 
 def test_dry_run_behaves_like_the_bare_command(layout, capsys):

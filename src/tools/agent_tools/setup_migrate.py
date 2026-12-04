@@ -287,18 +287,42 @@ _COMPONENT_DIR = re.compile("/(" + "|".join(re.escape(sub) for sub in SUBDIRS.va
 _FOREIGN_KEYS = ("skills_roots", "harness_dir")
 
 
-def _foreign_pairs(settings: Mapping[str, Any], user_home: str, checkout: str) -> tuple[tuple[str, str], ...]:
-    """`(X/<sub>, checkout/<sub>)` where X is the profile's own `umbrella_dir`, when it is not `checkout`, and a
-    profile path lies in X/<sub>; `<sub>` is the first component subdirectory the path names. A path under any other
-    tree, such as a team's own `crew` folder, is not a coxswain checkout and is not paired."""
-    umbrella = _expand_all(settings.get("umbrella_dir"), user_home)
-    if not isinstance(umbrella, str) or not umbrella.startswith("/") or posixpath.normpath(umbrella) == checkout:
-        return ()
-    root = posixpath.normpath(umbrella)
+def _component_hits(settings: Mapping[str, Any], user_home: str) -> list[tuple[int, str, str]]:
+    """`(offset, <sub>, path)` for each absolute path in `skills_roots` and `harness_dir` that names a component dir."""
     expanded = [_expand_all(settings.get(key), user_home) for key in _FOREIGN_KEYS]
     values = [item for value in expanded for item in (value if isinstance(value, list) else [value])]
-    found = [(m.start(), m.group(1), v) for v in values if isinstance(v, str) and (m := _COMPONENT_DIR.search(v))]
-    pairs = [(f"{root}/{sub}", f"{checkout}/{sub}") for at, sub, v in found if v[:at] == root]
+    return [
+        (m.start(), m.group(1), v) for v in values if isinstance(v, str) and v.startswith("/") and (m := _COMPONENT_DIR.search(v))
+    ]
+
+
+def foreign_candidates(settings: Mapping[str, Any], user_home: str) -> tuple[str, ...]:
+    """The folders above a `src/<component>` that `skills_roots` or `harness_dir` name, `crew` excluded: the folders
+    the edge must show to be coxswain checkouts before `_foreign_pairs` may pair them without an `umbrella_dir`."""
+    found = _component_hits(settings, user_home)
+    return tuple(dict.fromkeys(posixpath.normpath(v[:at]) for at, sub, v in found if sub != SUBDIRS[CREW] and v[:at]))
+
+
+def _foreign_pairs(
+    settings: Mapping[str, Any], user_home: str, checkout: str, confirmed: frozenset[str]
+) -> tuple[tuple[str, str], ...]:
+    """`(X/<sub>, checkout/<sub>)` where X is the profile's own `umbrella_dir`, when it is not `checkout`, and a
+    profile path lies in X/<sub>; `<sub>` is the first component subdirectory the path names. A path under any other
+    tree, such as a team's own `crew` folder, is not a coxswain checkout and is not paired. When `umbrella_dir` is
+    missing, relative or already `checkout`, X is the folder above the first `src/<component>` a path names, and a
+    folder is paired in that fallback only when it is in `confirmed`, the folders the edge showed to be coxswain
+    checkouts; `crew` alone does not name one then."""
+    umbrella = _expand_all(settings.get("umbrella_dir"), user_home)
+    found = _component_hits(settings, user_home)
+    if isinstance(umbrella, str) and umbrella.startswith("/") and posixpath.normpath(umbrella) != checkout:
+        root = posixpath.normpath(umbrella)
+        pairs = [(f"{root}/{sub}", f"{checkout}/{sub}") for at, sub, v in found if v[:at] == root]
+    else:
+        pairs = [
+            (f"{posixpath.normpath(v[:at])}/{sub}", f"{checkout}/{sub}")
+            for at, sub, v in found
+            if sub != SUBDIRS[CREW] and v[:at] and posixpath.normpath(v[:at]) != checkout and posixpath.normpath(v[:at]) in confirmed
+        ]
     return tuple(dict.fromkeys(pairs))
 
 
@@ -310,6 +334,7 @@ def _setting_steps(
     retired: tuple[tuple[str, str], ...],
     home_spellings: Sequence[str] = (),
     profile_tracked: bool | None = None,
+    confirmed: frozenset[str] = frozenset(),
 ) -> list[Step]:
     """Profile keys under a component checkout, or under a foreign umbrella checkout, move into the checkout;
     `umbrella_dir` names the checkout; a `repo_map` value naming a retired checkout follows it; the home record
@@ -317,7 +342,7 @@ def _setting_steps(
     user_home = posixpath.dirname(locs.config)
     pairs = (
         *((posixpath.join(locs.installs, name), posixpath.join(checkout, SUBDIRS[name])) for name in RETIRED),
-        *_foreign_pairs(settings, user_home, checkout),
+        *_foreign_pairs(settings, user_home, checkout, confirmed),
     )
     keys = [
         step
@@ -526,7 +551,7 @@ def migrate_plan(observed: dict[str, Any], locs: Locations, home_spellings: Sequ
     rest = [
         *_setting_steps(
             observed.get("settings", {}), observed.get("home_record"), locs, paths.checkout, tuple(moved.items()),
-            home_spellings, observed.get("provider_profile_tracked"),
+            home_spellings, observed.get("provider_profile_tracked"), frozenset(observed.get("foreign_checkouts", ())),
         ),
         *_link_steps(observed["cartridge_links"], locs),
         *market_runs,
