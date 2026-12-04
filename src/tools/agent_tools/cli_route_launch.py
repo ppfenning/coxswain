@@ -147,6 +147,8 @@ def _machine_refused(lane_worker: str | None, kind: machine_refusal.Kind, reason
 
 def lane_capacity_env(env: Mapping[str, str], capacity: int) -> dict[str, str]:
     """A copy of `env` carrying `COX_LANE_CAPACITY=<capacity>`; a value already set, even empty, is kept."""
+    if capacity < 1:
+        return dict(env)
     return {"COX_LANE_CAPACITY": str(capacity), **env}
 
 

@@ -371,7 +371,7 @@ def _ctx(tmp_path, conn, artifacts):
     return Ctx(repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="ship-1", date="2026-11-20", max_parallel=1,
                ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs",
                worktree_root=tmp_path / "wt", assume=None, fix_attempts=None, initiative_id="ship",
-               default_ref="main", store=Store(conn), artifacts=artifacts)
+               default_ref="main", environ={}, store=Store(conn), artifacts=artifacts)
 
 
 def _lane_files(tmp_path, store):
