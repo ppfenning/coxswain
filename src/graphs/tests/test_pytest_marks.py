@@ -29,3 +29,18 @@ def test_only_marked_counts_test_class_methods_and_class_level_marks(source: str
 def test_unmarked_tests_names_a_method_as_its_class_and_name() -> None:
     source = HEAD + "class TestA:\n    @pytest.mark.forge\n    def test_a(self): ...\n\n    def test_b(self): ...\n"
     assert unmarked_tests(source, "forge") == {"TestA.test_b"}
+
+
+def test_a_module_pytestmark_list_marks_every_test() -> None:
+    source = HEAD + "pytestmark = [pytest.mark.forge]\n\n\ndef test_a(): ...\n\n\ndef test_b(): ...\n"
+    assert unmarked_tests(source, "forge") == frozenset()
+
+
+def test_a_different_mark_name_leaves_the_test_unmarked() -> None:
+    source = HEAD + "pytestmark = pytest.mark.other\n\n\ndef test_a(): ...\n"
+    assert unmarked_tests(source, "forge") == {"test_a"}
+
+
+def test_a_parametrize_decorator_is_not_a_forge_mark() -> None:
+    source = HEAD + '@pytest.mark.parametrize("a", [1])\ndef test_a(a): ...\n'
+    assert unmarked_tests(source, "forge") == {"test_a"}

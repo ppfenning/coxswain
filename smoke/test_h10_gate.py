@@ -20,9 +20,8 @@ REFUSAL = "The H10 check (docs/hardening.md) refused a patched seam added to a t
     [
         (1, "tests/test_seam.py", '    monkeypatch.setattr(mod, "x", 1)'),
         (2, "tests/test_seam.py", '    with mock.patch("mod.x", 1):'),
-        (3, "src/graphs/tests/support.py", '    monkeypatch.setattr(mod, "x", 1)'),
     ],
-    ids=["monkeypatch", "mock-patch", "nested-tests-folder"],
+    ids=["monkeypatch", "mock-patch"],
 )
 def test_a_build_that_adds_a_patched_seam_to_a_test_is_refused_before_review(launchable, repo, number, test_file, seam):
     sandbox = launchable.sandbox

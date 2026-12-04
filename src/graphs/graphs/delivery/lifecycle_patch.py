@@ -238,7 +238,8 @@ def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> 
     A surface written `path (new)` names the path; the marker is the
     decompose's note that the file does not exist yet, not part of it. A
     surface ending in `/` covers everything under it. Tests go with any
-    change, so a test path is never outside; review still judges it. An insta
+    change, so a test path is never outside, except a `conftest.py`, which
+    shared fixtures make a change of its own; review still judges it. An insta
     `.snap` is inside when its module is a surface; a pending `.snap.new` is
     never a touched file of its own.
     """
@@ -251,7 +252,7 @@ def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> 
         for path in drop_pending_snapshots(touched)
         if path not in declared
         and not path.startswith(dirs)
-        and not is_test_path(path)
+        and not (is_test_path(path) and path.rsplit("/", 1)[-1] != "conftest.py")
         and path not in TEST_ADJACENT
         and not is_surface_snapshot(path, declared)
     ]
