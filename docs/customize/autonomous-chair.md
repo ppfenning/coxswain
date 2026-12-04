@@ -387,22 +387,30 @@ machine that was behind never puts the row back. A store that cannot be
 reached leaves the files as they are and the command still runs.
 
 **Cartridges stay yours.** They are written and versioned where you keep
-them; the store never becomes the place they are authored. With a shared
-store, a remote launch to a lane host publishes the files of the chair's
-`cartridges/` directory to the store under the digest of those files. It
-does so with git on or off, but only when the workspace has a `cartridges/`
-directory. Without one, or without a shared store, nothing is published and
-the launch copies the directory as before. The lane host overwrites its own
-cartridges directory with the published files before the run, so a local
-edit there is replaced. A host that cannot produce the same digest stops the
-launch. A publish that fails falls back to the copy.
+them; the store never becomes the place they are authored. The chair
+publishes the files of its `cartridges/` directory to the store under the
+digest of those files at two moments. The first is queue time. When the
+chair queues ready phases, it publishes the cartridges it holds at that
+moment, and a worker's claim of the phase then fetches that snapshot. The
+second is a remote launch to a lane host, which publishes the same way and
+hands the digest to the host.
+
+Both publishes need a shared store and a `cartridges/` directory in the
+chair's workspace. They work with git on or off. Without either, nothing is
+published. A phase worker then keeps whatever its own workspace holds, which
+may be stale. A remote launch without a publish copies the directory as
+before. The lane host overwrites its own cartridges directory with the
+published files before the run, so a local edit there is replaced. A host
+that cannot produce the same digest stops the launch. A publish that fails
+falls back to the copy.
 
 A phase worker fetches the latest published snapshot into its own
-workspace `cartridges/` directory before it starts a phase build. That
-fetch overwrites the directory, so an uncommitted edit to the cartridges in
-a worker's workspace is lost. Nothing guards against this yet. When nothing
-is published, or the fetch fails, the worker prints a message and builds
-with the workspace copy.
+workspace `cartridges/` directory before it launches the epic graph. A
+decompose launch on a worker does not fetch and uses the workspace copy.
+The fetch overwrites the directory, so an uncommitted edit to the cartridges
+in a worker's workspace is lost. Nothing guards against this yet. When
+nothing is published, the worker builds with the workspace copy. When the
+fetch fails, the worker prints a message and does the same.
 
 ```sh
 cox route cartridges publish             # prints the sha
@@ -411,8 +419,8 @@ cox route cartridges fetch --sha <sha>   # writes it into cartridges_dir
 
 A fetch you run by hand refuses to write over cartridges a person put there
 or edited. Only a directory that is empty, or still exactly what the last
-fetch left, is replaced without `--replace`. The worker's own fetch before a
-phase build always passes `--replace`, which is why it overwrites an edit.
+fetch left, is replaced without `--replace`. The worker's own fetch before an
+epic launch always passes `--replace`, which is why it overwrites an edit.
 
 A builder reads the published snapshot, not the cartridges in a worker's own
 workspace checkout. It is easy to believe an edit committed to that checkout
