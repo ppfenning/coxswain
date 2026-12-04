@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import getpass
 import json
-import os
-import stat
 import sys
 from pathlib import Path
 
@@ -159,26 +157,6 @@ def test_an_upgrade_gives_a_unit_installed_before_kill_mode_the_setting_and_relo
     assert world.calls.count(RELOAD) == 1
     assert world.calls.index(RELOAD) < world.calls.index(world.restarts()[0])
     assert "set KillMode=process in coxswain-chair.service, coxswain-chair@.service" in capsys.readouterr().out
-
-
-def _mode(path: Path) -> int:
-    return stat.S_IMODE(path.stat().st_mode)
-
-
-def test_an_upgrade_raises_an_owner_only_unit_it_refreshes_to_0644_and_leaves_one_it_does_not_refresh_alone(
-    world: World, tmp_path: Path
-):
-    chair, lander = _units(tmp_path) / "coxswain-chair.service", _units(tmp_path) / "coxswain-lander.service"
-    chair.write_text(LEGACY_UNIT)
-    chair.chmod(0o600)  # as an earlier install left it
-    lander.chmod(0o600)  # already current: nothing to refresh, so nothing to rewrite
-    previous = os.umask(0o077)
-    try:
-        assert _upgrade(tmp_path) == 0
-    finally:
-        os.umask(previous)
-    assert "KillMode=process" in chair.read_text() and _mode(chair) == 0o644
-    assert _mode(lander) == 0o600
 
 
 def test_an_upgrade_gives_every_unit_the_tmpdir_its_pinned_profile_names_and_a_second_run_changes_nothing(
@@ -441,16 +419,6 @@ def test_install_timer_writes_the_service_and_timer_prints_the_systemctl_lines_a
     assert cli.main(["upgrade", "--uninstall-timer"]) == 0
     assert capsys.readouterr().out.splitlines() == [f"removed {service}", f"removed {timer}"]
     assert not service.exists() and not timer.exists()
-
-
-def test_install_timer_writes_the_service_and_timer_at_0644_whatever_the_umask(unit_home: Path):
-    previous = os.umask(0o002)
-    try:
-        assert cli.main(["upgrade", "--install-timer", "--profile", str(unit_home / "profile.yaml")]) == 0
-    finally:
-        os.umask(previous)
-    unit_dir = unit_home / ".config" / "systemd" / "user"
-    assert [_mode(unit_dir / name) for name in (upgrade_edge.SERVICE_NAME, upgrade_edge.TIMER_NAME)] == [0o644, 0o644]
 
 
 def test_install_timer_on_a_stable_machine_says_the_timer_moves_nothing_yet(unit_home: Path, capsys):

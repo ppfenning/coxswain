@@ -227,3 +227,34 @@ def test_setup_migrate_apply_leaves_the_rewritten_drop_in_at_0644(machine: dict,
     assert f"chair unit drop-in -> {conf}\n" in done.stdout
     assert f"{laid['installs']}/coxswain-tools" not in conf.read_text()
     assert stat.S_IMODE(conf.stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize("umask", ["002", "022"])
+def test_an_edge_upgrade_that_moves_nothing_leaves_the_unit_it_refreshes_at_0644(machine: dict, umask: str) -> None:
+    """Done when: `cox upgrade --scheduled` as a real child, already at the newest green commit, adds `KillMode=process`
+    to an owner-only chair unit that lacks it and leaves that unit at exactly 0644 whatever the umask."""
+    tmp = machine["tmp"]
+    origin, installs = tmp / "origin.git", tmp / "installs"
+    _git(tmp, "init", "--bare", "-b", "main", str(origin))
+    _git(tmp, "clone", str(origin), str(installs / "coxswain"))
+    checkout = installs / "coxswain"
+    (checkout / "manifest.toml").write_text(MANIFEST, encoding="utf-8")
+    _git(checkout, "checkout", "-b", "main")
+    _git(checkout, "add", "manifest.toml")
+    _git(checkout, "commit", "-m", "seed")
+    _git(checkout, "push", "origin", "main")
+    head = _git(checkout, "rev-parse", "HEAD")
+    runs = f'[{{"headSha":"{head}","status":"completed","conclusion":"success"}}]'
+    _script(machine["bin"] / "gh", f"#!/bin/sh\necho '{runs}'\n")
+    _script(machine["bin"] / "uv", "#!/bin/sh\nexit 0\n")
+    _script(machine["bin"] / "systemctl", FAKE_SYSTEMCTL)
+    unit = machine["home"] / ".config" / "systemd" / "user" / "coxswain-chair.service"
+    unit.parent.mkdir(parents=True)
+    unit.write_text("[Service]\nExecStart=/c chair run\nRestart=on-failure\n", encoding="utf-8")
+    unit.chmod(0o600)  # as an earlier install left it
+    done = _cox(machine, "upgrade", "--scheduled", "--root", str(installs), "--profile", str(machine["profile"]),
+                "--provider", "claude-code", umask=umask)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "edge: set KillMode=process in coxswain-chair.service" in done.stdout
+    assert "KillMode=process" in unit.read_text(encoding="utf-8")
+    assert stat.S_IMODE(unit.stat().st_mode) == 0o644
