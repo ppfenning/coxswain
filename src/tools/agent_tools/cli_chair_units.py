@@ -263,8 +263,9 @@ def _qu_weekly_stop_line(runs_dir: Path, profile: Mapping[str, object] | None) -
     from agent_tools.cli_usage import _resolved_pacing_policy
 
     declared = chair_capacity.declared_pacing(profile or {})
-    _, source = chair_cap.merge_pacing(declared, chair_capacity.pacing_file(runs_dir))
-    return weekly_stop_line(_resolved_pacing_policy(runs_dir, profile or {}).weekly_hard_stop_fraction, source)
+    _, source, ignored = chair_cap.merge_pacing(declared, chair_capacity.pacing_file(runs_dir))
+    fraction = _resolved_pacing_policy(runs_dir, profile or {}).weekly_hard_stop_fraction
+    return weekly_stop_line(fraction, source, ignored)
 
 
 def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:

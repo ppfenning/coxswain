@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from typing import TypeGuard
 
 import yaml
 
@@ -64,44 +65,70 @@ def cartridge_only_pacing(
     return {key: value for layer in reversed(cartridges) for key, value in layer.items()}
 
 
-def drift(declared: Mapping[str, object], in_effect: Mapping[str, object]) -> list[str]:
-    """The keys `declared` sets that `in_effect` lacks or holds a different value for, the weekly stop first."""
-    keys = [key for key, value in declared.items() if key not in in_effect or in_effect[key] != value]
-    return sorted(keys, key=lambda key: (key != WEEKLY_STOP_KEY, key))
-
-
-def is_number(value: object) -> bool:
+def is_number(value: object) -> TypeGuard[int | float]:
     """A finite int or float; a bool, NaN or Infinity is not one."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def merge_pacing(declared: Mapping[str, object], file: Mapping[str, object]) -> tuple[dict[str, object], str]:
-    """One pacing mapping and where the weekly stop in effect came from. Cartridge keys win, the file only fills keys
-    the cartridge does not declare. Source is `default` when the merged stop is not a number, as the verdict reads it,
-    else `cartridge` when the cartridge declares it, else `file`."""
-    merged = {**file, **declared}
-    if not is_number(merged.get(WEEKLY_STOP_KEY)):
-        return merged, "default"
-    return merged, "cartridge" if WEEKLY_STOP_KEY in declared else "file"
+def valid_weekly_stop(value: object) -> TypeGuard[int | float]:
+    """A finite number, not a bool, with 0 < value <= 1: a fraction of the weekly window."""
+    return is_number(value) and 0 < value <= 1
+
+
+def _same(key: str, declared: object, in_effect: object) -> bool:
+    if key == WEEKLY_STOP_KEY:
+        return valid_weekly_stop(declared) and valid_weekly_stop(in_effect) and float(declared) == float(in_effect)
+    return declared == in_effect
+
+
+def drift(declared: Mapping[str, object], in_effect: Mapping[str, object]) -> list[str]:
+    """The keys `declared` sets that `in_effect` lacks or holds a different value for, the weekly stop first. The weekly
+    stop compares as a parsed fraction, and a declared one that fails validation always counts."""
+    keys = [key for key, value in declared.items() if key not in in_effect or not _same(key, value, in_effect[key])]
+    return sorted(keys, key=lambda key: (key != WEEKLY_STOP_KEY, key))
+
+
+def merge_pacing(
+    declared: Mapping[str, object], file: Mapping[str, object],
+) -> tuple[dict[str, object], str, list[str]]:
+    """The pacing mapping, where the weekly stop in effect came from, and one `<layer> value <v> ignored` entry for each
+    layer, cartridge first, whose weekly stop is present but not valid (a null counts as present).
+    Cartridge keys win over the file, but a weekly stop that is not valid is dropped from its layer, so it never shadows
+    a valid one below it. The source is `cartridge`, else `file`, else `default` when no layer holds a valid stop."""
+    key = WEEKLY_STOP_KEY
+    layers = (("cartridge", declared), ("file", file))
+    ignored = [f"{name} value {layer[key]!r} ignored" for name, layer in layers if key in layer and not valid_weekly_stop(layer[key])]
+    valid = [(name, layer[key]) for name, layer in layers if valid_weekly_stop(layer.get(key))]
+    source, stop = (valid[0][0], {key: valid[0][1]}) if valid else ("default", {})
+    return {**{k: v for k, v in {**file, **declared}.items() if k != key}, **stop}, source, ignored
 
 
 def pacing_notes(declared: Mapping[str, object], file: Mapping[str, object], enforced: float) -> list[str]:
-    """Why the pacing policy in effect is not what the cartridge declares: a declared weekly stop that is not a number
-    (`enforced` is the weekly stop the verdict enforces instead), a file value the cartridge overrides, and a weekly
-    stop only the file holds."""
-    unread = WEEKLY_STOP_KEY in declared and not is_number(declared[WEEKLY_STOP_KEY])
+    """Why the pacing policy in effect is not what the cartridge declares: a declared weekly stop outside (0, 1]
+    (`enforced` is the stop the verdict enforces when the file holds no valid one), a file weekly stop outside (0, 1],
+    a file value the cartridge overrides, and a weekly stop only the file holds."""
+    unread = WEEKLY_STOP_KEY in declared and not valid_weekly_stop(declared[WEEKLY_STOP_KEY])
+    bad_file = WEEKLY_STOP_KEY in file and not valid_weekly_stop(file[WEEKLY_STOP_KEY])
+    instead = (
+        f"the file's {file[WEEKLY_STOP_KEY]!r} and not the default" if valid_weekly_stop(file.get(WEEKLY_STOP_KEY))
+        else repr(enforced)
+    )
     unread_note = [
-        f"{WEEKLY_STOP_KEY} {declared[WEEKLY_STOP_KEY]!r} in the cartridge is not a number, "
-        f"so the verdict enforces {enforced!r}",
+        f"{WEEKLY_STOP_KEY} {declared[WEEKLY_STOP_KEY]!r} in the cartridge is not a fraction in (0, 1], "
+        f"so the verdict enforces {instead}",
     ] if unread else []
+    bad_file_note = [
+        f"{WEEKLY_STOP_KEY} {file[WEEKLY_STOP_KEY]!r} in policy.pacing.json is not a fraction in (0, 1], "
+        f"so the verdict enforces {enforced!r}",
+    ] if bad_file else []
     ignored_notes = [
         f"{k}: cartridge {declared[k]!r} wins over policy.pacing.json {file[k]!r}"
-        for k in drift(declared, file) if k in file and not (unread and k == WEEKLY_STOP_KEY)
+        for k in drift(declared, file) if k in file and not ((unread or bad_file) and k == WEEKLY_STOP_KEY)
     ]
     file_only_note = [
         f"{WEEKLY_STOP_KEY} {file[WEEKLY_STOP_KEY]!r} comes from policy.pacing.json alone, the cartridge does not declare it",
-    ] if WEEKLY_STOP_KEY in file and WEEKLY_STOP_KEY not in declared else []
-    return [*unread_note, *ignored_notes, *file_only_note]
+    ] if WEEKLY_STOP_KEY in file and WEEKLY_STOP_KEY not in declared and not bad_file else []
+    return [*unread_note, *bad_file_note, *ignored_notes, *file_only_note]
 
 
 def extends_of(text: str | None) -> list[str]:
