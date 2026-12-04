@@ -255,3 +255,13 @@ def test_the_gave_up_alarm_is_a_ready_row_whose_refunds_are_spent_and_not_yet_to
     # A refused launch carrying a spent count is not the lane's loss: the alarm waits for one.
     carried = phase_pick.carry_refunds(spent, "the launch was refused: budget")
     assert not phase_pick.gave_up_alarm({"state": "ready", "reason": carried})
+
+
+def test_a_failed_smoke_is_its_hosts_fault_from_the_second_timeout_on_that_host():
+    why = "the phase smoke failed: slow timed out"
+    assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(False, why, 1, 0)) == ""
+    assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(False, why, 1, 1)) == ""
+    assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(False, why, 1, 2)) == (
+        f"the phase smoke timed out 2 times on this machine, the last: {why}")
+    assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(True, "", 0, 2)) == ""
+    assert phase_pick.smoke_host_fault(None) == ""

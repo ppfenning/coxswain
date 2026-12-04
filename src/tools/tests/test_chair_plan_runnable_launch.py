@@ -13,7 +13,7 @@ _LAUNCHES = {"launch_epic", "relaunch", "clear_branches"}
 def _facts(**overrides) -> Facts:
     base = {
         "lease": {"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [],
@@ -109,7 +109,7 @@ def test_a_re_readied_task_launches(started: bool) -> None:
 
 def test_a_waiting_initiative_uses_no_launch_slot() -> None:
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 1},
         initiatives=[_initiative("a", "p2", True), _initiative("b", "p1", False)],
         phase_tasks=[_row("a", "p1", "quarantined")],
     )
@@ -119,7 +119,7 @@ def test_a_waiting_initiative_uses_no_launch_slot() -> None:
 
 
 def test_the_hard_stop_records_the_waiting_action_and_launches_nothing() -> None:
-    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False}
+    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5}
     facts = _facts(limits=limits, initiatives=[_initiative("a", "p2", True)], phase_tasks=[_row("a", "p1", "quarantined")])
     actions = plan_tick(facts, _NOW)
     assert _kinds(actions, _LAUNCHES) == []
