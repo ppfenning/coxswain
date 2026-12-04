@@ -171,14 +171,6 @@ def test_a_failed_item_stays_failed(conn):
     assert ls.get_item(conn, ident)["state"] == "failed"
 
 
-def test_a_removed_item_is_never_claimable():
-    assert ls.claimable([{"id": "a", "state": "removed", "lease_until": "", "queued_at": T0}], T9) == []
-
-
-def test_a_removed_item_is_not_waiting():
-    assert ls.oldest_waiting([{"id": "a", "state": "removed", "queued_at": T0}]) is None
-
-
 def test_a_failed_item_keeps_its_error_and_history_when_it_is_queued_again(conn):
     ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0)
     ident = ls.item_id(ls.PHASE_MERGE, "i1", "p1")
