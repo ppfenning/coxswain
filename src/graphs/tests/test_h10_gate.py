@@ -49,6 +49,7 @@ def test_each_way_to_patch_a_seam_is_flagged(line: str) -> None:
     "line",
     [
         '    monkeypatch.setattr(time, "sleep", lambda s: None)',
+        '    monkeypatch.setattr(subprocess, "run", fake)',
         '    monkeypatch.setattr("os.getcwd", lambda: ".")',
         '    mocker.patch("subprocess.run")',
         '    with mock.patch("subprocess.run"):',
@@ -63,13 +64,15 @@ def test_a_patch_of_the_clock_or_the_standard_library_or_a_call_named_patch_is_n
 @pytest.mark.parametrize(
     "path, flagged",
     [
-        ("smoke/x.py", True),
+        ("smoke/gh_replay.py", True),
         ("pkg/test/x.py", True),
         ("a/fixtures/x.py", True),
+        ("src/graphs/tests/support.py", True),
         ("pkg/test_x.py", True),
         ("pkg/x_test.py", True),
         ("pkg/conftest.py", True),
         ("pkg/contest.py", False),
+        ("pkg/x.py", False),
     ],
 )
 def test_every_test_path_shape_is_flagged_and_a_lookalike_is_not(path: str, flagged: bool) -> None:

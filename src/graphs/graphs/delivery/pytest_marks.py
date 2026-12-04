@@ -55,8 +55,9 @@ def _module_tests(source: str) -> dict[str, frozenset[str]]:
 
 
 def unmarked_tests(source: str, mark: str) -> frozenset[str]:
-    """The tests of `source`, module-level functions and the methods of `Test` classes, that do not carry `mark`: not
-    from the module's `pytestmark`, the class's decorator or `pytestmark`, nor a decorator of their own."""
+    """The tests of `source`, module-level functions and the methods of `Test` classes (named `Class.test_name`), that
+    do not carry `mark`: not from the module's `pytestmark`, the class's decorator or `pytestmark`, nor a decorator of
+    their own."""
     return frozenset(name for name, marks in _module_tests(source).items() if mark not in marks)
 
 

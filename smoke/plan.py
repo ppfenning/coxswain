@@ -1039,15 +1039,6 @@ def split_node_id(node: str) -> tuple[str, str]:
     return path, name
 
 
-def unmarked_tests(source: str, mark: str) -> frozenset[str]:
-    """The module-level test functions of `source` that do not carry `mark`, neither from the module's `pytestmark` nor
-    from a decorator of their own. The reader is `graphs.delivery.pytest_marks`, which the decompose lint shares."""
-    # Imported here: smoke/conftest.py imports this module before it puts this tree's source roots first on sys.path.
-    from graphs.delivery.pytest_marks import unmarked_tests as read
-
-    return read(source, mark)
-
-
 def callers_of(source: str, function: str) -> frozenset[str]:
     """The module-level functions of `source` whose body calls `function`, by bare name or as an attribute."""
     def calls(body: ast.AST) -> bool:

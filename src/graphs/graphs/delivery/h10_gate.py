@@ -11,7 +11,7 @@ import re
 import sys
 from itertools import dropwhile
 
-from graphs.delivery.lifecycle_patch import _patch_sections
+from graphs.delivery.lifecycle_patch import TEST_DIRS, _patch_sections, is_test_path
 
 # The owner, the call and the rest of the line after its `(`; nothing quoted, backticked or commented may come before it.
 _PATCH_CALL = re.compile(r"""^[^"'`#]*\b(?P<owner>\w+)\.(?P<call>setattr|patch(?:\.object)?)\s*\((?P<rest>.*)$""")
@@ -21,23 +21,13 @@ _TARGET_ROOT = re.compile(r"""^\s*["']?([A-Za-z_]\w*)""")
 _CONTEXT_NAME = re.compile(r"""^\s*with\s+monkeypatch\.context\(\)\s+as\s+(\w+)""")
 # The most hits a refusal quotes; the rest are counted, as `clean_gate` does.
 _MAX_HITS = 20
-_TEST_DIRS = frozenset({"tests", "test", "smoke", "fixtures"})
+_GATED_DIRS = TEST_DIRS | {"smoke", "fixtures"}
 _HUNK_START = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)")
 _H10_RULE = (
     "Test the logic as a pure function and pass it literal inputs. Drive an edge through the real store double or a "
     "temporary git repo, not a patched seam. Prove the wiring with a smoke case that runs the real command and that "
     "the phase smoke selects. A patch of the clock or the standard library is not refused."
 )
-
-
-def _is_test_path(path: str) -> bool:
-    *folders, name = path.split("/")
-    return (
-        any(folder in _TEST_DIRS for folder in folders)
-        or (name.startswith("test_") and name.endswith(".py"))
-        or name.endswith("_test.py")
-        or name == "conftest.py"
-    )
 
 
 def _is_seam_call(line: str, context_names: frozenset[str] = frozenset()) -> bool:
@@ -93,7 +83,7 @@ def h10_finding(patch: str) -> str | None:
     hits = tuple(
         f"{path}:{number}: {text}"
         for path, section in _patch_sections(patch).items()
-        if _is_test_path(path)
+        if is_test_path(path, _GATED_DIRS)
         for number, text in _added_hits(section)
     )
     if not hits:
