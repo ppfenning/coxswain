@@ -455,6 +455,11 @@ def _route_launch(a: argparse.Namespace) -> int:
     if overlaid_provider_profile is not None:
         overlaid_path = runs_dir / f"{run_id}.provider-profile.yaml"
         launch_profile = {**profile, "provider_profile": str(overlaid_path)}
+    snapshot_sha = _published_snapshot_sha(runs_dir, lane_worker, a.graph)
+    if snapshot_sha is not None:
+        from agent_tools import cartridge_snapshot
+
+        launch_profile = {**launch_profile, "cartridges_dir": str(cartridge_snapshot.snapshot_dir(runs_dir, snapshot_sha))}
     harness_python = str(install_root.harness_python(harness_dir)) if harness_dir else None
     result_path = runs_dir / f"{run_id}.result.json"
     argv = route.harness_argv(
@@ -520,8 +525,13 @@ def _route_launch(a: argparse.Namespace) -> int:
         _print_held_claim_hint(a, runs_dir, lock_before)
         _machine_refused(lane_worker, "machine", local_refusal)
         return 2
-    if lane_worker is not None and a.graph == "epic":
-        _fetch_published_cartridges(runs_dir)  # a worker builds with the chair's snapshot, not its workspace copy
+    if snapshot_sha is not None:  # a worker builds with the chair's snapshot, never its workspace copy
+        fetch_refusal = _fetch_published_cartridges(runs_dir, snapshot_sha)
+        if fetch_refusal is not None:
+            print(f"routing: {fetch_refusal}")
+            _print_held_claim_hint(a, runs_dir, lock_before)
+            _machine_refused(lane_worker, "machine", fetch_refusal)
+            return 2
     # `lane.path` puts the lane interpreter's folder first, so child_env's prefixes (spec §4: the repository venv
     # bin, then the harness bin) land ahead of it and the interpreter's folder precedes the caller's own entries.
     env = route.child_env({**os.environ, "PATH": lane.path}, **child_env_args)
@@ -937,24 +947,26 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
     return "cartridges" if (runs_dir.parent / "cartridges").is_dir() else None
 
 
-def _fetch_published_cartridges(runs_dir: Path) -> None:
-    """Edge. Make this workspace's `cartridges` hold the snapshot the chair published last: a worker's local launch builds
-    from them. The sha is the latest at claim time, not one pinned when the phase was queued, so a publish between the
-    two changes what the phase builds with. A workspace that publishes its cartridges (the chair's) is never fetched into:
-    it builds with its own copy. Nothing published, or a fetch that fails, keeps the workspace copy after saying so."""
+def _published_snapshot_sha(runs_dir: Path, lane_worker: str | None, graph: str) -> str | None:
+    """Edge. The sha of the snapshot a phase worker's epic launch builds with: the one the chair published last, read at
+    claim time, not pinned when the phase was queued. None for any other launch, or when nothing is published: the
+    worker then builds with its workspace copy."""
     from agent_tools import cartridge_snapshot
 
-    if cartridge_snapshot.publishes_here(runs_dir):
-        print("cartridges: this workspace publishes them; building with its own copy")
-        return
-    sha = cartridge_snapshot.latest_sha(runs_dir)
-    if sha is None:
-        return
-    # The publish marker guards the chair's workspace only: --replace still overwrites a worker's own uncommitted edit.
+    return cartridge_snapshot.latest_sha(runs_dir) if lane_worker is not None and graph == "epic" else None
+
+
+def _fetch_published_cartridges(runs_dir: Path, sha: str) -> str | None:
+    """Edge. Write snapshot `sha` to its own directory under `runs_dir`; the launch builds from that directory, so the
+    workspace's `cartridges`, edited or stale, are never read or written. The refusal text when the fetch fails: the
+    launch stops, because the workspace copy is not what the chair published."""
+    from agent_tools import cartridge_snapshot
+
     try:
-        cartridge_snapshot.fetch(runs_dir, sha, cartridge_snapshot.cartridges_dir(runs_dir.parent), replace=True)
+        cartridge_snapshot.fetch(runs_dir, sha, cartridge_snapshot.snapshot_dir(runs_dir, sha), replace=True)
     except (OSError, LookupError, ValueError) as exc:
-        print(f"cartridges: could not fetch snapshot {sha[:12]}, building with the workspace copy: {type(exc).__name__}: {exc}")
+        return f"cartridges: could not fetch snapshot {sha[:12]}, so the phase is not launched: {type(exc).__name__}: {exc}"
+    return None
 
 
 def published_cartridges(runs_dir: Path) -> str | None:

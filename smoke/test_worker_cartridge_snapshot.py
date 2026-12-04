@@ -3,14 +3,16 @@
 Real installed `cox` against the test's store. The first test: the chair publishes a snapshot, this machine's worker
 directory is fetched to it with --replace and `cox host beat` records it; the list line must end with the new short
 sha. The second test: a chair tick queues a phase after a cartridge change, then `cox worker once` runs the phase's
-lane-worker launch, which alone must bring the worker's stale copy to the published digest. The drift warning is
-`cox setup doctor`'s `lane host cartridges` row, covered by smoke/test_cartridge_snapshot_visibility.py.
+lane-worker launch, which writes the published digest to `runs/cartridge-snapshots/<sha12>` and builds from there. The
+drift warning is `cox setup doctor`'s `lane host cartridges` row, covered by smoke/test_cartridge_snapshot_visibility.py.
 
 The sandbox has one workspace, so the chair's and the worker's `cartridges` are the same folder: the test rewinds it to
-the stale copy between the queue and the worker, as a worker's own checkout would be behind the chair's.
+the stale copy between the queue and the worker, as a worker's own checkout would be behind the chair's. The worker
+never writes that folder, so the same workspace also keeps the chair's unpublished edit through a worker launch.
 """
 
 import json
+import shutil
 import socket
 import subprocess
 
@@ -56,10 +58,12 @@ def _held(sandbox, folder):
 
 
 def _queue_a_phase_after_a_cartridge_change(launchable):
-    """Publish `k: old`, change the chair's copy, queue a phase; (the old sha, the sha the queue published, the folder)."""
+    """Publish `k: old`, change the chair's copy, queue a phase; (the old sha, the sha the queue published, the folder).
+    The chair's folder also holds the launchable cartridges, so the snapshot a worker builds from is a complete directory."""
     sandbox = launchable.sandbox
     folder = sandbox.workspace / "cartridges"
-    (folder / "team").mkdir(parents=True)
+    shutil.copytree(launchable.cartridges, folder)
+    (folder / "team").mkdir()
     (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")
     first = sandbox.cox("route", "cartridges", "publish", "--into", str(folder))
     assert first.returncode == 0, first.stdout + first.stderr
@@ -72,6 +76,7 @@ def _queue_a_phase_after_a_cartridge_change(launchable):
     cartridge = json.loads(path.read_text(encoding="utf-8"))
     cartridge["policy"] = {"dispatch": {"lane_model": "phase", "lane_prereqs": False}}
     path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
+    shutil.copyfile(path, folder / TEAM / "cartridge.yaml")  # the chair's change, in the folder it publishes
     sandbox.write("work/ship/initiative.md", plan.work_item_text({"id": "ship", "title": "Ship", "repo": "~/src/app"}, "Ship."))
     task = {"id": "t1", "title": "Add the note", "state": "ready", "phase": "p1", "repo": "app"}
     sandbox.write("work/ship/p1/t1.md", plan.work_item_text(task, f"Add {plan.SMOKE_NOTE} holding ok."))
@@ -86,13 +91,19 @@ def _queue_a_phase_after_a_cartridge_change(launchable):
     return before, after, folder
 
 
-def _a_stale_worker_runs_the_phase(sandbox, folder, before):
-    """Rewind the worker's copy to `k: old`, run `cox worker once` and check it claimed the phase."""
+def _snapshot_folder(sandbox, sha):
+    """The directory a worker's launch writes snapshot `sha` to."""
+    return sandbox.workspace / "runs" / "cartridge-snapshots" / sha[:12]
+
+
+def _a_stale_worker_runs_the_phase(sandbox, folder, latest):
+    """Rewind the worker's copy to `k: old`, run `cox worker once`, check it claimed the phase and left the copy as it was."""
     (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")  # the worker's copy, behind the chair's
     (folder / "team" / "builders.md").unlink(missing_ok=True)
-    (sandbox.workspace / "runs" / "cartridges.published").unlink()  # the sandbox's one workspace stands for a worker's, which never published
-    assert _held(sandbox, folder)[1] == before
-    return _worker_once(sandbox)
+    stale = _held(sandbox, folder)[1]
+    assert stale != latest
+    _worker_once(sandbox)
+    assert _held(sandbox, folder)[1] == stale, "the worker builds from its snapshot directory and does not write the workspace copy"
 
 
 def _worker_once(sandbox):
@@ -107,20 +118,23 @@ def _worker_once(sandbox):
 
 
 def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when_the_phase_was_queued(launchable, repo):
-    before, after, folder = _queue_a_phase_after_a_cartridge_change(launchable)
-    _a_stale_worker_runs_the_phase(launchable.sandbox, folder, before)
-    assert _held(launchable.sandbox, folder)[1] == after
-    assert (folder / "team" / "builders.md").read_text(encoding="utf-8") == "new context for builders\n"
+    _, after, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    _a_stale_worker_runs_the_phase(launchable.sandbox, folder, after)
+    built = _snapshot_folder(launchable.sandbox, after)
+    assert _held(launchable.sandbox, built)[1] == after
+    assert (built / "team" / "builders.md").read_text(encoding="utf-8") == "new context for builders\n"
 
 
-def test_a_worker_on_the_chairs_own_workspace_keeps_the_chairs_edit_made_after_the_queue(launchable, repo):
+def test_a_worker_on_the_chairs_own_workspace_builds_with_the_published_snapshot_and_keeps_the_chairs_edit(launchable, repo):
     _, queued, folder = _queue_a_phase_after_a_cartridge_change(launchable)
     sandbox = launchable.sandbox
     (folder / "team" / "cartridge.yaml").write_text("k: edited after the queue\n", encoding="utf-8")  # the chair's edit, unpublished
     assert _held(sandbox, folder)[1] != queued
-    _worker_once(sandbox)  # the same workspace: the chair publishes here, so the worker must not fetch into it
+    _worker_once(sandbox)  # the same workspace: the worker builds from the snapshot, never from this edit
     assert (folder / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: edited after the queue\n"
-    assert _held(sandbox, folder)[1] != queued
+    built = _snapshot_folder(sandbox, queued)
+    assert _held(sandbox, built)[1] == queued
+    assert (built / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: new\n"
 
 
 REPUBLISH = """import json
@@ -138,9 +152,12 @@ def _publish_at(sandbox, steps):
     return sandbox.python_json(REPUBLISH.format(runs=str(sandbox.workspace / "runs"), steps=[(str(r), at) for r, at in steps]))
 
 
-def _tree(sandbox, name, text):
+def _tree(sandbox, name, text, base=None):
+    """A cartridges folder holding `team/cartridge.yaml` with `text`, over a copy of `base` when given."""
     root = sandbox.home / name
-    (root / "team").mkdir(parents=True)
+    if base is not None:
+        shutil.copytree(base, root)
+    (root / "team").mkdir(parents=True, exist_ok=True)
     (root / "team" / "cartridge.yaml").write_text(text, encoding="utf-8")
     return root
 
@@ -154,14 +171,15 @@ def test_publishing_a_then_b_then_a_leaves_a_the_latest_on_the_shared_store(sand
 
 
 def test_a_publish_between_the_queue_and_the_claim_is_the_snapshot_the_worker_builds_with(launchable, repo):
-    before, queued, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    _, queued, folder = _queue_a_phase_after_a_cartridge_change(launchable)
     sandbox = launchable.sandbox
-    elsewhere = _tree(sandbox, "snap-elsewhere", "k: elsewhere\n")
+    elsewhere = _tree(sandbox, "snap-elsewhere", "k: elsewhere\n", base=folder)
     (published,), latest = _publish_at(sandbox, [(elsewhere, "2999-01-01T00:00:00Z")])
     assert latest == published != queued
-    _a_stale_worker_runs_the_phase(sandbox, folder, before)
-    assert _held(sandbox, folder)[1] == published, "the sha is the latest at claim time, not the one pinned when the phase was queued"
-    assert (folder / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: elsewhere\n"
+    _a_stale_worker_runs_the_phase(sandbox, folder, published)
+    built = _snapshot_folder(sandbox, published)
+    assert _held(sandbox, built)[1] == published, "the sha is the latest at claim time, not the one pinned when the phase was queued"
+    assert (built / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: elsewhere\n"
 
 
 PUBLISHED = """import contextlib, io, json

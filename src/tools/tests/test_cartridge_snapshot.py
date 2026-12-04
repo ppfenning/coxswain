@@ -90,11 +90,10 @@ def test_an_unknown_sha_and_an_empty_directory_are_refused(tmp_path: Path, store
     (tmp_path / "empty").mkdir()
     with pytest.raises(ValueError, match="holds no cartridge files"):
         cs.publish(store, tmp_path / "empty")
-    assert not cs.publishes_here(store), "a publish that raised leaves no marker"
-    source = tree(tmp_path / "chair", **{"team/cartridge.yaml": b"k: v\n"})
-    assert not cs.publishes_here(store)
-    sha = cs.publish(store, source)
-    assert cs.publishes_here(store) and (store / cs._PUBLISHED).read_text().strip() == sha
+
+
+def test_a_snapshot_directory_is_named_by_the_first_twelve_characters_of_the_sha(tmp_path: Path) -> None:
+    assert cs.snapshot_dir(tmp_path / "runs", "0123456789abcdef" * 4) == tmp_path / "runs" / "cartridge-snapshots" / "0123456789ab"
 
 
 def test_a_fetch_follows_a_newer_snapshot_over_its_own_last_write_but_not_over_an_edit(tmp_path: Path, store: Path) -> None:

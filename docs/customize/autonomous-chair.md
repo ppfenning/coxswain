@@ -404,18 +404,14 @@ published files before the run, so a local edit there is replaced. A host
 that cannot produce the same digest stops the launch. A publish that fails
 falls back to the copy.
 
-A phase worker fetches the latest published snapshot into its own
-workspace `cartridges/` directory before it launches the epic graph. A
-decompose launch on a worker does not fetch and uses the workspace copy.
-The fetch overwrites the directory, so an uncommitted edit to the cartridges
-in a worker's workspace is lost. A workspace that publishes is never fetched
-into: publishing writes `cartridges.published` in its `runs/` directory, and
-a worker launched there prints `cartridges: this workspace publishes them;
-building with its own copy` and builds with the files it has. That keeps the
-chair's own edits when a local worker shares its workspace. A worker's own
-uncommitted edits, in a workspace that has never published, are still
-replaced. When nothing is published, the worker builds with the workspace
-copy. When the fetch fails, the worker prints a message and does the same.
+A phase worker writes the latest published snapshot to
+`runs/cartridge-snapshots/<sha12>` in its workspace and builds the epic graph
+from that directory. Its workspace `cartridges/` directory is neither read nor
+written, so a stale copy is not used and an uncommitted edit there, on the
+chair's own machine or any other, is kept and never built with. A decompose
+launch on a worker does not fetch and uses the workspace copy. When nothing
+is published, the worker builds with the workspace copy. When the fetch
+fails, the launch is refused with the reason and the phase waits.
 
 ```sh
 cox route cartridges publish             # prints the sha
