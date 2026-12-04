@@ -312,7 +312,6 @@ def test_weekly_spend_of_85_percent_is_a_hard_stop_with_no_launches():
         "weekly_fraction": 0.85,
         "hard_stop_fraction": 0.85,
         "launch_cap": 0,
-        "go_degraded": False,
         "five_hour_fraction": 0.01,
         "window_start_day": "Fri 07:00 EDT",
         "window_source": "est",

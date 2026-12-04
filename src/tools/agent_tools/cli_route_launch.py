@@ -165,6 +165,42 @@ def _queue_proof(a: argparse.Namespace) -> tuple[chair_kinds.QueueProof | None, 
     return chair_kinds.QueueProof(lease, holder, epoch), ""
 
 
+def fitted_notes(asked: tuple[str | None, str | None], applied: tuple[str | None, str | None]) -> list[str]:
+    """A routing note per axis whose asked ceiling `--fit-ceilings` lowered or dropped, so a ceiling is never fitted away silently."""
+    return [
+        f"routing: ceiling fitted: {axis} {want} -> {got or 'none (the profile declares no such axis)'}"
+        for axis, want, got in zip(("tier", "effort"), asked, applied)
+        if want is not None and want != got
+    ]
+
+
+def _ceiling_overlay(a: argparse.Namespace, profile: dict) -> tuple[dict | None, tuple[str | None, str | None], int | None]:
+    """Edge. `(overlaid provider profile, applied (tier, effort), exit code)` for a launch's ceilings; the profile is
+    None and the pair is `(None, None)` when no ceiling is asked for, and the code is set when the launch is refused.
+    `--fit-ceilings` is the chair's go_degraded launch: a ceiling the profile cannot apply is lowered or dropped."""
+    if a.tier_ceiling is None and a.effort_ceiling is None:
+        return None, (None, None), None
+    provider_path = Path(profile["provider_profile"]).expanduser()
+    provider_text = _read_text_or_none(provider_path)
+    try:
+        parsed = yaml.safe_load(provider_text) if provider_text is not None else None
+    except yaml.YAMLError as exc:
+        print(f"routing: provider profile at {provider_path} is not valid YAML: {exc}")
+        return None, (None, None), 2
+    if not isinstance(parsed, dict):
+        print(f"routing: no provider profile to apply a ceiling to at {provider_path}")
+        return None, (None, None), 2
+    asked = (a.tier_ceiling, a.effort_ceiling)
+    applied = route.fit_ceilings(parsed, *asked) if a.fit_ceilings else asked
+    for note in fitted_notes(asked, applied):
+        print(note)
+    overlaid = route.overlay(parsed, *applied)
+    if isinstance(overlaid, str):
+        print(overlaid)
+        return None, applied, 2
+    return overlaid, applied, None
+
+
 def _route_launch(a: argparse.Namespace) -> int:
     phases = list(dict.fromkeys(getattr(a, "phase", None) or []))
     if phases and a.graph != "epic":
@@ -277,22 +313,9 @@ def _route_launch(a: argparse.Namespace) -> int:
         print(line)
     if usage_code is not None:
         return usage_code
-    overlaid_provider_profile = None
-    if a.tier_ceiling is not None or a.effort_ceiling is not None:
-        provider_path = Path(profile["provider_profile"]).expanduser()
-        provider_text = _read_text_or_none(provider_path)
-        try:
-            parsed = yaml.safe_load(provider_text) if provider_text is not None else None
-        except yaml.YAMLError as exc:
-            print(f"routing: provider profile at {provider_path} is not valid YAML: {exc}")
-            return 2
-        if not isinstance(parsed, dict):
-            print(f"routing: no provider profile to apply a ceiling to at {provider_path}")
-            return 2
-        overlaid_provider_profile = route.overlay(parsed, a.tier_ceiling, a.effort_ceiling)
-        if isinstance(overlaid_provider_profile, str):
-            print(overlaid_provider_profile)
-            return 2
+    overlaid_provider_profile, (applied_tier, applied_effort), ceiling_code = _ceiling_overlay(a, profile)
+    if ceiling_code is not None:
+        return ceiling_code
     runs_dir.mkdir(parents=True, exist_ok=True)
 
     if a.graph in ("epic", "rescue"):
@@ -348,7 +371,7 @@ def _route_launch(a: argparse.Namespace) -> int:
             needs["lane_worker"], needs["claim_epoch"] = lane_worker, claim_epoch
         if host is None:
             # A remote lane runs the host's own `cox route launch` on the synced repo, which resolves the repo's `base:`
-            # setting itself through this same branch; only an explicit `--base` is lost there, so `_dropped_ceilings` refuses it.
+            # setting itself through this same branch; only an explicit `--base` is lost there, so `_dropped_options` refuses it.
             base_flag = getattr(a, "base", None)
             if not base_flag:
                 base_flag, refusal = _initiative_target_branch(
@@ -483,6 +506,7 @@ def _route_launch(a: argparse.Namespace) -> int:
             launch_harness if checkouts else None, home=os.path.expanduser("~"), host_checkouts=checkouts,
             graph="decompose" if a.graph == "decompose" else "epic", intake=intake if a.graph == "decompose" else None,
             cartridges=_workspace_cartridges(runs_dir), phase=phase,
+            tier_ceiling=a.tier_ceiling, effort_ceiling=a.effort_ceiling, fit_ceilings=bool(a.fit_ceilings),
         )
         for remote_argv in plan:
             print(f"dry-run: {shlex.join(remote_argv)}")
@@ -531,7 +555,7 @@ def _route_launch(a: argparse.Namespace) -> int:
         (runs_dir / f"{run_id}.ceiling.json").write_text(
             json.dumps({
                 "requested": {"tier": a.tier_ceiling, "effort": a.effort_ceiling},
-                "applied": {"tier": a.tier_ceiling, "effort": a.effort_ceiling},
+                "applied": {"tier": applied_tier, "effort": applied_effort},
                 "profile": str(overlaid_path),
             }, indent=2),
             encoding="utf-8",
@@ -682,12 +706,10 @@ def _shadowed_note(profile_text: str, table_names: Sequence[str]) -> str | None:
     return f"profile lane_hosts not in the hosts table are not lane hosts while it has rows: {', '.join(names)}; add them with `cox host add`" if names else None
 
 
-def _dropped_ceilings(a: argparse.Namespace) -> list[str]:
-    """The flags the remote command does not carry; a ceiling dropped silently would run uncapped, a base dropped would cut from another branch."""
+def _dropped_options(a: argparse.Namespace) -> list[str]:
+    """The flags the remote command does not carry; a dropped --base would cut from another branch."""
     return [flag for flag, value in (
         ("--base", getattr(a, "base", None)),
-        ("--tier-ceiling", getattr(a, "tier_ceiling", None)),
-        ("--effort-ceiling", getattr(a, "effort_ceiling", None)),
         ("--fix-attempts", getattr(a, "fix_attempts", None)),
     ) if value is not None]
 
@@ -830,7 +852,7 @@ def _place_or_refuse(
     print(f"placed on {placed.host} ({placed.in_use}/{placed.capacity})")
     if placed.host == local:
         return None, None
-    dropped = _dropped_ceilings(a)
+    dropped = _dropped_options(a)
     if dropped:
         print(f"routing: placed on {placed.host}, which does not carry {', '.join(dropped)}; launch without them or pass --local")
         return None, 2
@@ -853,7 +875,7 @@ def _lane_host_or_refuse(a: argparse.Namespace, profile: Mapping) -> tuple[lane_
         return _place_or_refuse(a, profile, forced_local=True)
     if name is None:
         return _place_or_refuse(a, profile, forced_local=False)
-    dropped = _dropped_ceilings(a)
+    dropped = _dropped_options(a)
     if dropped:
         print(f"routing: --on does not carry {', '.join(dropped)} to the host; launch without them")
         return None, 2
@@ -1009,6 +1031,7 @@ def _route_launch_on_host(
         graph=graph, intake=intake, cartridges=_workspace_cartridges(runs_dir), probe=_workspace_probe(runs_dir.parent),
         profile=provider, phase=phase, cartridge_sha=_published_cartridges(runs_dir, _routing_profile_or_empty(a)),
         stub=_decompose_stub(runs_dir.parent, initiative) if graph == "decompose" else None,
+        tier_ceiling=a.tier_ceiling, effort_ceiling=a.effort_ceiling, fit_ceilings=bool(a.fit_ceilings),
     )
     if isinstance(result, remote_launch.LaunchError):
         print(f"routing: launch on {host.name} failed at {result.step}: {result.message}")

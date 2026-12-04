@@ -16,7 +16,7 @@ _BASELINE = (
 def _facts(**extra):
     return {
         "limits": {"hard_stop": False, "weekly_fraction": 0.61, "hard_stop_fraction": 0.9, "launch_cap": 2,
-                   "go_degraded": False, "five_hour_fraction": 0.42, "window_start_day": None,
+                   "five_hour_fraction": 0.42, "window_start_day": None,
                    "window_source": "meter", "weekly_source": "meter"},
         "dispatch": {"max_in_flight": 4, "live_runs": 2},
         "last_housekeeping_at": None,

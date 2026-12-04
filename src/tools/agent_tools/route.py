@@ -18,6 +18,7 @@ from agent_tools.route_plan import context_document as context_document
 from agent_tools.route_plan import context_from_rows as context_from_rows
 from agent_tools.route_plan import context_rows as context_rows
 from agent_tools.route_plan import current_priority as current_priority
+from agent_tools.route_plan import fit_ceilings as fit_ceilings
 from agent_tools.route_plan import initiative_repo as initiative_repo
 from agent_tools.route_plan import intake_priority_rows as intake_priority_rows
 from agent_tools.route_plan import is_chair_machine as is_chair_machine
@@ -91,6 +92,7 @@ __all__ = [
     "context_from_rows",
     "context_rows",
     "current_priority",
+    "fit_ceilings",
     "harness_argv",
     "initiative_files",
     "initiative_repo",
