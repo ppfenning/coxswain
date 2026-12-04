@@ -407,12 +407,42 @@ def _upgrade_on_channel(a: argparse.Namespace) -> int:
         return 0
     if channel == "edge" and not a.to:
         return _upgrade_edge(a)
+    return _upgrade_hand(a)
+
+
+def _upgrade_hand(a: argparse.Namespace) -> int:
+    """Edge. A hand upgrade (a stable machine, or any upgrade given a target): with units on the machine, drain this
+    host, `_upgrade_move`, restart the full unit set, then activate the host. It has no doctor rollback: a failed move
+    leaves the checkout as it was, so the host is activated again and the move's code returned; a failed restart leaves
+    the row draining and prints the line that activates it. A machine with no units only moves, as before."""
+    from agent_tools import upgrade_drain as drain
+
+    units = _edge_units()
+    if not units:
+        code = _upgrade_move(a)
+        # No unit restarts; the unit files still get this version's KillMode before the operator does.
+        refused = _edge_refresh_units() if code == 0 and not a.dry_run else None
+        if refused is not None:
+            print(f"upgrade: warning: {refused}")
+        return code
+    held, refused_code = _edge_drain_begin(a, units)
+    if refused_code is not None:
+        return refused_code
+    if a.dry_run:
+        print(f"would restart: {', '.join(units)}")
+        _edge_drain_finish(a, held, drain.UPGRADED)
+        return _upgrade_move(a)
     code = _upgrade_move(a)
-    # The release path restarts nothing; the unit files still get this version's KillMode before the operator does.
-    refused = _edge_refresh_units() if code == 0 and not a.dry_run else None
-    if refused is not None:
-        print(f"upgrade: warning: {refused}")
-    return code
+    if code != 0:
+        _edge_drain_finish(a, held, drain.NOTHING_MOVED)
+        return code
+    failure = _edge_restart(units)
+    if failure is not None:
+        print(f"upgrade: {failure}")
+        _edge_drain_finish(a, held, drain.RESYNC_FAILED)
+        return 1
+    _edge_drain_finish(a, held, drain.UPGRADED)
+    return 0
 
 
 def _upgrade_channel(a: argparse.Namespace) -> str | None:

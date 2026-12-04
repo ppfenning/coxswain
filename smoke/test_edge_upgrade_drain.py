@@ -5,7 +5,8 @@ No forge: the machine's origin is a bare git repository on disk (`conftest.local
 checkout's own doctor. Two stand-ins, since a sandbox has neither: a `gh` that reports CI green for the origin's two
 commits, and a `systemctl` that answers for the unit files in the sandbox and reads the hosts row from the store when
 `try-restart` is called, so the case sees the row as the restart sees it. One case has the lander's unit file only; the
-other has every coxswain unit and shows which units restart between the drain and the activation.
+other has every coxswain unit and shows which units restart between the drain and the activation. A last case gives
+`cox upgrade --to <commit>`, the hand path, the same unit files and shows it drains, restarts them and activates too.
 """
 
 import json
@@ -161,3 +162,21 @@ def test_every_coxswain_unit_restarts_while_the_host_drains_and_the_upgrades_own
     assert log.read_text(encoding="utf-8").splitlines() == [" ".join(["restart", "draining", *RESTARTED])]
     assert _host_state(url, host) == "active"
     assert f"edge: host {host} is active again" in output
+
+
+def test_a_hand_upgrade_restarts_every_unit_file_and_leaves_the_host_active(local_edge_machine):
+    # `--to` on an edge profile takes the hand path (`_upgrade_hand`), not the edge one; the same stand-ins log the restart.
+    machine = local_edge_machine
+    url, host, log = _prepare(machine, (*RESTARTED[:2], "coxswain-chair@.service", *LEFT_ALONE))
+    newer = machine.origin.newer
+
+    done = machine.cox("upgrade", "--to", newer, timeout=UPGRADE_TIMEOUT_S)
+
+    output = done.stdout + done.stderr
+    assert done.returncode == 0, output
+    assert machine.head() == newer
+    # One restart of every unit found, made while the row was draining, then the row active again.
+    assert log.read_text(encoding="utf-8").splitlines() == [" ".join(["restart", "draining", *RESTARTED])]
+    assert _host_state(url, host) == "active"
+    assert f"edge: host {host} is active again" in output
+    assert not machine.record.exists()  # a hand upgrade writes no edge record
