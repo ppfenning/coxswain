@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import datetime
 import getpass
@@ -422,18 +423,39 @@ def _initiative_path(runs_dir: Path, token: str) -> Path:
     return path if slug == token else runs_dir.parent / "work" / slug
 
 
+def _draft_store(a: argparse.Namespace, runs_dir: Path) -> draft_apply.Store:
+    """Edge. The Store `route approve`, `decline` and `remove` write through: the work items, and the initiative's phase queue."""
+    def queue_plan(initiative: str) -> tuple[list[str], list[tuple[str, str]]]:
+        from agent_tools import lander_ports
+        from harness import store_phases
+
+        with contextlib.closing(lander_ports.connect(runs_dir)) as conn:
+            free, live = store_phases.plan_removal(conn, initiative)
+        return [f"{i}/{p}" for i, p in free], [(f"{i}/{p}", worker) for (i, p), worker in live]
+
+    def finish_queue(initiative: str, reason: str, by: str) -> int:
+        from agent_tools import lander_ports
+        from harness import store_phases
+
+        with contextlib.closing(lander_ports.connect(runs_dir)) as conn:
+            return store_phases.finish_removed(conn, initiative, by, reason)
+
+    return draft_apply.Store(
+        work_state.work_state_mode(_lake_provider(a)[0]),
+        lambda initiative: run_store.work_items(runs_dir, initiative),
+        lambda initiative, task, state, by, expected: store_cli.set_state(runs_dir, initiative, task, state, by, expected),
+        queue_plan,
+        finish_queue,
+    )
+
+
 def _route_draft(a: argparse.Namespace, act: Callable[[Path, draft_apply.Store, str], int]) -> int:
     """Resolve the workspace and the work-state mode, then hand both and the initiative slug to `act`."""
     runs_dir, reason = _runs_dir_for_land(a)
     if runs_dir is None:
         print(f"route: {reason}")
         return 2
-    store = draft_apply.Store(
-        work_state.work_state_mode(_lake_provider(a)[0]),
-        lambda initiative: run_store.work_items(runs_dir, initiative),
-        lambda initiative, task, state, by, expected: store_cli.set_state(runs_dir, initiative, task, state, by, expected),
-    )
-    return act(runs_dir.parent / "work", store, _initiative_token(runs_dir, a.initiative))
+    return act(runs_dir.parent / "work", _draft_store(a, runs_dir), _initiative_token(runs_dir, a.initiative))
 
 
 def _route_approve(a: argparse.Namespace) -> int:
@@ -534,11 +556,7 @@ def _route_remove(a: argparse.Namespace) -> int:
     if runs_dir is None:
         print(f"route: {reason}")
         return 2
-    store = draft_apply.Store(
-        work_state.work_state_mode(_lake_provider(a)[0]),
-        lambda initiative: run_store.work_items(runs_dir, initiative),
-        lambda initiative, task, state, by, expected: store_cli.set_state(runs_dir, initiative, task, state, by, expected),
-    )
+    store = _draft_store(a, runs_dir)
     now, rows = datetime.datetime.now(datetime.UTC), run_store.read_queue(runs_dir)
     live = _live_runs(runs_dir, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     recorded = _recorded_initiatives(runs_dir, live)

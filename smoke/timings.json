@@ -53,6 +53,7 @@
 "smoke/test_phase_reopen.py": 22.6,
 "smoke/test_phase_review.py": 37.6,
 "smoke/test_release_deploy.py": 0.4,
+"smoke/test_route_remove_phase_queue.py": 5.0,
 "smoke/test_route_write_commands.py": 5.3,
 "smoke/test_runs_clean_scope.py": 7.9,
 "smoke/test_runs_write_commands.py": 8.1,
