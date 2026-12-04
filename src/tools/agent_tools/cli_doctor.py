@@ -984,7 +984,7 @@ def _execute_step(step: dict) -> str | None:
         if step.get("unit"):
             write_unit_text(path, step["text"])
         else:
-            # The producer's `unit` flag, not the suffix, selects the unit path; seat, profile and record files follow the umask.
+            # Not a unit: seat, profile and record files stay governed by the umask.
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(step["text"], encoding="utf-8")
         print(f"write {path}")

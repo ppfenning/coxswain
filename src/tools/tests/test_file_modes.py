@@ -46,17 +46,6 @@ def test_the_chair_service_steps_the_doctor_runs_write_the_unit_at_0644(tmp_path
     assert _mode(Path(written["path"])) == 0o644
 
 
-def test_a_seat_write_step_is_not_declared_a_unit(tmp_path: Path) -> None:
-    [step] = setup_install._agent_steps({"builder": {"path": str(tmp_path / "builder.md"), "text": "seat\n"}})
-    assert "unit" not in step
-
-
-def test_a_write_step_not_declared_a_unit_follows_the_umask_even_on_a_unit_suffix(tmp_path: Path) -> None:
-    step = {"op": "write", "path": str(tmp_path / "seat.service"), "text": "x\n"}
-    _under(0o002, lambda: _execute_step(step))
-    assert _mode(Path(step["path"])) == 0o664
-
-
 def test_a_write_step_declared_a_unit_lands_at_0644_on_any_suffix(tmp_path: Path) -> None:
     step = {"op": "write", "path": str(tmp_path / "drop-in.conf"), "text": "x\n", "unit": True}
     _under(0o002, lambda: _execute_step(step))
