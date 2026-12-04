@@ -53,12 +53,20 @@ def _held(row: Mapping[str, object], now: str) -> str:
     return f"lapsed at {claim.get('lease_until')}{ago} ({was}){run}{marked}, claimable"
 
 
+def _cartridges(snapshots: Mapping[str, Mapping[str, str | None]], name: str) -> str:
+    """Pure. The line's cartridges tail: the host's reported sha, `none`, or `unknown` when no host beat bears `name`."""
+    if name not in snapshots:
+        return f", cartridges unknown (no host beat named {name})"
+    return f", cartridges {snapshots[name].get('fetched') or 'none'}"
+
+
 def status_lines(
     phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str,
     snapshots: Mapping[str, Mapping[str, str | None]] | None = None,
 ) -> list[str]:
     """Pure. One line per queued phase, then one per worker, as of the store's `now`. With `snapshots` (each host's
-    beat record by name) a worker line ends with the cartridge snapshot it last fetched, or `none`."""
+    beat record by name) a worker line ends with the snapshot its host's last `cox host beat` reported, not the last
+    launch: `none` for a host that beat holding none, `unknown` for a worker no host row carries the name of."""
     lines: list[str] = []
     for row in phases:
         state = str(row.get("state"))
@@ -82,8 +90,7 @@ def status_lines(
         lines.append(f"worker {row.get('name')}: {row.get('state')}, {row.get('lanes')} lane(s), "
                      f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {row.get('beat_at')}"
                      + (f", machine {row.get('machine_id')}" if row.get("machine_id") else "")
-                     + (f", cartridges {(snapshots.get(str(row.get('name'))) or {}).get('fetched') or 'none'}"
-                        if snapshots is not None else ""))
+                     + (_cartridges(snapshots, str(row.get("name"))) if snapshots is not None else ""))
     if not workers:
         lines.append("no worker has registered")
     return lines

@@ -94,3 +94,43 @@ def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when
     assert "w1 claimed ship/p1" in worker.stdout + worker.stderr, worker.stdout + worker.stderr
     assert _held(sandbox, folder)[1] == after
     assert (folder / "team" / "builders.md").read_text(encoding="utf-8") == "new context for builders\n"
+
+
+PUBLISHED = """import contextlib, io, json
+from pathlib import Path
+from agent_tools import cartridge_snapshot as cs
+from agent_tools import cli_route_launch
+
+runs = Path({runs!r})
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    got = cli_route_launch.published_cartridges(runs)
+print(json.dumps([got, out.getvalue(), cs.latest_sha(runs)]))
+"""
+
+
+def _published(sandbox):
+    """(what `published_cartridges` returned, what it printed, the sha the store holds as latest), on the shared store."""
+    return sandbox.python_json(PUBLISHED.format(runs=str(sandbox.workspace / "runs")))
+
+
+def test_a_publish_the_store_cannot_take_is_said_and_returns_none(sandbox):
+    (sandbox.workspace / "cartridges").mkdir()  # a directory with no file: `publish` raises on it
+    got, printed, latest = _published(sandbox)
+    assert got is None and latest is None
+    assert "cartridges: could not publish to the store, copying them instead: ValueError" in printed
+
+
+def test_a_workspace_with_no_cartridges_directory_publishes_nothing_and_says_nothing(sandbox):
+    assert not (sandbox.workspace / "cartridges").exists()
+    got, printed, latest = _published(sandbox)
+    assert got is None and printed == "" and latest is None
+
+
+def test_a_workspace_with_cartridges_on_the_shared_store_returns_the_sha_it_stored(sandbox):
+    folder = sandbox.workspace / "cartridges"
+    (folder / "team").mkdir(parents=True)
+    (folder / "team" / "cartridge.yaml").write_text("k: v\n", encoding="utf-8")
+    got, printed, latest = _published(sandbox)
+    assert printed == ""
+    assert got == latest == _held(sandbox, folder)[1]

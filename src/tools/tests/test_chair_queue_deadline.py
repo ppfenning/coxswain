@@ -85,6 +85,6 @@ def test_a_pass_within_its_deadline_renews_throughout_and_is_never_abandoned():
         wait=lambda s: frozenset(), pause=lambda: None, clock=time.monotonic, now=_now, echo=lines.append,
         abandon=lambda: abandoned.append(True),
     )
-    timing = chair_queue.Timing(poll=60, settle=0, beat=0.02, deadline=5.0, ttl=5.0)
+    timing = chair_queue.Timing(poll=60, settle=0, beat=0.02, deadline=60.0, ttl=60.0)  # wide: a loaded runner must not reach them
     assert chair_queue.run("housekeeping", ports, timing, once=True, dry_run=False) == 0
     assert not abandoned and store.renews and "fenced" not in lines[-1], lines

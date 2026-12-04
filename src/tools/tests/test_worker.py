@@ -84,6 +84,12 @@ def test_status_shows_the_cartridge_snapshot_each_worker_last_fetched():
                           f"worker w2: up, 1 lane(s), [], beat {NOW}, cartridges none"]
 
 
+def test_a_worker_no_host_beat_names_shows_unknown_not_none():
+    workers = [{"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW}]
+    assert worker_cli.status_lines([], workers, NOW, {"host-a": {"fetched": "abc123", "on_disk": None}})[-1] == (
+        f"worker w1: up, 1 lane(s), [], beat {NOW}, cartridges unknown (no host beat named w1)")
+
+
 def test_status_shows_a_lapsed_claim_s_lost_run_and_whether_the_chair_marked_it():
     row = {"initiative": "ship", "phase": "p1", "state": "claimed", "claim_epoch": 1, "attempts": 1, "claimed_by": "a",
            "lease_until": "2026-11-20T09:59:28Z", "heartbeat_at": "2026-11-20T09:58:56Z", "requires_json": [],

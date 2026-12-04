@@ -109,8 +109,9 @@ def _conn(runs_dir: Path) -> Any:
     return courier_bus._conn(Path(runs_dir).parent / "courier.jsonl")
 
 
-def publish(runs_dir: Path, root: Path, by: str | None = None) -> str:
-    """Edge: store the cartridges under `root` and return their sha. The same files publish nothing new.
+def publish(runs_dir: Path, root: Path, by: str | None = None, at: str | None = None) -> str:
+    """Edge: store the cartridges under `root` and return their sha. The same files are stored once; publishing them
+    again makes them the latest. `at` is the publish time, now when None.
     Raises when the directory holds no file or the store cannot take the snapshot."""
     from harness import store_cartridges
 
@@ -119,9 +120,11 @@ def publish(runs_dir: Path, root: Path, by: str | None = None) -> str:
         raise ValueError(f"{root} holds no cartridge files")
     sha = sha_of(files)
     conn = _conn(runs_dir)
-    if not store_cartridges.has(conn, sha):
-        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        store_cartridges.put(conn, sha, at, by or socket.gethostname(), json.dumps(files, sort_keys=True))
+    when = at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    if store_cartridges.has(conn, sha):
+        store_cartridges.touch(conn, sha, when)
+    else:
+        store_cartridges.put(conn, sha, when, by or socket.gethostname(), json.dumps(files, sort_keys=True))
     return sha
 
 

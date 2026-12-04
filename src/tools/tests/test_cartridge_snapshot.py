@@ -115,10 +115,25 @@ def test_a_link_is_kept_as_a_link(tmp_path: Path, store: Path) -> None:
     assert (lane / "base").is_symlink() and str((lane / "base").readlink()) == "../shared/base"
 
 
-def test_a_store_only_this_machine_has_publishes_nothing_for_a_lane(tmp_path: Path, store: Path) -> None:
-    from agent_tools import cli_route_launch
+def test_republishing_an_older_snapshot_makes_it_the_latest(tmp_path: Path, store: Path) -> None:
+    a = tree(tmp_path / "a", **{"team/cartridge.yaml": b"k: a\n"})
+    b = tree(tmp_path / "b", **{"team/cartridge.yaml": b"k: b\n"})
+    sha_a = cs.publish(store, a, at="2026-12-01T00:00:01Z")
+    sha_b = cs.publish(store, b, at="2026-12-01T00:00:02Z")
+    assert cs.latest_sha(store) == sha_b
+    assert cs.publish(store, a, at="2026-12-01T00:00:03Z") == sha_a
+    assert cs.latest_sha(store) == sha_a, "the chair reverted to A and queued a phase: A is what a worker fetches"
+    cs.publish(store, b, at="2026-12-01T00:00:00Z")
+    assert cs.latest_sha(store) == sha_a, "an earlier time never moves a snapshot back"
+    lane = tmp_path / "lane"
+    cs.fetch(store, sha_b, lane)
+    assert (lane / "team/cartridge.yaml").read_bytes() == b"k: b\n", "B is still stored"
 
-    tree(tmp_path / "ws" / "cartridges", **{"team/cartridge.yaml": b"k: v\n"})
-    store.mkdir(parents=True)
-    assert cli_route_launch.published_cartridges(store) is None
+
+def test_a_workspace_on_a_store_only_this_machine_has_publishes_nothing_for_a_lane(tmp_path: Path, store: Path) -> None:
+    from agent_tools import cli_route_launch, courier_bus
+
+    tree(store.parent / "cartridges", **{"team/cartridge.yaml": b"k: v\n"})
+    assert (store.parent / "cartridges").is_dir() and not courier_bus.uses_store(store.parent / "courier.jsonl")
+    assert cli_route_launch.published_cartridges(store) is None, "the only reason is that the store is not shared"
     assert cs.latest_sha(store) is None
