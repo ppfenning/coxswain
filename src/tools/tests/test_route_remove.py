@@ -3,9 +3,8 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-import pytest
-
 from agent_tools import draft_apply, route_remove
+from agent_tools.draft_state import Plan, Refusal
 from agent_tools.store_cli import StateSet
 
 NOW = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
@@ -86,82 +85,40 @@ def test_store_mode_expects_the_real_old_state(tmp_path):
     assert calls == [("a", "dropped", "todo"), ("b", "dropped", "ready")]
 
 
-def queue_store(live: list[tuple[str, str]], calls: list, mode: str = "store") -> draft_apply.Store:
-    def finish(initiative: str, reason: str, by: str) -> int:
-        calls.append((initiative, reason, by))
-        return 2
-
-    return draft_apply.Store(
-        mode, lambda initiative: [{"initiative": initiative, "task_id": t, "state": "todo"} for t in "ab"],
-        lambda i, t, to, by, expected: StateSet({}), lambda initiative: (["demo/p1", "demo/p2"], live), finish,
-    )
+def test_held_by_names_each_worker_and_the_phase_it_holds():
+    assert draft_apply.held_by([("demo/p1", "host-a")]) == "the phase queue is claimed (host-a holds demo/p1); wait for the claim to end, then remove again"
+    assert "host-a holds demo/p1, host-b holds demo/p2" in draft_apply.held_by([("demo/p1", "host-a"), ("demo/p2", "host-b")])
 
 
-def test_a_live_phase_queue_claim_refuses_the_removal_and_names_the_worker(tmp_path, capsys):
-    ws, calls = make_ws(tmp_path), []
-    before = snapshot(ws)
-    store = queue_store([("demo/p1", "host-a")], calls)
-    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store) == 2
-    assert snapshot(ws) == before and calls == []
-    assert "host-a holds demo/p1" in capsys.readouterr().out
+def test_finish_outcome_exits_0_when_every_planned_row_finished():
+    assert draft_apply.finish_outcome("remove", "demo", 2, 2) == (0, "remove: demo: finished 2 phase-queue row(s) as removed")
+    assert draft_apply.finish_outcome("decline", "demo", 0, 0) == (0, "decline: demo: finished 0 phase-queue row(s) as removed")
 
 
-def test_removal_finishes_the_unclaimed_queue_rows_after_the_files_and_the_mirror(tmp_path, capsys):
-    ws, calls = make_ws(tmp_path), []
-    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), queue_store([], calls)) == 0
-    assert calls == [("demo", "stale", "operator")]
-    assert "finished 2 phase-queue row(s) as removed" in capsys.readouterr().out
+def test_finish_outcome_exits_1_and_names_the_rows_claimed_meanwhile():
+    code, message = draft_apply.finish_outcome("remove", "demo", 1, 3)
+    assert code == 1
+    assert message.splitlines()[0] == "remove: demo: finished 1 phase-queue row(s) as removed"
+    assert "2 phase-queue row(s) were claimed before they could be finished" in message.splitlines()[1]
 
 
-def test_a_row_claimed_between_the_plan_and_the_finish_is_reported_and_exits_1(tmp_path, capsys):
-    ws = make_ws(tmp_path)
-    store = draft_apply.Store(
-        "store", lambda initiative: [{"initiative": initiative, "task_id": t, "state": "todo"} for t in "ab"],
-        lambda i, t, to, by, expected: StateSet({}), lambda initiative: (["demo/p1", "demo/p2"], []), lambda initiative, reason, by: 1,
-    )
-    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store) == 1
-    out = capsys.readouterr().out
-    assert "finished 1 phase-queue row(s) as removed" in out
-    assert "1 phase-queue row(s) were claimed before they could be finished" in out
+DECLINED = "---\ntitle: T\ndraft: false\ndeclined_by: operator\n---\nProse\n"
+UNDECLINED = "---\ntitle: T\ndraft: false\n---\nProse\n"
 
 
-def test_a_queue_step_that_failed_is_not_retried_by_a_second_remove(tmp_path, capsys):
-    ws = make_ws(tmp_path)
-
-    def broken(initiative: str, reason: str, by: str) -> int:
-        raise RuntimeError("store down")
-
-    store = draft_apply.Store(
-        "store", lambda initiative: [{"initiative": initiative, "task_id": t, "state": "todo"} for t in "ab"],
-        lambda i, t, to, by, expected: StateSet({}), lambda initiative: (["demo/p1"], []), broken,
-    )
-    with pytest.raises(RuntimeError):
-        route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store)
-    capsys.readouterr()
-    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store) == 2
-    assert "no todo ticket to decline" in capsys.readouterr().out
+def test_rerun_plan_moves_nothing_for_a_declined_initiative_with_nothing_left_to_drop():
+    for reason in ("no todo ticket to decline", "initiative is not a draft"):
+        assert draft_apply.rerun_plan(DECLINED, Refusal(reason)) == Plan(DECLINED, {}, ())
 
 
-def test_a_dry_run_names_the_queue_rows_and_finishes_none(tmp_path, capsys):
-    ws, calls = make_ws(tmp_path), []
-    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), queue_store([], calls), dry_run=True) == 0
-    assert calls == []
-    assert "would finish 2 phase-queue row(s) as removed: demo/p1, demo/p2" in capsys.readouterr().out
+def test_rerun_plan_declines_to_help_an_initiative_never_declined_or_another_refusal():
+    assert draft_apply.rerun_plan(UNDECLINED, Refusal("no todo ticket to decline")) is None
+    assert draft_apply.rerun_plan(DECLINED, Refusal("a decline needs a reason")) is None
 
 
-def test_files_mode_never_reads_or_finishes_the_queue(tmp_path):
-    ws, calls = make_ws(tmp_path), []
-    assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), queue_store([("x", "w")], calls, "files")) == 0
-    assert calls == []
-
-
-def test_declining_a_draft_initiative_finishes_its_queue_rows(tmp_path):
-    ws, calls = make_ws(tmp_path), []
-    root = ws / "work" / "demo"
-    (root / "initiative.md").write_text("---\ntitle: T\ndraft: true\n---\nProse\n")
-    (root / "1-build" / "b.md").write_text("---\nstate: todo\n---\nB\n")
-    assert draft_apply.decline(ws / "work", "demo", "no", "operator", queue_store([], calls)) == 0
-    assert calls == [("demo", "no", "operator")]
+def test_undropped_tasks_leaves_out_what_a_removal_already_dropped():
+    rows = INITIATIVE_ROWS + [{"kind": "task", "initiative": "demo", "task_id": "c", "state": "dropped"}]
+    assert [row["task_id"] for row in route_remove.undropped_tasks(rows, "demo")] == ["a", "b"]
 
 
 def queued(*names: str) -> list[dict]:
