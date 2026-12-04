@@ -29,7 +29,7 @@ def _facts(hard_stop=False, weekly=0.61, five=0.42, last_housekeeping_at=None, w
         **({} if review_prs is None else {"review_prs": review_prs}),
         **({} if idle_stall is None else {"idle_stall": idle_stall}),
         "limits": {"hard_stop": hard_stop, "weekly_fraction": weekly, "hard_stop_fraction": 0.9,
-                   "launch_cap": 2, "go_degraded": False, "five_hour_fraction": five,
+                   "launch_cap": 2, "five_hour_fraction": five,
                    "window_start_day": window_start_day, "window_source": five_hour_source,
                    "weekly_source": weekly_source},
         "dispatch": {"max_in_flight": 4, "live_runs": 2},
