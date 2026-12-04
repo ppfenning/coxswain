@@ -4,12 +4,17 @@
 
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
-from harness import store_queue
+from harness import store_queue, work_mirror
 from harness.cause_rule import classify_cause
+from harness.epic import _upsert_row
+from harness.epic_context import StoreRetry
+from harness.epic_triage import drop_task
 from harness.stale_base import failing_check_reason
 from harness.store_migrate import open_store
 from harness.store_write import Store
@@ -89,3 +94,40 @@ def test_a_failing_check_whose_output_prints_a_harness_marker_is_still_the_ticke
     assert classify_cause("no_work", output) == "harness"
     reason = failing_check_reason("t1", f"verify-1: pytest -q\nexit 1\n{output}")
     assert classify_cause("no_work", reason) == "ticket"
+
+
+def _file(tmp_path: Path, task: str, state: str, needs: list[str]) -> dict:
+    path = tmp_path / f"{task}.md"
+    path.write_text(f"---\nid: {task}\nstate: {state}\nneeds: [{', '.join(needs)}]\n---\n", encoding="utf-8")
+    return {"id": task, "phase": "p1", "state": state, "needs": needs, "path": str(path)}
+
+
+def _drop_ctx(store: Store):
+    fields = {"store": store, "initiative_id": "i1", "run_id": "run-1", "work_state": "files", "epoch": None,
+              "lease_name": None, "retry": StoreRetry(), "items_lock": threading.Lock()}
+    return type("Ctx", (), fields)()
+
+
+def _mirrored(store: Store, items: list[dict]) -> None:
+    for item in items:
+        _upsert_row(store, work_mirror.item_row("i1", item, "2026-01-01T00:00:00+00:00", "alice"))
+
+
+# The refusal branch of drop_task is not reachable with real doubles. Tried: no `work_items` row for t1 under work_state
+# files. `_move_task` then calls `mirror_write`, which upserts the row, and `store_queue.read` reads the same table, so
+# `_update_row` finds it and drop_task returned None, not "no store row for t1". A stale fence refuses earlier, at
+# `_move_needs` or `_move_task`, before the reason is written.
+# unknown: refusal not reachable without a seam patch
+
+
+def test_a_settled_reason_write_that_lands_keeps_the_drop_and_the_reason(tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    items = [_file(tmp_path, "t1", "ready", []), _file(tmp_path, "t2", "ready", ["t1"])]
+    _mirrored(store, items)
+
+    assert drop_task(_drop_ctx(store), items, items[0], "the checks pass") is None
+
+    assert items[0]["state"] == "dropped"
+    assert items[1]["needs"] == []
+    row = next(r for r in store_queue.read(store.conn, "i1") if r["task_id"] == "t1")
+    assert row["extra"]["settled_reason"] == "the checks pass"
