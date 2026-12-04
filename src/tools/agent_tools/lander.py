@@ -1086,9 +1086,7 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
         known = found
         title, body = f"Integrate with {parent}: resolve the conflicts", ops.rectify_body(parent, phase, known, "")
     else:
-        # A gate failure files its task whether or not the branch could be brought up: the result is not read, as it was not before.
-        lg.ensure_branch(repo, integrate, branch, fetch=True)
-        lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
+        ops.bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch)
         title, body = f"Integrate with {parent}: the gate checks fail", ops.rectify_body(parent, phase, (), detail)
     task = ports.file_rectify(initiative, phase, title, body, known)
     if task is None:
