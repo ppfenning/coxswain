@@ -15,7 +15,8 @@ from pathlib import Path
 from smoke.test_lander_lanes import _git, _in_flight, _profile_with_cartridge, _record, _repository
 
 
-def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_and_its_markers(sandbox, tmp_path):
+def _conflicted_by_main(sandbox, tmp_path):
+    """An initiative `ship` and main both add ship.txt; `cox lander once` sends it back to build. Returns (clone, origin, run)."""
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
     repo, _origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _in_flight(sandbox, repo, "app", "ship")  # the initiative adds ship.txt
@@ -23,8 +24,13 @@ def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_an
     _git(sandbox, repo, "add", "ship.txt")
     _git(sandbox, repo, "commit", "--quiet", "-m", "main: its own ship.txt")
     _git(sandbox, repo, "push", "--quiet", "origin", "main")
+    sent = sandbox.cox("lander", "once")
+    assert "integrate task integrate-rectify" in sent.stdout, sent.stdout + sent.stderr
+    return repo, _origin, sent
 
-    done = sandbox.cox("lander", "once")
+
+def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_and_its_markers(sandbox, tmp_path):
+    repo, _origin, done = _conflicted_by_main(sandbox, tmp_path)
 
     assert "ship sent back to build: integrate task integrate-rectify" in done.stdout, done.stdout + done.stderr
     text = _git(sandbox, repo, "show", "epic/ship/integrate:ship.txt")
@@ -51,17 +57,9 @@ def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_an
 
 
 def _built_integrate(sandbox, tmp_path, text: str) -> tuple[Path, str]:
-    """The conflict above, sent back by `cox lander once`, then the integrate task built with `text` in ship.txt,
+    """The conflict made by `_conflicted_by_main`, then the integrate task built with `text` in ship.txt,
     committed on its phase branch and approved at that commit in the store. (the clone, init/ship's tip before the land)."""
-    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
-    repo, _origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
-    _in_flight(sandbox, repo, "app", "ship")
-    (repo / "ship.txt").write_text("main wrote this\n", encoding="utf-8")
-    _git(sandbox, repo, "add", "ship.txt")
-    _git(sandbox, repo, "commit", "--quiet", "-m", "main: its own ship.txt")
-    _git(sandbox, repo, "push", "--quiet", "origin", "main")
-    sent = sandbox.cox("lander", "once")
-    assert "integrate task integrate-rectify" in sent.stdout, sent.stdout + sent.stderr
+    repo, _origin, _sent = _conflicted_by_main(sandbox, tmp_path)
     before = _git(sandbox, repo, "rev-parse", "init/ship").strip()
     _git(sandbox, repo, "checkout", "--quiet", "epic/ship/integrate")
     (repo / "ship.txt").write_text(text, encoding="utf-8")
