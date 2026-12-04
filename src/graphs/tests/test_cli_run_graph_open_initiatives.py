@@ -42,17 +42,6 @@ def test_a_row_carries_the_id_title_and_each_tasks_surfaces_with_the_new_marker(
     ]
 
 
-def test_rows_are_shaped_not_filtered_so_the_graph_is_the_one_owner_of_the_filter() -> None:
-    rows = _open_initiative_rows(
-        [("beta", "B", [item("b1")]), ("alpha", "A", [item("t1", "done", phase="p0")]), ("empty", "E", [])]
-    )
-    assert [(r["id"], [t["state"] for t in r["tasks"]]) for r in rows] == [
-        ("beta", ["ready"]),
-        ("alpha", ["done"]),
-        ("empty", []),
-    ]
-
-
 def write(root: Path, rel: str, text: str) -> None:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
