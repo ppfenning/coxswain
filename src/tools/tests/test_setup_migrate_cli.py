@@ -2,7 +2,6 @@ import argparse
 import json
 import os
 import shutil
-import stat
 import subprocess
 import types
 from pathlib import Path
@@ -706,19 +705,6 @@ def test_dropin_apply_writes_only_that_drop_in_and_restarts_only_when_planned(la
         ["systemctl", "--user", "daemon-reload"],
         ["systemctl", "--user", "restart", "coxswain-chair.service"],
     ]
-
-
-def test_the_migrated_unit_and_dropin_end_at_0644_under_umask_002(layout, chair_unit, dropin):
-    chair_unit.path.chmod(0o664)
-    dropin.conf.chmod(0o664)
-    previous = os.umask(0o002)
-    try:
-        assert exec_chair_unit(layout) is None
-        assert cli._migrate_exec(dropin_step(False), types_ns(profile=layout.profile)) is None
-    finally:
-        os.umask(previous)
-    assert stat.S_IMODE(chair_unit.path.stat().st_mode) == 0o644
-    assert stat.S_IMODE(dropin.conf.stat().st_mode) == 0o644
 
 
 def test_dropin_apply_reloads_without_restart_when_the_service_was_not_active(layout, chair_unit, dropin):

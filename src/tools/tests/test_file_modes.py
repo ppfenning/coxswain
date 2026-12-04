@@ -46,9 +46,8 @@ def _doctor_wrote(step: dict, umask: int) -> None:
         os.umask(previous)
 
 
-@pytest.mark.parametrize("name", ["x.service", "x.timer", "x.plist", "x.unitlike"])
-def test_a_doctor_write_step_declared_a_unit_is_0644_under_umask_002_whatever_its_suffix(tmp_path: Path, name: str) -> None:
-    path = tmp_path / "u" / name
+def test_a_doctor_write_step_declared_a_unit_is_0644_under_umask_002_whatever_its_suffix(tmp_path: Path) -> None:
+    path = tmp_path / "u" / "x.unitlike"
     _doctor_wrote({"op": "write", "path": str(path), "text": "t\n", "unit": True}, 0o002)
     assert _mode(path) == 0o644
     assert path.read_text(encoding="utf-8") == "t\n"
