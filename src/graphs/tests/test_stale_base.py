@@ -1,9 +1,15 @@
 from harness.stale_base import (
+    MISSING_TARGET_PREFIX,
     WRONG_REPOSITORY_PREFIX,
+    command_phrases,
     is_patch_empty,
+    missing_commands,
     missing_paths,
+    missing_target_reason,
+    split_by_default,
     stale_base_reason,
     ticket_paths,
+    used_commands,
     wrong_repository,
     wrong_repository_reason,
 )
@@ -44,6 +50,18 @@ def test_a_directory_prefix_of_a_tree_path_is_present():
     assert missing_paths(["src/a", "src/q"], {"src/a/mod.py"}) == ("src/q",)
 
 
+def test_missing_paths_split_by_what_the_default_branch_has():
+    default_tree = {"src/a/mod.py", "src/b/other.py"}
+    assert split_by_default(["src/z.py", "src/b/other.py", "src/a"], default_tree) == (
+        ("src/a", "src/b/other.py"),
+        ("src/z.py",),
+    )
+
+
+def test_nothing_missing_splits_to_nothing():
+    assert split_by_default([], {"src/a/mod.py"}) == ((), ())
+
+
 def test_patch_empty_is_true():
     assert is_patch_empty("node 'build' patch_empty: the scratch tree has no changes to show for it") is True
     assert is_patch_empty("patch_empty") is True
@@ -82,3 +100,49 @@ def test_the_wrong_repository_reason_names_the_paths_and_the_repository():
         "wrong repository: t1 names src/ui/a.rs, src/ui/b.rs, which belong to coxswain-dash, not this repository"
     )
     assert reason.startswith(WRONG_REPOSITORY_PREFIX)
+
+
+def test_command_phrases_keeps_backticked_program_phrases_of_two_or_more_lowercase_words():
+    body = "Add `cox worker service install` and `cox worker service install`; not `cox`, `Cox a b`, `git a b c`."
+    assert command_phrases(body) == ("cox worker service install",)
+
+
+def test_command_phrases_finds_the_commands_the_evidence_ticket_names():
+    body = "Adds `cox worker service` so `cox doctor` can check the units; run `cox runs --json` for detail."
+    assert command_phrases(body) == ("cox doctor", "cox worker service")
+
+
+def test_command_phrases_drops_a_phrase_with_a_flag_or_a_path():
+    assert command_phrases("run `cox runs --json now` or `cox a src/b.py`") == ()
+
+
+def test_missing_commands_lists_the_phrases_no_line_holds():
+    lines = ['sub.add_parser("worker service install")', "def other(): pass"]
+    assert missing_commands(["cox worker service install", "cox chair queue stop"], lines) == ("cox chair queue stop",)
+
+
+def test_missing_commands_needs_whole_words_in_order():
+    phrase = "cox worker service install"
+    assert missing_commands([phrase], ["service worker install"]) == (phrase,)
+    assert missing_commands([phrase], ["worker service installer"]) == (phrase,)
+    assert missing_commands([phrase], ["worker, then service, then install"]) == ()
+
+
+def test_missing_target_reason_starts_with_the_prefix_and_lists_files_and_commands():
+    reason = missing_target_reason("t1-probe", ["src/b.py", "src/a.py"], ["cox worker service install"])
+    assert reason.startswith(MISSING_TARGET_PREFIX)
+    assert "t1-probe" in reason
+    assert "src/a.py, src/b.py, cox worker service install" in reason
+
+
+def test_a_command_the_ticket_only_adds_is_not_a_used_command():
+    assert used_commands("Add `cox zzqx frobnicate widgets` to the installer.") == ()
+    assert used_commands("Introduces `cox a b`. Also `cox c d` (new).") == ()
+
+
+def test_a_command_the_ticket_relies_on_is_a_used_command():
+    assert used_commands("Check the units that `cox zzqx frobnicate widgets` writes.") == ("cox zzqx frobnicate widgets",)
+
+
+def test_a_command_added_in_one_sentence_and_used_in_the_next_is_used():
+    assert used_commands("Add `cox a b`. Then run `cox a b` in the doctor.") == ("cox a b",)

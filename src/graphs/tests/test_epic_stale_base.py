@@ -13,6 +13,7 @@ from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
     Runner,
     cart,
     drive,
+    git,
     initiative,
     repo,
 )
@@ -63,14 +64,49 @@ def _quarantine_of(repo, cart, tmp_path, message: str, surfaces: list[str]):
     return entry, attempt
 
 
-def test_a_patch_empty_build_whose_surface_is_absent_is_stale_base(repo, cart, tmp_path) -> None:
+def test_a_patch_empty_build_whose_surface_is_absent_is_the_ticket_s(repo, cart, tmp_path) -> None:
     # One surface exists, so the surface preflight passes; the other is missing from the level worktree.
-    surfaces = ["README.md", "src/absent_module.py"]
-    entry, attempt = _quarantine_of(repo, cart, tmp_path, "node 'build' failed: patch_empty", surfaces)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _one_task(["README.md", "src/absent_module.py"])
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-absent")
 
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "stale_base"
+    assert entry["reason"].startswith("missing target:")
     assert "src/absent_module.py" in entry["reason"]
     assert "patch_kept" not in entry
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert tuple(attempt) == ("stale_base", "ticket")
+    assert runner.builds == 1
+
+
+class LandingBuild(CountingFailingBuild):
+    """Commits `path` to the default branch of `repo` on the first build, after the phase base was cut, then fails."""
+
+    def __init__(self, message: str, repo, path: str) -> None:
+        super().__init__(message)
+        self.repo, self.path = repo, path
+
+    def run(self, *, role, **kw):
+        if role == "build" and self.builds == 0:
+            (self.repo / self.path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / self.path).write_text("landed\n", encoding="utf-8")
+            git("add", "-A", cwd=self.repo)
+            git("commit", "-qm", "land after the base was cut", cwd=self.repo)
+        return super().run(role=role, **kw)
+
+
+def test_a_patch_empty_build_whose_file_the_default_branch_gained_is_the_base_s(repo, cart, tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = LandingBuild("node 'build' failed: patch_empty", repo, "src/landed_later.py")
+    work = _one_task(["README.md", "src/landed_later.py"])
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-landed-later")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "stale_base"
+    assert entry["reason"] == f"{TASK}: the build base predates files the ticket needs: src/landed_later.py"
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
     assert tuple(attempt) == ("stale_base", "harness")
 
 
@@ -103,6 +139,67 @@ def test_a_patch_empty_build_on_another_repository_s_file_is_the_ticket_s(repo, 
     assert entry["reason"].startswith("wrong repository:")
     assert "src/ui/regatta.rs" in entry["reason"]
     assert "coxswain-dash" in entry["reason"]
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert tuple(attempt) == ("stale_base", "ticket")
+    assert runner.builds == 1
+
+
+def _command_task(body: str) -> dict:
+    return _one_task(["src/new_thing.py (new)"], body=body)
+
+
+def test_a_patch_empty_build_adding_a_command_no_file_holds_stays_no_work(repo, cart, tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = FailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Add `cox zzqx frobnicate widgets` to the installer.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-added-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "no_work"
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert attempt[0] == "no_work"
+
+
+def test_a_patch_empty_build_using_a_command_no_file_holds_is_the_ticket_s(repo, cart, tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check the units that `cox zzqx frobnicate widgets` writes.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-missing-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "stale_base"
+    assert entry["reason"].startswith("missing target:")
+    assert "cox zzqx frobnicate widgets" in entry["reason"]
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert tuple(attempt) == ("stale_base", "ticket")
+    assert runner.builds == 1
+
+
+def test_a_patch_empty_build_naming_a_command_a_tracked_file_holds_stays_no_work(repo, cart, tmp_path) -> None:
+    # check.py holds the line `import pathlib`, so the words after the program name are in a tracked file.
+    work = _command_task("Add `cox import pathlib` to the installer.")
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = FailingBuild("node 'build' failed: patch_empty")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-held-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "no_work"
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert attempt[0] == "no_work"
+
+
+def test_a_command_named_only_in_docs_is_still_missing_from_the_base(repo, cart, tmp_path) -> None:
+    (repo / "docs").mkdir()
+    (repo / "docs" / "plan.md").write_text("Later: cox zzqx frobnicate widgets.\n", encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "docs only", cwd=repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check the units that `cox zzqx frobnicate widgets` writes.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-docs-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["reason"].startswith("missing target:")
     attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
     assert tuple(attempt) == ("stale_base", "ticket")
     assert runner.builds == 1

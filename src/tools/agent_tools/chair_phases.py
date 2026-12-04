@@ -40,14 +40,18 @@ def _phase_parents(items: Sequence[Row]) -> dict[str, set[str]]:
     }
 
 
-def launchable_phases(items: Sequence[Row], land_at: str) -> dict[str, list[str]]:
+def launchable_phases(
+    items: Sequence[Row], land_at: str, foreign_states: Mapping[str, str] | None = None
+) -> dict[str, list[str]]:
     """Phase id to its ready task ids, for phases whose parent tasks are all met under `land_at`.
 
     At `initiative` a parent phase is met only once it is merged into the initiative branch, whole: every task of it
     done, dropped, or approved with the merged flag. A need inside the task's own phase is met as before.
 
     `items` are the rows of one initiative (`id`, `phase`, `state`, `merged`, `needs`). A ready task counts only when
-    its own needs are met; a need naming no row is unmet. Phases keep their first-appearance order.
+    its own needs are met; a need naming no row is unmet without `foreign_states`. With it (task id to state, for every
+    task of the store) the need is met once that task is done or dropped, or has no row left. Phases keep their
+    first-appearance order.
     """
     from core.landing import is_initiative  # lazy: core sits beside agent_tools in one venv
 
@@ -72,7 +76,16 @@ def launchable_phases(items: Sequence[Row], land_at: str) -> dict[str, list[str]
             same_phase = str(need.get("phase") or "") == str(item.get("phase") or "")
             return met(need) if same_phase or not whole_parents else on_initiative_branch(need)
 
-        return all(str(need) in by_id and one(by_id[str(need)]) for need in _needs(item))
+        def met_need(need: object) -> bool:
+            if str(need) in by_id:
+                return one(by_id[str(need)])
+            if foreign_states is None:
+                return False
+            # `foreign_states` holds every task row of the store, so an id missing from it has no row left (archived
+            # or purged): it reads as dropped, not as a need that can never be met.
+            return foreign_states.get(str(need), "dropped") in ("done", "dropped")
+
+        return all(met_need(need) for need in _needs(item))
 
     launchable = {
         phase: [

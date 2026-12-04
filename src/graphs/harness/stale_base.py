@@ -40,6 +40,13 @@ def missing_paths(named: Iterable[str], tree: Collection[str]) -> tuple[str, ...
     )
 
 
+def split_by_default(missing: Iterable[str], default_tree: Collection[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The missing paths split, sorted, as (the default branch has them, it lacks them too). A directory counts as held by a path under it."""
+    wanted = tuple(missing)
+    absent = missing_paths(wanted, default_tree)
+    return tuple(sorted(set(wanted) - set(absent))), absent
+
+
 def is_patch_empty(failure: str) -> bool:
     """True for the runner's `patch_empty` failure; `patch_outside_scratch` is a different fault."""
     return "patch_empty" in failure and "patch_outside_scratch" not in failure
@@ -66,3 +73,65 @@ def wrong_repository(missing: Iterable[str], own_key: str | None) -> str | None:
 def wrong_repository_reason(task: str, missing: Iterable[str], repo: str) -> str:
     """The quarantine reason for a ticket whose missing files all live in another repository: the ticket's fault."""
     return f"{WRONG_REPOSITORY_PREFIX} {task} names {', '.join(sorted(set(missing)))}, which belong to {repo}, not this repository"
+
+
+# The CLI a ticket's backticked commands start with.
+_PROGRAM = "cox"
+_BACKTICKED = re.compile(r"`([^`\n]+)`")
+_COMMAND_WORD = re.compile(r"[a-z][a-z0-9_-]*")
+
+
+def command_phrases(body: str) -> tuple[str, ...]:
+    """Backticked phrases of two or more lowercase words that start with the program name, sorted and unique."""
+    found = {
+        " ".join(words)
+        for words in (m.group(1).split() for m in _BACKTICKED.finditer(body))
+        if len(words) >= 2 and words[0] == _PROGRAM and all(_COMMAND_WORD.fullmatch(w) for w in words)
+    }
+    return tuple(sorted(found))
+
+
+# A sentence that opens a command with one of these words, or a `(new)` after it, adds the command: the base lacks it by design.
+_ADDING = re.compile(r"\b(?:add|adds|adding|create|creates|creating|introduce|introduces|implement|implements|new)\b", re.I)
+_SENTENCE_END = re.compile(r"[.!?;\n]\s")
+
+
+def _is_added(body: str, match: re.Match[str]) -> bool:
+    lead = _SENTENCE_END.split(body[: match.start()])[-1]
+    return bool(_ADDING.search(lead)) or body[match.end() :].startswith(" (new)")
+
+
+def used_commands(body: str) -> tuple[str, ...]:
+    """The command phrases the task uses: those with an occurrence no adding verb or `(new)` marker covers.
+
+    A phrase the ticket only adds ("Add `cox x y` to the installer") is absent from its base on purpose, so it is
+    not a missing target; a phrase the ticket relies on is.
+    """
+    phrases = set(command_phrases(body))
+    used = {
+        phrase
+        for m in _BACKTICKED.finditer(body)
+        if (phrase := " ".join(m.group(1).split())) in phrases and not _is_added(body, m)
+    }
+    return tuple(sorted(used))
+
+
+def _phrase_pattern(phrase: str) -> re.Pattern[str]:
+    words = phrase.split()[1:]
+    return re.compile(".*".join(rf"(?<![\w-]){re.escape(w)}(?![\w-])" for w in words))
+
+
+def missing_commands(phrases: Iterable[str], lines: Iterable[str]) -> tuple[str, ...]:
+    """The phrases no line holds. A line holds one when it has every word after the program name, whole and in order."""
+    source = tuple(lines)
+    return tuple(sorted({p for p in phrases if not any(_phrase_pattern(p).search(line) for line in source)}))
+
+
+# Must equal `harness.cause_rule._MISSING_TARGET_PREFIX`, which imports nothing from here.
+MISSING_TARGET_PREFIX = "missing target:"
+
+
+def missing_target_reason(task: str, paths: Iterable[str], commands: Iterable[str]) -> str:
+    """The quarantine reason for a ticket that names files or commands the base lacks: the ticket's fault."""
+    named = (*sorted(set(paths)), *sorted(set(commands)))
+    return f"{MISSING_TARGET_PREFIX} {task} names {', '.join(named)}, which the build base does not have"

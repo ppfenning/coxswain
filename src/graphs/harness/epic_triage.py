@@ -21,6 +21,7 @@ from harness.epic_context import Ctx, git_in
 from harness.epic_execute import execute_cleared
 from harness.epic_records import (
     Execution,
+    default_branch_paths,
     epic_log,
     fence_reason,
     frontmatter_key_lines,
@@ -35,7 +36,7 @@ from harness.epic_types import EpicItem, Quarantine, as_list, as_mapping
 from harness.gate import apply_arm_for
 from harness.phase_remote import Kind, fetch_branch
 from harness.resume import write_atomic
-from harness.stale_base import missing_paths, ticket_paths
+from harness.stale_base import missing_commands, missing_paths, split_by_default, ticket_paths, used_commands
 
 
 def _frontmatter_block(body: str) -> str | None:
@@ -649,13 +650,50 @@ def quarantine_missing_merges(
     )
 
 
-def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> tuple[str, ...]:
-    """Ticket files absent from the level worktree's head; empty when its tracked paths cannot be read."""
-    ok, listing = git_in("-C", str(ctx.phase_worktree(phase)), "ls-tree", "-r", "--name-only", "HEAD")
-    if not ok:
+class StaleBaseMissing(NamedTuple):
+    """What an empty build's ticket names that the base lacks.
+
+    `paths` are files the default branch has, so a rebuild on a fresh base fixes them; `absent_upstream` are files
+    the default branch lacks too, and `commands` are backticked commands the base lacks. Both are the ticket's fault.
+    """
+
+    paths: tuple[str, ...] = ()
+    commands: tuple[str, ...] = ()
+    absent_upstream: tuple[str, ...] = ()
+
+
+# Prose names a command without defining it, so docs, markdown and tests never make a command read as present.
+_NOT_CODE = (":(exclude)docs", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/*.md")
+
+
+def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
+    """Edge. The body's used command phrases no tracked code line of the head holds; empty when the lines cannot be read."""
+    phrases = used_commands(body)
+    if not phrases:
         return ()
-    named = ticket_paths([str(s) for s in as_list(item.get("surfaces"))], str(item.get("body") or ""))
-    return missing_paths(named, listing.splitlines())
+    words = sorted({p.split()[-1] for p in phrases})
+    ok, found = git_in(
+        "-C", worktree, "grep", "-h", "-I", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD", "--", ".", *_NOT_CODE
+    )
+    # `git grep` exits 1 with no output when nothing matches; any output on failure is an error, not an absence.
+    if not ok and found:
+        return ()
+    return missing_commands(phrases, found.splitlines())
+
+
+def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> StaleBaseMissing:
+    """Ticket files and commands absent from the level worktree's head; empty when its tracked paths cannot be read."""
+    worktree = str(ctx.phase_worktree(phase))
+    ok, listing = git_in("-C", worktree, "ls-tree", "-r", "--name-only", "HEAD")
+    if not ok:
+        return StaleBaseMissing()
+    body = str(item.get("body") or "")
+    named = ticket_paths([str(s) for s in as_list(item.get("surfaces"))], body)
+    lacking = missing_paths(named, listing.splitlines())
+    upstream = default_branch_paths(ctx) if lacking else None
+    # An unreadable default branch leaves every path with the base, so the free harness retry survives.
+    present, absent = split_by_default(lacking, upstream) if upstream is not None else (lacking, ())
+    return StaleBaseMissing(present, _absent_commands(worktree, body), absent)
 
 
 def invoke_failure_kind(failure: str) -> Literal["infra", "no_work"]:
