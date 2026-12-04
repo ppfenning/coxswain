@@ -1076,6 +1076,8 @@ def run_phase_tasks(
                 **test_database,
                 "lint_fixed": build.get("lint_fixed", False),
                 "lint_fix_checks": build.get("lint_fix_checks", []),
+                "smoke_timings_added": build.get("smoke_timings_added", False),
+                "smoke_timings_note": build.get("smoke_timings_note", ""),
                 "build_budget_source": budget_sources.get(task),
                 **refix,
             }
