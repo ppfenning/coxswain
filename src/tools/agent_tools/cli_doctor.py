@@ -803,6 +803,17 @@ def _doctor_pacing_rows(profile: dict | None) -> list[dict]:
     return []
 
 
+def _doctor_pacing_policy_rows(profile: dict | None) -> list[dict]:
+    """Edge. The cartridge's declared pacing against `policy.pacing.json` in the runs dir. Nothing without a profile."""
+    from agent_tools import chair_capacity
+
+    if profile is None:
+        return []
+    runs_dir, _ = _dash_dirs(None, None, profile)
+    on_file = chair_capacity.pacing_file(runs_dir) if (Path(runs_dir) / "policy.pacing.json").is_file() else None
+    return [doctor.pacing_policy_row(chair_capacity.cartridge_pacing_only(profile) or None, on_file)]
+
+
 def _setup_doctor(a: argparse.Namespace) -> int:
     """Edge. With `--host`, the host's doctor over ssh. Else this machine's, with the units' env file loaded under any
     variable the process lacks, so a hand run in an ssh shell judges what the units would see. `--json` keeps stdout
@@ -840,6 +851,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_smoke_postgres_rows(fix=fix, out=out),
         *_doctor_log_rows(profile, fix=fix, out=out),
         *_doctor_pacing_rows(profile),
+        *_doctor_pacing_policy_rows(profile),
     ]
     rc = doctor.exit_code(rows)
     # Informational: outside rows, so outside rc. Reuses the text the facts already read.
