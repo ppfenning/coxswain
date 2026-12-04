@@ -61,18 +61,18 @@ def test_merge_pacing_source_is_default_when_the_merged_stop_is_not_a_number() -
 
 def test_pacing_notes_one_literal_call_per_rule() -> None:
     stop = "weekly_hard_stop_fraction"
-    assert chair_cap.pacing_notes({stop: 0.98}, {stop: 0.98}, {stop: 0.98}) == []
-    assert chair_cap.pacing_notes({stop: 0.98}, {}, {stop: 0.98}) == []
-    assert chair_cap.pacing_notes({stop: 0.98}, {stop: 0.93}, {stop: 0.98}) == [
+    assert chair_cap.pacing_notes({stop: 0.98}, {stop: 0.98}, 0.98) == []
+    assert chair_cap.pacing_notes({stop: 0.98}, {}, 0.98) == []
+    assert chair_cap.pacing_notes({stop: 0.98}, {stop: 0.93}, 0.98) == [
         "weekly_hard_stop_fraction: cartridge 0.98 wins over policy.pacing.json 0.93",
     ]
-    assert chair_cap.pacing_notes({}, {stop: 0.98}, {stop: 0.98}) == [
+    assert chair_cap.pacing_notes({}, {stop: 0.98}, 0.98) == [
         "weekly_hard_stop_fraction 0.98 comes from policy.pacing.json alone, the cartridge does not declare it",
     ]
-    assert chair_cap.pacing_notes({stop: "98%"}, {}, {stop: 0.93}) == [
+    assert chair_cap.pacing_notes({stop: "98%"}, {}, 0.93) == [
         "weekly_hard_stop_fraction '98%' in the cartridge is not a number, so the verdict enforces 0.93",
     ]
-    assert chair_cap.pacing_notes({stop: "98%"}, {stop: 0.95}, {stop: 0.93}) == [
+    assert chair_cap.pacing_notes({stop: "98%"}, {stop: 0.95}, 0.93) == [
         "weekly_hard_stop_fraction '98%' in the cartridge is not a number, so the verdict enforces 0.93",
     ]
 

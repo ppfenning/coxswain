@@ -85,20 +85,23 @@ def merge_pacing(declared: Mapping[str, object], file: Mapping[str, object]) -> 
     return merged, "cartridge" if WEEKLY_STOP_KEY in declared else "file"
 
 
-def pacing_notes(declared: Mapping[str, object], file: Mapping[str, object], resolved: Mapping[str, object]) -> list[str]:
+def pacing_notes(declared: Mapping[str, object], file: Mapping[str, object], enforced: float) -> list[str]:
     """Why the pacing policy in effect is not what the cartridge declares: a declared weekly stop that is not a number
-    (`resolved` holds the value the verdict enforces instead), a file value the cartridge overrides, and a weekly stop
-    only the file holds."""
+    (`enforced` is the weekly stop the verdict enforces instead), a file value the cartridge overrides, and a weekly
+    stop only the file holds."""
     unread = WEEKLY_STOP_KEY in declared and not is_number(declared[WEEKLY_STOP_KEY])
-    notes = [
+    unread_note = [
         f"{WEEKLY_STOP_KEY} {declared[WEEKLY_STOP_KEY]!r} in the cartridge is not a number, "
-        f"so the verdict enforces {resolved.get(WEEKLY_STOP_KEY)!r}",
+        f"so the verdict enforces {enforced!r}",
     ] if unread else []
-    ignored = [k for k in drift(declared, file) if k in file and not (unread and k == WEEKLY_STOP_KEY)]
-    notes += [f"{k}: cartridge {declared[k]!r} wins over policy.pacing.json {file[k]!r}" for k in ignored]
-    if WEEKLY_STOP_KEY in file and WEEKLY_STOP_KEY not in declared:
-        notes.append(f"{WEEKLY_STOP_KEY} {file[WEEKLY_STOP_KEY]!r} comes from policy.pacing.json alone, the cartridge does not declare it")
-    return notes
+    ignored_notes = [
+        f"{k}: cartridge {declared[k]!r} wins over policy.pacing.json {file[k]!r}"
+        for k in drift(declared, file) if k in file and not (unread and k == WEEKLY_STOP_KEY)
+    ]
+    file_only_note = [
+        f"{WEEKLY_STOP_KEY} {file[WEEKLY_STOP_KEY]!r} comes from policy.pacing.json alone, the cartridge does not declare it",
+    ] if WEEKLY_STOP_KEY in file and WEEKLY_STOP_KEY not in declared else []
+    return [*unread_note, *ignored_notes, *file_only_note]
 
 
 def extends_of(text: str | None) -> list[str]:

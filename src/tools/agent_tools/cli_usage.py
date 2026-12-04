@@ -6,11 +6,11 @@ import argparse
 import dataclasses
 import datetime
 import json
-import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from agent_tools import chair_cap
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_lazy import chair_capacity, pacing, route, run_store, usage_meter, usage_window
 
@@ -30,13 +30,8 @@ def _resolved_gate_level(runs_dir: Path) -> str:
     return level if level in _GATE_LEVELS else "ticket"
 
 
-def _is_number(value: object) -> bool:
-    """A finite int or float; a bool, NaN or Infinity is not one."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
 def _number_or(raw: object, default: float) -> float:
-    return float(raw) if _is_number(raw) else default
+    return float(raw) if chair_cap.is_number(raw) else default
 
 
 def _weekly_pace_lanes(
@@ -44,7 +39,7 @@ def _weekly_pace_lanes(
 ) -> tuple[tuple[float, float], ...]:
     """`raw` as pairs if it is a list of two-number lists, so `[]` is `()`: no throttling. Else `default` whole."""
     ok = isinstance(raw, list) and all(
-        isinstance(pair, list) and len(pair) == 2 and all(_is_number(n) for n in pair) for pair in raw
+        isinstance(pair, list) and len(pair) == 2 and all(chair_cap.is_number(n) for n in pair) for pair in raw
     )
     return tuple((float(a), float(b)) for a, b in raw) if ok else default
 
@@ -57,8 +52,6 @@ def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object]) -> pa
     A key omitted or malformed falls back to the matching `DEFAULT_POLICY` field; a malformed ladder falls back whole.
     The file's `max_in_flight` is not a `Policy` field: `chair run` reads it as its lane cap after the team
     cartridge's (`chair_max_in_flight`, 3 when absent)."""
-    from agent_tools import chair_cap
-
     default = usage_window.DEFAULT_POLICY
     raw: dict[str, Any]  # values stay as the file or cartridge gave them; `_number_or` falls back on a malformed one
     raw, _ = chair_cap.merge_pacing(chair_capacity.declared_pacing(profile), chair_capacity.pacing_file(runs_dir))

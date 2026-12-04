@@ -788,8 +788,8 @@ def _doctor_pacing_rows(profile: dict | None) -> list[dict]:
         return []
     declared = chair_capacity.declared_pacing(profile)
     runs_dir, _ = _dash_dirs(None, None, profile)
-    resolved = {chair_cap.WEEKLY_STOP_KEY: _resolved_pacing_policy(runs_dir, profile).weekly_hard_stop_fraction}
-    notes = chair_cap.pacing_notes(declared, chair_capacity.pacing_file(runs_dir), resolved)
+    enforced = _resolved_pacing_policy(runs_dir, profile).weekly_hard_stop_fraction
+    notes = chair_cap.pacing_notes(declared, chair_capacity.pacing_file(runs_dir), enforced)
     if notes:
         return [{"check": "pacing", "ok": True, "warn": True,
                  "detail": f"the pacing policy in effect is not the cartridge's ({'; '.join(notes)}); declare a readable value in the cartridge, then update or delete policy.pacing.json"}]
