@@ -182,6 +182,9 @@ def launch_plan(
     phase: str | None = None,
     cartridge_sha: str | None = None,
     stub: str | None = None,
+    tier_ceiling: str | None = None,
+    effort_ceiling: str | None = None,
+    fit_ceilings: bool = False,
 ) -> list[list[str]]:
     """The argv that `launch_on_host` runs in order: the rsync push, then, when `cartridges` is given, a mirroring
     rsync push of that directory (a path relative to the chair's workspace) and an rsync check that it now matches,
@@ -203,6 +206,7 @@ def launch_plan(
     to the same relative path under the host workspace, with the chair's `stub` initiative.md beside it when one is
     given, and the last starts `route launch decompose` on it.
     A `chair_courier` destination is set as COX_CHAIR_COURIER in the environment of that last command.
+    A `tier_ceiling` or `effort_ceiling` is passed to that last command; `fit_ceilings` adds `--fit-ceilings`, so only the chair's verdict is fitted on the host.
     With a `cartridge_sha` (the chair published its cartridges to the store) nothing is copied for them: the two
     rsync steps give way to one ssh step, after the harness sync so the host's `cox` knows the command, in which
     the host writes that snapshot itself."""
@@ -219,13 +223,23 @@ def launch_plan(
         # before its own cartridge (`queue_rows.launch_lane_model`).
         rsync_step = rsync_file_argv(intake, place(workspace), [stub] if stub is not None else [])
         launch_step = ssh_argv(
-            host.ssh, decompose_launch_argv(f"{workspace}/{intake}", initiative, run_id, label, chair_courier=chair_courier)
+            host.ssh,
+            decompose_launch_argv(
+                f"{workspace}/{intake}", initiative, run_id, label, chair_courier=chair_courier,
+                tier_ceiling=tier_ceiling, effort_ceiling=effort_ceiling, fit_ceilings=fit_ceilings,
+            ),
         )
     elif graph == "epic":
         # The local work/<initiative> is the source: a ticket moved or dropped here must not linger on the lane host,
         # where a second copy of one id fails the run's DAG check.
         rsync_step = rsync_push_argv(src, place(remote_dir), mirror=True)
-        launch_step = ssh_argv(host.ssh, launch_argv(remote_dir, run_id, label, phase, chair_courier=chair_courier))
+        launch_step = ssh_argv(
+            host.ssh,
+            launch_argv(
+                remote_dir, run_id, label, phase, chair_courier=chair_courier,
+                tier_ceiling=tier_ceiling, effort_ceiling=effort_ceiling, fit_ceilings=fit_ceilings,
+            ),
+        )
     else:
         raise ValueError(f"unknown graph {graph!r}: a remote launch plan covers epic and decompose")
     fetch_steps = (
@@ -317,6 +331,9 @@ def launch_on_host(
     phase: str | None = None,
     cartridge_sha: str | None = None,
     stub: str | None = None,
+    tier_ceiling: str | None = None,
+    effort_ceiling: str | None = None,
+    fit_ceilings: bool = False,
 ) -> dict | LaunchError:
     """`preflight` is a refusal line from a check made before anything is copied; None lets the launch go on.
     `tools` are the executables the repo's checks run: one `probe` of the host's lane PATH, before the copy, refuses
@@ -359,6 +376,7 @@ def launch_on_host(
         home=home, host_checkouts=host_checkouts, harness_head=harness_head, repo_head=repo_head, base=base,
         harness_base=harness_base, graph=graph, intake=intake, cartridges=cartridges,
         chair_courier=courier_ssh_of(profile), phase=phase, cartridge_sha=cartridge_sha, stub=stub,
+        tier_ceiling=tier_ceiling, effort_ceiling=effort_ceiling, fit_ceilings=fit_ceilings,
     )
     rsync_argv, ssh_cmd = plan[0], plan[-1]
     pushed = run(rsync_argv)
