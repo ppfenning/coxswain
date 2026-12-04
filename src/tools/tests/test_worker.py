@@ -315,6 +315,16 @@ def test_a_revise_rounds_revision_that_did_not_roll_up_says_why_from_the_ended_r
     assert worker.lane_facts(rows, rolled, "p1", (1, "approve"), [], "r2", "", "p1-rev-1", failed).revision == ""
 
 
+def test_a_task_no_run_rolled_up_carries_its_last_failure_of_the_ended_run_into_the_reason():
+    rows = [{"kind": "task", "task_id": t, "phase": "p1", "state": "ready"} for t in ("t1", "t2", "t3")]
+    rolled = [{"phase": "p1", "task_id": "t1"}]
+    ran = [{"task_id": "t1", "kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "an old one"}},
+           {"task_id": "t2", "kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "patch_empty: x"}}]
+    facts = worker.lane_facts(rows, rolled, "p1", None, [], "r2", run_rows=ran)
+    assert facts.failures == (("t2", "build failed: patch_empty: x"),)
+    assert worker.lane_verdict(_claim(), facts).reason == "tasks not rolled up: t2: build failed: patch_empty: x; t3"
+
+
 def _smoke(run: str, ok: int, sha: str = "a1", reason: str = "", fault: bool = False) -> dict[str, object]:
     return {"run_id": run, "ok": ok, "verdict": "passed" if ok else "failed", "subject_sha": sha,
             "result_json": {"tip": sha, "reason": reason, "harness_fault": fault}}

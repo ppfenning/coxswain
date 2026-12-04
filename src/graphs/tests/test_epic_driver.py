@@ -57,7 +57,6 @@ from harness.epic import (
     unreached_warning,
     waiting_tasks,
 )
-from harness.epic_batch import name_unmerged_tasks
 from harness.resume import load_result, save_result
 from harness.store_lease import acquire, release
 from harness.store_migrate import open_store
@@ -1795,51 +1794,6 @@ def test_a_failing_repo_declared_check_quarantines_naming_it(repo, cart, tmp_pat
     quarantined = result["quarantined"]
     reason = next(q["reason"] for q in quarantined if q["id"] == "t1-probe")
     assert "configured check failed" in reason and "false" in reason
-
-
-def test_the_phase_reason_carries_the_quarantined_tasks_own_failure_line(repo, cart, tmp_path) -> None:
-    (repo / ".agent-checks").write_text("false tests/test_x.py\n", encoding="utf-8")
-    runner = Runner({"t1-probe": new_file_patch("t1-probe.txt")}, verdicts={"p1-foundations": GOAL_UNMET})
-    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
-    phase = result["phases"][0]
-    assert phase["status"] == "partial"
-    assert "t1-probe: configured check failed: false tests/test_x.py" in phase["reason"]
-
-
-def test_the_phase_reason_carries_the_refusal_of_work_the_merge_did_not_keep(repo, cart, tmp_path) -> None:
-    """The default ref is the phase branch itself, so a merge into it can never leave it ahead of that ref."""
-    phase_branch = "epic/demo-initiative/p1-foundations"
-    git("branch", phase_branch, "main", cwd=repo)
-    result, _ = drive(repo, cart, tmp_path, work=initiative(two_phases=False), base=phase_branch)
-    phase = result["phases"][0]
-    assert phase["status"] == "partial"
-    assert "t1-probe: work not on a surviving branch: the merge added nothing to the phase branch" in phase["reason"]
-
-
-def test_name_unmerged_tasks_takes_the_line_from_record_then_entry_then_attempt() -> None:
-    entry = {"id": "t1", "grain": "task", "reason": "entry reason"}
-    attempt = {"attempts": [{"reason": "old"}, {"reason": "attempt reason"}]}
-    named = name_unmerged_tasks(
-        "partial",
-        [
-            {"id": "t1", "merged": False, "quarantine": "record text", **attempt},
-            {"id": "t2", "merged": False},
-            {"id": "t3", "merged": False, **attempt},
-            {"id": "t4", "merged": False, "quarantine": "first line\nsecond line"},
-            {"id": "t5", "merged": False, "quarantine": "x" * 300},
-            {"id": "t6", "merged": True, "quarantine": "merged task"},
-            {"id": "t7", "merged": False, "quarantine": ""},
-        ],
-        [entry, {"id": "t2", "grain": "task", "reason": "entry reason"}],
-    )
-    assert named == (
-        "partial: t1: record text; t2: entry reason; t3: attempt reason; t4: first line; "
-        f"t5: {'x' * 200}; t7: no failure recorded"
-    )
-
-
-def test_name_unmerged_tasks_leaves_a_reason_with_no_unmerged_task_unchanged() -> None:
-    assert name_unmerged_tasks("every task was done", [{"id": "t1", "merged": True}], []) == "every task was done"
 
 
 def test_a_build_budget_under_the_cap_reaches_the_build_call(repo, cart, tmp_path) -> None:

@@ -24,7 +24,6 @@ from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_faul
 from harness.digest import build_digest
 from harness.epic_batch import (
     build_batch,
-    name_unmerged_tasks,
     phase_status,
     quarantine_task,
     record_task_cause,
@@ -1364,17 +1363,8 @@ def run_phase_tasks(
         branch=branch,
         land_at=ctx.land_at,
     )
-    if record["status"] == "complete" and any(t.get("status") == "quarantined" for t in record["task_records"]):
-        # A task quarantined after its merge (its work is not kept) is not in the stored rows `phase_status` reads.
-        record["status"], reason = "partial", "a task in the phase is quarantined"
     if reason:
-        attempts_of = {str(item["id"]): item.get("attempts") or [] for item in all_ready}
-        record.setdefault(
-            "reason",
-            name_unmerged_tasks(
-                reason, [{**t, "attempts": attempts_of.get(str(t["id"]), [])} for t in record["task_records"]], quarantined
-            ),
-        )
+        record.setdefault("reason", reason)
 
     # The level gate: once per assembled level, after the status is known and before any review PR opens.
     # It covers the level as merged. The optional style_pass trim below runs later and is not re-checked here.

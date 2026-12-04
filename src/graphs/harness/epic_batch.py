@@ -356,41 +356,8 @@ def phase_status(
     if not verdict.get("goal_met"):
         return "partial", str(verdict.get("reasoning") or "the phase goal was not met")
     if not landed:
-        unmerged = [
-            str(item["id"])
-            for item in items
-            if item.get("phase") == phase and item.get("state") not in ("done", "dropped") and not item.get("merged")
-        ]
-        named = f" (unmerged: {', '.join(unmerged)})" if unmerged else ""
-        return "partial", f"the goal is met, but nothing was merged into {branch}{named}"
+        return "partial", f"the goal is met, but nothing was merged into {branch}"
     return "complete", ""
-
-
-NO_FAILURE_RECORDED = "no failure recorded"
-
-
-def name_unmerged_tasks(
-    reason: str, task_records: Sequence[Mapping[str, object]], quarantined: Sequence[Mapping[str, object]]
-) -> str:
-    """`reason` plus one `<task>: <last failure line>` clause per task that is not merged.
-
-    The line is the task record's quarantine text, else its quarantine entry's reason, else its last attempt's
-    reason; one line of at most 200 characters, and `no failure recorded` when there is none.
-    """
-
-    def failure_line(record: Mapping[str, object]) -> str:
-        entry_reason = next(
-            (q.get("reason") for q in quarantined if q.get("id") == record["id"] and q.get("grain") == "task"), None
-        )
-        attempts = as_list(record.get("attempts"))
-        last_attempt = as_mapping(attempts[-1]).get("reason") if attempts else None
-        text = next((str(t) for t in (record.get("quarantine"), entry_reason, last_attempt) if t and one_line(str(t))), "")
-        return one_line(text) or NO_FAILURE_RECORDED
-
-    # A task merged and then quarantined (its merge added nothing) is not kept work, so it is named too.
-    kept = [r for r in task_records if r.get("merged") and r.get("status") != "quarantined"]
-    clauses = [f"{r['id']}: {failure_line(r)}" for r in task_records if r not in kept]
-    return f"{reason}: {'; '.join(clauses)}" if clauses else reason
 
 
 def _finding_entries(result: Mapping[str, object], chunk: Mapping[str, object]) -> list[tuple[str, str]]:
