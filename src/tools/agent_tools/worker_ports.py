@@ -499,3 +499,13 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
 def status(conn: Connection) -> tuple[list[dict[str, object]], list[dict[str, object]], str]:
     """Edge. The queue, the registry and the store's time, as `cox worker status` shows them."""
     return store_phases.list_rows(conn), store_phases.list_workers(conn), store_phases.store_now(conn)
+
+
+def read_workers(runs_dir: Path) -> tuple[list[dict[str, object]], str]:
+    """Edge, read-only. The worker rows and the store's `now`, on a store that is checked, never migrated. Raises when
+    the store cannot be read: each reader picks its own fallback."""
+    store = Store(runs_dir, migrate=False)
+    try:
+        return store.call(lambda conn: (store_phases.list_workers(conn), store_phases.store_now(conn)))
+    finally:
+        store.close()
