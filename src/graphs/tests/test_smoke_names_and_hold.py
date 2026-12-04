@@ -50,6 +50,15 @@ def test_an_approve_over_a_failed_smoke_is_held_as_a_revise_naming_the_failing_t
 
 def test_a_passed_smoke_or_another_verdict_is_left_as_it_is():
     approve, revise = {"verdict": "approve"}, {"verdict": "revise", "reason": "x"}
+    quarantine = {"verdict": "quarantine", "reason": "y"}
     assert review_loop.held_by_smoke(approve, {"verdict": "passed"}) == approve
     assert review_loop.held_by_smoke(approve, {}) == approve
-    assert review_loop.held_by_smoke(revise, {"verdict": "failed"}) == revise
+    assert review_loop.held_by_smoke(revise, {"verdict": "passed"}) == revise
+    assert review_loop.held_by_smoke(revise, {}) == revise
+    assert review_loop.held_by_smoke(quarantine, {"verdict": "failed"}) == quarantine
+
+
+def test_a_revise_over_a_failed_smoke_keeps_its_reason_and_gains_the_red_tests():
+    red = {"verdict": "failed", "checks": [{"failed_tests": ["a.py::t1", "b.py::t2"]}]}
+    held = review_loop.held_by_smoke({"verdict": "revise", "reason": "rename it"}, red)
+    assert held == {"verdict": "revise", "reason": "rename it", "smoke_failed": ["a.py::t1", "b.py::t2"]}

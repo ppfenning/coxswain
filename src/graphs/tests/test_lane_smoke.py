@@ -128,11 +128,19 @@ def test_a_smoke_over_three_times_its_usual_duration_is_slow_and_one_with_no_his
     assert lane_smoke.slow(1464.42, 240.0) is True
     assert lane_smoke.slow(700.0, 240.0) is False
     assert lane_smoke.slow(1464.42, 0.0) is False
-    rows = [{"ok": 1, "result_json": {"host": "host-a", "duration_s": d}} for d in (200.0, 240.0, 280.0)]
-    rows += [{"ok": 0, "result_json": {"host": "host-a", "duration_s": 9999.0}},
-             {"ok": 1, "result_json": {"host": "host-b", "duration_s": 9999.0}},
-             {"ok": 1, "result_json": {"host": "host-a", "duration_s": 1.0, "reused_from": "r1"}}]
+    rows = [{"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": d}} for d in (200.0, 240.0, 280.0)]
+    rows += [{"ok": 0, "result_json": {"host": "host-a", "reusable": True, "duration_s": 9999.0}},
+             {"ok": 1, "result_json": {"host": "host-b", "reusable": True, "duration_s": 9999.0}},
+             {"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": 1.0, "reused_from": "r1"}}]
     assert lane_smoke.usual_s(rows, "host-a") == 240.0
     assert lane_smoke.usual_s([], "host-a") == 0.0
     row = lane_smoke.result_json("abc", [], "host-a", lane_smoke.outcome([PASS]), [PASS], duration_s=1464.42, usual=240.0)
     assert (row["slow"], row["duration_s"], row["usual_s"]) == (True, 1464.42, 240.0)
+
+
+def test_the_usual_time_ignores_passes_that_only_skipped_or_went_flaky():
+    real = [{"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": d}} for d in (230.0, 250.0)]
+    skipped = [{"ok": 1, "result_json": {"host": "host-a", "reusable": False, "duration_s": d}} for d in (4.0, 5.0, 6.0)]
+    assert lane_smoke.usual_s([*skipped, *real], "host-a") == 240.0
+    assert lane_smoke.usual_s(skipped, "host-a") == 0.0
+    assert lane_smoke.slow(240.0, lane_smoke.usual_s(skipped, "host-a")) is False

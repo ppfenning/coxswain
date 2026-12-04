@@ -82,11 +82,12 @@ def slow(duration_s: float, usual: float) -> bool:
 
 
 def usual_s(rows: Sequence[Mapping[str, object]], host: str) -> float:
-    """The median `duration_s` of the passed smokes `host` ran in `rows` (stored `smoke` rows, of any phase); 0 with none. A reused
-    row ran nothing, and a row that recorded no duration says nothing."""
+    """The median `duration_s` of the full passed smokes `host` ran in `rows` (stored `smoke` rows, of any phase); 0 with
+    none. A reused row ran nothing, a row that recorded no duration says nothing, and a pass that is not `reusable` only
+    skipped (a docker-less run that ends in seconds) or went flaky, so it is no measure of a real run."""
     seen = [float(d) for r in rows
             if r.get("ok") in (1, True) and isinstance(res := r.get("result_json"), Mapping)
-            and res.get("host") == host and not res.get("reused_from")
+            and res.get("host") == host and res.get("reusable") is True and not res.get("reused_from")
             and isinstance(d := res.get("duration_s"), int | float) and d > 0]
     return statistics.median(seen) if seen else 0.0
 

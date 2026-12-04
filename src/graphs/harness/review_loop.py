@@ -169,16 +169,25 @@ def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, pr
 
 
 def held_by_smoke(result: Mapping[str, object], smoke: Mapping[str, object]) -> Mapping[str, object]:
-    """The review `result` with an `approve` turned into a `revise` naming the failing tests when the round's `smoke`
-    (`phase_lane._smoke_at`) failed: a model's verdict does not override a deterministic failing test. Any other
-    verdict, and any other smoke, leaves `result` as it is."""
-    if result.get("verdict") != "approve" or smoke.get("verdict") != "failed":
+    """The review `result` over a failed `smoke` (`phase_lane._smoke_at`): an `approve` is turned into a `revise` naming
+    the failing tests, since a model's verdict does not override a deterministic failing test; a `revise` keeps its
+    verdict and reason and gains `smoke_failed`, so its revision body (`revision_task`) names the red tests beside the
+    reviewer's findings. Any other verdict, and any other smoke, leaves `result` as it is."""
+    verdict = result.get("verdict")
+    if verdict not in ("approve", "revise") or smoke.get("verdict") != "failed":
         return result
-    checks = [c for c in cast("list[object]", smoke.get("checks") or []) if isinstance(c, Mapping)]
-    tests = [str(t) for c in checks for t in cast("list[object]", c.get("failed_tests") or [])]
+    tests = _red_tests(smoke)
+    if verdict == "revise":
+        return {**result, "smoke_failed": tests}
     named = ", ".join(tests) if tests else "see the smoke row"
     return {**result, "verdict": "revise", "smoke_failed": tests,
             "reason": f"the phase smoke is red at this tip, so the approve is held: {named}"}
+
+
+def _red_tests(smoke: Mapping[str, object]) -> list[str]:
+    """The test ids the failed checks of a `smoke` result name (`failed_tests`), in check order."""
+    checks = [c for c in cast("list[object]", smoke.get("checks") or []) if isinstance(c, Mapping)]
+    return [str(t) for c in checks for t in cast("list[object]", c.get("failed_tests") or [])]
 
 
 def revision_id(phase: str, number: int) -> str:

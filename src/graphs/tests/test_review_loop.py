@@ -167,3 +167,12 @@ def test_a_held_approve_with_findings_still_tells_the_builder_which_tests_are_re
     body = str(review_loop.revision_task(1, dict(held))["body"])
     assert "make these tests pass: smoke/a.py::t1, smoke/b.py::t2" in body
     assert "- lib/a.py: rename the helper" in body
+
+
+def test_a_revise_over_a_red_smoke_still_tells_the_builder_which_tests_are_red():
+    revise = {"phase": "p1", "verdict": "revise", "reason": "rename the helper",
+              "review": {"findings": [{"detail": "rename the helper", "file": "lib/a.py"}]}}
+    red = {"verdict": "failed", "checks": [{"failed_tests": ["smoke/a.py::t1"]}]}
+    body = str(review_loop.revision_task(1, dict(review_loop.held_by_smoke(revise, red)))["body"])
+    assert "make these tests pass: smoke/a.py::t1" in body
+    assert "- lib/a.py: rename the helper" in body
