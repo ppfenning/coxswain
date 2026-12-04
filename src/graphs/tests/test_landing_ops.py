@@ -373,6 +373,19 @@ def test_integrate_base_names_the_conflict_holds_when_none_is_left_and_reports_a
     assert why == "origin refused epic/i/integrate, the conflicted base of the rectify task: rejected"
 
 
+def test_integrate_base_names_every_path_the_merge_marked_even_when_the_caller_knew_only_some(repo):  # noqa: F811
+    cut(repo, "init/i", "main")
+    commit(repo, "init/i", "shared.txt", "one\nTWO from the initiative\nthree\n")
+    commit(repo, "init/i", "other.txt", "one\nTWO from the initiative\nthree\n")
+    commit(repo, "main", "shared.txt", "one\nTWO from the parent\nthree\n")
+    commit(repo, "main", "other.txt", "one\nTWO from the parent\nthree\n")
+    found = ops.integrate_base(
+        repo, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="main",
+        paths=["other.txt"], publish=None,
+    )
+    assert found == (["other.txt", "shared.txt"], "")
+
+
 def test_bring_integrate_up_cuts_from_the_tip_and_says_why_it_could_not(repo):  # noqa: F811
     cut(repo, "init/i", "main")
     assert ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/integrate", branch="init/i") is None

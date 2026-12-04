@@ -370,11 +370,15 @@ def parent_ref_of(repo: Path, parent: str) -> str:
 def _level_checks(ports: Ports, repo: Path, record: lr.LandingRecord, phase: str,
                   source: str | None = None) -> lg.Checks | None:
     """Level checks for the merged tree, only when the merge joins the phase with work it has not seen. `source` is the
-    ref the merge takes (None: the local phase branch); the gate is the record's model's (`level_gate`)."""
-    if lg.is_ancestor(repo, record_text(record, "branch"), source or ops.phase_branch(record_text(record, "initiative"), phase)):
-        return None
+    ref the merge takes (None: the local phase branch); the gate is the record's model's (`level_gate`).
+
+    The `integrate` phase is cut from the initiative tip, so it always holds it; it is still scanned for the conflict
+    markers its builder may have left, under the same scan the epic run's own merge uses."""
+    integrate = phase == lr.INTEGRATE_PHASE
+    held = lg.is_ancestor(repo, record_text(record, "branch"), source or ops.phase_branch(record_text(record, "initiative"), phase))
     gate = level_gate(lr.record_lane_model(record))
-    return lambda tree: ports.checks(repo, tree, gate)
+    checks: lg.Checks | None = None if held else (lambda tree: ports.checks(repo, tree, gate))
+    return ops.integrate_scan(ports.conn, record_text(record, "initiative"), checks) if integrate else checks
 
 
 # -- the lander's copy of the initiative branch -------------------------------------------------------------------
@@ -1055,6 +1059,12 @@ def _open_pr(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], meta:
     return lander_pr.push_and_open(ports, record, tasks, meta, repo, (branch, parent), note)
 
 
+def _published(ports: Ports, repo: Path, branch: str) -> tuple[bool, str]:
+    """Edge. (True, "") once origin holds `branch`, else (False, why): a forge that keeps a branch local is followed by a git push."""
+    why = publish_initiative(ports, repo, branch)
+    return why is None, why or ""
+
+
 def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, detail: str, paths: Sequence[str] = ()) -> list[str]:
     """An initiative that conflicts with its parent, or fails its gate, goes back to build in a final `integrate` phase.
 
@@ -1068,7 +1078,7 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
         # The host that builds the rectify task fetches this branch from origin; unpublished, it cuts a clean one.
         found, held = ops.integrate_base(
             repo, initiative=initiative, integrate=integrate, branch=branch, parent=parent, parent_ref=parent_ref_of(repo, parent),
-            paths=paths, publish=lambda name: ports.forge.push(repo, name),
+            paths=paths, publish=lambda name: _published(ports, repo, name),
         )
         if found is None:
             ports.notify("needs_chair", {"initiative": initiative, "reason": held})
@@ -1076,10 +1086,7 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
         known = found
         title, body = f"Integrate with {parent}: resolve the conflicts", ops.rectify_body(parent, phase, known, "")
     else:
-        why = ops.bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch)
-        if why is not None:
-            ports.notify("needs_chair", {"initiative": initiative, "reason": why})
-            return [f"{initiative}: {why}"]
+        ops.bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch)
         title, body = f"Integrate with {parent}: the gate checks fail", ops.rectify_body(parent, phase, (), detail)
     task = ports.file_rectify(initiative, phase, title, body, known)
     if task is None:

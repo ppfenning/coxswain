@@ -459,6 +459,48 @@ def test_a_gate_failure_files_its_task_and_pushes_no_conflict_base(world: World)
     assert ("push", "epic/i/integrate") not in world.forge.calls
 
 
+def test_a_gate_failure_files_its_task_even_when_the_integrate_branch_cannot_be_brought_up(world: World) -> None:
+    world.start("i", [task("a", "p1")])
+    world.build("i", "p1")
+    run(world.repo, "branch", "epic/i/integrate", "main")
+    commit(world.repo, "epic/i/integrate", "i-p1.txt", "a different file of the same name\n")  # conflicts with the phase's
+    world.check_result["ticket"] = (False, "tests/test_x.py::test_y FAILED")
+    lander.run_once(world.ports)
+    [(_, phase, title, _body)] = world.rectified
+    assert phase == "integrate" and title == "Integrate with main: the gate checks fail"
+    assert ("push", "epic/i/integrate") not in world.forge.calls
+
+
+MARKED = "<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> main\n"
+
+
+def _integrate_world(world: World, text: str) -> None:
+    """An initiative whose one `integrate` task carries `shared.txt` as its conflicted path, built with `text` in it."""
+    from harness import store_queue
+
+    world.start("i", [{"id": "integrate-rectify", "phase": "integrate", "state": "ready", "needs": [], "title": "t"}])
+    store_queue.upsert(world.conn, {
+        "kind": "task", "initiative": "i", "task_id": "integrate-rectify", "phase": "integrate", "state": "ready", "needs": [],
+        "surfaces": [], "title": "t", "body": "b", "updated_at": "2026-12-04T00:00:00Z", "updated_by": "t",
+        "extra": {"id": "integrate-rectify", "phase": "integrate", "conflict_paths": ["shared.txt"]},
+    })
+    world.build("i", "integrate", name="shared.txt", text=text)
+
+
+def test_an_integrate_build_that_leaves_markers_is_not_merged_by_the_lander_and_names_the_lines(world: World) -> None:
+    _integrate_world(world, MARKED)
+    before = run(world.repo, "rev-parse", "init/i")
+    outcomes = lander.run_once(world.ports)
+    assert run(world.repo, "rev-parse", "init/i") == before, "the initiative branch did not move"
+    assert any("shared.txt lines 1-5" in o.detail for o in outcomes), outcomes
+
+
+def test_an_integrate_build_that_resolves_its_conflict_is_merged_by_the_lander(world: World) -> None:
+    _integrate_world(world, "mine\ntheirs\n")
+    lander.run_once(world.ports)
+    assert run(world.repo, "show", "main:shared.txt") == "mine\ntheirs", "its one phase merged and the initiative landed"
+
+
 def _aim_shape() -> list[dict]:
     """Three built phases in a chain, and a fourth whose one task is quarantined behind a human gate."""
     return [task("a", "p1"), task("b", "p2", needs=("a",)), task("c", "p3", needs=("b",)),
