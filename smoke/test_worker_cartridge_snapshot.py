@@ -55,7 +55,8 @@ def _held(sandbox, folder):
     return sandbox.python_json(HELD.format(runs=str(sandbox.workspace / "runs"), folder=str(folder)))
 
 
-def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when_the_phase_was_queued(launchable, repo):
+def _queue_a_phase_after_a_cartridge_change(launchable):
+    """Publish `k: old`, change the chair's copy, queue a phase; (the old sha, the sha the queue published, the folder)."""
     sandbox = launchable.sandbox
     folder = sandbox.workspace / "cartridges"
     (folder / "team").mkdir(parents=True)
@@ -82,9 +83,13 @@ def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when
 
     after, held = _held(sandbox, folder)
     assert after != before and after == held, "queueing the phase published the chair's change"
+    return before, after, folder
 
+
+def _a_stale_worker_runs_the_phase(sandbox, folder, before):
+    """Rewind the worker's copy to `k: old`, run `cox worker once` and check it claimed the phase."""
     (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")  # the worker's copy, behind the chair's
-    (folder / "team" / "builders.md").unlink()
+    (folder / "team" / "builders.md").unlink(missing_ok=True)
     assert _held(sandbox, folder)[1] == before
     worker = subprocess.run(
         [str(sandbox.install.cox), "worker", "once", "--name", "w1"], env=sandbox.env, cwd=sandbox.workspace,
@@ -92,8 +97,54 @@ def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when
     )
     assert worker.returncode == 0, worker.stdout + worker.stderr
     assert "w1 claimed ship/p1" in worker.stdout + worker.stderr, worker.stdout + worker.stderr
-    assert _held(sandbox, folder)[1] == after
+
+
+def test_a_lane_worker_launch_brings_a_stale_copy_to_the_snapshot_published_when_the_phase_was_queued(launchable, repo):
+    before, after, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    _a_stale_worker_runs_the_phase(launchable.sandbox, folder, before)
+    assert _held(launchable.sandbox, folder)[1] == after
     assert (folder / "team" / "builders.md").read_text(encoding="utf-8") == "new context for builders\n"
+
+
+REPUBLISH = """import json
+from pathlib import Path
+from agent_tools import cartridge_snapshot as cs
+
+runs = Path({runs!r})
+shas = [cs.publish(runs, Path(root), at=at) for root, at in {steps!r}]
+print(json.dumps([shas, cs.latest_sha(runs)]))
+"""
+
+
+def _publish_at(sandbox, steps):
+    """Publish each (folder, time) in order on the shared store; (the shas published, the sha the store holds as latest)."""
+    return sandbox.python_json(REPUBLISH.format(runs=str(sandbox.workspace / "runs"), steps=[(str(r), at) for r, at in steps]))
+
+
+def _tree(sandbox, name, text):
+    root = sandbox.home / name
+    (root / "team").mkdir(parents=True)
+    (root / "team" / "cartridge.yaml").write_text(text, encoding="utf-8")
+    return root
+
+
+def test_publishing_a_then_b_then_a_leaves_a_the_latest_on_the_shared_store(sandbox):
+    a = _tree(sandbox, "snap-a", "k: a\n")
+    b = _tree(sandbox, "snap-b", "k: b\n")
+    shas, latest = _publish_at(sandbox, [(a, "2026-12-01T00:00:01Z"), (b, "2026-12-01T00:00:02Z"), (a, "2026-12-01T00:00:03Z")])
+    assert shas[0] == shas[2] != shas[1]
+    assert latest == shas[0], "the chair reverted to A: A is what a worker fetches"
+
+
+def test_a_publish_between_the_queue_and_the_claim_is_the_snapshot_the_worker_builds_with(launchable, repo):
+    before, queued, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    sandbox = launchable.sandbox
+    elsewhere = _tree(sandbox, "snap-elsewhere", "k: elsewhere\n")
+    (published,), latest = _publish_at(sandbox, [(elsewhere, "2999-01-01T00:00:00Z")])
+    assert latest == published != queued
+    _a_stale_worker_runs_the_phase(sandbox, folder, before)
+    assert _held(sandbox, folder)[1] == published, "the sha is the latest at claim time, not the one pinned when the phase was queued"
+    assert (folder / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: elsewhere\n"
 
 
 PUBLISHED = """import contextlib, io, json

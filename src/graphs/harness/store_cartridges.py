@@ -26,7 +26,8 @@ def touch(conn: Connection, sha: str, at: str) -> None:
 
 
 def latest(conn: Connection) -> str | None:
-    """The sha of the snapshot most recently published, a republish of an older sha counting (newest `at`, then sha), None when none was."""
+    """The sha of the snapshot most recently published, a republish of an older sha counting (newest `at`, then sha), None when none was.
+    `at` has one-second resolution, so two publishes in the same second tie and the larger sha wins, not the later publish."""
     row = conn.query_one("SELECT sha FROM cartridge_snapshots ORDER BY at DESC, sha DESC LIMIT 1", ())
     return None if row is None else str(row[0])
 

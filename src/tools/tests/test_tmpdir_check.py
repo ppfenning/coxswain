@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from agent_tools import tmpdir_check
 from agent_tools.tmpdir_check import UnitTmpdir
 
@@ -117,9 +119,7 @@ def test_a_running_process_started_with_another_tmpdir_warns_until_it_restarts()
 def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one():
     from pathlib import Path
 
-    own = Path("/proc/self/environ").read_bytes()  # the environment the process started with, which a fixture may since have changed
-    started = next((p[len(b"TMPDIR="):].decode() for p in own.split(b"\0") if p.startswith(b"TMPDIR=")), "/tmp")
-    assert tmpdir_check.environ_tmpdir(own) == started
+    assert tmpdir_check.environ_tmpdir(Path("/proc/self/environ").read_bytes()) == os.environ.get("TMPDIR", "/tmp")
     assert tmpdir_check.environ_tmpdir(b"A=1\0TMPDIR=/var/tmp/x\0B=2\0") == "/var/tmp/x"
     assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
 
