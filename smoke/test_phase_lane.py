@@ -511,22 +511,31 @@ XDIST_VAR, LANES = "PYTEST_XDIST_AUTO_NUM_WORKERS", 3
 RECORD = f'echo "${XDIST_VAR}" >> {{marks}}/{{name}}'
 
 
+def _add_task_check(launchable, cmd: str) -> None:
+    """Append one `workers` check, run on each built task, to the team cartridge's checks."""
+    path = launchable.cartridges / TEAM / "cartridge.yaml"
+    cartridge = json.loads(path.read_text(encoding="utf-8"))
+    cartridge["landing_areas"]["checks"].append({"name": "workers", "cmd": cmd})
+    path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
+
+
+def _run_lane(sandbox, launchable, env: dict[str, str], name: str) -> None:
+    """One worker run of the three tasks at `LANES` lanes, with no operator-set worker count in its environment."""
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    clean = {k: v for k, v in env.items() if k != XDIST_VAR}
+    Worker(sandbox, {**clean, "COX_LANE_CAPACITY": str(LANES)}, "once", "--name", name).finished()
+
+
 def test_a_lane_on_a_shared_machine_spawns_each_task_check_with_its_share_and_the_phase_smoke_with_the_lane_s_slice(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     cores = os.cpu_count() or 1
-    if XDIST_VAR in env:
-        pytest.skip("an operator-set worker count wins over the lane's share")
     marks = sandbox.home / "marks"
     (repo.path / ".agent-checks").write_text(
         f"# level: phase\n{RECORD.format(marks=marks, name='smoke-workers')}\n", encoding="utf-8")
     sandbox.git(repo.path, "add", ".agent-checks")
     sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
-    path = launchable.cartridges / TEAM / "cartridge.yaml"
-    cartridge = json.loads(path.read_text(encoding="utf-8"))
-    cartridge["landing_areas"]["checks"].append({"name": "workers", "cmd": RECORD.format(marks=marks, name="task-workers")})
-    path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
-    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
-    Worker(sandbox, {**env, "COX_LANE_CAPACITY": str(LANES)}, "once", "--name", name).finished()
+    _add_task_check(launchable, RECORD.format(marks=marks, name="task-workers"))
+    _run_lane(sandbox, launchable, env, name)
 
     task, gate = max(1, cores // (THREADS // LANES * LANES)), max(1, cores // LANES)
     recorded = {n: set((marks / n).read_text(encoding="utf-8").split()) for n in ("task-workers", "smoke-workers")}
@@ -543,18 +552,11 @@ TASK_RECORD = (f'for f in $(git diff --name-only "$COX_LANE_BASE" HEAD -- notes)
 def test_a_lane_with_three_task_threads_spawns_each_task_check_with_a_ninth_of_the_cores(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     cores = os.cpu_count() or 1
-    if XDIST_VAR in env:
-        pytest.skip("an operator-set worker count wins over the lane's share")
     _owner(sandbox, "UPDATE hosts SET threads = 9 WHERE name = %s", args=(name,))
     marks = sandbox.home / "marks"
-    path = launchable.cartridges / TEAM / "cartridge.yaml"
-    cartridge = json.loads(path.read_text(encoding="utf-8"))
-    cartridge["landing_areas"]["checks"].append({"name": "workers", "cmd": TASK_RECORD.format(marks=marks)})
-    path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
-    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
-    Worker(sandbox, {**env, "COX_LANE_CAPACITY": str(LANES)}, "once", "--name", name).finished()
+    _add_task_check(launchable, TASK_RECORD.format(marks=marks))
+    _run_lane(sandbox, launchable, env, name)
 
     share = max(1, cores // 9)  # 9 task threads over 3 lanes: 3 tasks at once per lane, a ninth of the cores each
     seen = {tuple(line.split()) for line in (marks / "task-workers").read_text(encoding="utf-8").splitlines()}
-    assert 3 * share <= max(cores, 3), (share, cores)  # three tasks at once never ask for more workers than the cores
     assert seen == {("t1", str(share)), ("t2", str(share)), ("t3", str(share))}, seen

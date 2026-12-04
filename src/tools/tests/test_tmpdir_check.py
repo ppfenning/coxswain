@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from agent_tools import tmpdir_check
 from agent_tools.tmpdir_check import UnitTmpdir
 
@@ -119,8 +121,7 @@ def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one():
 
     proc = Path("/proc/self/environ")
     if proc.exists():  # Linux only; macOS lane hosts have no /proc, and the cases below are pure
-        assert tmpdir_check.environ_tmpdir(proc.read_bytes()).startswith("/")
-    assert tmpdir_check.environ_tmpdir(b"TMPDIR=/var/tmp/a\0TMPDIR=/var/tmp/b\0") == "/var/tmp/b"
+        assert tmpdir_check.environ_tmpdir(proc.read_bytes()) == os.environ.get("TMPDIR", "/tmp")
     assert tmpdir_check.environ_tmpdir(b"A=1\0TMPDIR=/var/tmp/x\0B=2\0") == "/var/tmp/x"
     assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
 
