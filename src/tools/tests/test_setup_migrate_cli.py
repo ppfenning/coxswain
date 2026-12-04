@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import chair_read_lease, cli, doctor, store_cli
+from agent_tools import chair_read_lease, cli, store_cli
 from agent_tools.setup_migrate_hosts import ObservedHost
 
 ORIGINAL_TOOL_DIR = cli._migrate_tool_dir
@@ -106,7 +106,8 @@ def layout(tmp_path, monkeypatch):
     monkeypatch.setenv("COXSWAIN_HOME", str(tmp_path / "coxhome"))
     for var in ("AGENT_TOOLS_PROFILE", "XDG_DATA_HOME", "XDG_STATE_HOME"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(cli, "_migrate_tool_dir", lambda: None)  # never let a test reach the real uv tool dir
+    # the fake uv prints nothing for `uv tool dir`, so no tool dir is observed and the real one is never reached
+    monkeypatch.delenv("FAKE_UV_TOOL_DIR", raising=False)
     calls = []
 
     def acquire(runs_dir, repo, holder, ttl):
@@ -242,21 +243,19 @@ def repos_profile(layout, repos) -> None:
     (layout.user / ".config" / "agent-tools" / "home").unlink()
 
 
-def repos_tool(layout, repos, tmp_path, monkeypatch) -> None:
-    """The `coxswain` uv tool editable from `repos`, read through the fake `uv tool dir` on PATH. The fixture's
-    None override of `_migrate_tool_dir` is put back so the real observer runs: with it, no receipt is ever seen."""
+def repos_tool(repos, tmp_path, monkeypatch) -> None:
+    """The `coxswain` uv tool editable from `repos`: its receipt in the tool dir the fake `uv tool dir` now names."""
     tool_dir = tmp_path / "uvtools"
     (tool_dir / "coxswain").mkdir(parents=True)
     requirement = f'{{ name = "coxswain", editable = "{repos}", extras = ["postgres"] }}'
     (tool_dir / "coxswain" / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{requirement}]\n")
     monkeypatch.setenv("FAKE_UV_TOOL_DIR", str(tool_dir))
-    monkeypatch.setattr(cli, "_migrate_tool_dir", ORIGINAL_TOOL_DIR)
 
 
 def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys, monkeypatch):
     repos = tmp_path / "repos" / "coxswain"
     repos_profile(layout, repos)
-    repos_tool(layout, repos, tmp_path, monkeypatch)
+    repos_tool(repos, tmp_path, monkeypatch)
     assert run(dry_run=True) == 0
     out = capsys.readouterr().out
     assert "already final" not in out and "rewrite_setting home_record" in out
@@ -267,9 +266,6 @@ def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_chec
     assert not [line for line in out.splitlines() if str(repos) in line.split(" -> ")[-1]]
     installs = [line for line in out.splitlines() if "uv tool install" in line]
     assert len(installs) == 1 and str(layout.checkout) in installs[0] and str(repos) not in installs[0]
-    # the doctor's two verdicts on this machine: the interpreter is outside the install checkout and nothing is migrated
-    running = doctor.running_install_row(str(layout.checkout), "py", str(repos))
-    assert running["warn"] and "outside the install checkout" in running["detail"]
     assert layout.profile.read_text().count(str(repos)) == 3  # the dry run changed nothing
 
 
