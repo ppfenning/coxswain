@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from harness import lane_plan
-from harness.epic_branches import checks_env
+from harness.epic_branches import checks_env, scratch_dir
 from harness.epic_context import Ctx
 from harness.lane_workers import (
     LANE_CAPACITY_VAR,
@@ -144,10 +144,12 @@ def test_the_epic_level_check_gets_the_capacity_share_alone():
     assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 14) == 4
 
 
-def test_checks_env_names_no_worker_count_when_no_share_is_stated(tmp_path):
+def test_checks_env_names_no_worker_count_and_keeps_the_lane_tmpdir_when_no_share_is_stated(tmp_path):
     ctx = _ctx(tmp_path, {"HOME": "/h"}, lane_workers=None, gate_workers=None)
-    assert XDIST_VAR not in checks_env(ctx, {}, "p1", "t1")
-    assert XDIST_VAR not in checks_env(ctx, {}, "p1", "t1", gate=True)
+    scratch = str(scratch_dir(ctx, "p1", "t1"))
+    for env in (checks_env(ctx, {}, "p1", "t1"), checks_env(ctx, {}, "p1", "t1", gate=True)):
+        assert XDIST_VAR not in env and "PYTEST_ADDOPTS" not in env
+        assert env == {"HOME": "/h", "TMPDIR": scratch}
 
 
 def test_checks_env_gives_a_task_check_the_task_share_not_the_gate_share(tmp_path):
@@ -155,6 +157,7 @@ def test_checks_env_gives_a_task_check_the_task_share_not_the_gate_share(tmp_pat
     assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "2"
 
 
-def test_checks_env_keeps_an_operators_worker_count(tmp_path):
+def test_checks_env_keeps_an_operators_worker_count_in_every_call(tmp_path):
     ctx = _ctx(tmp_path, {XDIST_VAR: "7"}, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "7"
     assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "7"
