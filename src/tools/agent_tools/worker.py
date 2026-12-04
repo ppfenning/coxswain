@@ -163,7 +163,7 @@ class LaneFacts:
     lost: str = ""  # why the lane gave its claim up (its lost mark, `phase_lane.lost_path`), "" when it did not
     checked: bool = False  # whether a check of that lane read its lease before the loss (the lost mark says)
     revision: str = ""  # why a last `revise` round's revision task did not roll up (`phase_pick.revision_failure`)
-    failures: tuple[tuple[str, str], ...] = ()  # (task, its last failure in the ended run), of tasks not rolled up
+    failures: Mapping[str, str] = field(default_factory=dict)  # task -> its last failure in the ended run, if not rolled up
 
 
 def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
@@ -185,7 +185,12 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     else:
         found = phase_pick.lane_verdict(facts.tasks, facts.rolled_up, facts.last_round, attempts,
                                         smoke=facts.smoke, reason=facts.reason, revision=facts.revision,
-                                        failures=dict(facts.failures))
+                                        failures=facts.failures)
+        # A phase that ends with "tasks not rolled up" is not read as a harness fault, so it keeps its attempt: the
+        # belief that a single-task phase failing the same way three times must be the harness is wrong. A task failure
+        # is its own build, check or handoff step (`facts.failures` says which, with its error line), and a fault of the
+        # machine's that the store records (a lost lane, a timed-out smoke) is refunded above and in `lane_outcome`.
+        # The four runs of 2026-12-02 could not be read here, so no harness cause is established for them.
     if not facts.lost or found.kind != "retry":
         return found
     if refund:
@@ -228,11 +233,10 @@ def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapp
     rolled = sorted({str(r["task_id"]) for r in rollups if r.get("phase") == phase})
     own = [r for r in smokes if r.get("run_id") == run_id]
     pending = last_round is not None and last_round[1] == "revise" and bool(revision_task) and revision_task not in rolled
-    said = ((t, phase_pick.task_failure([r for r in run_rows if r.get("task_id") == t]))
-            for t in tasks if t not in rolled)
+    said = {t: phase_pick.task_failure([r for r in run_rows if r.get("task_id") == t]) for t in tasks if t not in rolled}
     return LaneFacts(tuple(tasks), tuple(rolled), last_round, _smoke_of(own[-1], smokes) if own else None, reason,
                      revision=phase_pick.revision_failure(revision_rows) if pending else "",
-                     failures=tuple((t, why) for t, why in said if why))
+                     failures={t: why for t, why in said.items() if why})
 
 
 def _fault(row: Mapping[str, object]) -> bool:

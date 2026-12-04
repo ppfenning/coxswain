@@ -321,7 +321,7 @@ def test_a_task_no_run_rolled_up_carries_its_last_failure_of_the_ended_run_into_
     ran = [{"task_id": "t1", "kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "an old one"}},
            {"task_id": "t2", "kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "patch_empty: x"}}]
     facts = worker.lane_facts(rows, rolled, "p1", None, [], "r2", run_rows=ran)
-    assert facts.failures == (("t2", "build failed: patch_empty: x"),)
+    assert facts.failures == {"t2": "build failed: patch_empty: x"}
     assert worker.lane_verdict(_claim(), facts).reason == "tasks not rolled up: t2: build failed: patch_empty: x; t3"
 
 

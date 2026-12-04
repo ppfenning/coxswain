@@ -142,6 +142,5 @@ def test_a_task_failure_is_its_last_failed_step_trimmed_or_nothing():
     assert phase_pick.task_failure([*rows, {"kind": "rollup", "ok": 1, "result_json": {}}]) == ""
     long = [{"kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "e" * 500}}]
     assert phase_pick.task_failure(long) == f"build failed: {'e' * 199}…"
-    assert phase_pick.task_failure(long, limit=10) == f"build failed: {'e' * 9}…"
     exact = [{"kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "e" * 200}}]
     assert phase_pick.task_failure(exact) == f"build failed: {'e' * 200}"

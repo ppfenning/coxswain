@@ -441,10 +441,13 @@ _WHY_KEYS = ("error", "reason", "quarantine", "why")  # where a failed step row'
 _TASK_FAILURE_CHARS = 200  # each unmerged task's failure in a phase's reason: several can share one line
 
 
+def _rolled_up(rows: Sequence[Mapping[str, object]]) -> bool:
+    """Pure. Whether `rows` hold a roll-up step that passed: the one place that says a task's run rolled it up."""
+    return any(r.get("kind") == "rollup" and r.get("ok") in (1, True) for r in rows)
+
+
 def _last_failure(rows: Sequence[Mapping[str, object]]) -> tuple[str, str] | None:
-    """Pure. A task's last failed step row of `rows` as (kind, why), None with no failed row or once a roll-up passed."""
-    if any(r.get("kind") == "rollup" and r.get("ok") in (1, True) for r in rows):
-        return None
+    """Pure. A task's last failed step row of `rows` as (kind, why), None with no failed row."""
     failed = [r for r in rows if r.get("ok") not in (1, True)]
     if not failed:
         return None
@@ -459,7 +462,7 @@ def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
     """Pure. Why the revision task's run did not roll it up, from that run's step rows of it (`kind`, `ok`, `verdict`,
     `result_json`; oldest first): its last failed step, as `its <kind> failed: <why>`; "the lane ended before it was
     built" with no row at all, "the lane ended before it rolled up" with no failed one; "" once a roll-up passed."""
-    if any(r.get("kind") == "rollup" and r.get("ok") in (1, True) for r in rows):
+    if _rolled_up(rows):
         return ""
     found = _last_failure(rows)
     if found is None:
@@ -467,15 +470,15 @@ def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
     return f"its {found[0]} failed: {found[1][:400]}"
 
 
-def task_failure(rows: Sequence[Mapping[str, object]], limit: int = _TASK_FAILURE_CHARS) -> str:
+def task_failure(rows: Sequence[Mapping[str, object]]) -> str:
     """Pure. A task's last failure in one run, from that run's step rows of it (as `revision_failure` reads them):
-    `<kind> failed: <why>`, the why cut to `limit` characters with an ellipsis; "" with no failed row or once a
-    roll-up passed, so the phase's reason names the task alone (`lane_verdict`)."""
-    found = _last_failure(rows)
+    `<kind> failed: <why>`, the why cut to `_TASK_FAILURE_CHARS` characters with an ellipsis; "" with no failed row or
+    once a roll-up passed, so the phase's reason names the task alone (`lane_verdict`)."""
+    found = None if _rolled_up(rows) else _last_failure(rows)
     if found is None:
         return ""
     kind, why = found
-    return f"{kind} failed: {why if len(why) <= limit else why[:max(limit - 1, 0)].rstrip() + '…'}"
+    return f"{kind} failed: {why if len(why) <= _TASK_FAILURE_CHARS else why[:_TASK_FAILURE_CHARS - 1].rstrip() + '…'}"
 
 
 def _not_rolled_up(missing: Sequence[str], failures: Mapping[str, str]) -> str:
