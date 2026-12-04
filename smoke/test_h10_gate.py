@@ -8,22 +8,29 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from smoke import plan
 
 TEST_FILE = "tests/test_seam.py"
-SEAM = '    monkeypatch.setattr(mod, "x", 1)'
 REFUSAL = "The H10 check (docs/hardening.md) refused a patched seam added to a test"
 
 
-def test_a_build_that_adds_a_patched_seam_to_a_test_is_refused_before_review(launchable, repo):
+@pytest.mark.parametrize(
+    "number, seam",
+    [(1, '    monkeypatch.setattr(mod, "x", 1)'), (2, '    with mock.patch("mod.x", 1):')],
+    ids=["monkeypatch", "mock-patch"],
+)
+def test_a_build_that_adds_a_patched_seam_to_a_test_is_refused_before_review(launchable, repo, number, seam):
     sandbox = launchable.sandbox
-    result = sandbox.home / "h10-1.result.json"
-    patch = plan.new_file_patch(TEST_FILE, SEAM)
+    run_id = f"h10-{number}"
+    result = sandbox.home / f"{run_id}.result.json"
+    patch = plan.new_file_patch(TEST_FILE, seam)
     responses = plan.scripted_epic_responses(patch, [TEST_FILE])
     argv = [str(sandbox.install.python), str(sandbox.install.root / "shell.py"), "lifecycle",
-            *launchable.harness_flags(), "--run-id", "h10-1", "--ticket", "Add a test",
+            *launchable.harness_flags(), "--run-id", run_id, "--ticket", "Add a test",
             "--repo", str(repo.path), "--scripted", str(launchable.scripted(responses)), "--result-out", str(result)]
-    done = launchable.run(argv, cwd=sandbox.workspace, repo=repo.path, run_id="h10-1")
+    done = launchable.run(argv, cwd=sandbox.workspace, repo=repo.path, run_id=run_id)
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
 
     record = json.loads(result.read_text(encoding="utf-8"))

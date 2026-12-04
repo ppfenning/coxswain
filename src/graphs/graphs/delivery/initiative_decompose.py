@@ -45,7 +45,7 @@ from graphs.delivery.decompose_size import (
 from graphs.delivery.decompose_split import split_foreign
 from graphs.delivery.phase_split import split_same_phase_needs
 from graphs.delivery.repo_layout import repo_key
-from graphs.delivery.ticket_lint import Problem, forge_marked, heal_idea_reach, lint_tickets
+from graphs.delivery.ticket_lint import Problem, heal_idea_reach, how_proven_files, lint_tickets
 from graphs.delivery.ticket_lint import lint_refusal_text as _lint_refusal_text
 from harness.surface_heal import heal_bare_filenames, heal_new_markers, notes_out_of_surfaces
 from runner.decision_log import RouterDecision
@@ -542,30 +542,34 @@ def _contract_fixture_rule(
 _REWRITE_RULES = frozenset({"grant", "cross_repo", "how_proven"})
 
 
-def _read_smoke_texts(listing: Sequence[Mapping[str, Any]], checkout: str) -> dict[str, str]:
-    """The source of each listed smoke module under `checkout`; empty when there is no checkout.
+def _read_sources(tasks: Sequence[Mapping[str, Any]], listing: Sequence[Mapping[str, Any]], checkout: str) -> dict[str, str]:
+    """The source of each existing test file the How this is proven lines of `tasks` name: tracked in `listing` and read
+    under `checkout`. Without a checkout the listing alone says a file exists, and its source is empty, so the forge
+    check, which reads the source, is skipped there.
 
-    The edge: a listed file that cannot be read is a refusal naming it, not a file that is not forge-marked.
+    The edge: a named file that is untracked, or tracked but gone from the worktree, is left out, and the lint reports
+    it as missing. A file that is there but cannot be read is a refusal naming it, not a missing file.
     """
-    if not checkout:
-        return {}
-    root = Path(checkout).expanduser()
-    texts: dict[str, str] = {}
-    for path in sorted({str(row["path"]) for row in listing if str(row.get("path", "")).startswith("smoke/test_")}):
+    tracked = {str(row["path"]) for row in listing if row.get("path")}
+    root = Path(checkout).expanduser() if checkout else None
+    sources: dict[str, str] = {}
+    for path in sorted(how_proven_files(tasks) & tracked):
         try:
-            texts[path] = (root / path).read_text(encoding="utf-8")
+            sources[path] = (root / path).read_text(encoding="utf-8") if root else ""
+        except FileNotFoundError:
+            continue
         except OSError as error:
-            raise ContractViolation(f"cannot read the smoke case {path} under {root}: {error}") from error
-    return texts
+            raise ContractViolation(f"cannot read the test file {path} under {root}: {error}") from error
+    return sources
 
 
-def _smoke_kwargs(listing: Sequence[Mapping[str, Any]], texts: Mapping[str, str]) -> dict[str, frozenset[str]]:
-    """The smoke files, the forge-marked ones among them and the test files of `listing`; empty when it holds no test file."""
-    paths = [str(row["path"]) for row in listing if row.get("path")]
-    smoke = frozenset(p for p in paths if p.startswith("smoke/test_"))
-    tests = frozenset(p for p in paths if posixpath.basename(p).startswith("test_") and p.endswith(".py"))
-    forge = frozenset(p for p in smoke if forge_marked(texts.get(p, "")))
-    return {"smoke_files": smoke, "forge_files": forge, "test_files": tests} if tests else {}
+def _has_python_tests(listing: Sequence[Mapping[str, Any]]) -> bool:
+    """True when `listing` tracks a Python test file; a repository without one is not held to the How this is proven rule."""
+    return any(
+        posixpath.basename(str(row["path"])).startswith("test_") and str(row["path"]).endswith(".py")
+        for row in listing
+        if row.get("path")
+    )
 
 
 def _is_refusal(problem: Problem) -> bool:
@@ -1243,12 +1247,16 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
 
     # Own listing: the stack tree when given, else the checkout's tracked files. Read once, reused for named artifacts.
     own_listing = tree or repo_listing(str(args.get("checkout") or repo_name))
-    # An empty allow-list is lint_tickets' own default, so it is left unpassed. The smoke files come from the own listing,
-    # read under the checkout, so a launch that passes no --tree is still held to the How this is proven rule.
-    allow_kwargs: dict[str, Any] = {
-        **({"reach_allow": reach_allow} if reach_allow else {}),
-        **_smoke_kwargs(own_listing, _read_smoke_texts(own_listing, str(args.get("checkout") or ""))),
-    }
+    # An empty allow-list is lint_tickets' own default, so it is left unpassed.
+    allow_kwargs: dict[str, Any] = {"reach_allow": reach_allow} if reach_allow else {}
+    checkout = str(args.get("checkout") or "")
+
+    def lint(current: Sequence[Mapping[str, Any]]) -> list[Problem]:
+        # The test files come from the own listing, read under the checkout, for the tasks as they stand now, so a launch
+        # that passes no --tree is held to the How this is proven rule. A repository with no Python test file is not:
+        # the lint names only `.py` files, so a task there could name none.
+        sources = _read_sources(current, own_listing, checkout) if _has_python_tests(own_listing) else None
+        return lint_tickets(current, tree, grants, repo_name, sources=sources, **allow_kwargs)
 
     # A task whose files live in another registered repository is moved out before the lint can see a foreign
     # surface: the lint's cross-repo rewrite would send the whole plan back to the model.
@@ -1289,7 +1297,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
                 raise ContractViolation(surface_problem(problems))
         tasks = _split_cross_repo(_apply_surface_resolutions(tasks, tree), tree)
 
-    lint_problems = lint_tickets(tasks, tree, grants, repo_name, **allow_kwargs)
+    lint_problems = lint(tasks)
     rewrite = [p for p in lint_problems if p.rule in _REWRITE_RULES]
     if rewrite and single is not None:
         # The single ticket came from the intake, not from decompose; a decompose
@@ -1334,7 +1342,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
             if problems:
                 raise ContractViolation(surface_problem(problems))
             tasks = _split_cross_repo(_apply_surface_resolutions(tasks, tree), tree)
-        lint_problems = lint_tickets(tasks, tree, grants, repo_name, **allow_kwargs)
+        lint_problems = lint(tasks)
         # Only the rewrite rules quarantine here; reach, coupling and contract
         # fall through to the adversary round below.
         still = [p for p in lint_problems if p.rule in _REWRITE_RULES]
@@ -1416,7 +1424,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
                 "the corrected graph contains a dependency cycle, so nothing in it could "
                 "ever become ready: " + "; ".join(cycles)
             )
-        lint_problems = lint_tickets(tasks, tree, grants, repo_name, **allow_kwargs)
+        lint_problems = lint(tasks)
         refusals = [p for p in lint_problems if _is_refusal(p)]
         if refusals:
             tasks = _noted(tasks, refusals, "after the correction")

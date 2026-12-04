@@ -1,4 +1,4 @@
-"""The builder-side twin of `clean_gate`: refuse a patch that adds `monkeypatch.setattr` to a test, before review.
+"""The builder-side twin of `clean_gate`: refuse a patch that adds `monkeypatch.setattr` or a `mock.patch` to a test.
 
 docs/hardening.md H10 rejects such a test at review; this finds it in the patch text, so the builder is told in its
 next prompt and no reviewer is paid for a round that cannot pass. `lifecycle_propose` joins the finding to the clean
@@ -15,6 +15,8 @@ from graphs.delivery.lifecycle_patch import _patch_sections
 
 # The owner, the call and the rest of the line after its `(`; nothing quoted, backticked or commented may come before it.
 _PATCH_CALL = re.compile(r"""^[^"'`#]*\b(?P<owner>\w+)\.(?P<call>setattr|patch(?:\.object)?)\s*\((?P<rest>.*)$""")
+# A bare `patch` counts only as a decorator or a `with` item, so a function that happens to be named `patch` is not one.
+_BARE_PATCH = re.compile(r"""^\s*(?:@|(?:async\s+)?with\s+)patch(?:\.object)?\s*\((?P<rest>.*)$""")
 _TARGET_ROOT = re.compile(r"""^\s*["']?([A-Za-z_]\w*)""")
 _CONTEXT_NAME = re.compile(r"""^\s*with\s+monkeypatch\.context\(\)\s+as\s+(\w+)""")
 # The most hits a refusal quotes; the rest are counted, as `clean_gate` does.
@@ -40,20 +42,25 @@ def _is_test_path(path: str) -> bool:
 
 def _is_seam_call(line: str, context_names: frozenset[str] = frozenset()) -> bool:
     """True when `line` patches a seam of the code's own: `monkeypatch.setattr`, the `setattr` of a name bound by
-    `monkeypatch.context()`, or `mocker.patch`, with no quote, backtick or `#` before the call.
+    `monkeypatch.context()`, `mocker.patch`, `mock.patch`, or a bare `patch` as a decorator or `with` item, with no
+    quote, backtick or `#` before the call.
 
     A target whose root is a standard-library module (`time`, `os`) is an edge patch, not a seam. A target the line
     does not name, as in a call split over lines, counts as a seam.
     """
-    found = _PATCH_CALL.match(line)
-    if found is None:
+    if line.lstrip().startswith(("def ", "class ")):
         return False
-    owner, call = found.group("owner"), found.group("call")
-    is_setattr = call == "setattr" and (owner == "monkeypatch" or owner in context_names)
-    if not (is_setattr or (owner == "mocker" and call != "setattr")):
+    found, bare = _PATCH_CALL.match(line), _BARE_PATCH.match(line)
+    if found is not None:
+        owner, call = found.group("owner"), found.group("call")
+        patches = owner in ("mocker", "mock") if call != "setattr" else owner == "monkeypatch" or owner in context_names
+        rest = found.group("rest")
+    elif bare is not None:
+        patches, rest = True, bare.group("rest")
+    else:
         return False
-    target = _TARGET_ROOT.match(found.group("rest"))
-    return target is None or target.group(1) not in sys.stdlib_module_names
+    target = _TARGET_ROOT.match(rest)
+    return patches and (target is None or target.group(1) not in sys.stdlib_module_names)
 
 
 def _added_hits(section: str) -> tuple[tuple[int, str], ...]:
@@ -79,7 +86,7 @@ def _added_hits(section: str) -> tuple[tuple[int, str], ...]:
 
 
 def h10_finding(patch: str) -> str | None:
-    """The refusal for added `monkeypatch.setattr` lines in test files of `patch`; None when there is none.
+    """The refusal for added `monkeypatch.setattr` and `mock.patch` lines in test files of `patch`; None when there is none.
 
     Quotes the first `_MAX_HITS` as `file:line: text` and counts the rest.
     """

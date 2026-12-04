@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import json
 
-from smoke.test_chair_launch_queue import _decompose_ready
+from smoke import plan
+from smoke.conftest import ROOT, TEAM
 
+SKILLS = {**plan.SMOKE_SKILLS, "decompose": "smoke-skills:decompose", "review_adversary": "smoke-skills:review-adversary"}
 FORGED = "smoke/test_forged_case.py"
 SELECTED = "smoke/test_selected_case.py"
 ACCEPTED = {"spurious_edges": [], "missing_edges": [], "verdict": "accept", "summary": "the edges stand"}
@@ -23,8 +25,15 @@ def _decomposition(body: str) -> dict:
 
 def test_a_launch_with_no_tree_sends_a_forge_marked_how_proven_line_back_for_a_rewrite(launchable, repo):
     sandbox = launchable.sandbox
-    _decompose_ready(launchable)
-    for name, text in ((FORGED, "import pytest\n\npytestmark = pytest.mark.forge\n"), (SELECTED, "x = 1\n")):
+    cartridge = launchable.cartridges / TEAM / "cartridge.yaml"
+    arms = {"write_kinds": {"item_create": {"apply_arm": "workstore"}}, "policy": {"dispatch": {"max_in_flight": 1}}}
+    cartridge.write_text(json.dumps({**json.loads(cartridge.read_text(encoding="utf-8")), **arms, "skills": SKILLS}, indent=2) + "\n", encoding="utf-8")
+    for relative, body in plan.skill_plugin_files(SKILLS).items():
+        (launchable.skills / relative).parent.mkdir(parents=True, exist_ok=True)
+        (launchable.skills / relative).write_text(body, encoding="utf-8")
+    launchable.scripted(json.loads((ROOT / "src" / "graphs" / "fixtures" / "decompose-run.json").read_text(encoding="utf-8")))
+    forged_text = "import pytest\n\n\n@pytest.mark.forge\ndef test_forged() -> None:\n    pass\n"
+    for name, text in ((FORGED, forged_text), (SELECTED, "def test_selected() -> None:\n    pass\n")):
         (repo.path / name).parent.mkdir(exist_ok=True)
         (repo.path / name).write_text(text, encoding="utf-8")
         sandbox.git(repo.path, "add", name)
