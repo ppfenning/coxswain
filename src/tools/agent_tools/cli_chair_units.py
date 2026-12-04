@@ -238,6 +238,20 @@ def _qu_lease_rows(runs_dir: Path) -> tuple[list, str] | str:
     return rows, chair_read_queues.store_stamp(now)
 
 
+def _qu_worker_rows(runs_dir: Path) -> tuple[list[dict[str, object]], str, str]:
+    """Edge, read-only. The phase workers' rows, the store's stamp and the problem, read as `cox worker status` reads
+    them (`store_phases.list_workers`) on a store that is checked, never migrated. When the store cannot say, the rows
+    are empty and the problem names why: the status is a read, and the queue kinds' answer stands, but an unreadable
+    store must not look like no workers."""
+    from agent_tools import worker_ports
+
+    try:
+        rows, stamp = worker_ports.read_workers(runs_dir)
+    except Exception as exc:  # the queue kinds' answer stands; the worker section says it could not be read
+        return [], "", f"{type(exc).__name__}: {exc}"
+    return rows, stamp, ""
+
+
 def _qu_unit_states(platform: str, home: Path, run: Runner) -> dict[str, str] | None:
     """Edge. What the service manager says of the tick's unit and the queue workers' units that are installed: the
     systemd state, or on macOS whether the agent is loaded. None on a platform with neither."""
@@ -282,7 +296,9 @@ def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     now = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     chair_row = next((r for r in rows if r.name == LEASE_NAME), None)
     kind_rows = [r for r in rows if r.name != LEASE_NAME]
-    print("\n".join(status.status_lines(queued, chair_row, kind_rows, now, _qu_unit_states(sys.platform, Path.home(), run))))
+    workers, worker_now, worker_problem = _qu_worker_rows(runs_dir)
+    units = _qu_unit_states(sys.platform, Path.home(), run)
+    print("\n".join(status.status_lines(queued, chair_row, kind_rows, now, units, workers, worker_now, worker_problem)))
     by_kind = {r.name.removeprefix(LEASE_PREFIX): status.kind_standing(r, now) for r in kind_rows}
     return 0 if status.all_live(queued, by_kind) else 1
 

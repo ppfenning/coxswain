@@ -18,7 +18,7 @@ from harness.cause_rule import classify_cause
 from harness.checks import all_passed, coverage_floor_holds, run_checks
 from harness.epic_branches import DRAFT_KINDS, IDENTITY, STYLE_PASS_PROMPT, STYLE_PASS_SCHEMA, checks_env
 from harness.epic_build import body_stamp, collected_test_ids
-from harness.epic_context import Ctx, git_in
+from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_phase_branch import branch_ahead, branch_exists, open_in_phase
 from harness.epic_records import (
     END_WRITE_WINDOW_S,
@@ -249,7 +249,7 @@ def trim_phase(ctx: Ctx, phase: str) -> str | None:
     """
     worktree = ctx.phase_worktree(phase)
     branch = ctx.phase_branch(phase)
-    ok, diff = git_in("-C", str(ctx.repo), "diff", f"{ctx.default_ref}...{branch}")
+    ok, diff = git_raw("-C", str(ctx.repo), "diff", f"{ctx.default_ref}...{branch}")
     if not ok or not diff.strip():
         return None
     # The only direct `ctx.runner.run` call this module owns. No `task=` here:
