@@ -934,7 +934,9 @@ def _host_checkouts(rows: Sequence[Mapping[str, object]], name: str) -> tuple[st
 
 def _workspace_cartridges(runs_dir: Path) -> str | None:
     """Edge. "cartridges" when the chair's workspace (`runs_dir.parent`, the rsync cwd of `_remote_edge`) holds one, else None."""
-    return "cartridges" if (runs_dir.parent / "cartridges").is_dir() else None
+    from agent_tools import cartridge_snapshot
+
+    return "cartridges" if cartridge_snapshot.cartridges_dir(runs_dir.parent).is_dir() else None
 
 
 def _fetch_published_cartridges(runs_dir: Path) -> None:
@@ -965,7 +967,7 @@ def published_cartridges(runs_dir: Path) -> str | None:
     if folder is None or not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
         return None
     try:
-        return cartridge_snapshot.publish(runs_dir, runs_dir.parent / folder)
+        return cartridge_snapshot.publish(runs_dir, cartridge_snapshot.cartridges_dir(runs_dir.parent))
     except Exception as exc:
         print(f"cartridges: could not publish to the store, copying them instead: {type(exc).__name__}: {exc}")
         return None
