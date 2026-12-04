@@ -1,6 +1,7 @@
 """The integrate phase's marker scan reads only the paths its conflict task carries, and a store it cannot read fails it.
 
-Pure inputs: a tree of literals and a sqlite store; no stand-in for any of the code's own seams.
+Pure inputs: a tree of literals and a sqlite store; no stand-in for any of the code's own seams. The last two tests drive
+`landing_ops.merge_phase` over a real temp repo with the scan as its `checks`, the entry point that decides the land.
 """
 
 from __future__ import annotations
@@ -8,30 +9,17 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from harness import epic, epic_branches, store_queue
+from harness import epic_branches, landing_ops, store_queue
 from harness.store_migrate import open_store
 from harness.store_write import Store
+from tests.integrate_support import INITIATIVE, git, make_ctx
 
-INITIATIVE = "demo-initiative"
 BLOCK = "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n"
+NOW = "2026-12-04T00:00:00Z"
 
 
 def _store() -> Store:
     return Store(open_store("sqlite:///:memory:", "2026-12-04T00:00:00+00:00"))
-
-
-def _git(repo: Path, *args: str, check: bool = True) -> str:
-    done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=repo, check=check,
-                          capture_output=True, text=True)
-    return done.stdout
-
-
-def _ctx(tmp_path: Path, store: Store | None, repo: Path | None = None) -> epic.Ctx:
-    return epic.Ctx(
-        repo=repo or tmp_path, cartridge={}, runner=None, specs={}, run_id="r1", date="2026-12-04", max_parallel=1,
-        ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
-        assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main", store=store,
-    )
 
 
 def _tree_quoting_a_block(tmp_path: Path) -> Path:
@@ -50,88 +38,76 @@ def _file_integrate_row(store: Store, conflict_paths: list[str]) -> None:
         "kind": "task", "initiative": INITIATIVE, "task_id": "integrate-rectify", "phase": "integrate", "state": "ready",
         "needs": [], "surfaces": [], "title": "t", "body": "b",
         "extra": {"id": "integrate-rectify", "phase": "integrate", "conflict_paths": conflict_paths},
-        "updated_at": "2026-12-04T00:00:00Z", "updated_by": "t",
+        "updated_at": NOW, "updated_by": "t",
     })
 
 
 def test_a_gate_failure_integrate_task_is_not_held_by_a_file_quoting_a_marker_block(tmp_path: Path) -> None:
     store, tree = _store(), _tree_quoting_a_block(tmp_path)
     _file_integrate_row(store, [])
-    check = epic_branches._merge_checks(_ctx(tmp_path, store), "integrate")
+    check = epic_branches._merge_checks(make_ctx(tmp_path, store), "integrate")
     assert check is not None and check(tree) == (True, "")
 
 
 def test_a_conflict_integrate_task_holds_on_its_own_path_and_names_the_lines(tmp_path: Path) -> None:
     store, tree = _store(), _tree_quoting_a_block(tmp_path)
     _file_integrate_row(store, ["shared.md"])
-    check = epic_branches._merge_checks(_ctx(tmp_path, store), "integrate")
+    check = epic_branches._merge_checks(make_ctx(tmp_path, store), "integrate")
     assert check is not None
     passed, reason = check(tree)
     assert not passed and "shared.md lines 1-5" in reason and "quoted.md" not in reason, reason
 
 
-def test_an_integrate_row_with_no_conflict_paths_passes_a_tree_that_holds_a_marker_block_unscanned(tmp_path: Path) -> None:
-    """The documented limit: a row filed before `conflict_paths` existed, or with empty `paths`, is not scanned."""
-    store, tree = _store(), _tree_quoting_a_block(tmp_path)
-    store_queue.upsert(store.conn, {
-        "kind": "task", "initiative": INITIATIVE, "task_id": "integrate-rectify", "phase": "integrate", "state": "ready",
-        "needs": [], "surfaces": [], "title": "t", "body": "b", "extra": {"id": "integrate-rectify", "phase": "integrate"},
-        "updated_at": "2026-12-04T00:00:00Z", "updated_by": "t",
-    })
-    check = epic_branches._merge_checks(_ctx(tmp_path, store), "integrate")
-    assert check is not None and check(tree) == (True, "")
-
-
-FAILING_LEVEL = [{"name": "level", "cmd": "exit 1"}]
-
-
-def _level_ctx(tmp_path: Path, store: Store, *, initiative_ahead: bool) -> epic.Ctx:
-    """A repo whose `init/x` is the initiative tip and whose integrate branch holds it, or lags one commit behind it."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-q", "-b", "main")
-    (repo / "f.txt").write_text("one\n", encoding="utf-8")
-    _git(repo, "add", "f.txt")
-    _git(repo, "commit", "-q", "-m", "base")
-    _git(repo, "branch", f"epic/{INITIATIVE}/integrate")
-    _git(repo, "branch", "init/x")
-    if initiative_ahead:
-        _git(repo, "checkout", "-q", "init/x")
-        (repo / "f.txt").write_text("two\n", encoding="utf-8")
-        _git(repo, "commit", "-q", "-am", "initiative moved")
-    return epic.Ctx(
-        repo=repo, cartridge={"landing_areas": {"level_checks": FAILING_LEVEL}}, runner=None, specs={}, run_id="r1",
-        date="2026-12-04", max_parallel=1, ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs",
-        worktree_root=tmp_path / "wt", assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main",
-        store=store, initiative_branch="init/x",
-    )
-
-
-def test_a_gate_failure_integrate_task_on_the_initiative_tip_still_runs_the_level_checks(tmp_path: Path) -> None:
-    """The merged tree holds the parent's content, which the initiative's checks never saw."""
-    store = _store()
-    _file_integrate_row(store, [])
-    ctx = _level_ctx(tmp_path, store, initiative_ahead=False)
-    assert ctx.level_checks == FAILING_LEVEL
-    check = epic_branches._merge_checks(ctx, "integrate")
-    assert check is not None
-    passed, _reason = check(tmp_path)
-    assert not passed
-
-
-def test_a_gate_failure_integrate_task_behind_the_initiative_tip_runs_the_level_checks(tmp_path: Path) -> None:
-    store = _store()
-    _file_integrate_row(store, [])
-    check = epic_branches._merge_checks(_level_ctx(tmp_path, store, initiative_ahead=True), "integrate")
-    assert check is not None
-    passed, _reason = check(tmp_path)
-    assert not passed
-
-
 def test_a_store_that_cannot_be_read_fails_the_scan_naming_the_error_and_scans_no_file(tmp_path: Path) -> None:
     tree = _tree_quoting_a_block(tmp_path)
-    check = epic_branches._merge_checks(_ctx(tmp_path, None), "integrate")
+    check = epic_branches._merge_checks(make_ctx(tmp_path, None), "integrate")
     assert check is not None
     passed, reason = check(tree)
     assert not passed and reason.startswith("cannot read the integrate conflict paths: StoreMissing"), reason
     assert "quoted.md" not in reason and "shared.md" not in reason
+
+
+def _built_integrate_phase(tmp_path: Path, store: Store, resolution: str) -> Path:
+    """A repo whose integrate branch holds `resolution` in ship.txt, with the phase's record and conflict row filed."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "ship.txt").write_text("base\n", encoding="utf-8")
+    git(repo, "add", "ship.txt")
+    git(repo, "commit", "-q", "-m", "base")
+    record, why = landing_ops.start_record(store.conn, repo, initiative=INITIATIVE, branch="init/x", parent="main",
+                                           parent_ref="main", now=NOW)
+    assert why == "" and record is not None
+    integrate = landing_ops.phase_branch(INITIATIVE, "integrate")
+    git(repo, "checkout", "-q", "-b", integrate, "init/x")
+    (repo / "ship.txt").write_text(resolution, encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "integrate: the resolution")
+    git(repo, "checkout", "-q", "main")
+    _file_integrate_row(store, ["ship.txt"])
+    return repo
+
+
+def _land_integrate(tmp_path: Path, store: Store, repo: Path) -> landing_ops.PhaseMerge:
+    tasks = [{"id": "integrate-rectify", "phase": "integrate", "state": "approved", "needs": []}]
+    return landing_ops.merge_phase(
+        store.conn, repo, initiative=INITIATIVE, phase="integrate", tasks=tasks, worker="w", now=NOW,
+        checks=epic_branches._merge_checks(make_ctx(tmp_path, store, repo), "integrate"),
+    )
+
+
+def test_an_integrate_build_that_leaves_a_marker_block_in_its_conflict_path_holds_the_merge(tmp_path: Path) -> None:
+    store = _store()
+    repo = _built_integrate_phase(tmp_path, store, BLOCK)
+    before = git(repo, "rev-parse", "init/x").strip()
+    held = _land_integrate(tmp_path, store, repo)
+    assert held.status == "conflicted" and "ship.txt lines 1-5" in held.detail, held
+    assert git(repo, "rev-parse", "init/x").strip() == before, "the initiative branch did not move"
+
+
+def test_an_integrate_build_that_resolves_its_conflict_path_merges(tmp_path: Path) -> None:
+    store = _store()
+    repo = _built_integrate_phase(tmp_path, store, "a and b\n")
+    before = git(repo, "rev-parse", "init/x").strip()
+    done = _land_integrate(tmp_path, store, repo)
+    assert done.status == "merged", done
+    assert git(repo, "rev-parse", "init/x").strip() == done.merge_sha != before

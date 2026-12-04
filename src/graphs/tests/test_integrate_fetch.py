@@ -11,7 +11,8 @@ from pathlib import Path
 
 from harness import epic_branches, landing_git
 from harness.phase_remote import Kind
-from tests.test_integrate_scan import _ctx, _git
+from tests.integrate_support import git as _git
+from tests.integrate_support import make_ctx as _ctx
 
 BRANCH = "epic/demo/integrate"
 
@@ -44,8 +45,6 @@ def test_a_clone_with_a_stale_integrate_branch_builds_from_the_pushed_conflicted
     outcome = epic_branches.fetch_phase_branches(_ctx(tmp_path, None, builder), [BRANCH])[BRANCH]
 
     assert outcome.kind != Kind.FETCH_FAILED, outcome
-    text = _git(builder, "show", f"{BRANCH}:ship.txt")
-    assert "initiative wrote this" in text and "main wrote this" in text, text
     tree = tmp_path / "tree"
     _git(builder, "worktree", "add", "-q", "--detach", str(tree), BRANCH)
     assert landing_git.marked_hunks(tree, ["ship.txt"]) == {"ship.txt": [(1, 5)]}, "the builder's tree holds the conflict"

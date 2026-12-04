@@ -6,9 +6,8 @@ Real `cox lander adopt --apply` and `cox lander once` against a real clone of a 
 Breadcrumb: the smoke sandbox runs the local forge, and `forge_local.push` answers "stays local until it merges" without
 pushing. So this case reaches the lander through `landing_ops.integrate_base` and the filed task's `extra`, with the
 conflicted base read from the lander's own clone. It does not reach the push, or the fetch of a branch only origin holds:
-those are covered in `src/tools/tests/test_lander.py` (a bare origin, a rejecting pre-receive hook, a second tick), in
-`src/graphs/tests/test_landing_git.py` (`ensure_branch(fetch=True)` in a clone that has never seen the branch) and, for the
-hop a different clone's epic run makes onto a stale local `epic/<id>/integrate`, in `src/graphs/tests/test_integrate_fetch.py`.
+those are covered in `src/tools/tests/test_lander.py` (a bare origin, a rejecting pre-receive hook, a second tick) and in
+`src/graphs/tests/test_landing_git.py` (`ensure_branch(fetch=True)` in a clone that has never seen the branch).
 """
 
 from __future__ import annotations

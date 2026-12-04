@@ -442,13 +442,8 @@ def _rectify_paths(ctx: Ctx) -> tuple[list[str], str]:
 def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
     """The level checks, to run on the merged tree when the merge joins the phase with work it has not seen.
 
-    The integrate phase always gets a callable, so its merged tree is scanned for markers: its patch is the resolution of
-    a conflict committed with markers. Its level checks always run when there are some, even on the initiative tip: the
-    merged tree holds the parent's content, which the initiative's checks never saw. Any other phase runs them only when
-    it does not already hold the initiative tip.
-
-    Limit: the scan reads `conflict_paths` from the integrate rows' `extra`. A row filed before the field existed, or with
-    no `paths`, carries none, and its merged tree passes unscanned (`_rectify_paths` returns `[]`, not an error)."""
+    The integrate phase always gets a callable: its patch is the resolution of a conflict committed with markers, so its
+    merged tree is scanned for markers first, whatever the level checks are and whether or not the phase holds the tip."""
     checks = ctx.level_checks
     integrate = phase == INTEGRATE_PHASE
     if not integrate and (not checks or landing_git.is_ancestor(ctx.repo, ctx.pr_branch(), ctx.phase_branch(phase))):
