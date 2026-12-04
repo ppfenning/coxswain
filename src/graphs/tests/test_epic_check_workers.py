@@ -30,11 +30,10 @@ PATH = {"PATH": "/usr/bin:/bin"}  # the one variable a spawned shell needs; noth
 
 # 3 parallel tasks (`drive`'s default) on 20 cores: a stated capacity of 2 gives a task check 20 // 6 = 3 workers and a
 # check that runs alone 20 // 2 = 10; with none stated a task check gets 20 // 3 = 6, and so does a gate check.
-BOTH = pytest.mark.parametrize(
-    ("environ", "workers", "gate"),
-    [({**PATH, LANE_CAPACITY_VAR: "2"}, "3", "10"), (PATH, "6", "6")],
-    ids=["capacity-2-with-3-parallel-on-20-cores", "no-capacity-3-parallel-on-20-cores"],
-)
+CASES = [({**PATH, LANE_CAPACITY_VAR: "2"}, "3", "10"), (PATH, "6", "6")]
+IDS = ["capacity-2-with-3-parallel-on-20-cores", "no-capacity-3-parallel-on-20-cores"]
+BOTH = pytest.mark.parametrize(("environ", "workers", "gate"), CASES, ids=IDS)
+TASK_SHARE = pytest.mark.parametrize(("environ", "workers"), [(e, w) for e, w, _ in CASES], ids=IDS)
 
 
 def _states_workers(result: dict, workers: str) -> None:
@@ -71,8 +70,8 @@ def test_every_check_prints_the_cap_it_was_spawned_with(repo, cart, tmp_path, en
     assert fixed.read_text().strip() == f"[{workers}]"
 
 
-@BOTH
-def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, environ, workers, gate) -> None:  # noqa: F811
+@TASK_SHARE
+def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, environ, workers) -> None:  # noqa: F811
     """The floor's checks run in a scratch worktree named `after`, and nothing captures their output but a file."""
     seen = tmp_path / "seen.log"
     cmd = f'echo "$(pwd -P) [${XDIST_VAR}]" >> {seen}; {sys.executable} check.py'
@@ -85,8 +84,8 @@ def test_the_coverage_floor_carries_the_cap(repo, cart, tmp_path, environ, worke
     assert floor and all(line.endswith(f"[{workers}]") for line in floor)
 
 
-@BOTH
-def test_the_merge_checks_carry_the_cap(repo, cart, tmp_path, environ, workers, gate) -> None:  # noqa: F811
+@TASK_SHARE
+def test_the_merge_checks_carry_the_cap(repo, cart, tmp_path, environ, workers) -> None:  # noqa: F811
     """The merged tree's level checks are spawned as a task check is, with the task share."""
     seen = tmp_path / "merge-seen.out"
     cart["landing_areas"]["level_checks"] = [{"name": "level", "cmd": f'echo "[${XDIST_VAR}]" > {seen}'}]
@@ -99,8 +98,8 @@ def test_the_merge_checks_carry_the_cap(repo, cart, tmp_path, environ, workers, 
     assert seen.read_text().strip() == f"[{workers}]"
 
 
-@BOTH
-def test_the_rescue_checks_carry_the_cap(repo, cart, tmp_path, environ, workers, gate) -> None:  # noqa: F811
+@TASK_SHARE
+def test_the_rescue_checks_carry_the_cap(repo, cart, tmp_path, environ, workers) -> None:  # noqa: F811
     cart["landing_areas"]["checks"] = [{"name": "probe", "cmd": PRINT}]
     ctx, item, _ = _setup(repo, cart, tmp_path, new_file_patch("t1-probe.txt"))
     # `rescue_task` skips `drive`, so derive the field as `run_epic` does, for 3 parallel tasks.

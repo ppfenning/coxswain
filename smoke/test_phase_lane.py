@@ -503,61 +503,72 @@ def test_a_phase_whose_tasks_pass_alone_but_whose_wiring_is_broken_fails_its_smo
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
 
 
-# L3: the worker count each check is spawned with. Three lanes share the machine, so the lane builds THREADS // 3 = 2
-# tasks at once: a task check gets cores // (2 * 3) workers and the phase smoke, which runs alone, cores // 3. On a machine
-# under 6 cores both are 1; that the two differ is proven by test_lane_workers.py, and this
-# test proves each count reaches the spawned check on any machine.
-XDIST_VAR, LANES = "PYTEST_XDIST_AUTO_NUM_WORKERS", 3
+# L3: the worker count each check is spawned with, on a machine pinned to CORES cores (PYTHON_CPU_COUNT, which the
+# product's `os.cpu_count()` reads), so the counts are literals and a swap of the task and gate shares fails. Three lanes
+# share the machine: at THREADS 6 a lane builds 2 tasks at once, so a task check gets 18 // (2 * 3) = 3 workers and
+# the phase smoke, which runs alone, 18 // 3 = 6.
+XDIST_VAR, LANES, CORES = "PYTEST_XDIST_AUTO_NUM_WORKERS", 3, 18
 RECORD = f'echo "${XDIST_VAR}" >> {{marks}}/{{name}}'
 
 
-def _add_task_check(launchable, cmd: str) -> None:
-    """Append one `workers` check, run on each built task, to the team cartridge's checks."""
+def _prepare_l3(sandbox, repo, launchable, name: str, task_check: str, *, phase_smoke: str | None = None,
+                threads: int | None = None) -> None:
+    """Append the `workers` check, run on each built task, to the team cartridge; optionally commit a phase-level
+    `.agent-checks` line and set the worker's `hosts.threads`."""
     path = launchable.cartridges / TEAM / "cartridge.yaml"
     cartridge = json.loads(path.read_text(encoding="utf-8"))
-    cartridge["landing_areas"]["checks"].append({"name": "workers", "cmd": cmd})
+    cartridge["landing_areas"]["checks"].append({"name": "workers", "cmd": task_check})
     path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
+    if phase_smoke is not None:
+        (repo.path / ".agent-checks").write_text(f"# level: phase\n{phase_smoke}\n", encoding="utf-8")
+        sandbox.git(repo.path, "add", ".agent-checks")
+        sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
+    if threads is not None:
+        _owner(sandbox, "UPDATE hosts SET threads = %s WHERE name = %s", args=(threads, name))
 
 
 def _run_lane(sandbox, launchable, env: dict[str, str], name: str) -> None:
-    """One worker run of the three tasks at `LANES` lanes, with no operator-set worker count in its environment."""
+    """One worker run of the three tasks at `LANES` lanes on `CORES` cores, with no operator-set worker count."""
     launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
     clean = {k: v for k, v in env.items() if k != XDIST_VAR}
-    Worker(sandbox, {**clean, "COX_LANE_CAPACITY": str(LANES)}, "once", "--name", name).finished()
+    Worker(sandbox, {**clean, "COX_LANE_CAPACITY": str(LANES), "PYTHON_CPU_COUNT": str(CORES)}, "once",
+           "--name", name).finished()
 
 
 def test_a_lane_on_a_shared_machine_spawns_each_task_check_with_its_share_and_the_phase_smoke_with_the_lane_s_slice(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
-    cores = os.cpu_count() or 1
     marks = sandbox.home / "marks"
-    (repo.path / ".agent-checks").write_text(
-        f"# level: phase\n{RECORD.format(marks=marks, name='smoke-workers')}\n", encoding="utf-8")
-    sandbox.git(repo.path, "add", ".agent-checks")
-    sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
-    _add_task_check(launchable, RECORD.format(marks=marks, name="task-workers"))
+    _prepare_l3(sandbox, repo, launchable, name, RECORD.format(marks=marks, name="task-workers"),
+                phase_smoke=RECORD.format(marks=marks, name="smoke-workers"))
     _run_lane(sandbox, launchable, env, name)
 
-    task, gate = max(1, cores // (THREADS // LANES * LANES)), max(1, cores // LANES)
     recorded = {n: set((marks / n).read_text(encoding="utf-8").split()) for n in ("task-workers", "smoke-workers")}
-    assert recorded == {"task-workers": {str(task)}, "smoke-workers": {str(gate)}}, recorded
+    assert recorded == {"task-workers": {"3"}, "smoke-workers": {"6"}}, recorded
 
 
-# L3b: a thread budget of three task threads per lane (THREADS 9 at three lanes). Each task check names the task it ran
-# for (the one note its lane added) beside the count it was spawned with, so every task's own count is asserted, and
-# the three together never ask for more than the machine's cores.
+# L3b: a thread budget of three task threads per lane (THREADS 9 at three lanes), so each of three tasks at once gets
+# 18 // 9 = 2 workers. Each task check names the task it ran for (the one note its lane added) beside its count.
 TASK_RECORD = (f'for f in $(git diff --name-only "$COX_LANE_BASE" HEAD -- notes); do echo "$(basename $f .txt) ${XDIST_VAR}" '
                ">> {marks}/task-workers; done")
 
 
 def test_a_lane_with_three_task_threads_spawns_each_task_check_with_a_ninth_of_the_cores(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
-    cores = os.cpu_count() or 1
-    _owner(sandbox, "UPDATE hosts SET threads = 9 WHERE name = %s", args=(name,))
     marks = sandbox.home / "marks"
-    _add_task_check(launchable, TASK_RECORD.format(marks=marks))
+    _prepare_l3(sandbox, repo, launchable, name, TASK_RECORD.format(marks=marks), threads=9)
     _run_lane(sandbox, launchable, env, name)
 
-    share = max(1, cores // 9)  # 9 task threads over 3 lanes: 3 tasks at once per lane, a ninth of the cores each
     seen = {tuple(line.split()) for line in (marks / "task-workers").read_text(encoding="utf-8").splitlines()}
-    assert 3 * share <= max(cores, 3), (share, cores)  # three tasks at once never ask for more workers than the cores
-    assert seen == {("t1", str(share)), ("t2", str(share)), ("t3", str(share))}, seen
+    assert seen == {("t1", "2"), ("t2", "2"), ("t3", "2")}, seen
+
+
+# L3c: the incident machine, `hosts.threads` 0 (the budget is the cores): 18 // 3 lanes = 6 task threads, so all three
+# tasks may build at once and each task check gets 18 // (3 lanes * 6 threads) = 1 worker, never more than the cores.
+def test_a_lane_whose_host_states_no_thread_budget_spawns_each_task_check_with_one_worker(lane_machine):
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    marks = sandbox.home / "marks"
+    _prepare_l3(sandbox, repo, launchable, name, TASK_RECORD.format(marks=marks), threads=0)
+    _run_lane(sandbox, launchable, env, name)
+
+    seen = {tuple(line.split()) for line in (marks / "task-workers").read_text(encoding="utf-8").splitlines()}
+    assert seen == {("t1", "1"), ("t2", "1"), ("t3", "1")}, seen
