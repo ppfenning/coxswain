@@ -854,10 +854,10 @@ def _additive_migration_text(version: int) -> str:
     )
 
 
-def _edge_origin(forge: Forge, tmp_path_factory: pytest.TempPathFactory, label: str,
-                 newer_files: dict[str, str]) -> EdgeOrigin:
-    """This tree as one commit on the forge, and one commit more that writes `newer_files` (path: text). CI is
-    reported green on both, through commit statuses, as Forgejo Actions would."""
+def _edge_commits(tmp_path_factory: pytest.TempPathFactory, label: str,
+                  newer_files: dict[str, str]) -> tuple[dict[str, str], Path, str, str]:
+    """This tree as one commit in a new repository, and one commit more that writes `newer_files` (path: text).
+    Returns the git environment, the repository, and the two commits."""
     work = tmp_path_factory.mktemp(label)
     git_bin = shutil.which("git")
     if git_bin is None:
@@ -875,6 +875,14 @@ def _edge_origin(forge: Forge, tmp_path_factory: pytest.TempPathFactory, label: 
         _git(env, tree, "add", relative)
     _git(env, tree, "commit", "--quiet", "-m", "smoke: one commit newer")
     newer = _git(env, tree, "rev-parse", "HEAD")
+    return env, tree, base, newer
+
+
+def _edge_origin(forge: Forge, tmp_path_factory: pytest.TempPathFactory, label: str,
+                 newer_files: dict[str, str]) -> EdgeOrigin:
+    """This tree as one commit on the forge, and one commit more that writes `newer_files` (path: text). CI is
+    reported green on both, through commit statuses, as Forgejo Actions would."""
+    env, tree, base, newer = _edge_commits(tmp_path_factory, label, newer_files)
     name = plan.forge_repo_name(f"{label}-{SESSION}")
     _publish(forge, env, name, tree)
     for sha in (base, newer):
@@ -895,6 +903,16 @@ def edge_origin_additive(forge: Forge, tmp_path_factory: pytest.TempPathFactory)
     version = _newest_migration() + 1
     path = f"src/graphs/harness/store_ddl_{version:04d}.py"
     return _edge_origin(forge, tmp_path_factory, "edge-additive", {path: _additive_migration_text(version)})
+
+
+@pytest.fixture(scope="module")
+def local_edge_origin(tmp_path_factory: pytest.TempPathFactory) -> EdgeOrigin:
+    """The same two commits as `edge_origin`, in a bare repository on disk instead of on the forge: no Forgejo.
+    `name` is the repository's path, which the machine clones; its CI is reported by a `gh` the test lays down."""
+    _env, tree, base, newer = _edge_commits(tmp_path_factory, "edge-local", {"smoke-edge.txt": "one commit newer\n"})
+    bare = tmp_path_factory.mktemp("edge-local-origin") / "origin.git"
+    _must(["git", "clone", "--quiet", "--bare", str(tree), str(bare)], env=_env)
+    return EdgeOrigin(name=str(bare), base=base, newer=newer)
 
 
 @pytest.fixture(scope="session")
@@ -930,17 +948,26 @@ class EdgeMachine:
 
 @pytest.fixture
 def edge_machine(forge_sandbox: Sandbox, forge: Forge, edge_origin: EdgeOrigin, uv_shared: dict[str, str]) -> EdgeMachine:
-    return _edge_machine(forge_sandbox, forge, edge_origin, uv_shared)
+    return _edge_machine(forge_sandbox, plan.forge_remote_url(forge.base_url, forge.user, edge_origin.name, forge.token),
+                         edge_origin, uv_shared)
+
+
+@pytest.fixture
+def local_edge_machine(sandbox: Sandbox, local_edge_origin: EdgeOrigin, uv_shared: dict[str, str]) -> EdgeMachine:
+    """An edge machine whose origin is a bare repository on disk: it needs the store, not the forge."""
+    return _edge_machine(sandbox, local_edge_origin.name, local_edge_origin, uv_shared)
 
 
 @pytest.fixture
 def edge_machine_additive(forge_sandbox: Sandbox, forge: Forge, edge_origin_additive: EdgeOrigin,
                           uv_shared: dict[str, str]) -> EdgeMachine:
     """An edge machine whose newer green commit adds an additive store migration."""
-    return _edge_machine(forge_sandbox, forge, edge_origin_additive, uv_shared)
+    return _edge_machine(forge_sandbox,
+                         plan.forge_remote_url(forge.base_url, forge.user, edge_origin_additive.name, forge.token),
+                         edge_origin_additive, uv_shared)
 
 
-def _edge_machine(forge_sandbox: Sandbox, forge: Forge, edge_origin: EdgeOrigin, uv_shared: dict[str, str]) -> EdgeMachine:
+def _edge_machine(forge_sandbox: Sandbox, origin: str, edge_origin: EdgeOrigin, uv_shared: dict[str, str]) -> EdgeMachine:
     home = forge_sandbox.home
     # The uv tool's bin first, so `cox` is the checkout's own, and uv's folder, since the upgrade runs uv as a machine would
     uv_bin = str(Path(shutil.which("uv") or "uv").parent)
@@ -949,7 +976,6 @@ def _edge_machine(forge_sandbox: Sandbox, forge: Forge, edge_origin: EdgeOrigin,
     checkout = home / ".local" / "share" / "coxswain" / "installs" / "coxswain"
     checkout.parent.mkdir(parents=True)
     (sandbox.workspace / "intake").mkdir()  # the doctor's workspace row, which an upgrade requires, wants it
-    origin = plan.forge_remote_url(forge.base_url, forge.user, edge_origin.name, forge.token)
     _must(["git", "clone", "--quiet", origin, str(checkout)], env=env)
     _git(env, checkout, "reset", "--quiet", "--hard", edge_origin.base)
     # What `cox setup install` runs to lay the checkout down, asked of the installed code rather than restated here.

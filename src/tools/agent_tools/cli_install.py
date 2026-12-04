@@ -8,11 +8,14 @@ import json
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import sys
+import time
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agent_tools.cli import _LAZY_MODULES
 from agent_tools.cli_chair_service import (
@@ -35,14 +38,19 @@ from agent_tools.cli_lazy import (
     records,
     remote_argv,
     route,
+    run_store,
     schema,
     setup_install,
     setup_receipts,
+    store_cli,
     upgrade_edge,
     upgrade_exec,
     upgrade_plan,
 )
 from agent_tools.cli_setup_store import _unit_env_loaded
+
+if TYPE_CHECKING:
+    from agent_tools.upgrade_drain import DrainIO
 
 
 def _migrate_kind(path: Path) -> str:
@@ -654,11 +662,147 @@ def _edge_record_write(path: Path, previous: str, chosen: str, outcome: str, det
                     encoding="utf-8")
 
 
+@dataclasses.dataclass(frozen=True)
+class _EdgeDrain:
+    """A hosts row the edge upgrade drained or is waiting on: its name, the seams to the store and the state it had."""
+
+    host: str
+    io: DrainIO
+    state_before: str
+
+
+_EDGE_DRAIN_BY = "edge-upgrade"
+
+
+def _edge_drain_io(a: argparse.Namespace) -> DrainIO | None:
+    """Edge. The store seams the drain uses, or None (after the refusal is printed) when the profile names no store."""
+    from agent_tools import upgrade_drain
+    from agent_tools.cli_runs import _leader_runs_dir_or_refuse
+
+    _, runs_dir, refusal = _leader_runs_dir_or_refuse(a)
+    if refusal is not None:
+        return None
+    local = socket.gethostname()
+
+    def read_column(host: str, column: str) -> tuple[bool, str | None]:
+        try:
+            opened = run_store.open_store(runs_dir)
+        except (*run_store.db_error_types(), RuntimeError):
+            return False, None
+        if opened is None:
+            return False, None
+        conn, token = opened
+        try:
+            found = conn.execute(f"SELECT {column} FROM hosts WHERE name = {token}", (host,)).fetchone()
+        except run_store.db_error_types():
+            return True, None  # no hosts table reads as no row, as `run_store.hosts` read it
+        finally:
+            conn.close()
+        return True, None if found is None else str(found[column])
+
+    def read_state(host: str) -> tuple[bool, str | None]:
+        return read_column(host, "state")
+
+    def read_by(host: str) -> str | None:
+        return read_column(host, "updated_by")[1]
+
+    def live_runs(host: str) -> int | None:
+        # `live_lanes` reads an unreadable store as no lanes and has no connection to share, so the probe is its own open:
+        # an unreadable leases table must never pass for a drained host.
+        try:
+            opened = run_store.open_store(runs_dir)
+            if opened is None:
+                return None
+            try:
+                opened[0].execute("SELECT 1 FROM leases LIMIT 1").fetchall()
+            finally:
+                opened[0].close()
+        except (*run_store.db_error_types(), RuntimeError):
+            return None
+        lanes = [(lane.run, lane.host) for lane in run_store.live_lanes(runs_dir, _now_iso())]
+        return upgrade_drain.live_run_count(lanes, host, local)
+
+    return upgrade_drain.DrainIO(read_state, live_runs, store_cli.runner(runs_dir), time.monotonic, time.sleep, read_by)
+
+
+def _edge_drain_begin(a: argparse.Namespace, units: list[str]) -> tuple[_EdgeDrain | None, int | None]:
+    """Edge. Drains this machine's hosts row before anything moves and waits until no run is live on it. Returns the
+    row to give back afterwards (None when there was nothing to drain) and an exit code when the upgrade must stop:
+    2 for a store that cannot be read, a refused write, or a drain that timed out (the row is made active again)."""
+    from agent_tools import upgrade_drain
+
+    if not units:
+        return None, None
+    host = socket.gethostname()
+    io = _edge_drain_io(a)
+    reachable, found = (False, None) if io is None else io.read_state(host)
+    if io is None or not reachable:
+        print(upgrade_drain.line_unreachable(host))
+        return None, 2
+    if found is None:
+        print(upgrade_drain.line_no_row(host))
+        return None, None
+    state = upgrade_drain.own_state(found, io.read_by(host), _EDGE_DRAIN_BY)  # a row this upgrade left draining is its own
+    held = _EdgeDrain(host, io, state)
+    if a.dry_run:
+        print(upgrade_drain.line_would_drain(host, state))
+        return held, None
+    verdict, output = upgrade_drain.drain(io, host, state, _EDGE_DRAIN_BY)
+    code, back = upgrade_drain.begin_outcome(verdict, state)
+    if code is None:
+        return held, None
+    if verdict == upgrade_drain.FAILED:
+        print(upgrade_drain.line_write_refused(host, output))
+        return None, code
+    failed = back and upgrade_drain.activate(io, host, _EDGE_DRAIN_BY) != 0
+    print(upgrade_drain.line_timed_out(host, upgrade_drain.DRAIN_TIMEOUT_S, back and not failed))
+    if failed:
+        print(upgrade_drain.line_activation(host, False))
+    return None, code
+
+
+def _edge_release_own_drain(a: argparse.Namespace, last: dict | None) -> None:
+    """Edge. A run that moves nothing still activates a row an earlier edge upgrade left draining (killed after its
+    move and sync, so this run sees the commit already in place). Never changes the exit code."""
+    from agent_tools import upgrade_drain
+
+    if not _edge_units():
+        return
+    io = _edge_drain_io(a)
+    host = socket.gethostname()
+    reachable, state = (False, None) if io is None else io.read_state(host)
+    if io is None or not reachable or not upgrade_drain.release_on_noop(state, io.read_by(host), _EDGE_DRAIN_BY, last):
+        return
+    if a.dry_run:
+        print(upgrade_drain.line_would_activate(host, "active"))
+        return
+    print(upgrade_drain.line_activation(host, upgrade_drain.activate(io, host, _EDGE_DRAIN_BY) == 0))
+
+
+def _edge_drain_finish(a: argparse.Namespace, held: _EdgeDrain | None, outcome: str) -> None:
+    """Edge. Performs `upgrade_drain.end_decision`: activates the row, or leaves it draining and prints the line that
+    reactivates it. A refused write is a warning with the line that does it by hand, never a change to the exit code."""
+    from agent_tools import upgrade_drain
+
+    if held is None:
+        return
+    if a.dry_run:
+        print(upgrade_drain.line_would_activate(held.host, held.state_before))
+        return
+    decision = upgrade_drain.end_decision(held.state_before, outcome)
+    if decision == upgrade_drain.ACTIVATE:
+        print(upgrade_drain.line_activation(held.host, upgrade_drain.activate(held.io, held.host, _EDGE_DRAIN_BY) == 0))
+    elif decision == upgrade_drain.LEAVE:
+        print(upgrade_drain.line_left_draining(held.host))
+
+
 def _upgrade_edge(a: argparse.Namespace) -> int:
     """Move an edge machine to the newest green commit on main by `_upgrade_move`, the `--to` path. When the commit
     changed: restart the running chair and lander units, then run the doctor. A failed move, restart or doctor moves
     back to the previous commit and restarts again, unless the units ran a commit that adds store migrations the
     previous commit cannot open a store past (see `upgrade_edge.may_roll_back`). The outcome is recorded beside the checkout, where `cox versions` shows it."""
+    from agent_tools import upgrade_drain as drain
+
     resolved = _install_root(a)
     if resolved is None:
         return 2
@@ -686,6 +830,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
             print(f"edge: warning: {refused}")
         if upgrade_edge.needs_resync(verdict, _edge_venv_check(checkout)):
             return _edge_resync(a, head)
+        _edge_release_own_drain(a, last)
         return 0
     change = _edge_added_migrations(checkout, head, target)
     if isinstance(change, str):
@@ -705,14 +850,19 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
         # After the move there would be no telling whether the upgrade stopped these units, so do not move.
         print(f"refusing: systemctl --user is-active gave no state for {', '.join(unknown)}")
         return 2
+    held, refused_code = _edge_drain_begin(a, units)
+    if refused_code is not None:
+        return refused_code
     if a.dry_run:
         print(f"would restart: {', '.join(units) or 'no chair or lander unit'}; would run cox setup doctor")
+        _edge_drain_finish(a, held, drain.UPGRADED)
         return _upgrade_move(argparse.Namespace(**{**vars(a), "to": target}))
     code = _upgrade_move(argparse.Namespace(**{**vars(a), "to": target}))
     if code != 0 and _edge_git(checkout, "rev-parse", "HEAD")[1].strip() == head:
         # Refused or failed before the checkout moved (a dirty checkout, a failed fetch): nothing ran after it, so
         # there is nothing to move back, and no record holds the commit against the next run.
         print(f"edge: nothing moved; cox upgrade --to {target} exited {code}")
+        _edge_drain_finish(a, held, drain.NOTHING_MOVED)
         return 2
     failure = None if code == 0 else f"cox upgrade --to {target} exited {code}"
     restarted = failure is None and bool(units)
@@ -720,6 +870,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     if failure is None:
         _edge_record_write(record_path, head, target, upgrade_edge.UPGRADED)
         print(f"edge: upgraded {head[:12]} -> {target[:12]}")
+        _edge_drain_finish(a, held, drain.UPGRADED)
         return 0
     print(f"edge: {failure}")
     if not upgrade_edge.may_roll_back(added, restarted, change.additive, change.tolerant):
@@ -727,6 +878,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
                   f"the restarted units may have applied them, and {head[:12]} cannot open a store that has them")
         _edge_record_write(record_path, head, target, upgrade_edge.NOT_ROLLED_BACK, detail)
         print(f"edge: {detail}")
+        _edge_drain_finish(a, held, drain.NOT_ROLLED_BACK)
         return 1
     back = _upgrade_move(argparse.Namespace(**{**vars(a), "to": head}))
     again = (_edge_restart(units) if restarted else None) if back == 0 else f"cox upgrade --to {head} exited {back}"
@@ -735,6 +887,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     _edge_record_write(record_path, head, target, outcome, detail)
     print(f"edge: rolled back {target[:12]} -> {head[:12]}: {failure}" if again is None
           else f"edge: rollback to {head[:12]} FAILED: {again}")
+    _edge_drain_finish(a, held, drain.ROLLED_BACK if again is None else drain.ROLLBACK_FAILED)
     return 1
 
 
@@ -742,15 +895,21 @@ def _edge_resync(a: argparse.Namespace, head: str) -> int:
     """Edge. The checkout is where it should be but its venv is not synced to it (a move whose sync was killed, or a
     systemd timeout mid-upgrade): run the after-move steps at the same commit, restart the running units and judge the
     doctor. Nothing to roll back to, so a failure is reported and left for the next run or a person."""
+    from agent_tools import upgrade_drain as drain
+
     print(f"edge: the venv is not synced to {head[:12]}; syncing it")
     if a.dry_run:
         return 0
     units = _edge_units()
+    held, refused_code = _edge_drain_begin(a, units)
+    if refused_code is not None:
+        return refused_code
     before = _edge_unit_states(units)
     code = _upgrade_move(argparse.Namespace(**{**vars(a), "to": head}))
     failure = (None if code == 0 else f"cox upgrade --to {head} exited {code}") or _edge_restart(units) or _edge_doctor(
         before, units)
     print(f"edge: resynced {head[:12]}" if failure is None else f"edge: resync of {head[:12]} failed: {failure}")
+    _edge_drain_finish(a, held, drain.RESYNC_OK if failure is None else drain.RESYNC_FAILED)
     return 0 if failure is None else 1
 
 

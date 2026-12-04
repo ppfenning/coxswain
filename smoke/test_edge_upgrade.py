@@ -6,6 +6,7 @@ cloned from the sandbox forge at the older of two commits on main, its venv sync
 from it. Both commits are reported green on the forge, so the upgrade's CI query (`forge_forgejo.green_commits`, picked
 for an origin on the forge's host) chooses the newer one. The move runs for real: git, `uv sync`, the tool reinstall
 and the moved checkout's own doctor. Nothing is stubbed. No chair or lander unit file exists, so no unit restarts.
+The drain order is `test_edge_upgrade_drain.py`, which needs no forge.
 """
 
 import json

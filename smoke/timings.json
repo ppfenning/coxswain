@@ -30,6 +30,7 @@
 "smoke/test_doctor_running_install.py": 0.9,
 "smoke/test_doctor_warm_postgres.py": 9.9,
 "smoke/test_edge_upgrade.py": 0.0,
+"smoke/test_edge_upgrade_drain.py": 5.0,
 "smoke/test_forge_land.py": 0.0,
 "smoke/test_harness_launch.py": 10.3,
 "smoke/test_inbox.py": 1.3,
