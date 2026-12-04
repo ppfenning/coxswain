@@ -64,6 +64,66 @@ def test_a_conflict_integrate_task_holds_on_its_own_path_and_names_the_lines(tmp
     assert not passed and "shared.md lines 1-5" in reason and "quoted.md" not in reason, reason
 
 
+def test_an_integrate_row_with_no_conflict_paths_passes_a_tree_that_holds_a_marker_block_unscanned(tmp_path: Path) -> None:
+    """The documented limit: a row filed before `conflict_paths` existed, or with empty `paths`, is not scanned."""
+    store, tree = _store(), _tree_quoting_a_block(tmp_path)
+    store_queue.upsert(store.conn, {
+        "kind": "task", "initiative": INITIATIVE, "task_id": "integrate-rectify", "phase": "integrate", "state": "ready",
+        "needs": [], "surfaces": [], "title": "t", "body": "b", "extra": {"id": "integrate-rectify", "phase": "integrate"},
+        "updated_at": "2026-12-04T00:00:00Z", "updated_by": "t",
+    })
+    check = epic_branches._merge_checks(_ctx(tmp_path, store), "integrate")
+    assert check is not None and check(tree) == (True, "")
+
+
+FAILING_LEVEL = [{"name": "level", "cmd": "exit 1"}]
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=repo, check=True,
+                   capture_output=True)
+
+
+def _level_ctx(tmp_path: Path, store: Store, *, initiative_ahead: bool) -> epic.Ctx:
+    """A repo whose `init/x` is the initiative tip and whose integrate branch holds it, or lags one commit behind it."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "f.txt").write_text("one\n", encoding="utf-8")
+    _git(repo, "add", "f.txt")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "branch", f"epic/{INITIATIVE}/integrate")
+    _git(repo, "branch", "init/x")
+    if initiative_ahead:
+        _git(repo, "checkout", "-q", "init/x")
+        (repo / "f.txt").write_text("two\n", encoding="utf-8")
+        _git(repo, "commit", "-q", "-am", "initiative moved")
+    return epic.Ctx(
+        repo=repo, cartridge={"landing_areas": {"level_checks": FAILING_LEVEL}}, runner=None, specs={}, run_id="r1",
+        date="2026-12-04", max_parallel=1, ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs",
+        worktree_root=tmp_path / "wt", assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main",
+        store=store, initiative_branch="init/x",
+    )
+
+
+def test_a_gate_failure_integrate_task_on_the_initiative_tip_does_not_rerun_the_level_checks(tmp_path: Path) -> None:
+    store = _store()
+    _file_integrate_row(store, [])
+    ctx = _level_ctx(tmp_path, store, initiative_ahead=False)
+    assert ctx.level_checks == FAILING_LEVEL
+    check = epic_branches._merge_checks(ctx, "integrate")
+    assert check is not None and check(tmp_path) == (True, ""), "the phase holds the tip, so its own checks stand"
+
+
+def test_a_gate_failure_integrate_task_behind_the_initiative_tip_runs_the_level_checks(tmp_path: Path) -> None:
+    store = _store()
+    _file_integrate_row(store, [])
+    check = epic_branches._merge_checks(_level_ctx(tmp_path, store, initiative_ahead=True), "integrate")
+    assert check is not None
+    passed, _reason = check(tmp_path)
+    assert not passed
+
+
 def test_a_store_that_cannot_be_read_fails_the_scan_naming_the_error_and_scans_no_file(tmp_path: Path) -> None:
     tree = _tree_quoting_a_block(tmp_path)
     check = epic_branches._merge_checks(_ctx(tmp_path, None), "integrate")

@@ -142,24 +142,39 @@ def conflict_hunks(text: str) -> list[tuple[int, int]]:
     """Pure. The (first, last) 1-based lines of each complete marker block in `text`, in line order. A block is an opening
     `<<<<<<<` line, a `=======` line, then a closing `>>>>>>>` line; one missing any of the three is not a hunk."""
     lines = text.splitlines()
-    opens = [i for i, line in enumerate(lines) if line == "<" * 7 or line.startswith("<" * 7 + " ")]
-    bounds = [*opens[1:], len(lines)]
-    spans = [(start, next((i for i in range(start + 1, stop) if lines[i] == "=" * 7), None), stop)
-             for start, stop in zip(opens, bounds)]
-    return [(start + 1, close + 1)
-            for start, sep, stop in spans if sep is not None
-            for close in [next((i for i in range(sep + 1, stop) if lines[i] == ">" * 7 or lines[i].startswith(">" * 7 + " ")), None)]
-            if close is not None]
+    opens = [i for i, line in enumerate(lines) if _is_marker(line, "<")]
+    hunks = []
+    for start, stop in zip(opens, [*opens[1:], len(lines)]):
+        middle = _first_line(lines, start + 1, stop, "=", exact=True)
+        if middle is None:
+            continue
+        close = _first_line(lines, middle + 1, stop, ">", exact=False)
+        if close is not None:
+            hunks.append((start + 1, close + 1))
+    return hunks
 
 
-def marked_hunks(tree: Path | str, only: Sequence[str] = ()) -> dict[str, list[tuple[int, int]]]:
-    """Edge. Each tracked text file of `tree` that still holds a marker block -> the line ranges of its hunks, by path.
-    With `only`, just those paths are read, so a tracked file that quotes a marker block elsewhere never holds the land."""
+def _is_marker(line: str, char: str, *, exact: bool = False) -> bool:
+    """Pure. Whether `line` is a run of seven `char`, alone (`exact`) or followed by a space and a label."""
+    return line == char * 7 or (not exact and line.startswith(char * 7 + " "))
+
+
+def _first_line(lines: Sequence[str], begin: int, stop: int, char: str, *, exact: bool) -> int | None:
+    """Pure. The index in `lines[begin:stop]` of the first marker line of `char`, or None."""
+    return next((i for i in range(begin, stop) if _is_marker(lines[i], char, exact=exact)), None)
+
+
+def marked_hunks(tree: Path | str, only: Sequence[str]) -> dict[str, list[tuple[int, int]]]:
+    """Edge. Each of the tracked text files `only` names that still holds a marker block -> the line ranges of its hunks.
+    Only the named conflicted paths are read, so a tracked file that quotes a marker block elsewhere never holds the
+    land. `only` must name at least one path: an empty one is a caller's mistake, not a request to read everything."""
+    if not only:
+        raise ValueError("marked_hunks needs the conflicted paths to read; none were named")
     ok, listing = git(tree, "ls-files", "-z")
     if not ok:
         return {}
     found = {}
-    for name in sorted(p for p in listing.split("\0") if p and (not only or p in only)):
+    for name in sorted(p for p in listing.split("\0") if p and p in only):
         try:
             text = (Path(tree) / name).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):

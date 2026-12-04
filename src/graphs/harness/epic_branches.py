@@ -442,12 +442,18 @@ def _rectify_paths(ctx: Ctx) -> tuple[list[str], str]:
 def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
     """The level checks, to run on the merged tree when the merge joins the phase with work it has not seen.
 
-    The integrate phase always gets a callable: its patch is the resolution of a conflict committed with markers, so its
-    merged tree is scanned for markers first, whatever the level checks are and whether or not the phase holds the tip."""
+    The integrate phase always gets a callable, so its merged tree is scanned for markers: its patch is the resolution of
+    a conflict committed with markers. The level checks run exactly when they did before the scan existed, for every
+    phase: only when there are some and the phase does not already hold the initiative tip.
+
+    Limit: the scan reads `conflict_paths` from the integrate rows' `extra`. A row filed before the field existed, or with
+    no `paths`, carries none, and its merged tree passes unscanned (`_rectify_paths` returns `[]`, not an error)."""
     checks = ctx.level_checks
     integrate = phase == INTEGRATE_PHASE
-    if not integrate and (not checks or landing_git.is_ancestor(ctx.repo, ctx.pr_branch(), ctx.phase_branch(phase))):
-        return None  # the phase already holds the initiative tip: the merged tree is the tree its own checks passed on
+    # A phase that holds the initiative tip merges to the tree its own checks passed on.
+    run_checks_here = bool(checks) and not landing_git.is_ancestor(ctx.repo, ctx.pr_branch(), ctx.phase_branch(phase))
+    if not integrate and not run_checks_here:
+        return None
 
     def run(tree: Path) -> tuple[bool, str]:
         if integrate:
@@ -456,7 +462,7 @@ def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
                 return False, f"cannot read the integrate conflict paths: {error}"
             if conflicted and (left := landing_git.marked_hunks(tree, conflicted)):
                 return False, landing_git.marker_reason(left)
-        if not checks:
+        if not run_checks_here:
             return True, ""
         with repo_gate_lock(ctx.repo):
             results = run_checks(tree, checks, env=checks_env(ctx, {}, phase, "@merge"))
