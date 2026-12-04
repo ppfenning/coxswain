@@ -289,7 +289,7 @@ def _pacing_policy(runs_dir: Path) -> pacing.Policy:
     # Deferred: cli.py imports this module, so a top-level import of cli is circular.
     from agent_tools import cli
 
-    return cli._resolved_pacing_policy(Path(runs_dir), _routing_profile())
+    return cli._resolved_pacing_policy(Path(runs_dir), _routing_profile() or {})
 
 
 def _hard_stop_fraction(runs_dir: Path) -> float:

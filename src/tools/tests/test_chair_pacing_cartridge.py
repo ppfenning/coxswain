@@ -37,21 +37,44 @@ def test_cartridge_pacing_reads_the_mapping_or_none() -> None:
 
 
 def test_merge_pacing_team_beats_parent_and_cartridge_beats_file() -> None:
-    merged, source = chair_cap.merge_pacing(
+    declared = chair_cap.cartridge_only_pacing(
         {"weekly_hard_stop_fraction": 0.98},
         [{"weekly_hard_stop_fraction": 0.95, "hard_stop_fraction": 0.9}, {"hard_stop_fraction": 0.8}],
-        {"weekly_hard_stop_fraction": 0.93, "max_in_flight": 2},
     )
+    merged, source = chair_cap.merge_pacing(declared, {"weekly_hard_stop_fraction": 0.93, "max_in_flight": 2})
     assert merged == {"weekly_hard_stop_fraction": 0.98, "hard_stop_fraction": 0.9, "max_in_flight": 2}
     assert source == "cartridge"
 
 
 def test_merge_pacing_source_is_file_or_default() -> None:
-    assert chair_cap.merge_pacing(None, [], {"weekly_hard_stop_fraction": 0.93}) == (
-        {"weekly_hard_stop_fraction": 0.93}, "file",
-    )
-    assert chair_cap.merge_pacing({"hard_stop_fraction": 0.9}, [None], {}) == ({"hard_stop_fraction": 0.9}, "default")
-    assert chair_cap.merge_pacing(None, [], {}) == ({}, "default")
+    assert chair_cap.merge_pacing({}, {"weekly_hard_stop_fraction": 0.93}) == ({"weekly_hard_stop_fraction": 0.93}, "file")
+    assert chair_cap.merge_pacing({"hard_stop_fraction": 0.9}, {}) == ({"hard_stop_fraction": 0.9}, "default")
+    assert chair_cap.merge_pacing({}, {}) == ({}, "default")
+
+
+def test_merge_pacing_source_is_default_when_the_merged_stop_is_not_a_number() -> None:
+    assert chair_cap.merge_pacing({"weekly_hard_stop_fraction": "98%"}, {})[1] == "default"
+    assert chair_cap.merge_pacing({"weekly_hard_stop_fraction": "98%"}, {"weekly_hard_stop_fraction": 0.95})[1] == "default"
+    assert chair_cap.merge_pacing({"weekly_hard_stop_fraction": True}, {})[1] == "default"
+    assert chair_cap.merge_pacing({}, {"weekly_hard_stop_fraction": float("nan")})[1] == "default"
+
+
+def test_pacing_notes_one_literal_call_per_rule() -> None:
+    stop = "weekly_hard_stop_fraction"
+    assert chair_cap.pacing_notes({stop: 0.98}, {stop: 0.98}, 0.98) == []
+    assert chair_cap.pacing_notes({stop: 0.98}, {}, 0.98) == []
+    assert chair_cap.pacing_notes({stop: 0.98}, {stop: 0.93}, 0.98) == [
+        "weekly_hard_stop_fraction: cartridge 0.98 wins over policy.pacing.json 0.93",
+    ]
+    assert chair_cap.pacing_notes({}, {stop: 0.98}, 0.98) == [
+        "weekly_hard_stop_fraction 0.98 comes from policy.pacing.json alone, the cartridge does not declare it",
+    ]
+    assert chair_cap.pacing_notes({stop: "98%"}, {}, 0.93) == [
+        "weekly_hard_stop_fraction '98%' in the cartridge is not a number, so the verdict enforces 0.93",
+    ]
+    assert chair_cap.pacing_notes({stop: "98%"}, {stop: 0.95}, 0.93) == [
+        "weekly_hard_stop_fraction '98%' in the cartridge is not a number, so the verdict enforces 0.93",
+    ]
 
 
 def test_cartridge_value_with_no_file_resolves_and_writes_nothing(tmp_path: Path) -> None:
@@ -76,7 +99,8 @@ def test_a_value_removed_from_the_cartridge_falls_back_to_the_file_then_the_defa
     assert _resolved_pacing_policy(runs, _profile(cartridges)).weekly_hard_stop_fraction == 0.93
     _write_file(runs, {"weekly_hard_stop_fraction": 0.95})
     assert _resolved_pacing_policy(runs, _profile(cartridges)).weekly_hard_stop_fraction == 0.95
-    assert chair_capacity.chair_pacing(runs, _profile(cartridges))[1] == "file"
+    declared = chair_capacity.declared_pacing(_profile(cartridges))
+    assert chair_cap.merge_pacing(declared, chair_capacity.pacing_file(runs))[1] == "file"
 
 
 def test_a_malformed_cartridge_value_falls_back_to_the_default_and_does_not_raise(tmp_path: Path) -> None:
@@ -94,7 +118,7 @@ def test_extends_chain_resolves_a_parent_value_and_the_team_key_wins(tmp_path: P
     _cartridge(cartridges, "team", "extends: [base]\npolicy:\n  pacing:\n    hard_stop_fraction: 0.8\n")
     policy = _resolved_pacing_policy(runs, _profile(cartridges))
     assert (policy.weekly_hard_stop_fraction, policy.hard_stop_fraction) == (0.98, 0.8)
-    assert chair_capacity.chair_pacing(runs, _profile(cartridges))[1] == "cartridge"
+    assert chair_cap.merge_pacing(chair_capacity.declared_pacing(_profile(cartridges)), {})[1] == "cartridge"
 
 
 def test_malformed_cartridge_falls_back_to_the_file(tmp_path: Path) -> None:
@@ -104,15 +128,15 @@ def test_malformed_cartridge_falls_back_to_the_file(tmp_path: Path) -> None:
     assert _resolved_pacing_policy(runs, _profile(cartridges)).weekly_hard_stop_fraction == 0.93
 
 
-def test_no_profile_and_a_profile_without_a_team_read_the_file_only(tmp_path: Path) -> None:
+def test_a_profile_without_a_team_declares_nothing_and_the_file_alone_is_read(tmp_path: Path) -> None:
     runs = tmp_path / "runs"
-    assert _resolved_pacing_policy(runs) == DEFAULT
+    assert chair_capacity.pacing_file(runs) == {}
+    assert chair_capacity.declared_pacing({}) == {}
     assert _resolved_pacing_policy(runs, {}) == DEFAULT
     assert not runs.exists()
     _write_file(runs, {"weekly_hard_stop_fraction": 0.93})
-    assert _resolved_pacing_policy(runs).weekly_hard_stop_fraction == 0.93
+    assert chair_capacity.pacing_file(runs) == {"weekly_hard_stop_fraction": 0.93}
     assert _resolved_pacing_policy(runs, {}).weekly_hard_stop_fraction == 0.93
-    assert chair_capacity.chair_pacing(runs, {}) == ({"weekly_hard_stop_fraction": 0.93}, "file")
 
 
 def test_the_chair_run_deps_policy_uses_the_cartridge_with_no_file(tmp_path: Path) -> None:
