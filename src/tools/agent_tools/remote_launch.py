@@ -6,9 +6,11 @@ import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 from agent_tools import base_branch, bounded_run, lane_toolchain, repo_path
+from agent_tools.cartridge_snapshot import snapshot_dir
 from agent_tools.host_cmd import ChairHead, sync_argvs
 from agent_tools.lane_hosts import LaneHost
 from agent_tools.remote_argv import (
@@ -205,9 +207,11 @@ def launch_plan(
     A `chair_courier` destination is set as COX_CHAIR_COURIER in the environment of that last command.
     With a `cartridge_sha` (the chair published its cartridges to the store) nothing is copied for them: the two
     rsync steps give way to one ssh step, after the harness sync so the host's `cox` knows the command, in which
-    the host writes that snapshot itself."""
+    the host writes that snapshot itself into `<workspace>/runs/cartridge-snapshots/<sha12>` (`snapshot_dir`). The
+    launch builds from that directory (`--cartridges-dir`), never from the workspace `cartridges`."""
     place = locate if locate is not None else (lambda path: f"{host.ssh}:{path}")
     workspace = host.workspace_dir.rstrip("/")
+    snapshot = None if cartridge_sha is None else str(snapshot_dir(Path(workspace) / "runs", cartridge_sha))
     src = f"work/{initiative}"
     remote_dir = f"{workspace}/{src}"
     if graph == "decompose":
@@ -219,19 +223,20 @@ def launch_plan(
         # before its own cartridge (`queue_rows.launch_lane_model`).
         rsync_step = rsync_file_argv(intake, place(workspace), [stub] if stub is not None else [])
         launch_step = ssh_argv(
-            host.ssh, decompose_launch_argv(f"{workspace}/{intake}", initiative, run_id, label, chair_courier=chair_courier)
+            host.ssh,
+            decompose_launch_argv(
+                f"{workspace}/{intake}", initiative, run_id, label, chair_courier=chair_courier, cartridges_dir=snapshot,
+            ),
         )
     elif graph == "epic":
         # The local work/<initiative> is the source: a ticket moved or dropped here must not linger on the lane host,
         # where a second copy of one id fails the run's DAG check.
         rsync_step = rsync_push_argv(src, place(remote_dir), mirror=True)
-        launch_step = ssh_argv(host.ssh, launch_argv(remote_dir, run_id, label, phase, chair_courier=chair_courier))
+        launch_step = ssh_argv(host.ssh, launch_argv(remote_dir, run_id, label, phase, chair_courier=chair_courier, cartridges_dir=snapshot))
     else:
         raise ValueError(f"unknown graph {graph!r}: a remote launch plan covers epic and decompose")
     fetch_steps = (
-        []
-        if cartridge_sha is None
-        else [ssh_argv(host.ssh, cartridges_fetch_argv(cartridge_sha, f"{workspace}/{cartridges or 'cartridges'}"))]
+        [] if cartridge_sha is None or snapshot is None else [ssh_argv(host.ssh, cartridges_fetch_argv(cartridge_sha, snapshot))]
     )
     cartridge_steps = (
         []

@@ -21,7 +21,8 @@ from typing import Any
 
 Files = dict[str, dict[str, Any]]  # path -> {"text": str} or {"b64": str} (plus "x": True when executable), or {"link": target}
 
-_FETCHED = ".cartridges-fetched"  # under runs/: the sha this machine's cartridges directory was last written from
+_FETCHED = ".cartridges-fetched"  # under runs/: the sha of the snapshot this machine's last fetch wrote; a worker builds from its directory
+_SNAPSHOTS = "cartridge-snapshots"  # under runs/: one directory per snapshot a worker built with
 
 _SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".ruff_cache"})
 
@@ -85,22 +86,32 @@ def snapshot_record(marker_text: str | None, on_disk: Files | None) -> dict[str,
     return {"fetched": fetched, "on_disk": sha_of(on_disk) if on_disk else None}
 
 
-def read_snapshot_record(runs_dir: Path, root: Path) -> dict[str, str | None]:
-    """Edge: `snapshot_record` of the marker under `runs_dir` and the tree under `root`. An absent or unreadable one reads as None; never raises."""
+def _tree_or_none(root: Path | None) -> Files | None:
     try:
-        marker: str | None = (Path(runs_dir) / _FETCHED).read_text(encoding="utf-8")
+        return read_tree(root) if root is not None and root.is_dir() else None
+    except OSError:
+        return None
+
+
+def read_snapshot_record(runs_dir: Path) -> dict[str, str | None]:
+    """Edge: `snapshot_record` of the marker under `runs_dir` and the snapshot directory that marker names, the one a
+    worker last built with, plus `local`, the sha of the workspace's own `cartridges`. `on_disk` reads the snapshot
+    directory only, on a local or a remote host, never the workspace copy. An absent or unreadable one reads as None;
+    never raises."""
+    runs = Path(runs_dir)
+    try:
+        marker: str | None = (runs / _FETCHED).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         marker = None
-    try:
-        files: Files | None = read_tree(Path(root)) if Path(root).is_dir() else None
-    except OSError:
-        files = None
-    return snapshot_record(marker, files)
+    fetched = (marker or "").strip()
+    local = _tree_or_none(runs.parent / "cartridges")
+    built = _tree_or_none(snapshot_dir(runs, fetched)) if fetched else None
+    return {**snapshot_record(marker, built), "local": sha_of(local) if local else None}
 
 
-def cartridges_dir(workspace: Path) -> Path:
-    """Pure: the directory a launch's fetch writes and the beat reads, so the two cannot name different ones."""
-    return Path(workspace) / "cartridges"
+def snapshot_dir(runs_dir: Path, sha: str) -> Path:
+    """Pure: where a worker writes snapshot `sha`, apart from the workspace's own cartridges."""
+    return Path(runs_dir) / _SNAPSHOTS / sha[:12]
 
 
 def _conn(runs_dir: Path) -> Any:

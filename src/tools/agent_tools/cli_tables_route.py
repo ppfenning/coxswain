@@ -120,6 +120,7 @@ _LAUNCH_SHARED_ARGS = (
     commands.Arg(("--force",), {"action": "store_true", "help": "launch despite a usage stop, a foreign live leader or a full local host"}),
     commands.Arg(("--no-claim",), {"action": "store_true", "help": "launch without taking an unheld or stale loop"}),
     commands.Arg(("--label",)),
+    commands.Arg(("--cartridges-dir",), {"metavar": "PATH", "help": "build with the cartridges in this directory, not the profile's cartridges_dir"}),
 )
 ROUTE_COMMANDS = [
     commands.Command(

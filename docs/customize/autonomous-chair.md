@@ -404,13 +404,14 @@ published files before the run, so a local edit there is replaced. A host
 that cannot produce the same digest stops the launch. A publish that fails
 falls back to the copy.
 
-A phase worker fetches the latest published snapshot into its own
-workspace `cartridges/` directory before it launches the epic graph. A
-decompose launch on a worker does not fetch and uses the workspace copy.
-The fetch overwrites the directory, so an uncommitted edit to the cartridges
-in a worker's workspace is lost. Nothing guards against this yet. When
-nothing is published, the worker builds with the workspace copy. When the
-fetch fails, the worker prints a message and does the same.
+A phase worker writes the latest published snapshot to
+`runs/cartridge-snapshots/<sha12>` in its workspace and builds the epic graph
+from that directory. Its workspace `cartridges/` directory is neither read nor
+written, so a stale copy is not used and an uncommitted edit there, on the
+chair's own machine or any other, is kept and never built with. A decompose
+launch on a worker does not fetch and uses the workspace copy. When nothing
+is published, the worker builds with the workspace copy. When the fetch
+fails, the launch is refused with the reason and the phase waits.
 
 ```sh
 cox route cartridges publish             # prints the sha
@@ -429,11 +430,15 @@ a worker last used. Each worker line ends with `cartridges` and the sha its
 last fetch left, or `none`. A local edit to the worker's cartridges does not
 change that value. `cox host list` shows something else. It ends each host
 line with `cartridges` and the first 12 characters of the sha of the
-cartridges the host holds on disk now. The `lane host cartridges` row of
-`cox setup doctor` compares that on-disk sha with the latest published sha.
-It warns and names the host when they differ. A worker whose edited
-directory has diverged from its last fetch therefore warns in the doctor
-while `cox worker status` still shows the latest fetched sha.
+cartridges the host built with. Every phase worker, local or remote, builds
+from `runs/cartridge-snapshots/<sha12>` and never touches its workspace
+`cartridges/`. The `lane host
+cartridges` row of `cox setup doctor` compares two shas with the latest
+published sha: the one the host built with, and the one of the host's own
+workspace `cartridges`. It warns and names the host when either differs. A
+worker whose local copy is stale therefore warns in the doctor even when
+`cox worker status` shows that it built with the latest snapshot. A host
+that has not launched a phase reads as `none`.
 
 With a shared store the courier bus is the store's `courier_log` table, one
 bus for every machine, with git on or off. The first write loads what

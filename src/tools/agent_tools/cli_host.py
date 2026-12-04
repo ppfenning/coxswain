@@ -191,12 +191,9 @@ def _beat_argv(profile: Mapping, name: str, runs_dir: Path) -> list[str]:
     """Edge. The store_cli argv that records a beat for `name` with this machine's versions and paths."""
     harness = str(Path(profile["harness_dir"]).expanduser()) if profile.get("harness_dir") else None
     workspace = str(Path(profile["workspace_dir"]).expanduser()) if profile.get("workspace_dir") else None
-    from agent_tools import cartridge_snapshot
-
-    cartridges = cartridge_snapshot.cartridges_dir(Path(workspace)) if workspace else None  # where a worker's launch fetch writes
     versions = host_cmd.beat_versions(
         _run_local, _package_version(), harness, _cartridges_checkout(profile) or None, workspace, _host_repos(profile),
-        runs_dir, cartridges,
+        runs_dir,
     )
     return host_cmd.beat_argv(name, versions)
 
