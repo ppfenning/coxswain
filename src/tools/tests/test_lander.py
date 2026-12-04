@@ -677,26 +677,35 @@ def test_with_the_default_batch_size_lands_stay_one_at_a_time(world: World) -> N
 NOW = "2026-12-04T08:00:00Z"
 
 
-def _claimed(initiative: str, claimed_at: str, lease_until: str = "2026-12-04T09:00:00Z") -> dict[str, str]:
+def _claimed(initiative: str, claimed_at: str, by: str = "lander:host-a:11") -> dict[str, str]:
     return {"id": f"initiative_land:{initiative}", "kind": ls.INITIATIVE_LAND, "initiative": initiative, "repo": "app",
-            "parent": "main", "claimed_at": claimed_at, "lease_until": lease_until}
+            "parent": "main", "claimed_at": claimed_at, "claimed_by": by, "lease_until": "2026-12-04T09:00:00Z"}
+
+
+LIVE = {"lander:host-a:11"}
 
 
 def test_a_held_claim_never_goes_first_so_the_live_unheld_one_does() -> None:
     held, live, mine = _claimed("held", "2026-12-04T05:00:00Z"), _claimed("live", "2026-12-04T06:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
-    assert lander.first_land_on_parent([held, live, mine], {"held"}, "app", "main", mine, NOW) == "live"
+    assert lander.first_land_on_parent([held, live, mine], {"held"}, LIVE, mine, NOW) == "live"
 
 
-def test_only_a_held_earlier_claim_leaves_nothing_going_first() -> None:
-    held, mine = _claimed("held", "2026-12-04T05:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
-    assert lander.first_land_on_parent([held, mine], {"held"}, "app", "main", mine, NOW) is None
+def test_a_claim_whose_claimant_is_not_live_never_goes_first_and_is_listed_for_release() -> None:
+    dead, live, mine = _claimed("dead", "2026-12-04T05:00:00Z", "lander:host-a:12"), _claimed("live", "2026-12-04T06:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
+    assert lander.first_land_on_parent([dead, live, mine], set(), LIVE, mine, NOW) == "live"
+    assert lander.first_land_on_parent([dead, mine], set(), LIVE, mine, NOW) is None
+    assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:99") == [dead]
+    assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:12") == []  # the caller's own claim is left alone
 
 
-def test_with_no_held_claims_the_earliest_claim_by_time_then_id_goes_first() -> None:
-    late, early_b, early_a = _claimed("late", "2026-12-04T07:00:00Z"), _claimed("b", "2026-12-04T05:00:00Z"), _claimed("a", "2026-12-04T05:00:00Z")
-    mine = _claimed("mine", "2026-12-04T06:00:00Z")
-    assert lander.first_land_on_parent([late, early_b, early_a, mine], set(), "app", "main", mine, NOW) == "a"
-    assert lander.first_land_on_parent([late, mine], set(), "app", "main", mine, NOW) is None  # claimed after mine
-    expired = _claimed("expired", "2026-12-04T05:00:00Z", lease_until="2026-12-04T07:59:59Z")
-    assert lander.first_land_on_parent([expired, mine], set(), "app", "main", mine, NOW) is None
-    assert lander.first_land_on_parent([early_a, mine], set(), "app", "other-parent", mine, NOW) is None
+def test_a_claimant_on_this_host_is_live_when_its_pid_answers_and_another_hosts_or_unnamed_one_is_taken_as_live() -> None:
+    claims = [_claimed(str(n), "2026-12-04T05:00:00Z", by) for n, by in enumerate(
+        ["lander:host-a:11", "lander:host-a:12", "lander:host-b:13", "gone-worker", "lander:host-a:14"])]
+    assert lander.live_landers(claims, "host-a", lambda pid: pid == 11, "lander:host-a:14") == {
+        "lander:host-a:11", "lander:host-b:13", "gone-worker", "lander:host-a:14"}
+
+
+def test_an_operator_hold_reads_its_reason_from_the_initiative_frontmatter() -> None:
+    assert lander._operator_hold({"initiative": {"held": "true", "hold_reason": "by pat"}}) == "by pat"
+    assert lander._operator_hold({"initiative": {"held": True}}) == "held by the operator"
+    assert lander._operator_hold({"initiative": {}}) is None

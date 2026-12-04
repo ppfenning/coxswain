@@ -27,7 +27,9 @@ Every effect goes through `Ports`, so the whole worker runs in tests against a r
 
 from __future__ import annotations
 
+import os
 import re
+import socket
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -752,49 +754,110 @@ def _send_back(ports: Ports, record: lr.LandingRecord, phase: str, done: ops.Pha
 
 # -- initiative_land ----------------------------------------------------------------------------------------------
 
-def first_land_on_parent(claimed: Sequence[Row], held: Collection[str], repo: object, parent: object, mine: Row,
+def first_land_on_parent(claimed: Sequence[Row], held: Collection[str], live: Collection[str], mine: Row,
                          now: str) -> str | None:
     """Pure. The initiative whose land goes before `mine` on this parent of this repo, or None.
 
     It goes first when its claim is live at `now` and was made earlier (by `claimed_at`, then id). A land whose
-    initiative is in `held` never goes first: a hold keeps it from landing, so waiting behind it waits for nothing."""
+    initiative is in `held`, or whose `claimed_by` is not in `live`, never goes first: a hold keeps it from landing
+    and a dead claimant will not, so waiting behind either waits for nothing."""
     ahead = [
         other for other in claimed
-        if other["kind"] == ls.INITIATIVE_LAND and other["repo"] == repo and other["parent"] == parent
-        and other["id"] != mine["id"] and str(other["initiative"]) not in held and str(other["lease_until"]) >= now
+        if other["kind"] == ls.INITIATIVE_LAND and other["repo"] == mine["repo"] and other["parent"] == mine["parent"]
+        and other["id"] != mine["id"] and str(other["initiative"]) not in held and str(other["claimed_by"]) in live
+        and str(other["lease_until"]) >= now
         and (str(other["claimed_at"]), str(other["id"])) < (str(mine["claimed_at"]), str(mine["id"]))
     ]
     first = min(ahead, key=lambda o: (str(o["claimed_at"]), str(o["id"])), default=None)
     return None if first is None else str(first["initiative"])
 
 
-def _held_record(ports: Ports, initiative: str) -> lr.LandingRecord | None:
-    """The initiative's record when it carries a hold, else None. A missing or unreadable record is not a hold."""
+def dead_claims(claimed: Sequence[Row], live: Collection[str], own: str) -> list[Row]:
+    """Pure. The claimed lands whose claimant is neither in `live` nor `own`: their lander is gone, so each is let go."""
+    return [i for i in claimed if i["kind"] == ls.INITIATIVE_LAND and str(i["claimed_by"]) not in live
+            and str(i["claimed_by"]) != own]
+
+
+def _lander_pid(claimed_by: str, host: str) -> int | None:
+    """Pure. The pid in a `lander:<host>:<pid>` claimant of this host, else None (not a lander id, or another host's)."""
+    parts = claimed_by.split(":")
+    return int(parts[2]) if len(parts) == 3 and parts[0] == "lander" and parts[1] == host and parts[2].isdigit() else None
+
+
+def live_landers(claimed: Sequence[Row], host: str, probe: Callable[[int], bool], own: str) -> frozenset[str]:
+    """The `claimed_by` of these claims that is live. A claimant on this host is live when `probe` finds its pid. One
+    that is not a lander id, or lives on another host, is taken as live: this process cannot probe it, and its lease
+    still bounds the wait. `own` is always live."""
+    def alive(by: str) -> bool:
+        pid = _lander_pid(by, host)
+        return by == own or pid is None or probe(pid)
+
+    return frozenset(by for by in {str(i["claimed_by"]) for i in claimed} if alive(by))
+
+
+def pid_answers(pid: int) -> bool:
+    """Edge. Whether a process with this pid exists on this machine (signal 0 sends nothing)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _operator_hold(meta: Mapping[str, object]) -> str | None:
+    """Pure. The reason of an operator hold (`cox route hold` writes `held: true` and `hold_reason`), else None."""
+    own = meta.get("initiative")
+    if not is_mapping(own) or str(own.get("held")).lower() != "true":
+        return None
+    return str(own.get("hold_reason") or "held by the operator")
+
+
+def _hold_note(ports: Ports, initiative: str) -> str | None:
+    """Why this initiative's land cannot land: a hold on its landing record, else an operator hold. None when neither.
+    A missing or unreadable record is not a hold."""
     try:
         record = ls.get_record(ports.conn, initiative)
     except ls.UnreadableRecord:
-        return None
-    return record if record is not None and _held(record) else None
+        record = None
+    if record is not None and _held(record):
+        return held_note(record)
+    reason = _operator_hold(ports.meta(initiative))
+    return None if reason is None else f"{initiative} is held: {reason}"
 
 
 def _other_land_on_parent(ports: Ports, mine: Row) -> str | None:
     """Another initiative land holding the same parent branch of the same repo, claimed before this one: it goes first."""
     claimed = ls.list_items(ports.conn, states=("claimed",))
-    held = {str(i["initiative"]) for i in claimed if i["kind"] == ls.INITIATIVE_LAND and _held_record(ports, str(i["initiative"]))}
-    return first_land_on_parent(claimed, held, mine["repo"], mine["parent"], mine, ports.now())
+    held = {str(i["initiative"]) for i in claimed if i["kind"] == ls.INITIATIVE_LAND and _hold_note(ports, str(i["initiative"]))}
+    live = live_landers(claimed, socket.gethostname(), pid_answers, ports.worker)
+    return first_land_on_parent(claimed, held, live, mine, ports.now())
 
 
 def release_held_claims(ports: Ports, initiatives: Collection[str]) -> list[str]:
-    """Hand back to `queued` each claimed land of these initiatives whose record is held, so a claim on a land that
-    cannot land is not renewed and nothing waits behind it. One log line per claim released."""
+    """Hand back to `queued` each claimed land of these initiatives that is held (its record or the operator), so a
+    claim on a land that cannot land is not renewed and nothing waits behind it. One log line per claim released."""
     lines: list[str] = []
     for item in ls.list_items(ports.conn, states=("claimed",)):
         if item["kind"] != ls.INITIATIVE_LAND or str(item["initiative"]) not in initiatives:
             continue
-        record = _held_record(ports, str(item["initiative"]))
-        if record is not None and ls.release(ports.conn, str(item["id"]), str(item["claimed_by"]), now=ports.now(),
-                                             error=held_note(record)):
-            lines.append(f"{item['id']}: released its claim: {held_note(record)}")
+        note = _hold_note(ports, str(item["initiative"]))
+        if note is not None and ls.release(ports.conn, str(item["id"]), str(item["claimed_by"]), now=ports.now(), error=note):
+            lines.append(f"{item['id']}: released its claim: {note}")
+    return lines
+
+
+def release_dead_claims(ports: Ports, initiatives: Collection[str]) -> list[str]:
+    """Hand back to `queued` each claimed land of these initiatives whose lander process is gone, on this pass and not
+    when its lease runs out. One log line per claim released."""
+    claimed = [i for i in ls.list_items(ports.conn, states=("claimed",)) if str(i["initiative"]) in initiatives]
+    live = live_landers(claimed, socket.gethostname(), pid_answers, ports.worker)
+    lines: list[str] = []
+    for item in dead_claims(claimed, live, ports.worker):
+        why = f"{item['claimed_by']} is no longer running"
+        if ls.release(ports.conn, str(item["id"]), str(item["claimed_by"]), now=ports.now(), error=why):
+            lines.append(f"{item['id']}: released its claim: {why}")
     return lines
 
 
@@ -1708,7 +1771,7 @@ def run_lane(ports: Ports, lane: Lane, *, phase_cap: int = 2, land_cap: int = 1,
         for line in reconcile(ports, initiative):
             ports.log(line)
     # After reconcile, which may set a hold; before the lands are chosen: a held land never lands, so its claim is let go.
-    for line in release_held_claims(ports, mine):
+    for line in [*release_held_claims(ports, mine), *release_dead_claims(ports, mine)]:
         ports.log(line)
     # An empty refusal whose phase a build run has since merged, or whose initiative landed, is told again next time.
     lander_empty.forget_stale_empty(ports.conn, {i: _phase_states(ports, i) for i in mine})
