@@ -752,16 +752,50 @@ def _send_back(ports: Ports, record: lr.LandingRecord, phase: str, done: ops.Pha
 
 # -- initiative_land ----------------------------------------------------------------------------------------------
 
+def first_land_on_parent(claimed: Sequence[Row], held: Collection[str], repo: object, parent: object, mine: Row,
+                         now: str) -> str | None:
+    """Pure. The initiative whose land goes before `mine` on this parent of this repo, or None.
+
+    It goes first when its claim is live at `now` and was made earlier (by `claimed_at`, then id). A land whose
+    initiative is in `held` never goes first: a hold keeps it from landing, so waiting behind it waits for nothing."""
+    ahead = [
+        other for other in claimed
+        if other["kind"] == ls.INITIATIVE_LAND and other["repo"] == repo and other["parent"] == parent
+        and other["id"] != mine["id"] and str(other["initiative"]) not in held and str(other["lease_until"]) >= now
+        and (str(other["claimed_at"]), str(other["id"])) < (str(mine["claimed_at"]), str(mine["id"]))
+    ]
+    first = min(ahead, key=lambda o: (str(o["claimed_at"]), str(o["id"])), default=None)
+    return None if first is None else str(first["initiative"])
+
+
+def _held_record(ports: Ports, initiative: str) -> lr.LandingRecord | None:
+    """The initiative's record when it carries a hold, else None. A missing or unreadable record is not a hold."""
+    try:
+        record = ls.get_record(ports.conn, initiative)
+    except ls.UnreadableRecord:
+        return None
+    return record if record is not None and _held(record) else None
+
+
 def _other_land_on_parent(ports: Ports, mine: Row) -> str | None:
     """Another initiative land holding the same parent branch of the same repo, claimed before this one: it goes first."""
-    now = ports.now()
-    for other in ls.list_items(ports.conn, states=("claimed",)):
-        same = other["kind"] == ls.INITIATIVE_LAND and other["repo"] == mine["repo"] and other["parent"] == mine["parent"]
-        if same and other["id"] != mine["id"] and str(other["lease_until"]) >= now and (
-            (str(other["claimed_at"]), str(other["id"])) < (str(mine["claimed_at"]), str(mine["id"]))
-        ):
-            return str(other["initiative"])
-    return None
+    claimed = ls.list_items(ports.conn, states=("claimed",))
+    held = {str(i["initiative"]) for i in claimed if i["kind"] == ls.INITIATIVE_LAND and _held_record(ports, str(i["initiative"]))}
+    return first_land_on_parent(claimed, held, mine["repo"], mine["parent"], mine, ports.now())
+
+
+def release_held_claims(ports: Ports, initiatives: Collection[str]) -> list[str]:
+    """Hand back to `queued` each claimed land of these initiatives whose record is held, so a claim on a land that
+    cannot land is not renewed and nothing waits behind it. One log line per claim released."""
+    lines: list[str] = []
+    for item in ls.list_items(ports.conn, states=("claimed",)):
+        if item["kind"] != ls.INITIATIVE_LAND or str(item["initiative"]) not in initiatives:
+            continue
+        record = _held_record(ports, str(item["initiative"]))
+        if record is not None and ls.release(ports.conn, str(item["id"]), str(item["claimed_by"]), now=ports.now(),
+                                             error=held_note(record)):
+            lines.append(f"{item['id']}: released its claim: {held_note(record)}")
+    return lines
 
 
 def land_initiative(ports: Ports, initiative: str, *, merge: bool = True, refresh_when_behind: bool = True) -> Outcome:
@@ -1673,6 +1707,9 @@ def run_lane(ports: Ports, lane: Lane, *, phase_cap: int = 2, land_cap: int = 1,
     for initiative in lane.initiatives:
         for line in reconcile(ports, initiative):
             ports.log(line)
+    # After reconcile, which may set a hold; before the lands are chosen: a held land never lands, so its claim is let go.
+    for line in release_held_claims(ports, mine):
+        ports.log(line)
     # An empty refusal whose phase a build run has since merged, or whose initiative landed, is told again next time.
     lander_empty.forget_stale_empty(ports.conn, {i: _phase_states(ports, i) for i in mine})
     outcomes: list[Outcome] = []
