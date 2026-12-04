@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, cast
 
 from harness.checks import is_harness_fault, quarantine_reason
 
@@ -31,18 +31,37 @@ __all__ = ["Smoke", "outcome", "result_json", "reusable", "skips_only"]
 
 Verdict = Literal["passed", "failed", "none", "reused"]
 _PREFIX = "the phase smoke failed: "
+_CHECK_EVIDENCE = ("output_tail", "failed", "flaky", "note", "log")
 
 
 @dataclass(frozen=True)
 class Smoke:
     """One smoke: whether it passed, its verdict, why it failed ('' when it passed), whether that failure is a harness
-    fault rather than the phase's, and whether a pass is evidence a later lane at the same tip may reuse."""
+    fault rather than the phase's, whether a pass is evidence a later lane at the same tip may reuse, and the ids that
+    failed once and passed on the serial re-run (`flaky`: a pass, and still reusable)."""
 
     ok: bool
     verdict: Verdict
     reason: str = ""
     harness_fault: bool = False
     reusable: bool = False
+    flaky: tuple[str, ...] = ()
+
+
+def _ids(value: object) -> tuple[str, ...]:
+    """The test ids a check result's `flaky` or `failed` holds; `()` when it holds no list."""
+    return tuple(str(i) for i in cast("Sequence[object]", value)) if isinstance(value, (list, tuple)) else ()
+
+
+def _flaky_of(results: Sequence[Mapping[str, object]]) -> tuple[str, ...]:
+    return tuple(i for r in results for i in _ids(r.get("flaky")))
+
+
+def _check_row(r: Mapping[str, object]) -> dict[str, object]:
+    """One check as the row keeps it: its verdict, plus the evidence keys it carries (`_CHECK_EVIDENCE`)."""
+    base: dict[str, object] = {"name": str(r.get("name") or ""), "passed": r.get("passed") is True,
+                               "outcome": str(r.get("outcome") or ""), "exit_code": r.get("exit_code")}
+    return {**base, **{k: r[k] for k in _CHECK_EVIDENCE if r.get(k)}}
 
 
 def skips_only(result: Mapping[str, object]) -> bool:
@@ -60,14 +79,16 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
         return Smoke(True, "none")
     reason = quarantine_reason(results)
     if reason is None:
-        return Smoke(True, "passed", reusable=not any(skips_only(r) for r in results))
+        return Smoke(True, "passed", reusable=not any(skips_only(r) for r in results), flaky=_flaky_of(results))
     return Smoke(False, "failed", prefix + reason, harness_fault=is_harness_fault(reason))
 
 
 def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results: Sequence[Mapping[str, object]],
                 reused_from: str = "") -> dict[str, object]:
     """The `smoke` row's result: the tip, commands and host it ran on (what `reusable` matches on), the reason,
-    whether it is a harness fault and whether it may be reused, and each check as `{name, passed, outcome, exit_code}`."""
+    whether it is a harness fault and whether it may be reused, and each check as `{name, passed, outcome, exit_code}`
+    plus its `output_tail`, `failed`, `flaky`, `note` and `log` when it has them. `flakes` and `failed` list every
+    flaky and every failed id across the checks."""
     return {
         "tip": tip,
         "cmds": list(cmds),
@@ -75,8 +96,9 @@ def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results:
         "reason": smoke.reason,
         "harness_fault": smoke.harness_fault,
         "reusable": smoke.reusable,
-        "checks": [{"name": str(r.get("name") or ""), "passed": r.get("passed") is True,
-                    "outcome": str(r.get("outcome") or ""), "exit_code": r.get("exit_code")} for r in results],
+        "flakes": list(_flaky_of(results)),
+        "failed": [i for r in results for i in _ids(r.get("failed"))],
+        "checks": [_check_row(r) for r in results],
         **({"reused_from": reused_from} if reused_from else {}),
     }
 

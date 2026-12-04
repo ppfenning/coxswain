@@ -44,9 +44,10 @@ def test_the_row_result_names_the_tip_the_commands_the_host_and_each_check():
     result = lane_smoke.result_json("abc", ["pytest -q smoke", "./wired.sh"], "host-a", smoke, [PASS, FAIL])
     assert result == {
         "tip": "abc", "cmds": ["pytest -q smoke", "./wired.sh"], "host": "host-a", "reason": smoke.reason,
-        "harness_fault": False, "reusable": False,
+        "harness_fault": False, "reusable": False, "flakes": [], "failed": [],
         "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0},
-                   {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1}],
+                   {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1,
+                    "output_tail": "notes/t3.txt names no wiring\n"}],
     }
     reused = lane_smoke.result_json("abc", [], "host-a", lane_smoke.Smoke(True, "reused"), [], reused_from="ship.p1-1")
     assert reused["reused_from"] == "ship.p1-1" and reused["checks"] == [] and reused["reusable"] is False
@@ -92,3 +93,39 @@ def test_a_pass_of_9_with_126_skipped_on_a_host_without_docker_is_never_reused_o
     skipped = {"run_id": "ship.p1-2", "ok": 1, "subject_sha": "abc",
                "result_json": lane_smoke.result_json("abc", cmds, "no-docker", lane_smoke.outcome([only]), [only])}
     assert lane_smoke.reusable([skipped], "abc", cmds, "no-docker") is None
+
+
+FLAKY = {"name": "smoke", "cmd": "pytest -q smoke", "passed": True, "outcome": "passed", "exit_code": 0,
+         "flaky": ["smoke/test_a.py::test_x"], "note": "flaky: smoke/test_a.py::test_x passed on serial rerun",
+         "failed": [], "output_tail": "1 failed, 3 passed", "log": "checks/p1/_phase/1.log", "counts": {"passed": 3}}
+BROKEN = {"name": "unit", "cmd": "pytest -q", "passed": False, "outcome": "failed", "exit_code": 1,
+          "failed": ["t/test_b.py::test_y", "t/test_b.py::test_z"], "output_tail": "FAILED t/test_b.py::test_y\n"}
+
+
+def test_a_flaky_pass_stays_a_pass_and_stays_reusable_and_names_its_flakes():
+    smoke = lane_smoke.outcome([FLAKY])
+    assert smoke == lane_smoke.Smoke(True, "passed", reusable=True, flaky=("smoke/test_a.py::test_x",))
+    assert lane_smoke.outcome([PASS]).flaky == ()
+
+
+def test_the_row_keeps_a_flaky_checks_evidence_and_lists_every_flake():
+    smoke = lane_smoke.outcome([FLAKY])
+    result = lane_smoke.result_json("abc", ["pytest -q smoke"], "host-a", smoke, [FLAKY])
+    assert result["flakes"] == ["smoke/test_a.py::test_x"] and result["failed"] == []
+    assert result["checks"] == [{
+        "name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0,
+        "flaky": ["smoke/test_a.py::test_x"], "note": "flaky: smoke/test_a.py::test_x passed on serial rerun",
+        "output_tail": "1 failed, 3 passed", "log": "checks/p1/_phase/1.log"}]
+
+
+def test_the_row_lists_every_failed_id_across_checks_with_the_tail_and_log():
+    broken = {**BROKEN, "log": "checks/p1/_phase/2.log"}
+    smoke = lane_smoke.outcome([FLAKY, broken])
+    assert smoke.ok is False and smoke.flaky == ()
+    result = lane_smoke.result_json("abc", ["a", "b"], "host-a", smoke, [FLAKY, broken])
+    assert result["failed"] == ["t/test_b.py::test_y", "t/test_b.py::test_z"]
+    assert result["flakes"] == ["smoke/test_a.py::test_x"]
+    assert result["checks"][1] == {
+        "name": "unit", "passed": False, "outcome": "failed", "exit_code": 1,
+        "failed": ["t/test_b.py::test_y", "t/test_b.py::test_z"], "output_tail": "FAILED t/test_b.py::test_y\n",
+        "log": "checks/p1/_phase/2.log"}

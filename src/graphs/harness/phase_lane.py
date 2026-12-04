@@ -873,6 +873,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                    started_at=started, subject_sha=tip, worker=c.worker, claim_epoch=c.epoch)
     written = lane.put([row], {"checks": results})
     lane.log(f"lane: the phase smoke at {tip[:12]} {smoke.verdict}"
+             + (f", flaky: {', '.join(smoke.flaky)}" if smoke.flaky else "")
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
              + ("" if written else "; its row was not written, the claim is gone"))
     return smoke.ok and written
