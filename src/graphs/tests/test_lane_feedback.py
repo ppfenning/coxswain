@@ -11,6 +11,7 @@ import pytest
 from graphs._spec import GraphSpec
 from graphs.delivery import lifecycle_propose
 from harness import lane_feedback, phase_lane, phase_pick, review_loop, store_phases
+from harness.conflict_markers import refusal_check
 from harness.epic import Ctx
 from harness.phase_lane import Fence, Lane, LaneClaim
 from harness.store_migrate import open_store
@@ -76,6 +77,15 @@ def test_nothing_refused_gives_no_feedback_and_the_body_stays_as_it_was():
     assert lane_feedback.refusal_feedback([complete, passed]) == "" == lane_feedback.refusal_feedback([])
     assert lane_feedback.with_feedback("the body", "") == "the body"
     assert lane_feedback.with_feedback("the body", "why") == "the body\n\nwhy"
+
+
+def test_a_marker_refusal_is_stored_as_a_failed_check_and_the_next_build_is_shown_its_file_and_line():
+    left = "markers remain in shared.txt:2 (and 3 more)"
+    result = with_checks({}, [refusal_check(left)], "r1")
+    rows = steps_of_result(result, run_id="r1", initiative="ship", phase="p1", task="p1-rectify", at=AT)
+    text = lane_feedback.refusal_feedback([dict(r) for r in rows])
+    assert text.startswith(lane_feedback.HEADING) and "- check `conflict_markers` failed (exit 1)" in text
+    assert left in text
 
 
 # -- a failed check's output -------------------------------------------------------------------------------------------
@@ -263,6 +273,30 @@ def test_a_task_whose_last_build_s_handoff_was_refused_is_built_again_with_the_r
         third = ScriptedRunner({"plan": PLAN, "build": BUILD, "handoff": COMPLETE})
         phase_lane._build(_lane(tmp_path, lane_store, conn, claim, "ship-p1-3", third, log), "t1", _base(tmp_path))
         assert all(lane_feedback.HEADING not in c["prompt"] and MISSING not in c["prompt"] for c in third.calls)
+    finally:
+        conn.close()
+
+
+def test_a_rectify_task_s_plan_and_build_name_the_marker_ranges_and_an_ordinary_task_s_do_not(tmp_path, lane_store):
+    conn = open_store(lane_store, AT)
+    try:
+        claim, log = _claim(conn), []
+        runner = ScriptedRunner({"plan": PLAN, "build": BUILD, "handoff": COMPLETE})
+        lane = _lane(tmp_path, lane_store, conn, claim, "ship-p1-1", runner, log)
+        _base(tmp_path)
+        app = tmp_path / "app"
+        (app / "merged.py").write_text("a = 1\n<<<<<<< ours\nb = 2\n=======\nb = 3\n>>>>>>> theirs\n", encoding="utf-8")
+        for args in (["add", "merged.py"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "merge"]):
+            subprocess.run(["git", *args], cwd=app, check=True, capture_output=True)
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=app, check=True, capture_output=True, text=True).stdout.strip()
+        lane.items["p1-rectify"] = {**lane.items["t1"], "id": "p1-rectify"}
+        phase_lane._build(lane, "p1-rectify", base)
+        for role in ("plan", "build"):
+            assert "- merged.py: 2-6" in next(c["prompt"] for c in runner.calls if c["role"] == role)
+
+        ordinary = ScriptedRunner({"plan": PLAN, "build": BUILD, "handoff": COMPLETE})
+        phase_lane._build(_lane(tmp_path, lane_store, conn, claim, "ship-p1-2", ordinary, log), "t1", base)
+        assert all("merged.py" not in c["prompt"] for c in ordinary.calls)
     finally:
         conn.close()
 

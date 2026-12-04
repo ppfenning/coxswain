@@ -117,6 +117,7 @@ _CHAIR_PID_ARG = commands.Arg(("--pid",), {"type": int, "help": "the durable pid
 _LAUNCH_SHARED_ARGS = (
     commands.Arg(("--tier-ceiling",), {"choices": ("cheap", "standard", "deep")}),
     commands.Arg(("--effort-ceiling",), {"choices": ("low", "high")}),
+    commands.Arg(("--fit-ceilings",), {"action": "store_true", "help": "lower a ceiling above the provider profile's top to it, and drop one on an axis it does not declare, instead of refusing"}),
     commands.Arg(("--force",), {"action": "store_true", "help": "launch despite a usage stop, a foreign live leader or a full local host"}),
     commands.Arg(("--no-claim",), {"action": "store_true", "help": "launch without taking an unheld or stale loop"}),
     commands.Arg(("--label",)),

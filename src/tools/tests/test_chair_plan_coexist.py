@@ -13,7 +13,7 @@ _NOW = datetime(2026, 11, 11, 12, 0, tzinfo=UTC)
 def _facts(**overrides) -> Facts:
     base = {
         "lease": {"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [],
@@ -79,7 +79,7 @@ def _decompose_live(hosts: list[dict]) -> dict:
 
 def test_a_decompose_live_on_the_chair_machine_leaves_a_ready_build_its_remote_lane():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 1},
         dispatch=_decompose_live([{"name": "lane-b", "capacity": 3, "live_runs": 0}]),
         initiatives=[_initiative("b")],
     )
@@ -88,7 +88,7 @@ def test_a_decompose_live_on_the_chair_machine_leaves_a_ready_build_its_remote_l
 
 def test_a_decompose_live_on_the_chair_machine_leaves_a_relaunch_its_remote_lane():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 1},
         dispatch=_decompose_live([{"name": "lane-b", "capacity": 3, "live_runs": 0}]),
         initiatives=[_initiative("a", started=True), _initiative("b")],
         run_exited={"a": True},
@@ -107,7 +107,7 @@ def test_the_chair_machine_room_still_bounds_what_launches_on_it():
 
 def test_the_weekly_launch_cap_still_limits_launches():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 1},
         dispatch={"max_in_flight": 5, "live_runs": 0, "hosts": []},
         initiatives=[_initiative("a", repo="r1"), _initiative("b", repo="r2"), _initiative("c", repo="r3")],
     )
@@ -117,7 +117,7 @@ def test_the_weekly_launch_cap_still_limits_launches():
 def test_the_weekly_lane_fraction_still_limits_remote_launches():
     facts = _facts(
         limits={
-            "hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False,
+            "hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 2,
             "lane_fraction": 0.5,
         },
         dispatch=_decompose_live([{"name": "lane-b", "capacity": 4, "live_runs": 0}]),

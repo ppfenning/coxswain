@@ -116,6 +116,7 @@ from harness import (
 from harness.artifacts import mark_missing, scrub_tails, step_artifacts, tail_secrets
 from harness.check_gate import repo_gate_lock, tree_gate_checks
 from harness.checks import run_checks
+from harness.conflict_markers import rectify_note
 from harness.digest import build_digest
 from harness.epic_branches import LIFECYCLE, PhaseRunner, checks_env
 from harness.epic_build import (
@@ -127,7 +128,7 @@ from harness.epic_build import (
     task_checks,
     verify_of,
 )
-from harness.epic_context import Ctx, git_in
+from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_types import as_list
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
@@ -533,7 +534,7 @@ def _build(lane: Lane, task: str, base: str, ident: str = "") -> tuple[Mapping[s
     runner = builder_runner(lane.ctx.runner, tree)
     try:
         link_venv(home.repo, tree)
-        return _run_build(lane, task, ident, started, tctx, runner)
+        return _run_build(lane, task, ident, started, tctx, runner, tree)
     finally:
         close_builder_threads(runner, task)  # while the tree they were cut from still exists
         remove_worktree(home.repo, tree)
@@ -571,16 +572,18 @@ def close_builder_threads(runner: object, task: str) -> None:
 
 
 def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
-               runner: object) -> tuple[Mapping[str, object] | None, str, str, TaskCtx]:
-    """Edge. The task's build-only lifecycle run on `runner`, with its plan and build rows written (`_build`)."""
+               runner: object, tree: Path) -> tuple[Mapping[str, object] | None, str, str, TaskCtx]:
+    """Edge. The task's build-only lifecycle run on `runner`, with its plan and build rows written (`_build`). `tree` is
+    the builder's tree at the task's base: a rectify task's prompts name the marker lines it holds."""
     item = lane.items[task]
     with lane.store_lock:  # the task's refused attempts of this episode, whichever run made them
         refused = store_phases.task_attempt_rows(lane.conn, lane.claim.initiative, lane.claim.phase, task)
     feedback = lane_feedback.refusal_feedback(refused)
     if feedback:
         lane.log(f"lane: {task} is built again with why its last attempt was refused")
-    invocation = lifecycle_invocation(tctx, item, body=lane_feedback.with_feedback(plan_context(item, lane.handoffs),
-                                                                                   feedback), fix_attempts=0)
+    markers = rectify_note(task, tree)
+    body = lane_feedback.with_feedback(lane_feedback.with_feedback(plan_context(item, lane.handoffs), markers), feedback)
+    invocation = lifecycle_invocation(tctx, item, body=body, fix_attempts=0)
     args = {**invocation.args, "run_id": f"{lane.ctx.run_id}:{ident or task}", "build_only": True}
     try:
         result = json.loads(json.dumps(lane.ctx.specs[LIFECYCLE].run(args, runner), default=str))
@@ -809,6 +812,9 @@ def _attempt(lane: Lane, task: str, base: str, rebuild: bool = False) -> Rolled:
             return False, "the lane is stopping"
         phase = lane.claim.phase
         record = build_task(tctx, phase=phase, task=task, result=result, verify=verify_of(lane.items, task))
+        for row in record["evidence"]:  # the record's timeouts row is read in the run log, as the lane keeps no evidence
+            if row.get("check") == "checks:timeouts":
+                lane.log(f"lane: {task}: {row['check']}: {row.get('output', '')}")
         checked = json.loads(json.dumps(with_checks(result, record.get("checks") or [], lane.ctx.run_id), default=str))
         if not lane.put(_rows_of(lane, checked, task, started, ident), checked):
             return False, "the claim was lost"
@@ -856,11 +862,14 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             return False
         if checks:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
+            factor, problem = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
+            if factor != 1.0 or problem:
+                lane.log(f"lane: the phase smoke's timeouts are scaled by {factor:g}" + (f": {problem}" if problem else ""))
             env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
             link_venv(shared.repo, lane.phase_worktree)
             try:
                 with repo_gate_lock(shared.repo):
-                    results = list(run_checks(lane.phase_worktree, checks, env=env,
+                    results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
                                               log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
                                               log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
             finally:
@@ -920,7 +929,7 @@ def review_diff(worktree: Path, base_sha: str, tip: str) -> tuple[bool, str]:
     """Edge. The phase's own change, for its reviewer: `git diff base_sha...tip`, from the merge base of the base and
     the tip, so a base that has moved on since the phase was cut (other phases landed on `init/`) shows none of their
     work, as deletions or otherwise."""
-    return git_in("-C", str(worktree), "diff", "--no-color", "--no-renames", f"{base_sha}...{tip}")
+    return git_raw("-C", str(worktree), "diff", "--no-color", "--no-renames", f"{base_sha}...{tip}")
 
 
 def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: str, progress: review_loop.Progress,
@@ -935,7 +944,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     ok, diff = review_diff(lane.phase_worktree, lane.base_sha, tip)
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
-    args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff + "\n" if ok and diff else "",
+    args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
                        _smoke_at(lane, tip, number), held)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).

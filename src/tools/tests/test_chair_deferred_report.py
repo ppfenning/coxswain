@@ -8,7 +8,7 @@ DEFERRED = {"kind": "deferred", "initiative": "epic-a", "phase": "p1", "land_at"
 LINE = "deferred: epic-a p1 (deferred to the last phase, land_at ticket)"
 FACTS = {
     "limits": {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 2,
-               "go_degraded": False, "five_hour_fraction": 0.4, "window_start_day": None, "window_source": "meter",
+               "five_hour_fraction": 0.4, "window_start_day": None, "window_source": "meter",
                "weekly_source": "meter"},
     "dispatch": {"max_in_flight": 4, "live_runs": 0},
 }

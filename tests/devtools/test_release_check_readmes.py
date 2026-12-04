@@ -61,6 +61,32 @@ def test_two_dead_names_on_one_line_are_judged_separately():
     ]
 
 
+_FACTS = {"repo_names": {"org/coxswain-graphs"}, "docs_base": "latest"}
+_RENAME = "rename agent-graphs to coxswain-graphs"
+
+
+def test_the_ledger_directory_in_a_state_path_does_not_drift():
+    text = "Ledger: $XDG_STATE_HOME/agent-graphs/ledger.jsonl or ~/.local/state/agent-graphs/ledger.jsonl\n"
+    assert check_readmes({**_FACTS, "readmes": {"graphs": text}}) == []
+
+
+def test_a_prose_mention_of_the_dead_name_still_drifts():
+    facts = {**_FACTS, "readmes": {"graphs": "Install agent-graphs from the registry.\n"}}
+    assert check_readmes(facts) == [Drift("readmes", "graphs/README.md", 1, "graphs/README.md", 1, _RENAME)]
+
+
+def test_a_repository_url_mention_of_the_dead_name_still_drifts():
+    facts = {**_FACTS, "readmes": {"graphs": "Clone https://github.com/org/agent-graphs today.\n"}}
+    assert check_readmes(facts) == [Drift("readmes", "graphs/README.md", 1, "graphs/README.md", 1, _RENAME)]
+
+
+def test_a_ledger_path_beside_a_prose_mention_drifts_once_on_the_prose_line():
+    text = "Ledger: $XDG_STATE_HOME/agent-graphs/ledger.jsonl\n\nInstall agent-graphs from the registry.\n"
+    assert check_readmes({**_FACTS, "readmes": {"graphs": text}}) == [
+        Drift("readmes", "graphs/README.md", 3, "graphs/README.md", 3, _RENAME),
+    ]
+
+
 def test_a_doc_link_missing_the_version_segment_drifts():
     facts = {
         "readmes": {"graphs": "See https://ppfenning.github.io/coxswain/graphs/ for details."},
