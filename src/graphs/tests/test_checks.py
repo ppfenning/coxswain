@@ -555,6 +555,31 @@ def test_failed_on_network_needs_every_failing_check_to_report_an_outage_and_non
     assert failed_on_network([{**down, "output_tail": NETWORK_NODE_TAIL}])
 
 
+# Recorded from pytest run without a tty on a fixture whose `git ls-remote` could not resolve its host: the node line
+# is cut to the terminal width and the marker is only in the captured stderr above it. Assumes the 2000-character tail
+# still holds that block, which a run with about 195 errors may not.
+RECORDED_OUTAGE_TAIL = """\
+_________________________ ERROR at setup of test_fetch _________________________
+test_offline.py:8: in forge
+    subprocess.run(["git", "ls-remote", "http://forge.example/r.git"], check=True)
+E   subprocess.CalledProcessError: Command '['git', 'ls-remote', 'http://forge.example/r.git']' returned non-zero exit status 128.
+---------------------------- Captured stderr setup -----------------------------
+fatal: unable to access 'http://forge.example/r.git/': Could not resolve host: forge.example
+=========================== short test summary info ============================
+ERROR test_offline.py::test_fetch - subprocess.CalledProcessError: Command '[...
+1 error in 0.03s
+"""
+
+
+def test_failed_on_network_counts_an_error_run_whose_marker_sits_in_captured_stderr_only() -> None:
+    smoke = {"name": "smoke", "passed": False, "outcome": "failed", "output_tail": RECORDED_OUTAGE_TAIL}
+    assert failed_on_network([smoke])
+    failed_test = RECORDED_OUTAGE_TAIL + "FAILED smoke/test_y.py::test_z - assert 1 == 2\n"
+    assert not failed_on_network([{**smoke, "output_tail": failed_test}])
+    no_marker = "ERROR smoke/test_x.py::test_1 - subprocess.CalledProcessError: Command '['git', 'fetch', 'o...\n"
+    assert not failed_on_network([{**smoke, "output_tail": no_marker}])
+
+
 def test_quarantine_reason_names_the_check_and_the_last_line_that_is_not_progress() -> None:
     results = [{
         "name": "lint",

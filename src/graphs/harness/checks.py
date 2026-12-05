@@ -78,6 +78,7 @@ _TAIL_LINES = 20
 _EXCERPT_LINES = 40
 _PYTEST_FAILURE_RE = re.compile(r"^(FAILED|ERROR) ", re.MULTILINE)
 _PYTEST_NODE_RE = re.compile(r"^(FAILED|ERROR) \S+::", re.MULTILINE)
+_FAILED_NODE_RE = re.compile(r"^FAILED \S+::", re.MULTILINE)
 # A pytest progress line: dots and letters with an optional file name and percentage, or the percentage alone.
 _PROGRESS_RE = re.compile(r"^(\S+\.py\s+)?[.FEsxXR]+\s*(\[\s*\d+%\])?$|^\[\s*\d+%\]$")
 _TRUNCATION_MARKER = f"... [truncated to last {_TAIL_LINES} lines]"
@@ -783,9 +784,13 @@ def _reason_detail(excerpt: str, exit_code: Any) -> str:
 
 
 def _tail_is_outage(tail: str) -> bool:
-    """A tail reports an outage when it carries a network marker and every pytest node line carries one too."""
-    node_lines = (tail[m.start():].split("\n", 1)[0] for m in _PYTEST_NODE_RE.finditer(tail))
-    return is_network_error(tail) and all(is_network_error(ln) for ln in node_lines)
+    """A tail reports an outage when it carries a network marker and no FAILED test line lacks one of its own.
+
+    An ERROR node line is a setup or fixture error: pytest cuts it to the terminal width and the marker sits in the
+    captured stderr below, so the marker anywhere in the tail explains it. A FAILED node line is an assertion that
+    failed, the work's failure, unless its own line carries the marker."""
+    failed = (tail[m.start():].split("\n", 1)[0] for m in _FAILED_NODE_RE.finditer(tail))
+    return is_network_error(tail) and all(is_network_error(ln) for ln in failed)
 
 
 def failed_on_network(results: Sequence[Mapping[str, Any]]) -> bool:

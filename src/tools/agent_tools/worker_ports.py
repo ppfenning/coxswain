@@ -299,18 +299,18 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
 
     def forge_open() -> bool:
         """Whether this worker may claim: the forge answered its last probe, or failed it for a reason that is not the
-        network. Probes at most once per `forge_probe.interval_of` and logs once for each change of what it says."""
+        network. Probes at most once per `forge_probe.INTERVAL_S` and logs once for each change of what it says."""
         before = forge[0]
 
         def probe() -> forge_probe.Probe:
-            """The probe of `forge_probe.default_target`: the first queued repository with a checkout here, the one a
-            launch fetches in, unless `forge_probe.REPO_ENV` names another. No checkout found is a probe that cannot run."""
+            """The probe of the first queued repository with a checkout here, the one a launch fetches in. No checkout
+            found is a probe that cannot run."""
             queued = [str(r.get("repo") or "") for r in store.call(store_phases.list_rows) if r.get("state") != "finished"]
             found = _checkouts(queued, home)
             checkout = repo_path.expand(found[0], home) if found else None
-            return forge_probe.run_probe(forge_probe.default_target(os.environ, checkout))
+            return forge_probe.run_probe(checkout)
 
-        after = forge_probe.step(before, time.monotonic(), forge_probe.interval_of(os.environ), probe)
+        after = forge_probe.step(before, time.monotonic(), forge_probe.INTERVAL_S, probe)
         forge[0] = after
         was, now = forge_probe.claiming_allowed(before), forge_probe.claiming_allowed(after)
         last = after.last

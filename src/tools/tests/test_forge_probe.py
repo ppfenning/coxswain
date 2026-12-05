@@ -3,15 +3,13 @@
 import socket
 import subprocess
 
-from agent_tools import forge_probe
 from agent_tools.forge_probe import (
     Probe,
     State,
     claiming_allowed,
     classify,
-    default_target,
     due,
-    interval_of,
+    one_line,
     run_probe,
     step,
 )
@@ -79,14 +77,6 @@ def test_classify_reads_any_other_failure_as_not_the_network():
     assert classify(1, "") == Probe(False, False, "git exited 1")
 
 
-def test_interval_of_reads_a_positive_number_and_otherwise_the_default():
-    name = forge_probe.INTERVAL_ENV
-    assert interval_of({name: "0.5"}) == 0.5
-    assert interval_of({name: "0"}) == forge_probe.INTERVAL_S
-    assert interval_of({name: "soon"}) == forge_probe.INTERVAL_S
-    assert interval_of({}) == forge_probe.INTERVAL_S
-
-
 def _git(*args: str) -> None:
     subprocess.run(["git", *args], check=True, capture_output=True)
 
@@ -116,10 +106,7 @@ def test_run_probe_with_no_checkout_found_cannot_run_and_names_the_missing_check
     assert "no coxswain checkout" in got.detail, got
 
 
-def test_the_default_target_is_the_checkout_until_the_override_names_another(tmp_path):
-    clone = tmp_path / "clone"
-    _git("init", "--quiet", str(clone))
-    assert default_target({}, str(clone)) == str(clone)
-    assert default_target({forge_probe.REPO_ENV: ""}, str(clone)) == str(clone)
-    assert default_target({forge_probe.REPO_ENV: "elsewhere"}, str(clone)) == "elsewhere"
-    assert default_target({}, None) is None
+def test_one_line_is_the_last_non_blank_line_stripped_and_cut_else_the_fallback():
+    assert one_line("first\n  second  \n\n", "none") == "second"
+    assert one_line("\n \n", "none") == "none"
+    assert one_line("x" * 200, "none") == "x" * 120

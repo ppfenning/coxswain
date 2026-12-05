@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from agent_tools import lane_prereqs, machine_refusal
+from agent_tools import forge_probe, lane_prereqs, machine_refusal
 from harness import initiative_review, network_fault, phase_pick
 
 if TYPE_CHECKING:
@@ -116,11 +116,6 @@ def refused(returncode: int, output: str) -> bool:
     return returncode == 2 and any(marker in output for marker in REFUSALS)
 
 
-def _last_line(text: str) -> str:
-    """The last non-blank line of `text`, "" when it has none."""
-    return next((line for line in reversed(text.splitlines()) if line.strip()), "")
-
-
 def network_verdict(why: str, attempts: int, prior: str = "") -> phase_pick.Verdict:
     """The nack for a launch or a phase smoke that hit a network error (`why`), after the claim's `prior` reason. A
     network error is the machine's link failing, not the phase, so it is bounded as a machine's refusal is and shares
@@ -144,7 +139,7 @@ def launch_verdict(returncode: int, output: str, attempts: int,
     (`refused`) gives it back refunded after the backoff; output that reports a network error does too, within the
     episode's cap (`network_verdict`), and counts its attempt past it (no repository is set aside either way);
     anything else is a failed launch, a counted attempt."""
-    last = _last_line(output)
+    last = forge_probe.one_line(output, "")
     found = machine_refusal.of(returncode, output)
     if found is not None:
         return machine_refusal.verdict(found, attempts, prior), found
@@ -208,7 +203,8 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
     if (not decided and claim.row.get("kind") != initiative_review.KIND and smoke is not None and not smoke.ok
             and smoke.network):
-        return network_verdict(f"the check hit a network error: {_last_line(smoke.reason)}", attempts_of(claim), prior)
+        last = forge_probe.one_line(smoke.reason, "")
+        return network_verdict(f"the check hit a network error: {last}", attempts_of(claim), prior)
     refunds = phase_pick.refunds_of(prior)[0]
     refund = bool(facts.lost) and phase_pick.lost_refund(prior, facts.checked)
     attempts = attempts_of(claim) - (1 if refund else 0)
