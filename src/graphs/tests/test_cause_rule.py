@@ -106,6 +106,13 @@ def test_a_wrong_repository_stale_base_is_the_ticket_s():
     assert classify_cause("stale_base", reason) == "ticket"
 
 
+def test_the_empty_build_prefix_matches_stale_base():
+    from harness.cause_rule import _EMPTY_BUILD_PREFIX
+    from harness.stale_base import EMPTY_BUILD_PREFIX
+
+    assert _EMPTY_BUILD_PREFIX == EMPTY_BUILD_PREFIX
+
+
 def test_the_wrong_repository_prefix_matches_stale_base():
     from harness.stale_base import WRONG_REPOSITORY_PREFIX
 
