@@ -44,12 +44,22 @@ def test_the_row_result_names_the_tip_the_commands_the_host_and_each_check():
     result = lane_smoke.result_json("abc", ["pytest -q smoke", "./wired.sh"], "host-a", smoke, [PASS, FAIL])
     assert result == {
         "tip": "abc", "cmds": ["pytest -q smoke", "./wired.sh"], "host": "host-a", "reason": smoke.reason,
-        "harness_fault": False, "reusable": False,
+        "harness_fault": False, "network_fault": False, "reusable": False,
         "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0},
                    {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1}],
     }
     reused = lane_smoke.result_json("abc", [], "host-a", lane_smoke.Smoke(True, "reused"), [], reused_from="ship.p1-1")
     assert reused["reused_from"] == "ship.p1-1" and reused["checks"] == [] and reused["reusable"] is False
+
+
+def test_a_check_that_failed_on_a_network_error_is_a_network_and_harness_fault_smoke():
+    down = {**FAIL, "output_tail": "curl: (6) Could not resolve host: example.test\n"}
+    smoke = lane_smoke.outcome([PASS, down])
+    assert (smoke.ok, smoke.harness_fault, smoke.network_fault) == (False, True, True)
+    assert "failed on a network error" in smoke.reason
+    assert lane_smoke.result_json("abc", ["./wired.sh"], "host-a", smoke, [down])["network_fault"] is True
+    assert lane_smoke.outcome([FAIL]).network_fault is False
+    assert lane_smoke.outcome([PASS]).network_fault is False
 
 
 def _row(run_id: str, ok: int, sha: str, cmds: list[str], reusable: bool = True,

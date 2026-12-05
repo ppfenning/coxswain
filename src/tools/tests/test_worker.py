@@ -420,6 +420,15 @@ def test_a_lanes_smoke_is_the_last_smoke_row_its_own_run_wrote_with_its_reason()
         phase_pick.SmokeSeen(False, "the phase smoke was not recorded", 0))
 
 
+def test_smoke_of_reads_the_network_fault_key_and_an_older_row_without_it_reads_false():
+    why = "the phase smoke failed: harness fault: check 'smoke' failed on a network error"
+    network = {**_smoke("r1", 0, "a1", why, fault=True), "result_json": {"reason": why, "network_fault": True}}
+    assert worker._smoke_of(network, [network]).network is True
+    older = _smoke("r1", 0, "a1", why, fault=True)
+    assert worker._smoke_of(older, [older]).network is False
+    assert worker._smoke_of({"run_id": "r1", "ok": 0, "result_json": None}, []).network is False
+
+
 def test_a_harness_fault_counts_every_harness_fault_of_the_phase_at_that_tip():
     why = "the phase smoke failed: harness fault: check 'smoke' could not run"
     rows = [_smoke("r1", 0, "a1", why, fault=True), _smoke("r1", 0, "a0", why, fault=True),

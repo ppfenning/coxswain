@@ -425,6 +425,7 @@ class SmokeSeen:
     reason: str
     faults: int = 0
     host_timeouts: int = 0  # the phase's smokes, any run or tip, on this host with a `timed_out` check; 0 if not one
+    network: bool = False  # the smoke failed on network errors: an outage, not the phase's failure
 
 
 def smoke_host_fault(smoke: SmokeSeen | None) -> str:
@@ -464,6 +465,8 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     The review round decides, as the lane's review loop wrote it (`review_loop`): approve is the ack, quarantine the
     permanent nack, with the round's reason, which the chair hands the phase's tasks for triage. A round of an
     episode that is over (the chair's `reopened` row) decides nothing. A failed smoke means no review:
+    - a failure on network errors (`smoke.network`) is an outage: it goes back to the queue with its attempt refunded
+      (`refusal`), however many claims the phase has had and whatever the fault count;
     - a real failure finishes the phase `failed` at once: a retry would run the same commands on the same tip;
     - a harness fault (a check that could not run) goes back to the queue once, and a second at that tip is `failed`.
     Every other end is retryable with backoff, and after `max_attempts` claims the phase has failed: a phase with
@@ -489,6 +492,8 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
         why = "every task rolled up and the smoke passed, but the lane ended before its review finished the phase"
         return Verdict("quarantine", "failed", f"{attempts} attempt(s), the last: {why}") if attempts >= max_attempts \
             else Verdict("retry", "", why, backoff_s(attempts))
+    if tasks and not missing and smoke is not None and smoke.network:
+        return refusal(smoke.reason, attempts)
     if tasks and not missing and smoke is not None and not smoke.faults:
         return Verdict("quarantine", "failed", smoke.reason)
     if tasks and not missing and smoke is not None and smoke.faults > 1:
