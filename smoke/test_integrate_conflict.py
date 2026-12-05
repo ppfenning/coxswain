@@ -16,9 +16,9 @@ from smoke.test_lander_lanes import _git, _in_flight, _profile_with_cartridge, _
 
 
 def _conflicted_by_main(sandbox, tmp_path):
-    """An initiative `ship` and main both add ship.txt; `cox lander once` sends it back to build. Returns (clone, origin, run)."""
+    """An initiative `ship` and main both add ship.txt; `cox lander once` sends it back to build. Returns (clone, origin, sent)."""
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
-    repo, _origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    repo, origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _in_flight(sandbox, repo, "app", "ship")  # the initiative adds ship.txt
     (repo / "ship.txt").write_text("main wrote this\n", encoding="utf-8")  # main adds the same file with other text
     _git(sandbox, repo, "add", "ship.txt")
@@ -26,11 +26,11 @@ def _conflicted_by_main(sandbox, tmp_path):
     _git(sandbox, repo, "push", "--quiet", "origin", "main")
     sent = sandbox.cox("lander", "once")
     assert "integrate task integrate-rectify" in sent.stdout, sent.stdout + sent.stderr
-    return repo, _origin, sent
+    return repo, origin, sent
 
 
 def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_and_its_markers(sandbox, tmp_path):
-    repo, _origin, done = _conflicted_by_main(sandbox, tmp_path)
+    repo, origin, done = _conflicted_by_main(sandbox, tmp_path)
 
     assert "ship sent back to build: integrate task integrate-rectify" in done.stdout, done.stdout + done.stderr
     text = _git(sandbox, repo, "show", "epic/ship/integrate:ship.txt")
@@ -45,7 +45,7 @@ def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_an
     on_origin = _git(sandbox, repo, "ls-remote", "origin", "refs/heads/epic/ship/integrate").split()
     assert on_origin and on_origin[0] == _git(sandbox, repo, "rev-parse", "epic/ship/integrate").strip(), on_origin
     builder = tmp_path / "builder-host"  # a host that has never seen the branch: it fetches the conflicted base from origin
-    _git(sandbox, tmp_path, "clone", "--quiet", str(_origin), str(builder))
+    _git(sandbox, tmp_path, "clone", "--quiet", str(origin), str(builder))
     fetched = _git(sandbox, builder, "show", "origin/epic/ship/integrate:ship.txt")
     assert "<<<<<<<" in fetched and ">>>>>>>" in fetched, fetched
     assert _record(sandbox, "ship")["state"] == "conflicted"
@@ -59,7 +59,7 @@ def test_a_conflict_with_the_parent_leaves_the_integrate_base_with_both_sides_an
 def _built_integrate(sandbox, tmp_path, text: str) -> tuple[Path, str]:
     """The conflict made by `_conflicted_by_main`, then the integrate task built with `text` in ship.txt,
     committed on its phase branch and approved at that commit in the store. (the clone, init/ship's tip before the land)."""
-    repo, _origin, _sent = _conflicted_by_main(sandbox, tmp_path)
+    repo, _, _sent = _conflicted_by_main(sandbox, tmp_path)
     before = _git(sandbox, repo, "rev-parse", "init/ship").strip()
     _git(sandbox, repo, "checkout", "--quiet", "epic/ship/integrate")
     (repo / "ship.txt").write_text(text, encoding="utf-8")

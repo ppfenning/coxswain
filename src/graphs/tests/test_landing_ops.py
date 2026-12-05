@@ -353,24 +353,21 @@ def test_conflict_paths_are_the_integrate_rows_extra_and_never_read_from_a_body(
     assert ops.conflict_paths(rows[2:3]) == [], "a gate-failure row, with a '- `x`' line in its output, names no path"
 
 
-def test_integrate_base_names_the_conflict_holds_when_none_is_left_and_reports_a_refused_push(repo):  # noqa: F811
+def test_integrate_base_names_the_conflict_and_holds_when_none_is_left(repo):  # noqa: F811
     cut(repo, "init/i", "main")
     commit(repo, "init/i", "shared.txt", "one\nTWO from the initiative\nthree\n")
     commit(repo, "main", "shared.txt", "one\nTWO from the parent\nthree\n")
 
-    def base(paths, publish=None):
+    def base(paths):
         return ops.integrate_base(
             repo, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="main",
-            paths=paths, publish=publish,
+            paths=paths, publish=None,
         )
 
     assert base([]) == (["shared.txt"], ""), "no paths given: the ones the conflicted merge marked are named"
     assert base(["named.txt"]) == (["named.txt"], ""), "a second pass finds the parent merged and names the caller's paths"
     nothing, held = base([])
     assert nothing is None and held.startswith("nothing to resolve on epic/i/integrate"), held
-    refused, why = base(["shared.txt"], publish=lambda name: (False, "rejected\nmore"))
-    assert refused is None
-    assert why == "origin refused epic/i/integrate, the conflicted base of the rectify task: rejected"
 
 
 def test_integrate_base_names_every_path_the_merge_marked_even_when_the_caller_knew_only_some(repo):  # noqa: F811

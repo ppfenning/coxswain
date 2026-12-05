@@ -144,12 +144,15 @@ def conflict_hunks(text: str) -> list[tuple[int, int]]:
     lines = text.splitlines()
     opens = [i for i, line in enumerate(lines) if line == "<" * 7 or line.startswith("<" * 7 + " ")]
     bounds = [*opens[1:], len(lines)]
-    spans = [(start, next((i for i in range(start + 1, stop) if lines[i] == "=" * 7), None), stop)
-             for start, stop in zip(opens, bounds)]
-    return [(start + 1, close + 1)
-            for start, sep, stop in spans if sep is not None
-            for close in [next((i for i in range(sep + 1, stop) if lines[i] == ">" * 7 or lines[i].startswith(">" * 7 + " ")), None)]
-            if close is not None]
+    hunks = []
+    for start, stop in zip(opens, bounds):
+        sep = next((i for i in range(start + 1, stop) if lines[i] == "=" * 7), None)
+        if sep is None:
+            continue
+        close = next((i for i in range(sep + 1, stop) if lines[i] == ">" * 7 or lines[i].startswith(">" * 7 + " ")), None)
+        if close is not None:
+            hunks.append((start + 1, close + 1))
+    return hunks
 
 
 def marked_hunks(tree: Path | str, only: Sequence[str]) -> dict[str, list[tuple[int, int]]]:
