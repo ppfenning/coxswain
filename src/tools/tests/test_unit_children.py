@@ -7,25 +7,10 @@ import subprocess
 import sys
 import time
 
-import pytest
-
 from agent_tools import unit_children
 from agent_tools.unit_children import Proc, Target
 
 ME, GROUP = 100, 100
-
-
-@pytest.fixture(autouse=True)
-def _no_pids_kept_by_other_tests():
-    """`unit_children` keeps the pids marked `detached` for the life of the process, and other tests mark pids that
-    outlive them. A real child here that took one of those pids back would be left running as a kept one."""
-    with unit_children._lock:
-        left = set(unit_children._detached)
-        unit_children._detached.clear()
-    yield
-    with unit_children._lock:
-        unit_children._detached.clear()
-        unit_children._detached.update(left)
 
 
 def test_a_direct_child_is_stopped_with_its_group_and_a_kept_one_is_left_with_its_group():
