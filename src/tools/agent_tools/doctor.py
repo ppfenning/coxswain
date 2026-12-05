@@ -725,26 +725,27 @@ def lane_host_paths_row(hosts: Sequence[ObservedHost]) -> dict:
 
 
 def cartridge_snapshot_row(snapshots: Mapping[str, Mapping[str, str | None]], latest: str | None) -> dict:
-    """Warn-only: a host whose built cartridges (`on_disk`) or whose own workspace copy (`local`) are not the chair's last
-    published `latest`. A host that never fetched a snapshot is compared too and shows as `none`. A host with no
-    workspace copy recorded is not warned about its copy."""
+    """Warn-only: a host whose built cartridges (`on_disk`) or whose own workspace copy (`local`) are not the latest
+    snapshot queued (`latest`). A chair edit no phase followed is not queued yet, so it is not in `latest`. A host that
+    never fetched a snapshot is compared too and shows as `none`. A host with no workspace copy recorded is not warned
+    about its copy."""
     check = "lane host cartridges"
     if latest is None:
         return {"check": check, "ok": True, "detail": "the chair has published no cartridge snapshot to compare against"}
     built = [
-        f"{name} holds cartridges {(held.get('on_disk') or 'none')[:12]}, the chair's latest published are {latest[:12]}"
+        f"{name} holds cartridges {(held.get('on_disk') or 'none')[:12]}, differs from the latest queued snapshot {latest[:12]}"
         for name, held in sorted(snapshots.items())
         if held.get("on_disk") != latest
     ]
     own = [
-        f"{name}'s own workspace cartridges are {str(held['local'])[:12]}, the chair's latest published are {latest[:12]}"
+        f"{name}'s own workspace cartridges are {str(held['local'])[:12]}, differs from the latest queued snapshot {latest[:12]}"
         for name, held in sorted(snapshots.items())
         if held.get("local") not in (None, latest)
     ]
     findings = [*built, *own]
     if findings:
         return {"check": check, "ok": True, "warn": True, "detail": "; ".join(findings)}
-    return {"check": check, "ok": True, "detail": f"{len(snapshots)} hosts hold the chair's latest published cartridges"}
+    return {"check": check, "ok": True, "detail": f"{len(snapshots)} hosts hold the latest queued snapshot"}
 
 
 _STORE_CHECK = "shared store"

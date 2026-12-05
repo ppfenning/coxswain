@@ -1,12 +1,13 @@
 """A worker's local launch builds with the snapshot the chair published last, in a directory of its own.
 
-The fetch half only. The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` and the
-lane-worker launch that calls `_fetch_published_cartridges` are covered by smoke/test_worker_cartridge_snapshot.py:
-its three `published_cartridges` cases (publish fails, no `cartridges` directory, publish succeeds) run on Postgres.
+The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` answers None here and the
+publish-succeeds path runs only on Postgres: smoke/test_worker_cartridge_snapshot.py reaches it through the real
+`cox chair run --once`, which pins the published sha on the queued phase.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -75,3 +76,38 @@ def test_the_pinned_sha_wins_over_a_later_publish_and_latest_is_used_only_withou
     for unpinned in (None, ""):
         assert crl._published_snapshot_sha(runs, "w1", "epic", unpinned) == later
         assert "queued without a snapshot sha" in capsys.readouterr().out
+
+
+def test_publish_without_a_time_stamps_the_snapshot_to_the_microsecond(workspace: Path) -> None:
+    runs = workspace / "runs"
+    cs.publish(runs, workspace / "cartridges")
+    stored = cs._conn(runs).query_one("SELECT at FROM cartridge_snapshots", ())
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", stored[0]), stored[0]
+
+
+def test_publishing_a_then_b_then_a_with_the_real_clock_leaves_a_the_latest(workspace: Path) -> None:
+    runs, folder = workspace / "runs", workspace / "cartridges"
+    a = cs.publish(runs, folder)
+    _write(folder, "team/cartridge.yaml", b"k: b\n")
+    b = cs.publish(runs, folder)
+    _write(folder, "team/cartridge.yaml", b"k: v\n")
+    assert cs.publish(runs, folder) == a != b
+    assert cs.latest_sha(runs) == a
+
+
+def test_published_cartridges_publishes_nothing_where_the_store_is_not_shared_or_there_is_no_directory(
+    workspace: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert crl.published_cartridges(workspace / "runs") is None  # a cartridges directory, on a store that is not shared
+    bare = tmp_path / "bare"
+    (bare / "runs").mkdir(parents=True)
+    assert crl.published_cartridges(bare / "runs") is None
+    assert capsys.readouterr().out == ""
+    assert cs.latest_sha(workspace / "runs") is None
+
+
+def test_publishing_a_directory_with_no_file_raises_so_published_cartridges_can_say_so(workspace: Path, tmp_path: Path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(ValueError, match="holds no cartridge files"):
+        cs.publish(workspace / "runs", empty)
