@@ -368,11 +368,13 @@ def _restore_needs(ctx: Ctx, by_id: Mapping[str, EpicItem], before: Mapping[str,
             epic_log.warning("needs of %s not put back to %s: %s", task, list(needs), why)
 
 
-def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
-    """Drop a task triage found the initiative does not need; None when done, else why not, with nothing changed.
+def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | None = None) -> str | None:
+    """Drop a task; None when done, else why not, with nothing changed.
 
-    Every task that needed it stops needing it first, so the board stays a valid DAG; a drop that is then refused
-    puts those needs back."""
+    Every task that needed it stops needing it first (`validate_dag` refuses a not-done task that needs a dropped
+    one), so the board stays a valid DAG; a drop that is then refused puts those needs back. With a `reason`, it is kept
+    as `settled_reason` on the row, written only after the move succeeds in both work states, so a refused drop leaves
+    no reason behind. A reason that cannot be kept is logged."""
     task = str(item["id"])
     with ctx.items_lock:
         by_id = {str(i["id"]): i for i in items}
@@ -383,6 +385,12 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
     if (why := _move_task(ctx, item, "dropped")) is not None:
         _restore_needs(ctx, by_id, before)
         return why
+
+    def settle(row: dict[str, object]) -> dict[str, object]:
+        return {"extra": {**row_extra(row), "settled_reason": reason}}
+
+    if reason is not None and (unkept := _update_row(ctx, task, settle)) is not None:
+        epic_log.warning("settled_reason of %s not stored: %s; reason: %s", task, unkept, reason)
     return None
 
 
