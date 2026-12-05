@@ -115,7 +115,7 @@ def test_drop_task_with_a_reason_leaves_the_row_dropped_with_the_reason_and_free
     ctx = epic.Ctx(
         repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="epic-settle", date="2026-12-04", max_parallel=1,
         ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
-        assume=None, fix_attempts=None, initiative_id="demo-initiative", default_ref="main",
+        assume=None, fix_attempts=None, initiative_id="demo-initiative", default_ref="main", environ={},
         store=store, work_state="store",
     )
 
@@ -153,7 +153,7 @@ def test_drop_task_with_a_reason_and_no_store_drops_the_file_and_the_item_and_lo
     ctx = epic.Ctx(
         repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="epic-settle", date="2026-12-04", max_parallel=1,
         ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
-        assume=None, fix_attempts=None, initiative_id="demo-initiative", default_ref="main",
+        assume=None, fix_attempts=None, initiative_id="demo-initiative", default_ref="main", environ={},
         store=None, work_state="files",
     )
 
