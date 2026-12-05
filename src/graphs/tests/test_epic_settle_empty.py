@@ -132,6 +132,7 @@ def test_drop_task_with_a_reason_leaves_the_row_dropped_with_the_reason_and_free
 
     rows = {r["task_id"]: r for r in store_queue.read(store.conn, "demo-initiative")}
     assert rows[TASK]["state"] == "approved"
+    assert "settled_reason" not in (rows[TASK].get("extra") or {})
     assert rows["t3-cutover"]["needs"] == [TASK]
 
 
