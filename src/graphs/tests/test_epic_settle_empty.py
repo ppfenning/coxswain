@@ -88,11 +88,12 @@ def test_a_patch_empty_build_with_no_verify_commands_is_still_quarantined(repo, 
 
 
 def test_a_patch_empty_build_whose_check_cannot_run_is_quarantined_as_a_harness_fault(repo, cart, tmp_path) -> None:
-    result, _ = _drive(repo, cart, tmp_path, ["no-such-command-xyz"])
+    result, store = _drive(repo, cart, tmp_path, ["no-such-command-xyz"])
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["reason"].startswith("harness fault:")
     assert classify_cause(entry["kind"], entry["reason"]) == "harness"
+    assert store.conn.query_one(f"SELECT kind FROM attempts WHERE task_id = '{TASK}'") is None
 
 
 @pytest.mark.parametrize("output", ["usage limit reached", "Not logged in"])

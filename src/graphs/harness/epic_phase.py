@@ -923,21 +923,22 @@ def run_phase_tasks(
                 _, rows = task_checks(
                     ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
                 )
-                outcome = settle_verdict(rows)
-                if outcome == "satisfied":
+                if settle_verdict(rows):
                     settled = settled_reason(failed, rows)
                     if (why := drop_task(ctx, items, by_id[failed], settled)) is None:
                         epic_log.info("settled %s: %s", failed, settled)
                         continue
                     epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
-                elif rows:
+                else:
                     # `quarantine_reason` is a harness-fault string exactly when no check really failed.
                     fault = quarantine_reason(rows)
-                    check_reason = (
-                        fault
-                        if fault is not None and is_harness_fault(fault)
-                        else failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
-                    )
+                    if fault is not None and is_harness_fault(fault):
+                        # A check that timed out or could not run is the host's fault, not an attempt: like the
+                        # harness-fault path below, it skips `quarantine_task`, which records an attempt whatever the cause.
+                        quarantined.append({"id": failed, "phase": phase, "grain": "task", "reason": fault, "kind": "no_work"})
+                        quarantine_row(ctx, phase, failed)
+                        continue
+                    check_reason = failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,

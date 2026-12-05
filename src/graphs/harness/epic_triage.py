@@ -174,7 +174,7 @@ def _update_row(ctx: Ctx, task: str, change: Callable[[dict[str, object]], dict[
 
     A stale leader, a missing row, a `change` that raises or a store error writes nothing."""
     if ctx.store is None:
-        return "the run has no store"
+        return "no store"
     stale = fence_reason(ctx)
     if stale is not None:
         return stale
@@ -183,7 +183,7 @@ def _update_row(ctx: Ctx, task: str, change: Callable[[dict[str, object]], dict[
 
         row = next((r for r in store_queue.read(ctx.store.conn, ctx.initiative_id) if r["task_id"] == task), None)
         if row is None:
-            return f"the store has no row for {task}"
+            return f"no store row for {task}"
         store_queue.upsert(ctx.store.conn, {"initiative": ctx.initiative_id, "task_id": task, **change(dict(row))})
     except Exception as exc:
         reason = f"store row of {task} not written: {type(exc).__name__}: {exc}"
@@ -228,12 +228,10 @@ def _move_task(ctx: Ctx, item: EpicItem, state: str) -> str | None:
             return refused
         if item.get("path") and not repair_file_state(item, state):
             epic_log.warning("store moved %s to %s; file state line not written, regenerate-states repairs it", item.get("id"), state)
-        with ctx.items_lock:
-            item["state"] = state
-        return None
-    if item.get("path") and not repair_file_state(item, state):
-        return f"the state line of {item.get('id')} could not be written"
-    mirror_write(ctx, item, state)
+    else:
+        if item.get("path") and not repair_file_state(item, state):
+            return f"the state line of {item.get('id')} could not be written"
+        mirror_write(ctx, item, state)
     with ctx.items_lock:
         item["state"] = state
     return None
@@ -381,19 +379,19 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | Non
     with ctx.items_lock:
         by_id = {str(i["id"]): i for i in items}
         snapshot = [dict(i) for i in items]
-    before, needs_refused = _move_needs(ctx, by_id, dropped_needs(snapshot, task))
-    if needs_refused is not None:
-        return needs_refused
+    before, why = _move_needs(ctx, by_id, dropped_needs(snapshot, task))
+    if why is not None:
+        return why
+    if (why := _move_task(ctx, item, "dropped")) is not None:
+        _restore_needs(ctx, by_id, before)
+        return why
 
     def settle(row: dict[str, object]) -> dict[str, object]:
         return {"extra": {**row_extra(row), "settled_reason": reason}}
 
-    failure = _move_task(ctx, item, "dropped")
-    if failure is None and reason is not None and (why := _update_row(ctx, task, settle)) is not None:
-        epic_log.warning("settled_reason of %s not stored: %s; reason: %s", task, why, reason)
-    if failure is not None:
-        _restore_needs(ctx, by_id, before)
-    return failure
+    if reason is not None and (unkept := _update_row(ctx, task, settle)) is not None:
+        epic_log.warning("settled_reason of %s not stored: %s; reason: %s", task, unkept, reason)
+    return None
 
 
 def _folded_section(item: Mapping[str, object]) -> str:

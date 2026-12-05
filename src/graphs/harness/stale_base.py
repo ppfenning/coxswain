@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import Literal
 
 from graphs.delivery.repo_layout import foreign_repo
 
@@ -51,12 +50,9 @@ def stale_base_reason(task: str, missing: Iterable[str]) -> str:
     return f"{task}: the build base predates files the ticket needs: {', '.join(sorted(set(missing)))}"
 
 
-SettleVerdict = Literal["satisfied", "failed"]
-
-
-def settle_verdict(rows: Sequence[Mapping[str, object]]) -> SettleVerdict:
-    """`satisfied` when at least one check ran and every row passed, else `failed`."""
-    return "satisfied" if rows and all(r.get("passed") for r in rows) else "failed"
+def settle_verdict(rows: Sequence[Mapping[str, object]]) -> bool:
+    """True when at least one check ran and every row passed."""
+    return bool(rows) and all(r.get("passed") for r in rows)
 
 
 def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
@@ -69,8 +65,11 @@ EMPTY_BUILD_PREFIX = "empty build:"
 
 
 def failing_check_reason(task: str, feedback: str) -> str:
-    """The quarantine reason for an empty build whose own checks fail; `feedback` is the failing check's scrubbed output."""
-    return f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the check fails on the branch as it stands:\n{feedback}"
+    """The quarantine reason for an empty build whose own checks fail; `feedback` is the failing check's scrubbed output, empty when no check produced a row."""
+    return (
+        f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the check fails on the branch as it stands:\n"
+        f"{feedback or 'no check produced a result'}"
+    )
 
 
 def no_verify_reason(task: str, failure: str) -> str:
