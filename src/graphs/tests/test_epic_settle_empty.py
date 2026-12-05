@@ -52,32 +52,6 @@ def test_a_patch_empty_build_whose_checks_pass_is_settled_as_dropped(repo, cart,
     assert store.conn.query_one(f"SELECT kind FROM attempts WHERE task_id = '{TASK}'") is None
 
 
-def test_a_patch_empty_build_with_no_store_row_whose_checks_pass_is_settled_as_dropped_and_logs_the_reason(
-    repo, cart, tmp_path, caplog
-) -> None:
-    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
-
-    class RowlessBuild(FailingBuild):
-        """The build ends patch_empty on a task whose store row the files-mode mirror has not written."""
-
-        def run(self, *, role, **kw):
-            if role == "build":
-                store.conn.execute("DELETE FROM work_items")
-            return super().run(role=role, **kw)
-
-    with caplog.at_level(logging.INFO, logger="harness.epic"):
-        result, _ = drive(
-            repo, cart, tmp_path, runner=RowlessBuild(EMPTY), work=_work(["true"]), store=store, run_id="epic-settle",
-            work_state="files",
-        )
-
-    assert not [q for q in result["quarantined"] if q["id"] == TASK]
-    assert not [q for q in result["quarantined"] if "patch_empty" in q["reason"]]
-    assert _row(store)["state"] == "dropped"
-    assert f"settled {TASK} without a store row; reason: " in caplog.text
-    assert "verify-1" in caplog.text
-
-
 def test_settling_a_task_frees_the_tasks_that_needed_it(repo, cart, tmp_path) -> None:
     work = initiative()  # t3-cutover (p2) needs t1-probe (p1)
     probe = {**work["items"][0], "surfaces": ["README.md"], "verify": ["true"]}
@@ -142,6 +116,24 @@ def test_drop_task_with_a_reason_leaves_the_row_dropped_with_the_reason_and_free
     assert rows[TASK]["extra"]["settled_reason"] == "verify-1 passed"
     assert rows["t3-cutover"]["needs"] == []
 
+    # The row's state changed underneath the item, which still says "ready": the drop is refused and the needs return.
+    again = [{**i, "state": "ready", "needs": list(i["needs"])} for i in initiative()["items"] if i["id"] in (TASK, "t3-cutover")]
+    store_queue.upsert(store.conn, {
+        "initiative": "demo-initiative", "task_id": TASK, "kind": "task", "phase": again[0]["phase"], "state": "approved",
+        "needs": [], "title": again[0]["title"], "surfaces": [], "body": again[0]["body"], "extra": {},
+    })
+    store_queue.upsert(store.conn, {
+        "initiative": "demo-initiative", "task_id": "t3-cutover", "kind": "task", "phase": again[1]["phase"],
+        "state": again[1]["state"], "needs": [TASK], "title": again[1]["title"], "surfaces": [], "body": again[1]["body"],
+        "extra": {},
+    })
+
+    assert drop_task(ctx, again, again[0], reason="verify-1 passed") is not None
+
+    rows = {r["task_id"]: r for r in store_queue.read(store.conn, "demo-initiative")}
+    assert rows[TASK]["state"] == "approved"
+    assert rows["t3-cutover"]["needs"] == [TASK]
+
 
 def test_drop_task_with_a_reason_and_no_store_drops_the_file_and_the_item_and_logs_the_reason(tmp_path, caplog) -> None:
     path = tmp_path / f"{TASK}.md"
@@ -154,9 +146,10 @@ def test_drop_task_with_a_reason_and_no_store_drops_the_file_and_the_item_and_lo
         store=None, work_state="files",
     )
 
-    with caplog.at_level(logging.INFO, logger="harness.epic"):
+    with caplog.at_level(logging.WARNING, logger="harness.epic"):
         assert drop_task(ctx, items, items[0], reason="verify-1 passed") is None
 
     assert items[0]["state"] == "dropped"
     assert "state: dropped" in path.read_text(encoding="utf-8")
-    assert f"settled {TASK} without a store row; reason: verify-1 passed" in caplog.text
+    assert f"settled_reason of {TASK} not stored" in caplog.text
+    assert "reason: verify-1 passed" in caplog.text

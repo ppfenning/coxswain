@@ -169,17 +169,12 @@ def row_extra(row: Mapping[str, object] | None) -> dict[str, object]:
     return dict(as_mapping(extra))
 
 
-NO_STORE = "no store"
-NO_ROW = "no store row"
-
-
 def _update_row(ctx: Ctx, task: str, change: Callable[[dict[str, object]], dict[str, object]]) -> str | None:
     """Write `change(row)` onto one task's queue row as the store holds it now; None when written, else why not.
 
-    A stale leader, a missing row, a `change` that raises or a store error writes nothing. A run with no store and a
-    store with no row for the task come back as the bare `NO_STORE` and `NO_ROW`, which callers compare by equality."""
+    A stale leader, a missing row, a `change` that raises or a store error writes nothing."""
     if ctx.store is None:
-        return NO_STORE
+        return "the run has no store"
     stale = fence_reason(ctx)
     if stale is not None:
         return stale
@@ -188,7 +183,7 @@ def _update_row(ctx: Ctx, task: str, change: Callable[[dict[str, object]], dict[
 
         row = next((r for r in store_queue.read(ctx.store.conn, ctx.initiative_id) if r["task_id"] == task), None)
         if row is None:
-            return NO_ROW
+            return f"the store has no row for {task}"
         store_queue.upsert(ctx.store.conn, {"initiative": ctx.initiative_id, "task_id": task, **change(dict(row))})
     except Exception as exc:
         reason = f"store row of {task} not written: {type(exc).__name__}: {exc}"
@@ -384,8 +379,9 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | Non
     """Drop a task; None when done, else why not, with nothing changed.
 
     Every task that needed it stops needing it first (`validate_dag` refuses a not-done task that needs a dropped
-    one), so the board stays a valid DAG; a drop that is then refused puts those needs back. With a `reason` and a
-    store, the state and `settled_reason` go onto the row in one update; with no store there is no row to keep it on."""
+    one), so the board stays a valid DAG; a drop that is then refused puts those needs back. With a `reason`, it is kept
+    as `settled_reason` on the row: before the move under work_state store, so the move's compare-and-set still guards
+    the state, and after it under files, onto the mirror row the move wrote. A reason that cannot be kept is logged."""
     task = str(item["id"])
     with ctx.items_lock:
         by_id = {str(i["id"]): i for i in items}
@@ -393,16 +389,18 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | Non
     before, needs_refused = _move_needs(ctx, by_id, dropped_needs(snapshot, task))
     if needs_refused is not None:
         return needs_refused
+
+    def settle(row: dict[str, object]) -> dict[str, object]:
+        return {"extra": {**row_extra(row), "settled_reason": reason}}
+
     if reason is None:
         failure = _move_task(ctx, item, "dropped")
+    elif store_authoritative(ctx):
+        failure = _update_row(ctx, task, settle) or _move_task(ctx, item, "dropped")
     else:
-        failure = _update_row(ctx, task, lambda row: {"state": "dropped", "extra": {**row_extra(row), "settled_reason": reason}})
-        if failure is None:
-            _follow_state(ctx, item, "dropped")
-        elif failure in (NO_STORE, NO_ROW):
-            # No store row to keep the reason on (files mode writes its mirror row after the file): the plain move.
-            epic_log.info("settled %s without a store row; reason: %s", task, reason)
-            failure = _move_task(ctx, item, "dropped")
+        failure = _move_task(ctx, item, "dropped")
+        if failure is None and (why := _update_row(ctx, task, settle)) is not None:
+            epic_log.warning("settled_reason of %s not stored: %s; reason: %s", task, why, reason)
     if failure is not None:
         _restore_needs(ctx, by_id, before)
     return failure
