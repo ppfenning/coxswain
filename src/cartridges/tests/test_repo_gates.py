@@ -1,10 +1,11 @@
 """The repo's own overlay leaves the full suite to CI: task checks run narrowed, the phase level runs the smoke once,
-and the overlay adds no level or ticket list of its own (the levels are `.agent-checks` sections)."""
+the overlay adds no level list (the levels are `.agent-checks` sections), and its ticket gate mirrors CI's `checks` job
+and `unit` suites so the unwired check sees the final diff before a PR opens."""
 
+import re
 import tomllib
 from pathlib import Path
 
-import pytest
 import yaml
 
 from core.cartridge import overlay_errors
@@ -30,10 +31,10 @@ def test_overlay_is_accepted_and_ci_lands():
     assert loaded["landing_areas"]["land_checks"] == "ci"
 
 
-@pytest.mark.parametrize("key", ["level_checks", "ticket_checks"])
-def test_no_local_gate_repeats_the_full_suite(key):
-    # Pat, 2026-11-10: test only what a task touches, and leave the full suite to CI on the PR.
-    assert key not in overlay()["landing_areas"]
+def test_the_overlay_adds_no_level_checks():
+    # Pat, 2026-11-10: test only what a task touches, and leave the full suite to CI on the PR. The levels are
+    # `.agent-checks` sections; only the ticket gate is the overlay's, and it mirrors CI (below).
+    assert "level_checks" not in overlay()["landing_areas"]
 
 
 def _sections() -> dict[str, list[str]]:
@@ -118,6 +119,97 @@ def test_ci_gates_every_suite_and_both_smoke_parts():
     runs = [str(s.get("run", "")) for j in jobs.values() for s in j["steps"]]
     assert 'uv run pytest -q -rs -m "not forge" smoke' in runs
     assert "uv run pytest -q -rs -m forge smoke" in runs
+
+
+# The ticket gate mirrors CI: every run step of the jobs the required `test` check needs becomes a ticket_checks cmd.
+# The three steps that need the job's Postgres service, the runner temp directory or a docker forge are exempt, and
+# smoke still runs per task from .agent-checks. A `uv sync` step is setup for the job, not a check, and is skipped by
+# its own rule, not by an exemption.
+CI_EXEMPT_STEPS = frozenset({"bare install (no extras)", "smoke", "smoke (forge)"})
+BASE_REF_ARG = re.compile(r"\"?origin/\$\{\{ github\.base_ref \|\| 'main' \}\}\"?")
+
+
+def normalised_ci_cmd(run: str, working_directory: str | None, env: dict[str, str]) -> str:
+    """A CI run step as a root-relative command: base_ref expression to origin/main, `--require-names` on the clean
+    step, non-secret step env as a prefix, then a working-directory as a `cd` prefix."""
+    cmd = BASE_REF_ARG.sub("origin/main", run.strip())
+    if "check_clean.py" in cmd and "--require-names" not in cmd:
+        cmd = f"{cmd} --require-names"
+    prefix = " ".join(f"{key}={value}" for key, value in env.items() if "${{" not in str(value))
+    cmd = f"{prefix} {cmd}" if prefix else cmd
+    directory = (working_directory or ".").strip()
+    return cmd if directory == "." else f"cd {directory} && {cmd}"
+
+
+def missing_ci_steps(ci_cmds: list[str], overlay_cmds: list[str]) -> list[str]:
+    """The CI commands no ticket_checks cmd matches."""
+    return [cmd for cmd in ci_cmds if cmd not in overlay_cmds]
+
+
+def ci_ticket_cmds(ci: dict, exempt: frozenset[str] = CI_EXEMPT_STEPS) -> list[str]:
+    """The normalised run steps of the gated jobs in CI's order: a matrix job once per row, exempt names and
+    `uv sync` setup left out."""
+    cmds: list[str] = []
+    for job in gated_jobs(ci).values():
+        rows = job.get("strategy", {}).get("matrix", {}).get("include") or [{}]
+        for row in rows:
+            for step in job["steps"]:
+                run = step.get("run")
+                if run is None or step.get("name") in exempt or str(run).startswith("uv sync"):
+                    continue
+                directory = str(step.get("working-directory", "."))
+                for key, value in row.items():
+                    directory = directory.replace("${{ matrix." + key + " }}", str(value))
+                cmds.append(normalised_ci_cmd(str(run), directory, dict(step.get("env") or {})))
+    return cmds
+
+
+def test_normalised_ci_cmd_rewrites_a_step_into_a_root_command():
+    base = "uv run python .github/check_unwired.py --base \"origin/${{ github.base_ref || 'main' }}\""
+    assert normalised_ci_cmd(base, None, {}) == "uv run python .github/check_unwired.py --base origin/main"
+    assert normalised_ci_cmd("uv run pytest -q", "src/tools", {}) == "cd src/tools && uv run pytest -q"
+    assert normalised_ci_cmd("uv run pytest -q", ".", {}) == "uv run pytest -q"
+    assert normalised_ci_cmd("uv run types", None, {"COX_TYPES_REQUIRED": "1"}) == "COX_TYPES_REQUIRED=1 uv run types"
+    assert normalised_ci_cmd("uv run pytest -q", "src/graphs", {"COX_EXTRAS_GUARD": "unit"}) == (
+        "cd src/graphs && COX_EXTRAS_GUARD=unit uv run pytest -q")
+    secret = {"COXSWAIN_CLEAN_DENY": "${{ secrets.COXSWAIN_CLEAN_DENY }}"}
+    assert normalised_ci_cmd("python .github/check_clean.py .", None, secret) == CLEAN_LINE
+
+
+def test_missing_ci_steps_names_a_ci_step_the_list_lacks():
+    assert missing_ci_steps(["a", "b"], ["a"]) == ["b"]
+    assert missing_ci_steps(["a", "b"], ["b", "a", "c"]) == []
+    assert missing_ci_steps([], []) == []
+
+
+def test_ci_ticket_cmds_expands_a_matrix_and_skips_exempt_steps_and_setup():
+    ci = {"jobs": {"test": {"needs": ["unit"]}, "unit": {
+        "strategy": {"matrix": {"include": [{"dir": "."}, {"dir": "src/x"}]}},
+        "steps": [{"uses": "actions/checkout@v4"}, {"run": "uv sync --group dev"},
+                  {"name": "smoke", "run": "uv run pytest smoke"},
+                  {"run": "uv run pytest -q", "working-directory": "${{ matrix.dir }}"}]}}}
+    assert ci_ticket_cmds(ci) == ["uv run pytest -q", "cd src/x && uv run pytest -q"]
+    assert ci_ticket_cmds(ci, frozenset()) == [
+        "uv run pytest smoke", "uv run pytest -q", "uv run pytest smoke", "cd src/x && uv run pytest -q"]
+
+
+def test_the_ticket_gate_runs_every_ci_check_step():
+    """A run step of the gated jobs, other than the three exemptions, with no ticket_checks cmd fails here."""
+    ci = ci_workflow()
+    steps = {step.get("name") for job in gated_jobs(ci).values() for step in job["steps"]}
+    assert steps >= CI_EXEMPT_STEPS  # a renamed step cannot slip out of the exemptions unseen
+    listed = overlay()["landing_areas"]["ticket_checks"]
+    names = [entry["name"] for entry in listed]
+    assert len(names) == len(set(names))
+    wanted = ci_ticket_cmds(ci)
+    assert wanted != []
+    assert missing_ci_steps(wanted, [entry["cmd"] for entry in listed]) == []
+
+
+def test_the_ticket_gate_diffs_against_origin_main_and_scans_main():
+    cmds = [entry["cmd"] for entry in overlay()["landing_areas"]["ticket_checks"]]
+    assert f"uv run {UNWIRED_LINE} --base origin/main" in cmds
+    assert f"uv run {UNWIRED_LINE} --all" in cmds
 
 
 def test_the_typed_core_is_strict():
