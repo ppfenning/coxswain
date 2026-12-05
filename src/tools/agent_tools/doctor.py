@@ -16,7 +16,7 @@ from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
 
-__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
+__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "uv_shim_row", "worker_role_rows"]
 
 _MISSING = object()
 _SKIPPED = "skipped: no profile"
@@ -493,6 +493,25 @@ def extras_row(interpreter: str, missing: Sequence[str]) -> dict:
         EXTRAS,
         f"{interpreter} lacks the {', '.join(missing)} extra(s): `cox` cannot open the store or read Parquet traces"
         " without them; run `cox setup install`, which installs the tool with them",
+    )
+
+
+UV_SHIM = "uv shim"
+
+
+def uv_shim_row(found: str | None, resolved: str | None) -> dict:
+    """Whether `uv` on PATH is a version-manager shim (mise, asdf). Run under another HOME a shim tries to install uv
+    and can fail on the network. Advisory: the warning never fails the doctor. `resolved` is the symlink-free path."""
+    if found is None:
+        return {"check": UV_SHIM, "ok": True, "detail": "uv not on PATH"}
+    in_shims = posixpath.basename(posixpath.dirname(found)) == "shims"
+    renamed = resolved is not None and posixpath.basename(resolved) != "uv"
+    if not (in_shims or renamed):
+        return {"check": UV_SHIM, "ok": True, "detail": f"{found} is a real binary"}
+    return _home_warn_row(
+        UV_SHIM,
+        f"{found} is a version-manager shim: run under a different HOME it tries to install uv and can fail on the"
+        " network; pin the tool version in the manager or put the real uv binary earlier on PATH",
     )
 
 
