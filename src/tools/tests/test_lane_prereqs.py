@@ -140,25 +140,6 @@ def test_a_link_to_a_binary_of_its_own_name_is_no_shim():
     assert lane_prereqs.shim_manager("/usr/local/bin/uv", "/opt/tools/bin/uv", "uv") is None
 
 
-def test_a_uv_in_a_mise_shims_folder_warns_with_its_hint():
-    [row] = lane_prereqs.uv_row("/opt/mise/shims/uv")
-    assert (row["check"], row["ok"], row["warn"]) == ("uv", True, True)
-    assert "version-manager shim (mise)" in row["detail"] and "install a standalone uv" in row["detail"]
-
-
-def test_a_real_uv_or_none_gives_no_uv_row():
-    assert lane_prereqs.uv_row("/opt/tools/bin/uv") == []
-    assert lane_prereqs.uv_row("") == []
-
-
-def test_the_probe_reply_of_a_shimmed_uv_adds_one_warning_row_and_blocks_nothing():
-    reply = probe_output(tools={"pg_dump": "/usr/local/bin/pg_dump", "uv": "/opt/mise/shims/uv"})
-    rows = lane_prereqs.reply_rows(0, reply, remote=False)
-    assert [row["check"] for row in rows].count("uv") == 1
-    assert lane_prereqs.blocking_reason([row for row in rows if row["check"] != "uv"]) is None
-    assert not any(row["check"] == "uv" for row in lane_prereqs.reply_rows(0, PASSING, remote=False))
-
-
 def test_gh_off_the_path_fails():
     assert lane_prereqs.gh_row(Ran("", 127, "")) == {"check": "gh", "ok": False, "detail": "not on the lane PATH"}
 

@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 from agent_tools import records, route, schema, setup_install, store_dialect
 from agent_tools.home import Locations
+from agent_tools.lane_prereqs import shim_manager
 from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
@@ -504,9 +505,7 @@ def uv_shim_row(found: str | None, resolved: str | None) -> dict:
     and can fail on the network. Advisory: the warning never fails the doctor. `resolved` is the symlink-free path."""
     if found is None:
         return {"check": UV_SHIM, "ok": True, "detail": "uv not on PATH"}
-    in_shims = posixpath.basename(posixpath.dirname(found)) == "shims"
-    renamed = resolved is not None and posixpath.basename(resolved) != "uv"
-    if not (in_shims or renamed):
+    if shim_manager(found, found if resolved is None else resolved, "uv") is None:
         return {"check": UV_SHIM, "ok": True, "detail": f"{found} is a real binary"}
     return _home_warn_row(
         UV_SHIM,
