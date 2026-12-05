@@ -198,6 +198,22 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     return replace(found, reason=phase_pick.with_refunds(why, *phase_pick.refunds_of(prior)))
 
 
+def lane_outcome(claim: Claim, facts: LaneFacts) -> tuple[phase_pick.Verdict, machine_refusal.Refusal | None]:
+    """`lane_verdict`, and the refusal of this machine's that caused it, if one did. A phase smoke that timed out a
+    second time on this worker (`phase_pick.smoke_host_fault`), on a phase whose review has not decided, is the
+    machine's fault, not the phase's: it goes back as this machine's refusal (`machine_refusal.verdict`), at once with
+    its attempt refunded, `machine_refusal.REFUNDS` times an episode and counted past them, and the worker sets the
+    repository aside. That set-aside is per repository, not per smoke, which is the closest the worker's
+    advertisement gets to the phases that carry a smoke. The first timeout, and an initiative review, keep
+    `lane_verdict`."""
+    decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
+    why = "" if decided or claim.row.get("kind") == initiative_review.KIND else phase_pick.smoke_host_fault(facts.smoke)
+    if not why:
+        return lane_verdict(claim, facts), None
+    refusal = machine_refusal.Refusal("machine", why)
+    return machine_refusal.verdict(refusal, attempts_of(claim), str(claim.row.get("reason") or "")), refusal
+
+
 def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapping[str, object]], phase: str,
                last_round: tuple[int, str] | None, smokes: Sequence[Mapping[str, object]], run_id: str,
                reason: str = "", revision_task: str = "",
@@ -220,14 +236,29 @@ def _fault(row: Mapping[str, object]) -> bool:
     return row.get("ok") not in (1, True) and isinstance(result, Mapping) and result.get("harness_fault") is True
 
 
+def _timed_out(row: Mapping[str, object]) -> bool:
+    result = row.get("result_json")
+    checks = result.get("checks") if isinstance(result, Mapping) else None
+    return isinstance(checks, Sequence) and not isinstance(checks, str) and any(
+        isinstance(c, Mapping) and c.get("outcome") == "timed_out" for c in checks)
+
+
+def _host_of(row: Mapping[str, object]) -> str:
+    result = row.get("result_json")
+    return str(result.get("host") or "") if isinstance(result, Mapping) else ""
+
+
 def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]]) -> phase_pick.SmokeSeen:
     """A `smoke` step row as the worker reads it; a row with no reason says its verdict. A harness fault counts every
-    harness fault of the phase at the same tip, in any run."""
+    harness fault of the phase at the same tip, in any run. A timed-out check counts every smoke row of the phase
+    with one on the row's host, in any run and at any tip."""
     result = row.get("result_json")
     reason = str(result.get("reason") or "") if isinstance(result, Mapping) else ""
     faults = sum(1 for r in smokes if _fault(r) and r.get("subject_sha") == row.get("subject_sha")) if _fault(row) else 0
+    host = _host_of(row)
+    timeouts = sum(1 for r in smokes if _timed_out(r) and _host_of(r) == host) if host and _timed_out(row) else 0
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
-                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults)
+                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts)
 
 
 @dataclass(frozen=True)
@@ -437,7 +468,10 @@ def reap(ports: Ports, leases: Leases) -> None:
                     ports.set_aside(claim, refusal)
                 settle(ports, leases, claim, launch)
         elif isinstance(held.run, Running) and not ports.alive(held.run):
-            settle(ports, leases, claim, lane_verdict(claim, ports.lane_facts(claim, held.run.run_id)))
+            ended, refusal = lane_outcome(claim, ports.lane_facts(claim, held.run.run_id))
+            if refusal is not None:  # before the claim goes back, so this worker's next pass cannot take it again
+                ports.set_aside(claim, refusal)
+            settle(ports, leases, claim, ended)
         elif isinstance(held.run, Running):
             mark, stalled = phase_pick.lane_stalled(held.mark, ports.lane_mark(held.run), ports.monotonic())
             leases.see(claim, mark)

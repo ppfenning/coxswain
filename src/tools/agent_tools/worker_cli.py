@@ -22,6 +22,7 @@ from typing import cast
 
 from agent_tools import cartridge_snapshot, host_cmd, run_store, worker, worker_ports
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
+from harness.worker_identity import worker_view
 
 
 def claim_of(row: Mapping[str, object], now: str) -> dict[str, object] | None:
@@ -85,12 +86,14 @@ def status_lines(
     if not phases:
         lines.append("the phase queue is empty")
     lines.append("")
-    for row in workers:
-        caps = row.get("capabilities_json")
-        lines.append(f"worker {row.get('name')}: {row.get('state')}, {row.get('lanes')} lane(s), "
-                     f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {row.get('beat_at')}"
-                     + (f", machine {row.get('machine_id')}" if row.get("machine_id") else "")
-                     + (_cartridges(snapshots, str(row.get("name"))) if snapshots is not None else ""))
+    for view in (worker_view(w, now) for w in workers):
+        caps = view.get("capabilities_json")
+        age = view["beat_age_s"]
+        lines.append(f"worker {view.get('name')}: {view['state']}, {view.get('lanes')} lane(s), "
+                     f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {view.get('beat_at')}"
+                     + (f" ({worker_identity.beat_age_text(age)} ago)" if isinstance(age, int) else "")
+                     + (f", machine {view.get('machine_id')}" if view.get("machine_id") else "")
+                     + (_cartridges(snapshots, str(view.get("name"))) if snapshots is not None else ""))
     if not workers:
         lines.append("no worker has registered")
     return lines
@@ -166,7 +169,7 @@ def cmd_status(a: argparse.Namespace) -> int:
     snapshots = {str(r["name"]): host_cmd.cartridge_snapshot_of(r) for r in run_store.hosts(ws / "runs")}
     if a.json:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
-        held = [{**w, "cartridge_snapshot": snapshots.get(str(w.get("name")))} for w in workers]
+        held = [{**worker_view(w, now), "cartridge_snapshot": snapshots.get(str(w.get("name")))} for w in workers]
         print(json.dumps({"now": now, "phases": shown, "workers": held}, indent=2, default=str))
     else:
         print("\n".join(status_lines(phases, workers, now, snapshots)))

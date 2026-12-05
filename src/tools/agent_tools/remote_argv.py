@@ -99,9 +99,21 @@ def chair_courier_env(courier_ssh: str | None) -> list[str]:
     return ["env", f"COX_CHAIR_COURIER={courier_ssh}"] if courier_ssh else []
 
 
+def ceiling_flags(tier_ceiling: str | None, effort_ceiling: str | None, *, fit: bool = False) -> list[str]:
+    """`--tier-ceiling` and `--effort-ceiling` for each ceiling that is set. `--fit-ceilings` follows only when `fit` is
+    set, which is the chair's go_degraded ceiling; an operator's own ceiling keeps the host's refusal when its profile
+    cannot apply it, so a ceiling is never dropped silently."""
+    return [
+        *(["--tier-ceiling", tier_ceiling] if tier_ceiling else []),
+        *(["--effort-ceiling", effort_ceiling] if effort_ceiling else []),
+        *(["--fit-ceilings"] if fit and (tier_ceiling or effort_ceiling) else []),
+    ]
+
+
 def launch_argv(
     initiative: str, run_id: str, label: str, phase: str | None = None, *, chair_courier: str | None = None,
     cartridges_dir: str | None = None,
+    tier_ceiling: str | None = None, effort_ceiling: str | None = None, fit_ceilings: bool = False,
 ) -> list[str]:
     # Wrong belief: "the remote cox just runs the launch". Without --local it places the run again, so host-a can
     # forward it to host-b while the chair records host-a as the host that ran it.
@@ -114,12 +126,14 @@ def launch_argv(
         "--no-claim",
         *(["--phase", phase] if phase else []),
         *(["--cartridges-dir", cartridges_dir] if cartridges_dir else []),
+        *ceiling_flags(tier_ceiling, effort_ceiling, fit=fit_ceilings),
     ]
 
 
 def decompose_launch_argv(
     intake: str, initiative: str, run_id: str, label: str, *, chair_courier: str | None = None,
     cartridges_dir: str | None = None,
+    tier_ceiling: str | None = None, effort_ceiling: str | None = None, fit_ceilings: bool = False,
 ) -> list[str]:
     """The decompose twin of `launch_argv`; `intake` is the copied intake file's path on the host, its idea."""
     return [
@@ -131,6 +145,7 @@ def decompose_launch_argv(
         "--label", label,
         "--no-claim",
         *(["--cartridges-dir", cartridges_dir] if cartridges_dir else []),
+        *ceiling_flags(tier_ceiling, effort_ceiling, fit=fit_ceilings),
     ]
 
 

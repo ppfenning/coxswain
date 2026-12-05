@@ -1,3 +1,6 @@
+import tomllib
+from pathlib import Path
+
 from devtools.release_check_pages import (
     alias_sentences,
     check_pages,
@@ -5,6 +8,7 @@ from devtools.release_check_pages import (
     readme_h1,
 )
 
+PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 GOOD_PKG_INFO = "Metadata-Version: 2.1\nDescription-Content-Type: text/markdown\n\n# cox\n\nBody.\n"
 
 
@@ -42,6 +46,12 @@ def test_description_ok_is_true_for_one_short_sentence():
 
 def test_description_ok_is_false_over_160_characters():
     assert description_ok("x" * 161 + ".") is False
+
+
+def test_repository_pyproject_description_passes_description_ok():
+    with PYPROJECT.open("rb") as handle:
+        data = tomllib.load(handle)
+    assert description_ok(data["project"]["description"]) is True
 
 
 def test_no_drift_when_the_package_facts_agree():

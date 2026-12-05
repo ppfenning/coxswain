@@ -17,7 +17,6 @@ def _facts(**overrides) -> Facts:
             "weekly_fraction": 0.1,
             "hard_stop_fraction": 0.9,
             "launch_cap": 5,
-            "go_degraded": False,
         },
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],

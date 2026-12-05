@@ -361,6 +361,15 @@ def gave_up_alarms(stored: Sequence[Row]) -> list[Action]:
 _DONE = frozenset({"done", "dropped"})
 
 
+def dropped_phases(tasks: Sequence[Row]) -> frozenset[Key]:
+    """The phases with at least one task row and every task row dropped: nothing there is left to build, so the chair
+    does not want the phase and withdraws a ready row it already has (it counts as held in `plan`)."""
+    states: dict[Key, set[object]] = {}
+    for t in tasks:
+        states.setdefault((str(t.get("initiative")), str(t.get("phase"))), set()).add(t.get("state"))
+    return frozenset(k for k, v in states.items() if v == {"dropped"})
+
+
 def approvals(stored: Sequence[Row], tasks: Sequence[Row], rollups: Sequence[Row]) -> list[dict[str, str]]:
     """The tasks to approve: each task of a phase whose row finished approved that is not approved at its last
     roll-up commit yet (not approved, or approved with another or no `merged_commit`), and not done or dropped, with
@@ -415,7 +424,8 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     if queue is None or not queue["readable"]:
         return []
     held = frozenset(holds) | frozenset(facts.get("held_initiatives") or []) | frozenset(facts.get("no_progress") or {})
-    held_phases = frozenset((t["initiative"], t["phase"]) for t in facts.get("held_tasks") or [])
+    held_phases = frozenset((t["initiative"], t["phase"]) for t in facts.get("held_tasks") or []) | dropped_phases(
+        queue.get("tasks") or [])
     closed, stopped = frozenset(queue["closed"]), bool(facts["limits"]["hard_stop"])
     approve = approvals(queue["rows"], queue.get("tasks") or [], queue.get("rollups") or [])
     quarantine = quarantines(queue["rows"], queue.get("tasks") or [])
