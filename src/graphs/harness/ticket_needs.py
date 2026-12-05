@@ -1,0 +1,89 @@
+"""The pre-build needs check: what a ticket says an earlier phase left on the base must be on the base.
+
+Pure. `defined` is the callable `ticket_lookups` returns: `defined(name)` gives the paths that define `name` on the
+commit, empty when none does, and raises LookupUnavailable when the tree cannot be read.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping, Sequence
+
+__all__ = ["missing_dependencies"]
+
+_EXTENSIONS = "py|rs|go|js|jsx|ts|tsx|mjs|cjs|md|rst|txt|toml|yaml|yml|json|sh|lock|snap"
+# Wording that says the thing came from before this task's phase.
+_EARLIER = re.compile(
+    r"\b(earlier|previous|prior)\s+phases?\b|\bp\d+\b|\balready\s+added\b|\bwas\s+added\s+by\b", re.IGNORECASE
+)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=\S)|\n+")
+_TICKS = re.compile(r"`([^`\n]+)`")
+_IDENTIFIER = re.compile(r"[A-Za-z_]\w*(?:\(\))?")
+_BACKTICKED_PATH = re.compile(rf"(?:[\w.-]+/)*[\w-]+\.(?:{_EXTENSIONS})")
+# Outside backticks only a path with a directory counts, so a word such as Node.js is never read as a file.
+_PLAIN_PATH = re.compile(rf"(?<![\w/.-])((?:[\w.-]+/)+[\w-]+\.(?:{_EXTENSIONS}))(?![\w/-])")
+_PHASE_TAG = re.compile(r"p\d+", re.IGNORECASE)
+
+
+def _sentences(task: Mapping[str, object]) -> list[str]:
+    text = "\n".join(str(task.get(key) or "") for key in ("title", "body"))
+    return [s.strip() for s in _SENTENCE_END.split(text) if s.strip()]
+
+
+def _is_path(token: str) -> bool:
+    return _BACKTICKED_PATH.fullmatch(token.removesuffix(" (new)")) is not None
+
+
+def _named(sentence: str) -> tuple[list[str], list[str]]:
+    """The identifiers and the file paths a sentence names, each once, in the order written."""
+    ticked = [t.strip() for t in _TICKS.findall(sentence)]
+    plain = _TICKS.sub(" ", sentence)
+    paths = [t.removesuffix(" (new)") for t in ticked if _is_path(t)]
+    paths += [m.group(1).rstrip(".,;:") for m in _PLAIN_PATH.finditer(plain)]
+    names = [
+        t.removesuffix("()")
+        for t in ticked
+        if not _is_path(t) and _IDENTIFIER.fullmatch(t) and not _PHASE_TAG.fullmatch(t)
+    ]
+    return list(dict.fromkeys(names)), list(dict.fromkeys(paths))
+
+
+def _on_base(path: str, base_paths: frozenset[str]) -> bool:
+    return path in base_paths or (("/" not in path) and any(p.endswith(f"/{path}") for p in base_paths))
+
+
+def _is_file(candidate: str, named: str) -> bool:
+    return candidate == named or candidate.endswith(f"/{named}")
+
+
+def _sentence_findings(
+    sentence: str, base_paths: frozenset[str], defined: Callable[[str], Sequence[str]]
+) -> list[str]:
+    names, paths = _named(sentence)
+    absent = [f"`{p}` is named as present on the phase base but is not there" for p in paths if not _on_base(p, base_paths)]
+    found = [(n, tuple(defined(n))) for n in names]
+    wrong = [(n, where) for n, where in found if not _defined_as_named(where, paths)]
+    return absent + [_not_defined(n, where, paths) for n, where in wrong]
+
+
+def _defined_as_named(where: Sequence[str], paths: Sequence[str]) -> bool:
+    return bool(where) if not paths else any(_is_file(w, p) for w in where for p in paths)
+
+
+def _not_defined(name: str, where: Sequence[str], paths: Sequence[str]) -> str:
+    named = f" in {', '.join(f'`{p}`' for p in paths)}" if paths else " anywhere"
+    elsewhere = f"; it is defined in {', '.join(f'`{w}`' for w in where)}" if where else ""
+    return f"`{name}` is named as already on the phase base but is not defined{named}{elsewhere}"
+
+
+def missing_dependencies(
+    task: Mapping[str, object], base_paths: frozenset[str], defined: Callable[[str], Sequence[str]]
+) -> list[str]:
+    """One sentence per dependency an earlier phase is said to have left that the phase base does not hold.
+
+    Only a sentence that names an earlier phase is read. Its backticked identifiers must be defined in the file it
+    names, or anywhere on the base when it names none; its paths must be in `base_paths`. A sentence naming neither
+    yields nothing. May raise LookupUnavailable from `defined`.
+    """
+    earlier = (s for s in _sentences(task) if _EARLIER.search(_TICKS.sub(" ", s)))
+    return list(dict.fromkeys(f for s in earlier for f in _sentence_findings(s, base_paths, defined)))
