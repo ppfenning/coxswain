@@ -59,7 +59,7 @@ __all__ = [
 PHASE_COLUMNS: tuple[str, ...] = (
     "initiative", "phase", "kind", "repo", "base_ref", "branch", "requires_json", "state", "outcome", "reason", "band",
     "seq", "budget_usd", "queued_at", "ready_at", "claimed_by", "claim_epoch", "run_id", "claimed_at", "heartbeat_at",
-    "lease_until", "attempts", "updated_at", "updated_by",
+    "lease_until", "attempts", "updated_at", "updated_by", "cartridge_sha",
 )
 WORKER_COLUMNS: tuple[str, ...] = (
     "name", "capabilities_json", "lanes", "threads", "state", "version", "doctor_json", "doctor_at", "started_at", "beat_at",
@@ -119,7 +119,7 @@ def _new_row(change: Mapping[str, object], by: str, now: str) -> tuple[object, .
         "outcome": "", "reason": change.get("reason") or "", "band": change.get("band", 1), "seq": change.get("seq", 0),
         "budget_usd": change.get("budget_usd", 0.0), "queued_at": now, "ready_at": now, "claimed_by": "",
         "claim_epoch": 0, "run_id": "", "claimed_at": "", "heartbeat_at": "", "lease_until": "", "attempts": 0,
-        "updated_at": now, "updated_by": by,
+        "updated_at": now, "updated_by": by, "cartridge_sha": change.get("cartridge_sha") or "",
     }
     return tuple(values[c] for c in PHASE_COLUMNS)
 

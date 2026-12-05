@@ -455,7 +455,7 @@ def _route_launch(a: argparse.Namespace) -> int:
     if overlaid_provider_profile is not None:
         overlaid_path = runs_dir / f"{run_id}.provider-profile.yaml"
         launch_profile = {**profile, "provider_profile": str(overlaid_path)}
-    snapshot_sha = _published_snapshot_sha(runs_dir, lane_worker, a.graph)
+    snapshot_sha = _published_snapshot_sha(runs_dir, lane_worker, a.graph, getattr(a, "cartridge_sha", None))
     if snapshot_sha is not None:
         from agent_tools import cartridge_snapshot
 
@@ -509,7 +509,7 @@ def _route_launch(a: argparse.Namespace) -> int:
             a, host, runs_dir, run_id, env_repo or None, launch_harness, home=os.path.expanduser("~"),
             tools=_repo_check_tools(env_repo).found if pinned else (),
             graph="decompose" if a.graph == "decompose" else "epic", intake=intake if a.graph == "decompose" else None,
-            phase=phase,
+            phase=phase, cartridge_sha=snapshot_sha,
         )
 
     lane = _local_lane_python(socket.gethostname(), os.environ.get("PATH", ""))
@@ -949,18 +949,26 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
     return "cartridges" if (runs_dir.parent / "cartridges").is_dir() else None
 
 
-def _published_snapshot_sha(runs_dir: Path, lane_worker: str | None, graph: str) -> str | None:
-    """Edge. The sha of the snapshot a phase worker's epic launch builds with: the one the chair published last, read at
-    claim time, not pinned when the phase was queued. None for any other launch, or when nothing is published: the
-    worker then builds with its workspace copy."""
+def _published_snapshot_sha(runs_dir: Path, lane_worker: str | None, graph: str, pinned: str | None = None) -> str | None:
+    """Edge. The sha of the snapshot a phase worker's epic launch builds with: `pinned`, the one the chair published
+    when it queued the phase (the claimed row's `cartridge_sha`). A row with none, an older row or a phase queued with
+    nothing published, falls back to the latest published snapshot and prints a line saying so. None for any other
+    launch, or when nothing is published: the worker then builds with its workspace copy."""
     from agent_tools import cartridge_snapshot
 
-    return cartridge_snapshot.latest_sha(runs_dir) if lane_worker is not None and graph == "epic" else None
+    if lane_worker is None or graph != "epic":
+        return None
+    if pinned:
+        return pinned
+    latest = cartridge_snapshot.latest_sha(runs_dir)
+    print(f"cartridges: the phase was queued without a snapshot sha, so it builds with the latest published one ({latest[:12] if latest else 'none'})")
+    return latest
 
 
 def _fetch_published_cartridges(runs_dir: Path, sha: str) -> str | None:
-    """Edge. Write snapshot `sha` to its own directory under `runs_dir`; the launch builds from that directory, so the
-    workspace's `cartridges`, edited or stale, are never read or written. The refusal text when the fetch fails: the
+    """Edge. Write snapshot `sha`, the one pinned when the phase was queued (the latest when its row had none), to its
+    own directory under `runs_dir`; the launch builds from that directory, so the workspace's `cartridges`, edited or
+    stale, are never read or written. The refusal text when the fetch fails: the
     launch stops, because the workspace copy is not what the chair published."""
     from agent_tools import cartridge_snapshot
 
@@ -1013,12 +1021,13 @@ def _decompose_stub(workspace: Path, initiative: str) -> str | None:
 def _route_launch_on_host(
     a: argparse.Namespace, host: lane_hosts.LaneHost, runs_dir: Path, run_id: str, repo: str | None = None,
     harness_dir: str | None = None, *, home: str | None = None, tools: Sequence[str] = (),
-    graph: str = "epic", intake: str | None = None, phase: str | None = None,
+    graph: str = "epic", intake: str | None = None, phase: str | None = None, cartridge_sha: str | None = None,
 ) -> int:
     """Copies the initiative to `host`, and the workspace's cartridges directory with it when there is one, and
     starts the lane there; writes only `<run>.remote.json`, and only on success.
     `tools` are probed on the host's lane PATH before the copy. A decompose names its initiative by `a.initiative_id`
-    and copies the one `intake` file; its record carries `graph: decompose`."""
+    and copies the one `intake` file; its record carries `graph: decompose`.
+    A `cartridge_sha` the claim pinned is used as it is: a launch from a machine with a stale copy never republishes it."""
     run, locate = _remote_edge(runs_dir.parent)
     initiative = a.initiative_id if graph == "decompose" else _initiative_path(runs_dir, a.initiative).name
     launched_at = datetime.datetime.now(datetime.UTC).isoformat()
@@ -1036,7 +1045,7 @@ def _route_launch_on_host(
         host, initiative, run_id, _holder_label(a), launched_at, run, locate, repo, harness_dir,
         preflight=preflight, home=home, host_checkouts=_host_checkouts(run_store.hosts(runs_dir), host.name), tools=tools,
         graph=graph, intake=intake, cartridges=_workspace_cartridges(runs_dir), probe=_workspace_probe(runs_dir.parent),
-        profile=provider, phase=phase, cartridge_sha=published_cartridges(runs_dir),
+        profile=provider, phase=phase, cartridge_sha=cartridge_sha or published_cartridges(runs_dir),
         stub=_decompose_stub(runs_dir.parent, initiative) if graph == "decompose" else None,
     )
     if isinstance(result, remote_launch.LaunchError):

@@ -94,13 +94,16 @@ def bounded_url(url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(query)))
 
 
-def launch_argv(initiative: str, phase: str, run_id: str, label: str, worker: str, epoch: int) -> list[str]:
+def launch_argv(initiative: str, phase: str, run_id: str, label: str, worker: str, epoch: int,
+                cartridge_sha: str = "") -> list[str]:
     """The phase lane's launch, run in the workspace: the harness's `phase-lane` for the one claimed phase, here,
     under the run id the claim recorded and the claim's epoch, which every write of the lane is fenced on.
-    `--no-claim` because a worker never takes the landing loop."""
+    `--no-claim` because a worker never takes the landing loop. `cartridge_sha` is the snapshot the chair published
+    when it queued the phase; the launch builds with it, and a row without one passes no flag."""
     return [
         "cox", "route", "launch", "epic", "--local", "--initiative", f"work/{initiative}", "--phase", phase,
         "--run-id", run_id, "--label", label, "--no-claim", "--lane-worker", worker, "--claim-epoch", str(epoch),
+        *(["--cartridge-sha", cartridge_sha] if cartridge_sha else []),
     ]
 
 

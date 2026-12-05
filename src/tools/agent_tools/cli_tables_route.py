@@ -485,6 +485,7 @@ ROUTE_COMMANDS = [
                     commands.Arg(("--phase",), {"action": "append", "default": None, "help": "run only the named phases of the initiative; repeat to start one run per phase, each on its own lane"}),
                     commands.Arg(("--lane-worker",), {"help": "run the phase as the phase lane of this worker's phase_queue claim (with --claim-epoch; `cox worker` passes both)"}),
                     commands.Arg(("--claim-epoch",), {"type": int, "default": None, "help": "the claim's epoch, which every write of the phase lane is fenced on"}),
+                    commands.Arg(("--cartridge-sha",), {"default": None, "help": "the cartridge snapshot the chair published when it queued the phase (`cox worker` passes it); without it the latest published snapshot is used"}),
                     *_LAUNCH_SHARED_ARGS,
                 ),
                 "agent_tools.cli:_route_launch", False, (), defaults={"graph": "epic"},

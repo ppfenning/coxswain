@@ -375,10 +375,11 @@ def _queue_phases(action: Action, deps: Deps) -> Result:
     from agent_tools import cli_route_launch
     from harness import store_api
 
-    if action.get("changes"):
-        cli_route_launch.published_cartridges(deps.runs_dir)  # a worker's claim fetches what the chair holds when it queues
+    changes = action.get("changes", [])
+    sha = cli_route_launch.published_cartridges(deps.runs_dir) if changes else None  # the snapshot a worker's claim builds with
+    pinned = [{**c, "cartridge_sha": sha} if sha is not None and c.get("op") == "insert" else c for c in changes]
     written = store_api.apply_phase_changes(
-        run_store.store_url_for(deps.runs_dir), action.get("changes", []), "chair-loop", _stamp_now(),
+        run_store.store_url_for(deps.runs_dir), pinned, "chair-loop", _stamp_now(),
     )
     if isinstance(written, store_api.Failed):
         return make_result(action, "failed", f"phase queue: {written.detail}")
