@@ -59,6 +59,14 @@ def test_classify_reads_exit_zero_as_ok_and_a_timeout_as_the_network():
     assert classify(124, "timed out: git ls-remote") == Probe(False, True, "origin listing timed out after 8s")
 
 
+def test_classify_reads_recorded_outage_stderr_as_the_network_and_a_login_refusal_as_not():
+    dns = "fatal: unable to access 'https://forge.example/r.git/': Could not resolve host: forge.example"
+    refused = "fatal: unable to access 'https://forge.example/r.git/': Failed to connect: Connection refused"
+    slow = "fatal: unable to access 'https://forge.example/r.git/': Connection timed out after 8001 milliseconds"
+    assert [classify(128, text).network for text in (dns, refused, slow)] == [True, True, True]
+    assert classify(128, "fatal: Authentication failed for 'https://forge.example/r.git/'").network is False
+
+
 def test_classify_keeps_one_line_of_detail():
     assert classify(128, "fatal: unable to access 'https://h/r.git/':\nCould not resolve host: h\n").detail == (
         "Could not resolve host: h")

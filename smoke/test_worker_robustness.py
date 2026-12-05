@@ -88,7 +88,7 @@ def test_a_launch_that_exits_on_a_network_error_leaves_the_phase_ready_with_its_
         row = _until(lambda: (r := _row(sandbox)) and r["state"] == "ready" and r["claim_epoch"] >= 1
                      and r["reason"].startswith("the launch hit a network error") and r, 120, "the claim to go back")
         assert row["attempts"] == 0, row  # claimed, its attempt refunded
-        assert row["reason"].endswith(NETWORK_LINE), row
+        assert row["reason"].endswith(f"{NETWORK_LINE} [machine refusals refunded: 1]"), row
         assert "(no attempt counted)" in worker.said(), worker.said()
         assert "stops advertising" not in worker.said(), worker.said()  # a network error sets no repository aside
         assert "repo:app" in _workers(sandbox)["offline"], _workers(sandbox)
@@ -107,7 +107,8 @@ def test_a_phase_check_that_fails_on_a_network_error_leaves_the_phase_ready_with
     sandbox, calls = _ssh_trap(launchable.sandbox)
     path = launchable.cartridges / TEAM / "cartridge.yaml"
     cartridge = json.loads(path.read_text(encoding="utf-8"))
-    cartridge["landing_areas"]["level_checks"] = [{"name": "offline", "cmd": f'echo "{CHECK_LINE}" >&2; exit 1'}]
+    erroring = f'for n in 1 2 3; do echo "ERROR smoke/test_x.py::test_$n - {CHECK_LINE}" >&2; done; exit 1'
+    cartridge["landing_areas"]["level_checks"] = [{"name": "offline", "cmd": erroring}]
     path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
     _queued(launchable, sandbox)
     worker = Worker(sandbox, "run", "--name", "offline-check")

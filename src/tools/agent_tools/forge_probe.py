@@ -13,6 +13,7 @@ import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from agent_tools import repo_path
 from core import bounded_proc
 from harness import network_fault
 
@@ -83,7 +84,7 @@ def run_probe(repo: str | None, timeout_s: float = PROBE_TIMEOUT_S) -> Probe:
     """Edge. One `git ls-remote origin HEAD` in `repo`, bounded by `timeout_s`; a probe that cannot run when `repo` is None."""
     if not repo:
         return Probe(False, False, f"the probe cannot run: no coxswain checkout found (set {REPO_ENV})")
-    argv = ["git", "-C", repo, "ls-remote", "origin", "HEAD"]
+    argv = repo_path.git_argv(repo, os.path.expanduser("~"), "ls-remote", "origin", "HEAD")
     try:
         done = bounded_proc.completed(argv, timeout=timeout_s, capture_output=True, text=True,
                                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})

@@ -27,6 +27,7 @@ from typing import Any
 from graphs.delivery.clean_gate import clean_checks, clean_refusal
 from harness.check_scope import TOUCHED_ONLY
 from harness.lane_workers import XDIST_VAR
+from harness.network_fault import is_network_error
 from harness.worktree import linked_venv_bin, shared_venv_env
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "checks_evidence",
     "collected_ids",
     "coverage_floor_holds",
+    "failed_on_network",
     "failed_test_files",
     "failed_test_ids",
     "failures_outside",
@@ -778,6 +780,20 @@ def _reason_detail(excerpt: str, exit_code: Any) -> str:
     if meaningful:
         return meaningful[-1]
     return f"exit {exit_code}" if lines and exit_code is not None else ""
+
+
+def _tail_is_outage(tail: str) -> bool:
+    """A tail reports an outage when it carries a network marker and every pytest node line carries one too."""
+    node_lines = (tail[m.start():].split("\n", 1)[0] for m in _PYTEST_NODE_RE.finditer(tail))
+    return is_network_error(tail) and all(is_network_error(ln) for ln in node_lines)
+
+
+def failed_on_network(results: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether every failing check that ran (not an unrunnable or timed-out one) has a tail reporting a network error.
+    A pytest FAILED/ERROR node line without a network marker is a test that failed: the work's failure."""
+    ran = [r for r in results if not r.get("passed") and r.get("outcome") not in ("unrunnable", "timed_out")]
+    tails = [str(r.get("output_tail") or "") for r in ran]
+    return bool(ran) and all(_tail_is_outage(t) for t in tails)
 
 
 def quarantine_reason(
