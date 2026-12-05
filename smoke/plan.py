@@ -666,11 +666,6 @@ def uv_env(cache_dir: str, python_dir: str) -> dict[str, str]:
     return {"UV_CACHE_DIR": cache_dir, "UV_PYTHON_INSTALL_DIR": python_dir}
 
 
-def manager_which_argv(manager: str | None, tool: str) -> list[str]:
-    """The argv that asks `manager` for the real binary of `tool`. Empty for no manager or one with no known `which`."""
-    return [manager, "which", tool] if manager in ("mise", "asdf") else []
-
-
 def tree_files(listing: str) -> list[str]:
     """The paths of `git ls-files -z`: the tracked files, as a clone of this change holds them. An untracked file stays
     out, so a stray local file cannot make the edge tests pass. Sorted, empty names dropped."""

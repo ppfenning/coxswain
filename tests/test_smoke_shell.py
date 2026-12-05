@@ -1,6 +1,6 @@
 """The smoke suite's shell, where it needs no sandbox: no Postgres, no install, no `cox`.
 
-`gh_replay.real_gh` resolving a mise shim (moved from smoke/test_contract_gh.py, which keeps the tests that run the
+`gh_replay.real_tool` resolving a mise shim (moved from smoke/test_contract_gh.py, which keeps the tests that run the
 real `gh`), and the conftest's refusal to load packages from anywhere but this tree (the guard that replaced
 smoke/test_imports_this_tree.py). Real files and real processes; nothing is replaced.
 """
@@ -32,52 +32,33 @@ def test_a_mise_shim_for_gh_resolves_to_the_binary_mise_names(tmp_path):
     mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which gh" ] && echo {real} && exit 0\nexit 2\n')
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "gh").symlink_to(mise)
-    assert gh_replay.real_gh(str(tmp_path / "bin" / "gh")) == str(real)
+    assert gh_replay.real_tool("gh", str(tmp_path / "bin" / "gh")) == str(real)
 
 
 def test_a_shim_mise_cannot_resolve_fails_with_mises_stderr(tmp_path):
     mise = _executable(tmp_path / "mise", "#!/bin/sh\necho 'gh is not installed' >&2\nexit 1\n")
     (tmp_path / "gh").symlink_to(mise)
     with pytest.raises(RuntimeError, match="gh is not installed"):
-        gh_replay.real_gh(str(tmp_path / "gh"))
+        gh_replay.real_tool("gh", str(tmp_path / "gh"))
 
 
 def test_a_plain_gh_binary_is_its_own_answer(tmp_path):
     gh = _executable(tmp_path / "gh", "#!/bin/sh\nexit 0\n")
-    assert gh_replay.real_gh(str(gh)) == str(gh)
+    assert gh_replay.real_tool("gh", str(gh)) == str(gh)
 
 
-def _shimmed_uv(tmp_path, mise_script):
-    """bin/shims/uv links to a stub `mise`, as a real mise links every shim to itself."""
-    mise = _executable(tmp_path / "mise", mise_script)
-    (tmp_path / "shims").mkdir()
-    (tmp_path / "shims" / "uv").symlink_to(mise)
-    return tmp_path / "shims" / "uv"
-
-
-def test_a_mise_shim_of_uv_resolves_to_the_binary_mise_names(tmp_path, monkeypatch):
-    from smoke import conftest
-
+def test_a_mise_shim_of_uv_resolves_to_the_binary_mise_names(tmp_path):
     real = _executable(tmp_path / "real-uv", "#!/bin/sh\nexit 0\n")
-    _shimmed_uv(tmp_path, f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
-    monkeypatch.setenv("PATH", f"{tmp_path / 'shims'}:{tmp_path}:/usr/bin:/bin")
-    assert conftest._real_tool("uv") == str(real)
+    mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
+    (tmp_path / "uv").symlink_to(mise)
+    assert gh_replay.real_tool("uv", str(tmp_path / "uv")) == str(real)
 
 
-def test_a_uv_shim_mise_cannot_resolve_stays_the_found_path(tmp_path, monkeypatch):
-    from smoke import conftest
-
-    shim = _shimmed_uv(tmp_path, "#!/bin/sh\nexit 1\n")
-    monkeypatch.setenv("PATH", f"{tmp_path / 'shims'}:{tmp_path}:/usr/bin:/bin")
-    assert conftest._real_tool("uv") == str(shim)
-
-
-def test_a_plain_uv_is_its_own_real_binary(tmp_path, monkeypatch):
-    from smoke import conftest
-
-    uv = _executable(tmp_path / "uv", "#!/bin/sh\nexit 0\n")
-    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    assert conftest._real_tool("uv") == str(uv)
+def test_a_uv_shim_mise_cannot_resolve_fails_with_mises_stderr(tmp_path):
+    mise = _executable(tmp_path / "mise", "#!/bin/sh\necho 'uv is not installed' >&2\nexit 1\n")
+    (tmp_path / "uv").symlink_to(mise)
+    with pytest.raises(RuntimeError, match="uv is not installed"):
+        gh_replay.real_tool("uv", str(tmp_path / "uv"))
 
 
 def test_the_committed_timings_name_every_smoke_file_and_no_deleted_one():

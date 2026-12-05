@@ -37,9 +37,6 @@ GARAGE_IMAGE = "dxflrs/garage:v2.1.0@sha256:4c9b34c113e61358466e83fd6e7d66e6d186
 SMOKE_IMAGES = (POSTGRES_IMAGE, FORGEJO_IMAGE, GARAGE_IMAGE)
 # The store fixtures back a database up with pg_dump on the host (smoke/conftest.py); psql runs inside the container.
 CLIENT_TOOLS = ("pg_dump",)
-# uv is probed for where it resolves but is no requirement: a shimmed uv warns (`uv_row`), a missing one adds no row.
-UV_CHECK = "uv"
-PROBED_TOOLS = (*CLIENT_TOOLS, UV_CHECK)
 
 DOCKER_CAPABILITY = "docker"
 CAUSE = "lane_prereqs"
@@ -284,7 +281,7 @@ class Probe:
 
 
 def script_argv(
-    images: Sequence[str] = SMOKE_IMAGES, tools: Sequence[str] = PROBED_TOOLS, budget_s: int = BUDGET_S,
+    images: Sequence[str] = SMOKE_IMAGES, tools: Sequence[str] = CLIENT_TOOLS, budget_s: int = BUDGET_S,
     limits_s: Sequence[int] = LIMITS_S,
 ) -> list[str]:
     """The probe for this machine, under this process's PATH. `limits_s` replaces `LIMITS_S` in the script only; the
@@ -293,7 +290,7 @@ def script_argv(
     return ["/bin/sh", "-c", _SCRIPT, "lane-prereqs", *limits, *tools, "--", *images]
 
 
-def probe_argv(images: Sequence[str] = SMOKE_IMAGES, tools: Sequence[str] = PROBED_TOOLS) -> list[str]:
+def probe_argv(images: Sequence[str] = SMOKE_IMAGES, tools: Sequence[str] = CLIENT_TOOLS) -> list[str]:
     """The probe in the login shell a lane runs under on a remote host; wrap it in `ssh_argv` to reach one."""
     return login_shell_argv(script_argv(images, tools))
 
@@ -430,19 +427,6 @@ def shim_manager(found: str, resolved: str, tool: str) -> str | None:
     return "shim"
 
 
-def uv_row(path: str) -> list[Row]:
-    """A warning when uv resolves to a version-manager shim: under a redirected HOME the manager has no install and
-    fetches uv over the network. No row for a real uv or none on the PATH."""
-    manager = shim_manager(path, path, UV_CHECK) if path else None
-    if manager is None:
-        return []
-    named = "" if manager == "shim" else f" ({manager})"
-    return [{"check": UV_CHECK, "ok": True, "warn": True,
-             "detail": f"{path} is a version-manager shim{named}; a run under another HOME makes the manager fetch uv "
-                       "again and can fail offline or on attestation errors; install a standalone uv or pin its "
-                       "version in the worker unit"}]
-
-
 def df_available_kb(line: str) -> int | None:
     """The Available column (KiB) of one `df -Pk` data line; None for a header, an empty or an unreadable line."""
     fields = line.split()
@@ -500,12 +484,11 @@ def memory_row(lines: Sequence[str]) -> Row:
 
 def probe_rows(probe: Probe) -> list[Row]:
     images = [image_row(image, probe.creds_store, probe.helper_path) for image in probe.images]
-    tools = [tool_row(name, path) for name, path in probe.tools.items() if name != UV_CHECK]
+    tools = [tool_row(name, path) for name, path in probe.tools.items()]
     space = [tmp_row(directory, line) for directory, line in probe.space[:1]] or [tmp_row("/tmp", "")]
     budget = [] if probe.skipped is None else [
         _row(PROBE_CHECK, False, f"ran past its {probe.skipped[0]}s budget; skipped {probe.skipped[1]}")]
-    return [docker_row(probe.docker), *images, *tools, gh_row(probe.gh), *uv_row(probe.tools.get(UV_CHECK, "")), *space,
-            memory_row(probe.memory), *budget]
+    return [docker_row(probe.docker), *images, *tools, gh_row(probe.gh), *space, memory_row(probe.memory), *budget]
 
 
 def reply_rows(returncode: int, output: str, *, remote: bool) -> list[Row]:
@@ -534,7 +517,7 @@ def is_room_row(row: Mapping[str, object]) -> bool:
 
 def is_lane_line(line: str) -> bool:
     """Whether a printed doctor line is one of these rows (a table row or `row_line`) or the capabilities line."""
-    names = (DOCKER_CHECK, "smoke image", *CLIENT_TOOLS, GH_CHECK, UV_CHECK, TMP_CHECK_PREFIX, MEMORY_CHECK, PROBE_CHECK)
+    names = (DOCKER_CHECK, "smoke image", *CLIENT_TOOLS, GH_CHECK, TMP_CHECK_PREFIX, MEMORY_CHECK, PROBE_CHECK)
     return line.startswith("lane capabilities:") or any(
         line.startswith(name) and line[len(name):len(name) + 1] in (" ", ":") for name in names
     )

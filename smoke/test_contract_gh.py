@@ -127,7 +127,7 @@ def test_gh_under_the_replay_env_sends_no_telemetry_even_when_its_config_turns_i
     # The env must win over gh's own config: `telemetry: enabled` there, the endpoint pointed at the replay over plain
     # http (GH_TELEMETRY_ENDPOINT_URL), and the replay must see nothing but the API call. gh 2.103.3 sent no event
     # here even with the switches unset, so this fails only on a gh that sends (CI's did: run 44433933282).
-    gh = gh_replay.real_gh()
+    gh = gh_replay.real_tool("gh")
     if gh is None:
         pytest.skip("no gh on PATH")
     config = tmp_path / "gh-config"
@@ -146,7 +146,7 @@ def test_gh_under_the_replay_env_sends_no_telemetry_even_when_its_config_turns_i
 
 def test_a_stray_https_request_never_leaves_the_machine_and_is_named(tmp_path):
     # Not through `github`, whose teardown fails on any miss: this test wants the miss.
-    gh = gh_replay.real_gh()
+    gh = gh_replay.real_tool("gh")
     if gh is None:
         pytest.skip("no gh on PATH")
     with gh_replay.serving(gh_replay.Replay([])) as server:
