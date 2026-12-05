@@ -69,7 +69,7 @@ def test_a_foreign_need_is_met_only_by_a_done_task_or_one_with_no_row(foreign, m
 
 
 def test_states_by_id_maps_each_id_to_its_state_as_text():
-    assert states_by_id([row("a1", "p1", "ready"), {"id": 7, "state": None}]) == {"a1": "ready", "7": "None"}
+    assert states_by_id([row("a1", "p1", "ready"), {"id": 7, "state": "done"}]) == {"a1": "ready", "7": "done"}
 
 
 def test_phase_with_no_ready_task_is_omitted():

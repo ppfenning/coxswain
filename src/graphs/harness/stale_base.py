@@ -120,40 +120,51 @@ def _word_pattern(word: str) -> re.Pattern[str]:
     return re.compile(rf"""(?<![\w-])["']{re.escape(word)}["'](?![\w-])""")
 
 
-def _file_holds(words: Sequence[str], lines: Iterable[str]) -> bool:
-    """True when each word, as a quoted string literal and in order, is found walking `lines` once.
+# Lines a command's next word may sit after the previous one. In the real CLI table the worker group is at line 1110
+# and its commands end near 1145; the chair group's `"service"` at 1226 is 52 lines past the nearest `"worker"` (1174).
+_REGISTRATION_WINDOW = 40
 
-    Only a quoted word is registration evidence; the same word in prose or a docstring does not count.
+
+def _file_holds(words: Sequence[str], lines: Iterable[tuple[int, str]]) -> bool:
+    """True when each word is a quoted literal, on or within `_REGISTRATION_WINDOW` lines after the previous word's.
+
+    Only a quoted word is registration evidence; the same word in prose or a docstring does not count. Words far
+    apart are unrelated registrations that happen to share a file.
     """
-    patterns = [_word_pattern(w) for w in words]
-    seen = 0
-    for line in lines:
-        pos = 0
-        while seen < len(patterns) and (hit := patterns[seen].search(line, pos)):
-            seen, pos = seen + 1, hit.end()
-    return seen == len(patterns)
+    rows = tuple(lines)
+    reach: tuple[int, ...] | None = None
+    for word in words:
+        pattern = _word_pattern(word)
+        hits = tuple(n for n, text in rows if pattern.search(text))
+        reach = tuple(n for n in hits if reach is None or any(0 <= n - p <= _REGISTRATION_WINDOW for p in reach))
+        if not reach:
+            return False
+    return True
 
 
-def missing_commands(phrases: Iterable[str], lines: Iterable[tuple[str, str]]) -> tuple[str, ...]:
-    """The phrases no file holds. `lines` are (path, text) pairs in file order.
+def missing_commands(phrases: Iterable[str], lines: Iterable[tuple[str, int, str]]) -> tuple[str, ...]:
+    """The phrases no file holds. `lines` are (path, line number, text) triples.
 
-    A file holds a phrase when it has every word after the program name as a quoted string literal, in order, though
-    not necessarily on one line; prose and docstrings do not count. Nested commands are registered on separate lines
-    (`add_parser("host")`, then `add_parser("beat")`).
+    A file holds a phrase when it has every word after the program name as a quoted string literal, in order, each
+    within a short window of the one before; prose and docstrings do not count. Nested commands are registered on
+    nearby lines (`add_parser("host")`, then `add_parser("beat")`).
     """
-    by_file: dict[str, list[str]] = {}
-    for path, text in lines:
-        by_file.setdefault(path, []).append(text)
+    by_file: dict[str, list[tuple[int, str]]] = {}
+    for path, number, text in lines:
+        by_file.setdefault(path, []).append((number, text))
     return tuple(
-        sorted({p for p in phrases if not any(_file_holds(p.split()[1:], texts) for texts in by_file.values())})
+        sorted({p for p in phrases if not any(_file_holds(p.split()[1:], rows) for rows in by_file.values())})
     )
 
 
-def grep_lines(output: str, rev: str = "HEAD") -> tuple[tuple[str, str], ...]:
-    """(path, text) pairs of `git grep <pattern> <rev>` output, whose lines read `<rev>:<path>:<text>`."""
-    prefix = f"{rev}:"
-    rows = (line.removeprefix(prefix).partition(":") for line in output.splitlines())
-    return tuple((path, text) for path, sep, text in rows if sep)
+_GREP_PREFIX = "HEAD:"
+
+
+def grep_lines(output: str) -> tuple[tuple[str, int, str], ...]:
+    """(path, line number, text) triples of `git grep -n <pattern> HEAD` output, whose lines read `HEAD:<path>:<n>:<text>`."""
+    fields = (line.removeprefix(_GREP_PREFIX).split(":", 2) for line in output.splitlines())
+    triples = (f for f in fields if len(f) == 3 and f[1].isdigit())
+    return tuple((path, int(number), text) for path, number, text in triples)
 
 
 # Must equal `harness.cause_rule._MISSING_TARGET_PREFIX`, which imports nothing from here.

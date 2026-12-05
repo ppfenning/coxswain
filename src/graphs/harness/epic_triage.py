@@ -681,7 +681,7 @@ def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
     # Every word after `cox`, since nested commands put each word on its own line; the path keeps a file's lines together.
     words = sorted({w for p in phrases for w in p.split()[1:]})
     ok, found = git_in(
-        "-C", worktree, "grep", "-I", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD", "--", ".", *_NOT_CODE
+        "-C", worktree, "grep", "-I", "-n", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD", "--", ".", *_NOT_CODE
     )
     # `git grep` exits 1 with no output when nothing matches; any output on failure is an error, not an absence.
     if not ok and found:

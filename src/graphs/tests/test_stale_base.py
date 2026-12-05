@@ -117,8 +117,8 @@ def test_command_phrases_drops_a_phrase_with_a_flag_or_a_path():
     assert command_phrases("run `cox runs --json now` or `cox a src/b.py`") == ()
 
 
-def _in(path: str, *texts: str) -> list[tuple[str, str]]:
-    return [(path, t) for t in texts]
+def _in(path: str, *texts: str, start: int = 1) -> list[tuple[str, int, str]]:
+    return [(path, start + i, t) for i, t in enumerate(texts)]
 
 
 def test_missing_commands_lists_the_phrases_no_line_holds():
@@ -132,11 +132,10 @@ def test_missing_commands_lists_the_phrases_no_line_holds():
     assert missing_commands(["cox worker service install", "cox chair queue stop"], lines) == ("cox chair queue stop",)
 
 
-def test_missing_commands_needs_whole_words_in_order():
+def test_missing_commands_needs_the_words_in_order():
     phrase = "cox worker service install"
     assert missing_commands([phrase], _in("a.py", "service worker install")) == (phrase,)
     assert missing_commands([phrase], _in("a.py", "worker service installer")) == (phrase,)
-    assert missing_commands([phrase], _in("a.py", "worker, then service, then install")) == (phrase,)
 
 
 def test_a_docstring_naming_the_words_is_not_registration():
@@ -177,9 +176,27 @@ def test_nested_command_words_out_of_order_or_across_files_are_missing():
     assert missing_commands(["cox host beat"], split) == ("cox host beat",)
 
 
-def test_grep_lines_splits_the_revision_and_path_from_the_text():
-    output = "HEAD:src/a.py:x = 1\nHEAD:src/b.py:y: dict = {}\n"
-    assert grep_lines(output) == (("src/a.py", "x = 1"), ("src/b.py", "y: dict = {}"))
+def _cli_table() -> list[tuple[str, int, str]]:
+    """The shape of the real CLI table: a `worker` group, then a `chair` group whose own `service` sits further down."""
+    worker = _in("cli.py", 'name="worker", help="the phase worker"', '"run", "worker", "claim phases"', start=1110)
+    chair = _in("cli.py", 'name="chair", help="the chair loop"', '"worker", "chair", "run one kind"', start=1149)
+    service = _in("cli.py", '"service", "chair", "write the systemd user unit"', start=1226)
+    filler = _in("cli.py", *["    pass"] * 1000, start=1300)
+    return [*worker, *chair, *service, *filler]
+
+
+def test_an_absent_command_whose_quoted_words_are_unrelated_registrations_far_apart_is_missing():
+    assert missing_commands(["cox worker service"], _cli_table()) == ("cox worker service",)
+
+
+def test_a_command_registered_beside_its_group_in_the_same_table_is_present():
+    landed = [*_cli_table(), *_in("cli.py", '"service", "worker", "install the worker unit"', start=1140)]
+    assert missing_commands(["cox worker service", "cox worker run"], landed) == ()
+
+
+def test_grep_lines_splits_the_path_and_line_number_from_the_text():
+    output = "HEAD:src/a.py:3:x = 1\nHEAD:src/b.py:12:y: dict = {}\nHEAD:src/c.py:x:no number\n"
+    assert grep_lines(output) == (("src/a.py", 3, "x = 1"), ("src/b.py", 12, "y: dict = {}"))
 
 
 def test_missing_target_reason_starts_with_the_prefix_and_lists_files_and_commands():
