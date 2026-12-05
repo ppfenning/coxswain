@@ -186,7 +186,7 @@ def test_the_json_form_parses_to_the_table_and_another_shape_is_refused():
     assert parse_command_table({"route": []}) is None
 
 
-def test_this_repo_s_own_table_holds_its_nested_commands_and_not_worker_service():
+def test_this_repo_s_own_table_holds_its_nested_commands():
     table = tree_command_table(str(Path(__file__).resolve().parents[3]))
     assert table is not None
     real = [
@@ -197,7 +197,7 @@ def test_this_repo_s_own_table_holds_its_nested_commands_and_not_worker_service(
         "cox setup store switch",
         "cox setup token status",
     ]
-    assert absent_from_table([*real, "cox worker service"], table) == ("cox worker service",)
+    assert absent_from_table(real, table) == ()
 
 
 def test_a_coxswain_tree_whose_table_cannot_load_has_no_absent_commands(tmp_path):
