@@ -88,7 +88,7 @@ def test_a_launch_that_exits_on_a_network_error_leaves_the_phase_ready_with_its_
         row = _until(lambda: (r := _row(sandbox)) and r["state"] == "ready" and r["claim_epoch"] >= 1
                      and r["reason"].startswith("the launch hit a network error") and r, 120, "the claim to go back")
         assert row["attempts"] == 0, row  # claimed, its attempt refunded
-        assert NETWORK_LINE in row["reason"], row  # network_verdict appends the refund count after it
+        assert row["reason"].endswith(f"{NETWORK_LINE} [machine refusals refunded: 1]"), row
         assert "(no attempt counted)" in worker.said(), worker.said()
         assert "stops advertising" not in worker.said(), worker.said()  # a network error sets no repository aside
         assert "repo:app" in _workers(sandbox)["offline"], _workers(sandbox)

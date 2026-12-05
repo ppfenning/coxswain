@@ -36,6 +36,7 @@ from harness.checks import (
     checks_evidence,
     collected_ids,
     coverage_floor_holds,
+    failed_on_network,
     failed_test_files,
     fixable_checks,
     is_harness_fault,
@@ -530,6 +531,28 @@ def test_quarantine_reason_does_not_hide_a_real_failure_behind_an_unrunnable_one
     reason = quarantine_reason(results)
     assert reason == "configured check failed: tests, lint"
     assert not is_harness_fault(reason)
+
+
+NETWORK_TAIL = "fatal: unable to access 'https://forge.example/r.git/': Could not resolve host: forge.example\n"
+REAL_FAILURE = "FAILED tests/test_x.py::test_y - assert 1 == 2\n"
+
+
+def test_failed_on_network_needs_every_failing_check_to_report_an_outage_and_none_to_fail_a_test() -> None:
+    down = {"name": "fetch", "passed": False, "outcome": "failed", "output_tail": NETWORK_TAIL}
+    other = {"name": "lint", "passed": False, "outcome": "failed", "output_tail": "wiring is broken\n"}
+    ok = {"name": "unit", "passed": True, "outcome": "passed", "output_tail": ""}
+    timed = {"name": "slow", "passed": False, "outcome": "timed_out", "output_tail": ""}
+    assert failed_on_network([ok, down])
+    assert failed_on_network([down, timed])
+    assert not failed_on_network([ok])
+    assert not failed_on_network([timed])
+    assert not failed_on_network([down, other])
+    assert not failed_on_network([{**down, "output_tail": NETWORK_TAIL + REAL_FAILURE}])
+
+
+def test_quarantine_reason_is_unchanged_by_a_network_tail() -> None:
+    results = [{"name": "fetch", "passed": False, "outcome": "failed", "exit_code": 6, "output_tail": NETWORK_TAIL}]
+    assert not is_harness_fault(quarantine_reason(results))
 
 
 def test_quarantine_reason_names_the_check_and_the_last_line_that_is_not_progress() -> None:

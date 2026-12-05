@@ -199,14 +199,14 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     refunded (`phase_pick.refusal`) and the episode's count one up on the row's reason. A loss at the first check, or
     one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up.
 
-    A phase review that has not decided, whose failed smoke reports a network error (`network_fault.is_network_error` on
-    the smoke's reason), goes back as a launch that hit one does (`network_verdict`): refunded after the backoff within
+    A phase review that has not decided, whose failed smoke reports a network error (`smoke.network`, from the checks' tails, or
+    `network_fault.is_network_error` on the smoke's reason), goes back as a launch that hit one does (`network_verdict`): refunded after the backoff within
     the episode's cap, a counted attempt past it."""
     prior = str(claim.row.get("reason") or "")
     smoke = facts.smoke
     decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
     if (not decided and claim.row.get("kind") != initiative_review.KIND and smoke is not None and not smoke.ok
-            and network_fault.is_network_error(smoke.reason)):
+            and (smoke.network or network_fault.is_network_error(smoke.reason))):
         return network_verdict(f"the check hit a network error: {_last_line(smoke.reason)}", attempts_of(claim), prior)
     refunds = phase_pick.refunds_of(prior)[0]
     refund = bool(facts.lost) and phase_pick.lost_refund(prior, facts.checked)
@@ -280,14 +280,16 @@ def _host_of(row: Mapping[str, object]) -> str:
 def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]]) -> phase_pick.SmokeSeen:
     """A `smoke` step row as the worker reads it; a row with no reason says its verdict. A harness fault counts every
     harness fault of the phase at the same tip, in any run. A timed-out check counts every smoke row of the phase
-    with one on the row's host, in any run and at any tip."""
+    with one on the row's host, in any run and at any tip. `network_fault` is read as recorded; an older row reads false."""
     result = row.get("result_json")
     reason = str(result.get("reason") or "") if isinstance(result, Mapping) else ""
     faults = sum(1 for r in smokes if _fault(r) and r.get("subject_sha") == row.get("subject_sha")) if _fault(row) else 0
+    network = isinstance(result, Mapping) and result.get("network_fault") is True
     host = _host_of(row)
     timeouts = sum(1 for r in smokes if _timed_out(r) and _host_of(r) == host) if host and _timed_out(row) else 0
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
-                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts)
+                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts,
+                                network)
 
 
 @dataclass(frozen=True)

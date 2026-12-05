@@ -27,6 +27,7 @@ from typing import Any
 from graphs.delivery.clean_gate import clean_checks, clean_refusal
 from harness.check_scope import TOUCHED_ONLY
 from harness.lane_workers import XDIST_VAR
+from harness.network_fault import is_network_error
 from harness.worktree import linked_venv_bin, shared_venv_env
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "checks_evidence",
     "collected_ids",
     "coverage_floor_holds",
+    "failed_on_network",
     "failed_test_files",
     "failed_test_ids",
     "failures_outside",
@@ -778,6 +780,14 @@ def _reason_detail(excerpt: str, exit_code: Any) -> str:
     if meaningful:
         return meaningful[-1]
     return f"exit {exit_code}" if lines and exit_code is not None else ""
+
+
+def failed_on_network(results: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether every failing check that ran (not an unrunnable or timed-out one) has a tail reporting a network error
+    and no pytest FAILED/ERROR line naming a test: a test that failed is the work's failure, whatever else it printed."""
+    ran = [r for r in results if not r.get("passed") and r.get("outcome") not in ("unrunnable", "timed_out")]
+    tails = [str(r.get("output_tail") or "") for r in ran]
+    return bool(ran) and all(is_network_error(t) and not _PYTEST_NODE_RE.search(t) for t in tails)
 
 
 def quarantine_reason(
