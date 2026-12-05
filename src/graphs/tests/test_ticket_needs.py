@@ -90,6 +90,11 @@ def test_a_new_identifier_after_a_semicolon_is_not_held_to_the_earlier_phase() -
     assert missing_dependencies(task(body), PATHS, defined) == []
 
 
+def test_a_new_name_in_the_same_clause_as_earlier_wording_is_not_held_to_the_base() -> None:
+    body = "Call p1's `load_rows` from the new `fresh_fn`."
+    assert missing_dependencies(task(body), PATHS, defined) == []
+
+
 def test_the_tasks_own_phase_tag_is_not_earlier_wording() -> None:
     body = "This p2 task adds `new_fn` to `src/lib.py`."
     assert missing_dependencies(task(body), PATHS, defined, own_phase="p2") == []

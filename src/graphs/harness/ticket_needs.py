@@ -2,6 +2,10 @@
 
 Pure. `defined` is the callable `ticket_lookups` returns: `defined(name)` gives the paths that define `name` on the
 commit, empty when none does, and raises LookupUnavailable when the tree cannot be read.
+
+The rule: a sentence that names an earlier phase holds every backticked name in it to the base, except a name the task
+creates. A name is created when `add`, `adds` or `new` stands between it and the previous backticked name (or the start
+of the sentence), or when ` (new)` follows it. `added` is not `add`: "p1 added `x`" still holds `x` to the base.
 """
 
 from __future__ import annotations
@@ -24,6 +28,8 @@ _BACKTICKED_PATH = re.compile(rf"(?:[\w.-]+/)*[\w-]+\.(?:{_EXTENSIONS})")
 # Outside backticks only a path with a directory counts, so a word such as Node.js is never read as a file.
 _PLAIN_PATH = re.compile(rf"(?<![\w/.-])((?:[\w.-]+/)+[\w-]+\.(?:{_EXTENSIONS}))(?![\w/-])")
 _PHASE_TAG = re.compile(r"p\d+", re.IGNORECASE)
+# Wording that says the task itself creates the next backticked name; `added` is deliberately not matched.
+_NEW_MARKER = re.compile(r"\b(?:adds?|new)\b", re.IGNORECASE)
 
 
 def _sentences(task: Mapping[str, object]) -> list[str]:
@@ -35,16 +41,29 @@ def _is_path(token: str) -> bool:
     return _BACKTICKED_PATH.fullmatch(token.removesuffix(" (new)")) is not None
 
 
+def _created(sentence: str) -> list[bool]:
+    """For each backticked token in order: True when the task creates it (see the module docstring)."""
+    ticks = list(_TICKS.finditer(sentence))
+    starts = [0] + [m.end() for m in ticks[:-1]]
+    return [
+        _NEW_MARKER.search(sentence[start : m.start()]) is not None or sentence[m.end() :].startswith(" (new)")
+        for start, m in zip(starts, ticks)
+    ]
+
+
 def _named(sentence: str) -> tuple[list[str], list[str]]:
-    """The identifiers and the file paths a sentence names, each once, in the order written."""
+    """The identifiers and the file paths a sentence names, each once, in the order written.
+
+    An identifier the task creates is left out; a path is always kept.
+    """
     ticked = [t.strip() for t in _TICKS.findall(sentence)]
     plain = _TICKS.sub(" ", sentence)
     paths = [t.removesuffix(" (new)") for t in ticked if _is_path(t)]
     paths += [m.group(1).rstrip(".,;:") for m in _PLAIN_PATH.finditer(plain)]
     names = [
         t.removesuffix("()")
-        for t in ticked
-        if not _is_path(t) and _IDENTIFIER.fullmatch(t) and not _PHASE_TAG.fullmatch(t)
+        for t, created in zip(ticked, _created(sentence))
+        if not created and not _is_path(t) and _IDENTIFIER.fullmatch(t) and not _PHASE_TAG.fullmatch(t)
     ]
     return list(dict.fromkeys(names)), list(dict.fromkeys(paths))
 
@@ -109,7 +128,9 @@ def missing_dependencies(
     """One sentence per dependency an earlier phase is said to have left that the phase base does not hold.
 
     Only a sentence that names an earlier phase is read. Its backticked identifiers must be defined in the file it
-    names, or anywhere on the base when it names none; its paths must be in `base_paths`. A name is present when
+    names, or anywhere on the base when it names none; its paths must be in `base_paths`. A name the task creates is
+    not checked: one after `add`, `adds` or `new` since the previous backticked name, or followed by ` (new)`;
+    `added` does not count. A name is present when
     `defined` finds it or, failing that, `mentioned` does. `own_phase` is the task's own tag (`p2`): naming it is not
     naming an earlier phase. A sentence naming neither yields nothing. May raise LookupUnavailable from `defined`.
     """
