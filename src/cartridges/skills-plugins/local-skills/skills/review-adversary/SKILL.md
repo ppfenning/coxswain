@@ -57,7 +57,8 @@ and answer each in the review with the file that proves the answer.
    The smoke proof is the lane's `phase smoke` row. Read the row and never ask
    the builder to quote a smoke run, because the builder sandbox cannot run
    one. When the row is missing or reads none while a smoke file is named, the
-   finding asks for a lane rerun of that file and names it in `missing`. It
+   objection asks for a lane rerun of that file and names it, and
+   `strongest_objection` may be that objection. It
    does not ask the builder for output. A failing row is a finding on the code
    or test, quoting the row's tail.
 
