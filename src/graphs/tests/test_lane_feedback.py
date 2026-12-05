@@ -319,3 +319,20 @@ def test_a_revision_s_rows_of_one_run_say_why_it_did_not_roll_up(tmp_path, lane_
         assert store_phases.task_run_rows(conn, "ship", "p1", "p1-rev-1", "ship.p1-7") == []
     finally:
         conn.close()
+
+
+def test_a_runs_task_rows_say_why_each_task_did_not_roll_up(tmp_path, lane_store):
+    conn = open_store(lane_store, AT)
+    try:
+        for run, task, error in (("ship.p1-8", "t1", "patch_empty: x"), ("ship.p1-8", "t2", "conflict"),
+                                 ("ship.p1-9", "t1", "another run's")):
+            put_step(conn, step_row(
+                run_id=run, step=f"task/{task}/build/0", initiative="ship", phase="p1", task_id=task,
+                kind="build", round_=0, ok=False, verdict="failed", result={"error": error}, finished_at=AT))
+        rows = store_phases.run_task_rows(conn, "ship", "p1", "ship.p1-8")
+        assert sorted((r["task_id"], r["result_json"]["error"]) for r in rows) == [("t1", "patch_empty: x"),
+                                                                                   ("t2", "conflict")]
+        assert phase_pick.task_failure([r for r in rows if r["task_id"] == "t1"]) == "build failed: patch_empty: x"
+        assert store_phases.run_task_rows(conn, "ship", "p1", "ship.p1-7") == []
+    finally:
+        conn.close()

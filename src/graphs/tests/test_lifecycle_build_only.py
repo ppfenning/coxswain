@@ -115,3 +115,32 @@ def test_a_revision_failure_reads_the_last_failed_step_or_says_where_the_lane_en
     assert phase_pick.revision_failure([{"kind": "checks", "ok": 0, "verdict": "quarantined", "result_json": None}]) == (
         "its checks failed: it was quarantined")
     assert phase_pick.revision_failure([*rows, {"kind": "rollup", "ok": 1, "result_json": {}}]) == ""
+
+
+def test_a_phase_with_tasks_left_names_each_with_its_last_failure_or_alone_when_none_is_known():
+    build = "node 'build' patch_empty: the builder returned no patch"
+    one = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 1, smoke=None, failures={"t2": f"build failed: {build}"})
+    assert (one.kind, one.reason) == ("retry", f"tasks not rolled up: t2: build failed: {build}")
+    # A task with no failure known keeps today's wording, alone or beside one that has.
+    assert phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 1, smoke=None, failures={}).reason == (
+        "tasks not rolled up: t2")
+    both = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None,
+                                   failures={"t1": "checks failed: python .github/check_types.py — 2 errors",
+                                             "t3": "handoff failed: handoff incomplete: [tests]"})
+    assert both.reason == ("tasks not rolled up: t1: checks failed: python .github/check_types.py — 2 errors; t2; "
+                           "t3: handoff failed: handoff incomplete: [tests]")
+    spent = phase_pick.lane_verdict(["t1"], [], None, phase_pick.MAX_ATTEMPTS, smoke=None, failures={"t1": "x failed: y"})
+    assert spent.reason == f"{phase_pick.MAX_ATTEMPTS} attempt(s), the last: tasks not rolled up: t1: x failed: y"
+
+
+def test_a_task_failure_is_its_last_failed_step_trimmed_or_nothing():
+    assert phase_pick.task_failure([]) == ""
+    assert phase_pick.task_failure([{"kind": "build", "ok": 1, "result_json": {}}]) == ""
+    rows = [{"kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "first"}},
+            {"kind": "checks", "ok": 0, "verdict": "failed", "result_json": {"reason": "configured  check\nfailed"}}]
+    assert phase_pick.task_failure(rows) == "checks failed: configured check failed"
+    assert phase_pick.task_failure([*rows, {"kind": "rollup", "ok": 1, "result_json": {}}]) == ""
+    long = [{"kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "e" * 500}}]
+    assert phase_pick.task_failure(long) == f"build failed: {'e' * 199}…"
+    exact = [{"kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "e" * 200}}]
+    assert phase_pick.task_failure(exact) == f"build failed: {'e' * 200}"

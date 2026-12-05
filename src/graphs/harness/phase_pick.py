@@ -438,25 +438,62 @@ def smoke_host_fault(smoke: SmokeSeen | None) -> str:
 _WHY_KEYS = ("error", "reason", "quarantine", "why")  # where a failed step row's `result_json` says why
 
 
-def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
-    """Pure. Why the revision task's run did not roll it up, from that run's step rows of it (`kind`, `ok`, `verdict`,
-    `result_json`; oldest first): its last failed step, as `its <kind> failed: <why>`; "the lane ended before it was
-    built" with no row at all, "the lane ended before it rolled up" with no failed one; "" once a roll-up passed."""
-    if any(r.get("kind") == "rollup" and r.get("ok") in (1, True) for r in rows):
-        return ""
+_TASK_FAILURE_CHARS = 200  # each unmerged task's failure in a phase's reason: several can share one line
+
+
+def _rolled_up(rows: Sequence[Mapping[str, object]]) -> bool:
+    """Pure. Whether `rows` hold a roll-up step that passed: the one place that says a task's run rolled it up."""
+    return any(r.get("kind") == "rollup" and r.get("ok") in (1, True) for r in rows)
+
+
+def _last_failure(rows: Sequence[Mapping[str, object]]) -> tuple[str, str] | None:
+    """Pure. A task's last failed step row of `rows` as (kind, why), None with no failed row."""
     failed = [r for r in rows if r.get("ok") not in (1, True)]
     if not failed:
-        return "the lane ended before it rolled up" if rows else "the lane ended before it was built"
+        return None
     last = failed[-1]
     result = last.get("result_json")
     said = next((str(result[k]) for k in _WHY_KEYS if isinstance(result, Mapping) and str(result.get(k) or "").strip()),
                 f"it was {last.get('verdict') or 'not recorded'}")
-    return f"its {last.get('kind') or 'step'} failed: {' '.join(said.split())[:400]}"
+    return str(last.get("kind") or "step"), " ".join(said.split())
+
+
+def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
+    """Pure. Why the revision task's run did not roll it up, from that run's step rows of it (`kind`, `ok`, `verdict`,
+    `result_json`; oldest first): its last failed step, as `its <kind> failed: <why>`; "the lane ended before it was
+    built" with no row at all, "the lane ended before it rolled up" with no failed one; "" once a roll-up passed."""
+    if _rolled_up(rows):
+        return ""
+    found = _last_failure(rows)
+    if found is None:
+        return "the lane ended before it rolled up" if rows else "the lane ended before it was built"
+    return f"its {found[0]} failed: {found[1][:400]}"
+
+
+def task_failure(rows: Sequence[Mapping[str, object]]) -> str:
+    """Pure. A task's last failure in one run, from that run's step rows of it (as `revision_failure` reads them):
+    `<kind> failed: <why>`, the why cut to `_TASK_FAILURE_CHARS` characters with an ellipsis; "" with no failed row or
+    once a roll-up passed, so the phase's reason names the task alone (`lane_verdict`)."""
+    found = None if _rolled_up(rows) else _last_failure(rows)
+    if found is None:
+        return ""
+    kind, why = found
+    return f"{kind} failed: {why if len(why) <= _TASK_FAILURE_CHARS else why[:_TASK_FAILURE_CHARS - 1].rstrip() + '…'}"
+
+
+def _not_rolled_up(missing: Sequence[str], failures: Mapping[str, str]) -> str:
+    """Pure. The reason of a phase with tasks left: the tasks alone, comma-separated, when none says why it failed;
+    else each as `<task>: <its failure>` (or the task alone when it says nothing), `; `-separated, since a failure
+    line can hold a comma."""
+    said = {t: failures[t].strip() for t in missing if failures.get(t, "").strip()}
+    if not said:
+        return f"tasks not rolled up: {', '.join(missing)}"
+    return "tasks not rolled up: " + "; ".join(f"{t}: {said[t]}" if t in said else t for t in missing)
 
 
 def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round: tuple[int, str] | None, attempts: int,
                  max_attempts: int = MAX_ATTEMPTS, *, smoke: SmokeSeen | None, reason: str = "",
-                 revision: str = "") -> Verdict:
+                 revision: str = "", failures: Mapping[str, str] | None = None) -> Verdict:
     """The ack or nack for a phase whose lane ended, from what the store holds for it: the phase's tasks (dropped ones
     left out), the tasks whose roll-up put a commit on the phase branch, its last review round and that round's
     `reason`, and the phase smoke the ended lane wrote, or None when it wrote none (`lane_smoke`).
@@ -471,7 +508,8 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     (a review that decided nothing, a revision that did not roll up, a lane that stopped). Each such retry counts its
     claim, so a loop that never finishes is bounded; nothing is parked, since the lane reviews its own phase. A last
     round of `revise` whose revision task did not roll up says why (`revision`, `revision_failure`'s), ahead of the
-    smoke: the smoke that stood before that round says nothing of why the lane ended.
+    smoke: the smoke that stood before that round says nothing of why the lane ended. A phase with tasks left names each
+    with its last failure in the ended run (`failures`, `task_failure`'s by task), or alone when none is known.
 
     No failed smoke is quarantined: the chair reopens a quarantined phase whose tasks are still ready, which would
     run the same smoke on the same tip without bound; `failed` stays finished, for the operator."""
@@ -497,7 +535,7 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     if tasks and not missing:
         why = smoke.reason if smoke is not None else "every task rolled up, but the lane ended before the phase smoke ran"
     else:
-        why = f"tasks not rolled up: {', '.join(missing)}" if tasks else "the phase has no tasks in the store"
+        why = _not_rolled_up(missing, failures or {}) if tasks else "the phase has no tasks in the store"
     if attempts >= max_attempts:
         return Verdict("quarantine", "failed", f"{attempts} attempt(s), the last: {why}")
     return Verdict("retry", "", why, backoff_s(attempts))

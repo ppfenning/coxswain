@@ -324,8 +324,9 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
         revision = review_loop.revision_of(rounds[-1]) if last is not None and last[1] == "revise" else ""
         tried = store.call(lambda c: store_phases.task_run_rows(c, claim.initiative, claim.phase, revision, run_id)) \
             if revision else []
+        ran = store.call(lambda c: store_phases.run_task_rows(c, claim.initiative, claim.phase, run_id))
         return worker.lane_facts(rows, rollups, claim.phase, last, smokes, run_id,
-                                 str(rounds[-1]["reason"] or "") if rounds else "", revision, tried)
+                                 str(rounds[-1]["reason"] or "") if rounds else "", revision, tried, ran)
 
     def launch(claim: Claim, record: Callable[[str], bool]) -> worker.Started | str:
         names = [p.name for p in runs_dir.iterdir()] if runs_dir.is_dir() else []
