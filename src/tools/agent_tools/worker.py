@@ -199,14 +199,15 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     refunded (`phase_pick.refusal`) and the episode's count one up on the row's reason. A loss at the first check, or
     one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up.
 
-    A phase review that has not decided, whose failed smoke reports a network error (`smoke.network`, from the checks' tails, or
-    `network_fault.is_network_error` on the smoke's reason), goes back as a launch that hit one does (`network_verdict`): refunded after the backoff within
-    the episode's cap, a counted attempt past it."""
+    A phase review that has not decided, whose failed smoke reports a network error, goes back as a launch that hit one
+    does (`network_verdict`): refunded after the backoff within the episode's cap, a counted attempt past it. Only
+    `smoke.network` decides it, as recorded from the checks' tails by `checks.failed_on_network`; the reason's text is not
+    searched for a marker."""
     prior = str(claim.row.get("reason") or "")
     smoke = facts.smoke
     decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
     if (not decided and claim.row.get("kind") != initiative_review.KIND and smoke is not None and not smoke.ok
-            and (smoke.network or network_fault.is_network_error(smoke.reason))):
+            and smoke.network):
         return network_verdict(f"the check hit a network error: {_last_line(smoke.reason)}", attempts_of(claim), prior)
     refunds = phase_pick.refunds_of(prior)[0]
     refund = bool(facts.lost) and phase_pick.lost_refund(prior, facts.checked)

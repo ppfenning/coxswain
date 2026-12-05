@@ -139,15 +139,28 @@ def test_a_launch_that_exits_on_a_network_error_is_a_refunded_retry_that_sets_no
     assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
 
 
+QUIET = "the phase smoke failed: check 'smoke' failed: exit 1"  # no marker on its last line; its tails reported the outage
+
+
+def _smoke_facts(smoke: phase_pick.SmokeSeen) -> worker.LaneFacts:
+    return worker.LaneFacts(("t1",), ("t1",), None, smoke)
+
+
 def test_a_failed_smoke_that_hit_a_network_error_is_a_refunded_retry_and_any_other_is_still_failed():
     down = "the phase smoke failed: fatal: unable to access the forge: Could not resolve host: forge.example"
-    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, down))
-    found = worker.lane_verdict(_claim_attempts(phase_pick.MAX_ATTEMPTS), facts)
-    other = worker.lane_verdict(_claim(), worker.LaneFacts(
-        ("t1",), ("t1",), None, phase_pick.SmokeSeen(False, "the phase smoke failed: wiring")))
+    named = "the phase smoke failed: FAILED t::x - AssertionError: connection refused"
+    found = worker.lane_verdict(_claim_attempts(phase_pick.MAX_ATTEMPTS),
+                                _smoke_facts(phase_pick.SmokeSeen(False, down, network=True)))
+    quiet = worker.lane_verdict(_claim(), _smoke_facts(phase_pick.SmokeSeen(False, QUIET, network=True)))
+    other = worker.lane_verdict(_claim(), _smoke_facts(phase_pick.SmokeSeen(False, "the phase smoke failed: wiring")))
+    unflagged = worker.lane_verdict(_claim(), _smoke_facts(phase_pick.SmokeSeen(False, QUIET, network=False)))
+    test_failure = worker.lane_verdict(_claim(), _smoke_facts(phase_pick.SmokeSeen(False, named, network=False)))
     assert found.kind == "retry" and found.refund is True, found
     assert found.reason == f"the check hit a network error: {down} [machine refusals refunded: 1]", found
-    assert (other.kind, other.outcome, other.refund) == ("quarantine", "failed", False), other
+    assert (quiet.kind, quiet.refund) == ("retry", True), quiet
+    assert quiet.reason == f"the check hit a network error: {QUIET} [machine refusals refunded: 1]", quiet
+    for verdict in (other, unflagged, test_failure):
+        assert (verdict.kind, verdict.outcome, verdict.refund) == ("quarantine", "failed", False), verdict
 
 
 SMOKE_DOWN = "the phase smoke failed: fatal: unable to access the forge: Connection refused"
@@ -167,7 +180,7 @@ def test_a_network_error_within_the_episodes_cap_is_refunded_and_the_next_counts
 
 
 def test_a_failed_smoke_that_hit_a_network_error_past_the_episodes_cap_counts_its_attempt():
-    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, SMOKE_DOWN))
+    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, SMOKE_DOWN, network=True))
     spent = machine_refusal.with_refunds("the check hit a network error: earlier", machine_refusal.REFUNDS)
     from harness.store_phases import Claim
 
@@ -201,29 +214,11 @@ def test_a_launch_that_always_hits_a_network_error_is_refunded_three_times_then_
 def test_a_smoke_that_always_hits_a_network_error_is_refunded_three_times_then_fails_at_max_attempts():
     from harness.store_phases import Claim
 
-    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, SMOKE_DOWN))
+    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, SMOKE_DOWN, network=True))
     seen = _network_rounds(lambda attempts, prior: worker.lane_verdict(
         Claim("ship", "p1", 1, NOW, {"attempts": attempts, "reason": prior}), facts))
     assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
         ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
-
-
-QUIET = "the phase smoke failed: check 'smoke' failed: exit 1"  # no marker on its last line; its tails reported the outage
-
-
-def _quiet_facts(network: bool) -> worker.LaneFacts:
-    return worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, QUIET, network=network))
-
-
-def test_a_failed_smoke_whose_tails_report_an_outage_is_a_refunded_retry_though_its_reason_names_no_marker():
-    from harness.store_phases import Claim
-
-    found = worker.lane_verdict(Claim("ship", "p1", 1, NOW, {"attempts": 1, "reason": ""}), _quiet_facts(True))
-    quiet = worker.lane_verdict(Claim("ship", "p1", 1, NOW, {"attempts": 1, "reason": ""}), _quiet_facts(False))
-    assert (found.kind, found.refund) == ("retry", True), found
-    assert found.reason == f"the check hit a network error: {QUIET} [machine refusals refunded: 1]", found
-    assert machine_refusal.refunds_of(found.reason) == 1, found
-    assert (quiet.kind, quiet.outcome, quiet.refund) == ("quarantine", "failed", False), quiet
 
 
 def test_smoke_of_reads_the_network_fault_key_and_an_older_row_without_it_reads_false():
