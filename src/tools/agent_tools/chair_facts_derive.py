@@ -42,6 +42,7 @@ from agent_tools.chair_facts_read import (
     run_ordinal,
     running_initiatives,
     schedule_inputs_from_rows,
+    settled_phases,
     store_approved_tasks,
     ticket_surfaces,
     weekly_fraction,
@@ -655,6 +656,9 @@ def initiative_facts(
         shown = phases_entry(i["id"])
         if shown:
             facts["phases"] = shown
+        settled = settled_phases(rows[i["id"]]) if rows is not None and i["id"] in rows else {}
+        if settled:
+            facts["settled_phases"] = settled
         return facts
 
     return [entry(i) for i in docket["initiatives"] if i["id"] not in live]

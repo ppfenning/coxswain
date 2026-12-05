@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, SupportsFloat, SupportsIndex, SupportsInt
 
-from agent_tools import chair_smoke, forge, pacing, queue_rows
+from agent_tools import chair_smoke, forge, pacing, phase_all_dropped, queue_rows
 from agent_tools.budget import MonthBudget
 from agent_tools.chair import lease_holder
 from agent_tools.chair_action_rows import row_view
@@ -710,13 +710,26 @@ def ticket_surfaces(items: Sequence[Row], ready_ids: Mapping[str, Collection[str
     }
 
 
+def settled_phases(rows: Sequence[Row]) -> dict[str, str]:
+    """Phase to the reason it is settled approved, for each phase of `rows` whose every task was dropped.
+
+    A phase with no row is not listed: it is unknown, not dropped."""
+    phases = dict.fromkeys(str(r["phase"]) for r in rows if r.get("phase"))
+    return {phase: phase_all_dropped.REASON for phase in phases if phase_all_dropped.phase_all_dropped(rows, phase)}
+
+
 def phase_facts(rows: Sequence[Row], land_at: str, claimed: Collection[str] = frozenset()) -> list[PhaseFacts]:
     """The phases of one initiative that can start a lane under `land_at`, each with its ready tasks and their surfaces.
 
     A task id in `claimed` (a live lease holds it) is not ready, so a phase left with none is not listed.
     `requires` is read as the docket reads it: a scalar `requires: gpu` is `["gpu"]`."""
     by_id = {str(r["id"]): r for r in rows}
-    free = {phase: [i for i in ids if i not in claimed] for phase, ids in launchable_phases(rows, land_at).items()}
+    settled = settled_phases(rows)  # never ready or waiting: settled approved
+    free = {
+        phase: [i for i in ids if i not in claimed]
+        for phase, ids in launchable_phases(rows, land_at).items()
+        if phase not in settled
+    }
     return [
         {
             "phase": phase,

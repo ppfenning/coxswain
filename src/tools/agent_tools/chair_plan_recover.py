@@ -232,7 +232,7 @@ def _can_relaunch(i: InitiativeFacts, blocked: set[str]) -> bool:
         i["started"]
         and not i.get("dag_problem")
         and i["id"] not in blocked
-        and bool(i["ready_tasks"])
+        and any(t.get("phase") not in i.get("settled_phases", {}) for t in i["ready_tasks"])
         and initiative_first_unmet_need(i) is None
     )
 
