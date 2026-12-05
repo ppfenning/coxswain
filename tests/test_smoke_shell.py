@@ -47,6 +47,39 @@ def test_a_plain_gh_binary_is_its_own_answer(tmp_path):
     assert gh_replay.real_gh(str(gh)) == str(gh)
 
 
+def _shimmed_uv(tmp_path, mise_script):
+    """bin/shims/uv links to a stub `mise`, as a real mise links every shim to itself."""
+    mise = _executable(tmp_path / "mise", mise_script)
+    (tmp_path / "shims").mkdir()
+    (tmp_path / "shims" / "uv").symlink_to(mise)
+    return tmp_path / "shims" / "uv"
+
+
+def test_a_mise_shim_of_uv_resolves_to_the_binary_mise_names(tmp_path, monkeypatch):
+    from smoke import conftest
+
+    real = _executable(tmp_path / "real-uv", "#!/bin/sh\nexit 0\n")
+    _shimmed_uv(tmp_path, f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
+    monkeypatch.setenv("PATH", f"{tmp_path / 'shims'}:{tmp_path}:/usr/bin:/bin")
+    assert conftest._real_tool("uv") == str(real)
+
+
+def test_a_uv_shim_mise_cannot_resolve_stays_the_found_path(tmp_path, monkeypatch):
+    from smoke import conftest
+
+    shim = _shimmed_uv(tmp_path, "#!/bin/sh\nexit 1\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'shims'}:{tmp_path}:/usr/bin:/bin")
+    assert conftest._real_tool("uv") == str(shim)
+
+
+def test_a_plain_uv_is_its_own_real_binary(tmp_path, monkeypatch):
+    from smoke import conftest
+
+    uv = _executable(tmp_path / "uv", "#!/bin/sh\nexit 0\n")
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    assert conftest._real_tool("uv") == str(uv)
+
+
 def test_the_committed_timings_name_every_smoke_file_and_no_deleted_one():
     """The shards fall back gracefully on a file with no recorded seconds (`plan.file_weights`), so nothing else would
     notice a stale timings file: this does. A forge-only file is named too, at 0 (`plan.file_seconds`)."""
