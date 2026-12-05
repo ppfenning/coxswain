@@ -136,6 +136,7 @@ _REVIEW_ROLES = frozenset({"review_charter", "review_adversary", "arbitrate", "e
 # quarantine reason. harness/cause_rule.py scans that whole reason for these strings and
 # harness/stale_base.py `is_patch_empty` refuses `patch_outside_scratch`, so the excerpt stops at the
 # first one. Copied by hand from those two modules: the runner imports nothing from the harness.
+# tests/test_excerpt_markers.py asserts this tuple equals the classifier's markers, so the copy cannot drift.
 _EXCERPT_LIMIT = 300
 _EXCERPT_CUT_MARKERS: tuple[str, ...] = (
     "error_max_budget_usd",

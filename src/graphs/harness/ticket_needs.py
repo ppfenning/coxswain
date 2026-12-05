@@ -16,7 +16,8 @@ _EXTENSIONS = "py|rs|go|js|jsx|ts|tsx|mjs|cjs|md|rst|txt|toml|yaml|yml|json|sh|l
 _EARLIER = re.compile(
     r"\b(earlier|previous|prior)\s+phases?\b|\bp\d+\b|\balready\s+added\b|\bwas\s+added\s+by\b", re.IGNORECASE
 )
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=\S)|\n+")
+# A semicolon ends a clause too, so "p1 added `a`; add `b`" does not hold the task's own `b` to the earlier phase.
+_SENTENCE_END = re.compile(r"(?<=[.!?;])\s+(?=\S)|\n+")
 _TICKS = re.compile(r"`([^`\n]+)`")
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*(?:\(\))?")
 _BACKTICKED_PATH = re.compile(rf"(?:[\w.-]+/)*[\w-]+\.(?:{_EXTENSIONS})")
@@ -57,13 +58,24 @@ def _is_file(candidate: str, named: str) -> bool:
 
 
 def _sentence_findings(
-    sentence: str, base_paths: frozenset[str], defined: Callable[[str], Sequence[str]]
+    sentence: str,
+    base_paths: frozenset[str],
+    defined: Callable[[str], Sequence[str]],
+    mentioned: Callable[[str], Sequence[str]],
 ) -> list[str]:
     names, paths = _named(sentence)
     absent = [f"`{p}` is named as present on the phase base but is not there" for p in paths if not _on_base(p, base_paths)]
-    found = [(n, tuple(defined(n))) for n in names]
+    found = [(n, _where(n, defined, mentioned)) for n in names]
     wrong = [(n, where) for n, where in found if not _defined_as_named(where, paths)]
     return absent + [_not_defined(n, where, paths) for n, where in wrong]
+
+
+def _where(
+    name: str, defined: Callable[[str], Sequence[str]], mentioned: Callable[[str], Sequence[str]]
+) -> tuple[str, ...]:
+    """Paths that define `name`; when none does, the paths that merely mention it (a state string, a key, a field)."""
+    found = tuple(defined(name))
+    return found if found else tuple(mentioned(name))
 
 
 def _defined_as_named(where: Sequence[str], paths: Sequence[str]) -> bool:
@@ -76,14 +88,30 @@ def _not_defined(name: str, where: Sequence[str], paths: Sequence[str]) -> str:
     return f"`{name}` is named as already on the phase base but is not defined{named}{elsewhere}"
 
 
+def _no_mentions(_name: str) -> tuple[str, ...]:
+    return ()
+
+
+def _names_earlier(sentence: str, own_phase: str) -> bool:
+    """True when the sentence, ignoring backticks and the task's own phase tag, says the thing came from before."""
+    text = _TICKS.sub(" ", sentence)
+    text = re.sub(rf"\b{re.escape(own_phase)}\b", " ", text, flags=re.IGNORECASE) if own_phase else text
+    return _EARLIER.search(text) is not None
+
+
 def missing_dependencies(
-    task: Mapping[str, object], base_paths: frozenset[str], defined: Callable[[str], Sequence[str]]
+    task: Mapping[str, object],
+    base_paths: frozenset[str],
+    defined: Callable[[str], Sequence[str]],
+    mentioned: Callable[[str], Sequence[str]] = _no_mentions,
+    own_phase: str = "",
 ) -> list[str]:
     """One sentence per dependency an earlier phase is said to have left that the phase base does not hold.
 
     Only a sentence that names an earlier phase is read. Its backticked identifiers must be defined in the file it
-    names, or anywhere on the base when it names none; its paths must be in `base_paths`. A sentence naming neither
-    yields nothing. May raise LookupUnavailable from `defined`.
+    names, or anywhere on the base when it names none; its paths must be in `base_paths`. A name is present when
+    `defined` finds it or, failing that, `mentioned` does. `own_phase` is the task's own tag (`p2`): naming it is not
+    naming an earlier phase. A sentence naming neither yields nothing. May raise LookupUnavailable from `defined`.
     """
-    earlier = (s for s in _sentences(task) if _EARLIER.search(_TICKS.sub(" ", s)))
-    return list(dict.fromkeys(f for s in earlier for f in _sentence_findings(s, base_paths, defined)))
+    earlier = (s for s in _sentences(task) if _names_earlier(s, own_phase))
+    return list(dict.fromkeys(f for s in earlier for f in _sentence_findings(s, base_paths, defined, mentioned)))

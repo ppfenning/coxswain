@@ -173,20 +173,30 @@ def _attempts(task: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [as_mapping(a) for a in as_list(task.get("attempts"))]
 
 
-def missing_by_task(ctx: Ctx, worktree: Path, tasks: Sequence[Mapping[str, object]]) -> dict[str, list[str]]:
+def missing_by_task(
+    ctx: Ctx, worktree: Path, tasks: Sequence[Mapping[str, object]], phase: str = ""
+) -> dict[str, list[str]]:
     """Edge. Task id to the earlier-phase dependencies its ticket names that the phase worktree's head lacks.
 
     Empty when the head or its tree cannot be read, or a lookup raises: an unreadable tree never refuses a task.
+    `phase` is the tasks' own phase; its tag (`p2`) in a ticket is not read as naming an earlier phase.
     """
     head = git_stdout("-C", str(worktree), "rev-parse", "--verify", "HEAD^{commit}")
     listing = git_stdout("-C", str(worktree), "ls-files", "-z") if head else None
     if not head or listing is None:
         epic_log.warning("needs check skipped, tasks build unchanged: phase head or its tree not readable at %s", worktree)
         return {}
-    defined, _ = ticket_lookups(str(ctx.repo), head.strip(), git_stdout)
+    # Not the lookups run_phase_tasks built for check_ticket: those read the default branch, and this reads the phase
+    # head, which is where an earlier phase's work lives.
+    defined, search = ticket_lookups(str(ctx.repo), head.strip(), git_stdout)
     paths = frozenset(p for p in listing.split("\0") if p)
+    own = phase.partition("-")[0]
+
+    def mentioned(name: str) -> tuple[str, ...]:
+        return tuple(sorted({hit[0] for hit in search(name)}))
+
     try:
-        found = {str(t["id"]): missing_dependencies(t, paths, defined) for t in tasks}
+        found = {str(t["id"]): missing_dependencies(t, paths, defined, mentioned, own) for t in tasks}
     except LookupUnavailable as exc:
         epic_log.warning("needs check skipped, tasks build unchanged: %s", exc)
         return {}
@@ -854,7 +864,7 @@ def run_phase_tasks(
     # A ticket that says an earlier phase left a function or file on the base is checked against the phase base itself,
     # after the rebuild above. A build on a base without it ends patch_empty and spends every attempt, so the task is
     # refused plainly, like a malformed surface: no model call and no attempt.
-    lacking = missing_by_task(ctx, ctx.phase_worktree(phase), candidates) if candidates else {}
+    lacking = missing_by_task(ctx, ctx.phase_worktree(phase), candidates, phase) if candidates else {}
     for task_id, findings in lacking.items():
         quarantined.append({
             "id": task_id, "phase": phase, "grain": "task", "kind": "no_work",

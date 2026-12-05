@@ -62,3 +62,39 @@ def test_a_bare_filename_matches_by_its_last_segment() -> None:
 def test_a_backticked_phase_tag_is_not_earlier_wording_nor_an_identifier() -> None:
     body = "Build `p1` from the loader."
     assert missing_dependencies(task(body), PATHS, defined) == []
+
+
+def mentioned(name: str) -> Sequence[str]:
+    return {"removed": ("src/lib.py",)}.get(name, ())
+
+
+def test_a_name_that_is_only_mentioned_in_the_named_file_is_present() -> None:
+    body = "An earlier phase added a `removed` state to `src/lib.py`."
+    assert missing_dependencies(task(body), PATHS, defined, mentioned) == []
+
+
+def test_a_name_neither_defined_nor_mentioned_is_reported() -> None:
+    body = "An earlier phase added a `gone` state to `src/lib.py`."
+    findings = missing_dependencies(task(body), PATHS, defined, mentioned)
+    assert len(findings) == 1
+    assert "`gone`" in findings[0]
+
+
+def test_a_mention_in_another_file_does_not_satisfy_a_named_file() -> None:
+    body = "An earlier phase added a `removed` state to `src/other.py`."
+    assert len(missing_dependencies(task(body), PATHS, defined, mentioned)) == 1
+
+
+def test_a_new_identifier_after_a_semicolon_is_not_held_to_the_earlier_phase() -> None:
+    body = "p1 added `load_rows`; add `finish_dead` beside it."
+    assert missing_dependencies(task(body), PATHS, defined) == []
+
+
+def test_the_tasks_own_phase_tag_is_not_earlier_wording() -> None:
+    body = "This p2 task adds `new_fn` to `src/lib.py`."
+    assert missing_dependencies(task(body), PATHS, defined, own_phase="p2") == []
+
+
+def test_another_phase_tag_still_reads_as_earlier_wording() -> None:
+    body = "p1 added `new_fn` to `src/lib.py`."
+    assert len(missing_dependencies(task(body), PATHS, defined, own_phase="p2")) == 1
