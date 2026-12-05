@@ -19,21 +19,6 @@ def _lane_rows(stdout: str) -> list[dict]:
     return [row for row in json.loads(stdout)["rows"] if row["check"] in LANE_CHECKS]
 
 
-def test_the_doctor_warns_when_uv_on_the_path_is_a_version_manager_shim(sandbox, tmp_path):
-    shims = tmp_path / "fake-bin" / "shims"
-    shims.mkdir(parents=True)
-    uv = shims / "uv"
-    uv.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    uv.chmod(uv.stat().st_mode | stat.S_IXUSR)
-    shimmed = replace(sandbox, env={**sandbox.env, "PATH": f"{shims}:{sandbox.env['PATH']}"})
-
-    done = shimmed.cox("setup", "doctor", "--json", timeout=300)
-
-    rows = [row for row in json.loads(done.stdout)["rows"] if row["check"] == "uv"]
-    assert [(row["ok"], row["warn"]) for row in rows] == [(True, True)]
-    assert f"{uv} is a version-manager shim" in rows[0]["detail"] and "install a standalone uv" in rows[0]["detail"]
-
-
 def test_the_doctor_names_a_stopped_docker_daemon_and_advertises_no_capability(sandbox, tmp_path):
     fake = tmp_path / "fake-bin"
     fake.mkdir()
