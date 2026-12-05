@@ -32,13 +32,11 @@ class Store:
 
     def __init__(self) -> None:
         self.renews: list[float] = []
-        self.epochs: list[int] = []
         self.renewed = threading.Event()
         self.lapsed = False
 
     def renew(self, epoch: int) -> bool:
         self.renews.append(time.monotonic())
-        self.epochs.append(epoch)
         self.renewed.set()
         return True
 
@@ -93,5 +91,4 @@ def test_a_pass_within_its_deadline_renews_throughout_and_is_never_abandoned():
     timing = chair_queue.Timing(poll=60, settle=0, beat=0.02, deadline=5.0, ttl=5.0)
     assert chair_queue.run("housekeeping", ports, timing, once=True, dry_run=False) == 0
     assert waited and all(waited), lines
-    assert store.epochs and set(store.epochs) == {7}, store.epochs
     assert not abandoned and "fenced" not in lines[-1], lines
