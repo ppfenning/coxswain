@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -682,7 +683,8 @@ def _claimed(initiative: str, claimed_at: str, by: str = "lander:host-a:11") -> 
             "parent": "main", "claimed_at": claimed_at, "claimed_by": by, "lease_until": "2026-12-04T09:00:00Z"}
 
 
-LIVE = {"lander:host-a:11"}
+def LIVE(by: str) -> bool:
+    return by == "lander:host-a:11"
 
 
 def test_a_held_claim_never_goes_first_so_the_live_unheld_one_does() -> None:
@@ -698,11 +700,20 @@ def test_a_claim_whose_claimant_is_not_live_never_goes_first_and_is_listed_for_r
     assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:12") == []  # the caller's own claim is left alone
 
 
-def test_a_claimant_on_this_host_is_live_when_its_pid_answers_and_another_hosts_or_unnamed_one_is_taken_as_live() -> None:
-    claims = [_claimed(str(n), "2026-12-04T05:00:00Z", by) for n, by in enumerate(
-        ["lander:host-a:11", "lander:host-a:12", "lander:host-b:13", "gone-worker", "lander:host-a:14"])]
-    assert lander.live_landers(claims, "host-a", lambda pid: pid == 11, "lander:host-a:14") == {
-        "lander:host-a:11", "lander:host-b:13", "gone-worker", "lander:host-a:14"}
+def test_the_lane_pass_returns_a_dead_claimed_land_to_queued_and_a_live_one_stays_claimed(world: World) -> None:
+    lease = "2026-11-12T23:00:00Z"
+    for name in ("dead", "alive"):
+        ls.enqueue(world.conn, ls.INITIATIVE_LAND, name, repo=str(world.repo), parent="main", now="2026-11-12T08:00:00Z")
+    assert ls.claim(world.conn, "initiative_land:dead", "lander:host-a:12", now=world.now(), lease_until=lease)
+    assert ls.claim(world.conn, "initiative_land:alive", "lander:host-a:11", now=world.now(), lease_until=lease)
+    ports = replace(world.ports, worker_alive=lambda by: by != "lander:host-a:12")
+
+    lines = lander.release_dead_claims(ports, {"dead", "alive"})
+
+    assert lines == ["initiative_land:dead: released its claim: lander:host-a:12 is no longer running"]
+    dead, alive = ls.get_item(world.conn, "initiative_land:dead"), ls.get_item(world.conn, "initiative_land:alive")
+    assert (dead["state"], dead["claimed_by"]) == ("queued", "")
+    assert (alive["state"], alive["claimed_by"]) == ("claimed", "lander:host-a:11")
 
 
 def test_an_operator_hold_reads_its_reason_from_the_initiative_frontmatter() -> None:
