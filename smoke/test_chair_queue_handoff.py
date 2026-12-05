@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -29,6 +30,12 @@ from smoke import plan
 psycopg = pytest.importorskip("psycopg")
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _host_rows(sandbox) -> dict[str, dict]:
+    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "list")
+    assert done.returncode == 0, done.stdout + done.stderr
+    return {row["name"]: row for row in json.loads(done.stdout)}
 
 
 def _queue(profile: Path, kinds: str) -> None:
@@ -235,8 +242,12 @@ def _chair_session(sandbox, timeout: float = 120) -> str:
     raise AssertionError("the tick wrote no chair lock")
 
 
-def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock_under_its_held_lease(launchable):
+def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock_under_its_held_lease(logged_in_launchable):
+    launchable = logged_in_launchable
     sandbox = launchable.sandbox
+    # The launch is placed on this machine, so its login is seeded ok in the store row placement reads, not probed.
+    seeded = _host_rows(sandbox).get(socket.gethostname())
+    assert seeded is not None and seeded["versions_json"].get("login_ok") is True, f"host row not seeded login ok: {seeded}"
     _decompose_ready(launchable)
     _queue(_profile(sandbox), "decompose, launch")
     text = plan.work_item_text({"title": "A new idea", "repo": "app"}, "Build the new idea.")
