@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import signal
+import sys
 
 import pytest
 
@@ -99,15 +100,33 @@ def test_a_launch_that_exits_on_a_network_error_leaves_the_phase_ready_with_its_
     _no_ssh(calls)
 
 
-CHECK_LINE = "fatal: unable to access the forge: Could not resolve host: forge.example"
+OFFLINE_TEST = '''\
+import subprocess
+
+import pytest
 
 
-def test_a_phase_check_that_fails_on_a_network_error_leaves_the_phase_ready_with_its_attempt_unspent(launchable, repo):
-    """The task builds and rolls up; the phase smoke (the cartridge's `level_checks`) then reports the outage."""
+@pytest.fixture
+def forge():
+    subprocess.run(["git", "ls-remote", "http://forge.invalid/r.git"], check=True)
+
+
+def test_fetch(forge):
+    pass
+'''
+
+
+def test_a_phase_check_that_fails_on_a_network_error_leaves_the_phase_ready_with_its_attempt_unspent(launchable, repo, tmp_path):
+    """The task builds and rolls up; the phase smoke (the cartridge's `level_checks`) then runs a real pytest whose
+    fixture fails a real `git ls-remote` of a host that never resolves, so the tail is pytest's own: a node line cut
+    to the terminal width, the marker only in the captured stderr."""
     sandbox, calls = _ssh_trap(launchable.sandbox)
+    offline = tmp_path / "offline"
+    offline.mkdir()
+    (offline / "test_offline.py").write_text(OFFLINE_TEST, encoding="utf-8")
     path = launchable.cartridges / TEAM / "cartridge.yaml"
     cartridge = json.loads(path.read_text(encoding="utf-8"))
-    erroring = f'for n in 1 2 3; do echo "ERROR smoke/test_x.py::test_$n - {CHECK_LINE}" >&2; done; exit 1'
+    erroring = f"{sys.executable} -m pytest -q --tb=short -p no:cacheprovider --rootdir={offline} {offline}/test_offline.py"
     cartridge["landing_areas"]["level_checks"] = [{"name": "offline", "cmd": erroring}]
     path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
     _queued(launchable, sandbox)
@@ -116,7 +135,6 @@ def test_a_phase_check_that_fails_on_a_network_error_leaves_the_phase_ready_with
         row = _until(lambda: (r := _row(sandbox)) and r["state"] == "ready" and r["claim_epoch"] >= 1
                      and r["reason"].startswith("the check hit a network error") and r, 240, "the claim to go back")
         assert row["state"] == "ready" and row["attempts"] == 0, row  # claimed, its attempt refunded
-        assert "Could not resolve host: forge.example" in row["reason"], row
         assert "(no attempt counted)" in worker.said(), worker.said()
     finally:
         worker.signal(signal.SIGINT)
