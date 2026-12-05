@@ -17,7 +17,9 @@ request open, the branch on origin) it pushes it itself, as the GitHub forge wou
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -244,6 +246,87 @@ def test_a_record_merged_on_a_branch_missing_the_commit_is_held_with_the_reason_
     assert again.returncode == 0, again.stdout + again.stderr
     assert "reconcile: ship is held" not in again.stdout and reason in _status(sandbox)["initiatives"][0]["held"]
     assert sandbox.cox("courier", "inbox", "--label", "chair").stdout.count(reason) == 1
+
+
+def test_a_held_lands_claim_is_released_and_never_makes_another_land_on_the_parent_wait(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    tip = _in_flight(sandbox, repo, "app", "ship")
+    _in_flight(sandbox, repo, "app", "other")
+    opened = sandbox.cox("lander", "once")
+    assert opened.returncode == 0 and "opened the pull request for ship" in opened.stdout, opened.stdout + opened.stderr
+    _git(sandbox, repo, "push", "--quiet", "--force", "origin", "main:refs/heads/init/ship")  # as `_published_and_lost`
+    _git(sandbox, repo, "branch", "--force", "init/ship", "main")
+    _git(sandbox, repo, "branch", "--delete", "--force", "epic/ship/p1")
+    _git(sandbox, repo, "reflog", "expire", "--expire=now", "--all")
+    _git(sandbox, repo, "gc", "--quiet", "--prune=now")
+    ident = "initiative_land:ship"
+    assert _item(sandbox, ident)["state"] == "queued"
+    # A live lander (this test's own pid, on this host) took `ship`'s land a day ago and is still renewing it.
+    _plant_claim(sandbox, ident, f"lander:{socket.gethostname()}:{os.getpid()}")
+
+    done = sandbox.cox("lander", "once")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    reason = f"does not hold {tip[:12]}"
+    assert "initiative_land:ship: released its claim: ship is held: phase p1" in done.stdout, done.stdout
+    item = _item(sandbox, ident)
+    assert item["state"] == "queued" and item["claimed_by"] == "" and reason in item["last_error"], item
+    assert "no longer running" not in done.stdout, done.stdout  # released as held, not as a dead claimant
+    assert "ship is landing on" not in done.stdout, done.stdout  # the other land is not told to wait on the held one
+
+
+def _plant_claim(sandbox, ident: str, by: str) -> None:
+    """A claim `by` took a day ago, its lease an hour ahead: claimed before any land of the pass, and not lapsed."""
+    claimed = sandbox.python_json(
+        "import json; from pathlib import Path; from agent_tools import lander_ports; "
+        "from harness import landing_ops as ops, landing_store as ls; "
+        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); now = lander_ports.now_stamp(); "
+        f"print(json.dumps(ls.claim(conn, {ident!r}, {by!r}, now=ops.later(now, -86400), lease_until=ops.later(now, 3600))))")
+    assert claimed is True and _item(sandbox, ident)["state"] == "claimed"
+
+
+def test_a_claim_by_a_lander_that_is_gone_is_released_on_the_next_pass_not_when_its_lease_runs_out(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    _in_flight(sandbox, repo, "app", "ship")
+    _in_flight(sandbox, repo, "app", "other")
+    ended = subprocess.Popen(["true"])
+    ended.wait()  # a pid that no process holds now
+    ident = "initiative_land:ship"
+    _plant_claim(sandbox, ident, f"lander:{socket.gethostname()}:{ended.pid}")
+
+    done = sandbox.cox("lander", "once")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"{ident}: released its claim: lander:{socket.gethostname()}:{ended.pid} is no longer running" in done.stdout, done.stdout
+    assert _item(sandbox, ident)["claimed_by"] != f"lander:{socket.gethostname()}:{ended.pid}"
+    assert "is landing on" not in done.stdout, done.stdout  # the other land does not wait on the dead claim
+
+
+def test_an_operator_hold_releases_a_land_claim_through_the_same_path(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    _in_flight(sandbox, repo, "app", "ship")
+    ident = "initiative_land:ship"
+    _plant_claim(sandbox, ident, f"lander:{socket.gethostname()}:{os.getpid()}")
+    # What `cox route hold` writes to the initiative file (route_hold._initiative_held_text); the CLI refuses here
+    # ("no initiative row for ship in the store") because this sandbox imports no initiative row.
+    sandbox.write("work/ship/initiative.md", plan.work_item_text(
+        {"title": "ship", "repo": "~/src/app", "draft": "false", "held": "true", "hold_reason": "look at the failure"},
+        "An initiative."))
+
+    done = sandbox.cox("lander", "once")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"{ident}: released its claim: ship is held: " in done.stdout and "look at the failure" in done.stdout, done.stdout
+    item = _item(sandbox, ident)
+    assert item["state"] == "queued" and item["claimed_by"] == "", item
+    # The land is taken up again in the same pass and stops at the hold: it opens nothing and fails nothing.
+    assert f"{ident}: waiting: ship is held: look at the failure" in done.stdout, done.stdout
+    assert "look at the failure" in item["last_error"], item
+    for line in ("opened the pull request", "landed", "no landing record", f"{ident}: failed"):
+        assert line not in done.stdout, done.stdout
 
 
 def test_an_open_pull_request_missing_a_phase_gets_it_pushed_before_the_land(sandbox, tmp_path):
