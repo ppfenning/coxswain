@@ -1,9 +1,14 @@
-"""A build that returns `patch_empty` in a repository without the cox CLI is never held for a `cox` phrase, end to end.
+"""A build that returns `patch_empty` for a ticket naming a `cox` command is held or not by its base, end to end.
 
 `cox route launch epic` starts the real harness; the scripted runner answers the build with an empty patch, applied in
-a scratch tree of the phase's base, which fails the node as `patch_empty`. The base registers no `cox` commands, so a
-`cox` phrase in the ticket names coxswain tooling, not this repository's code: the task is quarantined as `no_work`,
-not held as a `stale_base` missing target.
+a scratch tree of the phase's base, which fails the node as `patch_empty`.
+
+In a coxswain base, which ships the `agent_tools` CLI, the ticket relies on a command the CLI's table lacks. The task
+is quarantined as a missing target: reason `missing target:`, attempt cause `ticket`. It is held, and a second launch
+builds nothing and spends no second attempt.
+
+In a base without that CLI a `cox` phrase names coxswain tooling, not this repository's code: the task is quarantined
+as `no_work`, not held as a `stale_base` missing target.
 """
 
 from __future__ import annotations
@@ -51,9 +56,8 @@ def _attempts(sandbox) -> list[tuple]:
         ).fetchall()
 
 
-def test_a_build_whose_ticket_names_a_cox_command_in_a_repo_without_the_cox_cli_is_not_a_ticket_defect(
-    launchable, repo
-):
+def _seed(launchable) -> None:
+    """The initiative and its one ready task, which runs `COMMAND`, imported, with the empty build scripted."""
     sandbox = launchable.sandbox
     sandbox.write(
         f"work/{INITIATIVE}/initiative.md",
@@ -70,6 +74,44 @@ def test_a_build_whose_ticket_names_a_cox_command_in_a_repo_without_the_cox_cli_
     assert imported.returncode == 0, imported.stdout + imported.stderr
     answers = plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE])
     launchable.scripted({**answers, "build": EMPTY_BUILD, TREE: True})
+
+
+def _add_cox_cli(sandbox, repo) -> None:
+    """Commit and push an `agent_tools` CLI whose command table registers nothing: a coxswain base lacking `COMMAND`."""
+    tools = repo.path / "src" / "tools" / "agent_tools"
+    tools.mkdir(parents=True)
+    (tools / "__init__.py").write_text("", encoding="utf-8")
+    (tools / "cli.py").write_text("COMMAND_TABLE = ()\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", "src")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "add the cox cli")
+    sandbox.git(repo.path, "push", "--quiet", "origin", "main")
+
+
+def test_a_build_whose_ticket_names_a_missing_command_in_a_coxswain_base_holds_the_task_and_spends_no_second_attempt(
+    launchable, repo
+):
+    sandbox = launchable.sandbox
+    _add_cox_cli(sandbox, repo)
+    _seed(launchable)
+
+    first_log = _launched(sandbox, "ship-1")
+
+    first = _attempts(sandbox)
+    assert [(kind, cause) for _, _, kind, cause, _ in first] == [("stale_base", "ticket")], (first, first_log[-3000:])
+    assert first[0][4].startswith("missing target:") and COMMAND in first[0][4], first
+    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "quarantined"
+
+    _launched(sandbox, "ship-2")
+
+    assert _attempts(sandbox) == first
+    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "quarantined"
+
+
+def test_a_build_whose_ticket_names_a_cox_command_in_a_repo_without_the_cox_cli_is_not_a_ticket_defect(
+    launchable, repo
+):
+    sandbox = launchable.sandbox
+    _seed(launchable)
 
     log = _launched(sandbox, "ship-1")
 

@@ -118,6 +118,59 @@ def used_commands(body: str) -> tuple[str, ...]:
     return tuple(sorted(used))
 
 
+_QUOTE = r"""["']"""
+
+
+def _registration_pattern(word: str, parent: str | None) -> re.Pattern[str]:
+    """A line that registers `word` as a command: an `add_parser("<word>")` call, a `name="<word>"` group, or a table row.
+
+    A row names its parent next to it, `"<word>", "<parent>"`. The first word of a command has no parent, so a row
+    that lists it as the parent of some child, `"<child>", "<word>"`, registers it. A quoted word in an argv list or
+    an assertion matches none of these.
+    """
+    quoted = f"{_QUOTE}{re.escape(word)}{_QUOTE}"
+    call = rf"(?:add_parser\(\s*|\bname\s*=\s*){quoted}"
+    row = rf"{quoted}\s*,\s*{_QUOTE}{re.escape(parent)}{_QUOTE}" if parent else rf"{_QUOTE}[\w-]+{_QUOTE}\s*,\s*{quoted}"
+    return re.compile(rf"(?<![\w-])(?:{call}|{row})(?![\w-])")
+
+
+# Lines a command's next word may sit after the previous one. Words registered further apart than this belong to
+# unrelated registrations that happen to share a table.
+_REGISTRATION_WINDOW = 40
+
+
+def _file_holds(words: Sequence[str], lines: Iterable[tuple[int, str]]) -> bool:
+    """True when each word is registered on or within `_REGISTRATION_WINDOW` lines after the previous word's line.
+
+    Only a registration form counts (see `_registration_pattern`); the same word in prose, a docstring, an argv list
+    or an assertion does not.
+    """
+    rows = tuple(lines)
+    reach: tuple[int, ...] | None = None
+    for index, word in enumerate(words):
+        pattern = _registration_pattern(word, words[index - 1] if index else None)
+        hits = tuple(n for n, text in rows if pattern.search(text))
+        reach = tuple(n for n in hits if reach is None or any(0 <= n - p <= _REGISTRATION_WINDOW for p in reach))
+        if not reach:
+            return False
+    return True
+
+
+def missing_commands(phrases: Iterable[str], lines: Iterable[tuple[str, int, str]]) -> tuple[str, ...]:
+    """The phrases no file holds. `lines` are (path, line number, text) triples.
+
+    A file holds a phrase when it registers every word after the program name, in order, each within a short window
+    of the one before; prose, docstrings and quoted words in argv lists do not count. Nested commands are registered
+    on nearby lines (`add_parser("host")`, then `add_parser("beat")`).
+    """
+    by_file: dict[str, list[tuple[int, str]]] = {}
+    for path, number, text in lines:
+        by_file.setdefault(path, []).append((number, text))
+    return tuple(
+        sorted({p for p in phrases if not any(_file_holds(p.split()[1:], rows) for rows in by_file.values())})
+    )
+
+
 class TableRow(NamedTuple):
     """One row of a CLI's command table: its name, the group it is filed under, and the rows nested under it.
 
@@ -184,6 +237,16 @@ def parse_command_table(raw: object) -> CommandTable | None:
             return None
         table.append((entry[0], kept))
     return tuple(table)
+
+
+_GREP_PREFIX = "HEAD:"
+
+
+def grep_lines(output: str) -> tuple[tuple[str, int, str], ...]:
+    """(path, line number, text) triples of `git grep -n <pattern> HEAD` output, whose lines read `HEAD:<path>:<n>:<text>`."""
+    fields = (line.removeprefix(_GREP_PREFIX).split(":", 2) for line in output.splitlines())
+    triples = (f for f in fields if len(f) == 3 and f[1].isdigit())
+    return tuple((path, int(number), text) for path, number, text in triples)
 
 
 # Must equal `harness.cause_rule._MISSING_TARGET_PREFIX`, which imports nothing from here.
