@@ -532,25 +532,6 @@ def test_quarantine_reason_does_not_hide_a_real_failure_behind_an_unrunnable_one
     assert not is_harness_fault(reason)
 
 
-NETWORK_TAIL = "curl: (6) Could not resolve host: example.test\n"
-
-
-def test_quarantine_reason_is_a_harness_fault_when_every_failing_check_reports_a_network_error() -> None:
-    results = [{"name": "fetch", "passed": False, "outcome": "failed", "exit_code": 6, "output_tail": NETWORK_TAIL}]
-    reason = quarantine_reason(results)
-    assert is_harness_fault(reason)
-    assert "check 'fetch' failed on a network error" in reason
-
-
-def test_quarantine_reason_keeps_a_real_failure_beside_a_network_one_a_real_failure() -> None:
-    real = "FAILED tests/test_x.py::test_y - assert 1 == 2\n"
-    results = [{"name": "fetch", "passed": False, "outcome": "failed", "exit_code": 1, "output_tail": NETWORK_TAIL + real}]
-    assert not is_harness_fault(quarantine_reason(results))
-    results = [{"name": "fetch", "passed": False, "outcome": "failed", "output_tail": NETWORK_TAIL},
-               {"name": "tests", "passed": False, "outcome": "failed", "output_tail": real}]
-    assert not is_harness_fault(quarantine_reason(results))
-
-
 def test_quarantine_reason_names_the_check_and_the_last_line_that_is_not_progress() -> None:
     results = [{
         "name": "lint",

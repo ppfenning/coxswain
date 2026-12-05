@@ -257,19 +257,6 @@ def test_the_gave_up_alarm_is_a_ready_row_whose_refunds_are_spent_and_not_yet_to
     assert not phase_pick.gave_up_alarm({"state": "ready", "reason": carried})
 
 
-def test_a_smoke_that_failed_on_network_errors_is_a_refunded_retry_even_with_no_attempts_left():
-    why = "the phase smoke failed: harness fault: check 'smoke' failed on a network error"
-    got = phase_pick.lane_verdict(["t1"], ["t1"], None, 3, 3, smoke=phase_pick.SmokeSeen(False, why, 2, 0, True))
-    assert (got.kind, got.refund, got.reason) == ("retry", True, why)
-    assert phase_pick.lane_verdict(["t1"], ["t1"], None, 1, 3, smoke=phase_pick.SmokeSeen(False, why, 0, 0, True)).refund
-
-
-def test_a_smoke_that_failed_on_something_else_is_still_failed_at_once():
-    why = "the phase smoke failed: configured check failed: wiring"
-    got = phase_pick.lane_verdict(["t1"], ["t1"], None, 1, 3, smoke=phase_pick.SmokeSeen(False, why))
-    assert (got.kind, got.outcome, got.reason, got.refund) == ("quarantine", "failed", why, False)
-
-
 def test_a_failed_smoke_is_its_hosts_fault_from_the_second_timeout_on_that_host():
     why = "the phase smoke failed: slow timed out"
     assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(False, why, 1, 0)) == ""

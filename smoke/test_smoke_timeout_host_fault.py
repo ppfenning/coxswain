@@ -14,7 +14,7 @@ import json
 
 from harness.lane_smoke import SCALE_VAR
 from smoke import test_phase_lane as lanes
-from smoke.test_phase_lane import INITIATIVE, PHASE, Worker, _answers, _owner, _row, _run_log
+from smoke.test_phase_lane import INITIATIVE, PHASE, Worker, _owner, _row, _run_log
 from smoke.test_smoke_timeout_scale import _slow_phase_level
 
 lane_machine = lanes.lane_machine  # the machine these tests request, as a fixture of this module too
@@ -45,21 +45,6 @@ def test_a_second_smoke_timeout_on_this_worker_releases_the_claim_unspent_and_se
     assert "released for a retry in 0s (no attempt counted)" in said, said
     assert f"{name} stops advertising repo:app (machine)" in said, said
     assert "timed out after 2s" in _run_log(sandbox, row["run_id"])
-
-
-def test_a_smoke_that_fails_on_a_network_error_releases_the_claim_with_its_attempt_refunded(lane_machine):
-    sandbox, repo, name, env, init_sha, launchable = lane_machine
-    line = "curl: (6) Could not resolve host: example.test"
-    (repo.path / ".agent-checks").write_text(f"# level: phase\nsh -c 'echo {line}; exit 1'\n", encoding="utf-8")
-    sandbox.git(repo.path, "add", ".agent-checks")
-    sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
-    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
-    said = Worker(sandbox, {k: v for k, v in env.items() if k != SCALE_VAR}, "once", "--name", name).finished()
-
-    row = _row(sandbox)
-    assert (row["state"], row["outcome"], row["attempts"]) == ("ready", "", 0), (row, said)
-    assert "failed on a network error" in row["reason"], row
-    assert "no attempt counted" in said, said
 
 
 def test_a_first_smoke_timeout_on_this_worker_still_counts_its_attempt(lane_machine):

@@ -27,7 +27,6 @@ from typing import Any
 from graphs.delivery.clean_gate import clean_checks, clean_refusal
 from harness.check_scope import TOUCHED_ONLY
 from harness.lane_workers import XDIST_VAR
-from harness.network_fault import is_network_error
 from harness.worktree import linked_venv_bin, shared_venv_env
 
 __all__ = [
@@ -43,7 +42,6 @@ __all__ = [
     "checks_evidence",
     "collected_ids",
     "coverage_floor_holds",
-    "failed_on_network",
     "failed_test_files",
     "failed_test_ids",
     "failures_outside",
@@ -782,17 +780,6 @@ def _reason_detail(excerpt: str, exit_code: Any) -> str:
     return f"exit {exit_code}" if lines and exit_code is not None else ""
 
 
-_FAULT_OUTCOMES = ("unrunnable", "timed_out")
-
-
-def failed_on_network(results: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether every failing check that ran (not an unrunnable or timed-out one) has a tail reporting a network error
-    and no pytest FAILED/ERROR line naming a test: a test that failed is the work's failure, whatever else it printed."""
-    ran = [r for r in results if not r.get("passed") and r.get("outcome") not in _FAULT_OUTCOMES]
-    tails = [str(r.get("output_tail") or "") for r in ran]
-    return bool(ran) and all(is_network_error(t) and not _PYTEST_NODE_RE.search(t) for t in tails)
-
-
 def quarantine_reason(
     results: Sequence[Mapping[str, Any]],
     surfaces: Sequence[str] = (),
@@ -800,16 +787,13 @@ def quarantine_reason(
 ) -> str | None:
     if all_passed(results):
         return None
-    real_failures = [r for r in results if not r.get("passed") and r.get("outcome") not in _FAULT_OUTCOMES]
+    faults = ("unrunnable", "timed_out")
+    real_failures = [r for r in results if not r.get("passed") and r.get("outcome") not in faults]
     if not real_failures:
-        fault = next(r for r in results if r.get("outcome") in _FAULT_OUTCOMES)
+        fault = next(r for r in results if r.get("outcome") in faults)
         if fault.get("outcome") == "timed_out":
             return str(fault.get("error"))
         return f"{HARNESS_FAULT_PREFIX} check '{fault['name']}' could not run: {fault.get('error')}"
-    if failed_on_network(results):
-        said = _reason_detail(output_excerpt(str(real_failures[0].get("output_tail") or "")), real_failures[0].get("exit_code"))
-        return (f"{HARNESS_FAULT_PREFIX} check '{', '.join(r['name'] for r in real_failures)}' failed on a network error"
-                + (f": {said}" if said else ""))
     failing = [r for r in results if not r.get("passed")]
     tails = [str(r.get("output_tail") or "") for r in failing]
     # Each failing check's tail must hold pytest's whole summary block; otherwise a

@@ -280,16 +280,14 @@ def _host_of(row: Mapping[str, object]) -> str:
 def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]]) -> phase_pick.SmokeSeen:
     """A `smoke` step row as the worker reads it; a row with no reason says its verdict. A harness fault counts every
     harness fault of the phase at the same tip, in any run. A timed-out check counts every smoke row of the phase
-    with one on the row's host, in any run and at any tip. `network_fault` is read as recorded; an older row reads false."""
+    with one on the row's host, in any run and at any tip."""
     result = row.get("result_json")
     reason = str(result.get("reason") or "") if isinstance(result, Mapping) else ""
     faults = sum(1 for r in smokes if _fault(r) and r.get("subject_sha") == row.get("subject_sha")) if _fault(row) else 0
     host = _host_of(row)
     timeouts = sum(1 for r in smokes if _timed_out(r) and _host_of(r) == host) if host and _timed_out(row) else 0
-    network = isinstance(result, Mapping) and result.get("network_fault") is True
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
-                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts,
-                                network)
+                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts)
 
 
 @dataclass(frozen=True)
