@@ -290,6 +290,7 @@ def test_a_claim_by_a_lander_that_is_gone_is_released_on_the_next_pass_not_when_
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
     repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _in_flight(sandbox, repo, "app", "ship")
+    _in_flight(sandbox, repo, "app", "other")
     ended = subprocess.Popen(["true"])
     ended.wait()  # a pid that no process holds now
     ident = "initiative_land:ship"
@@ -300,6 +301,7 @@ def test_a_claim_by_a_lander_that_is_gone_is_released_on_the_next_pass_not_when_
     assert done.returncode == 0, done.stdout + done.stderr
     assert f"{ident}: released its claim: lander:{socket.gethostname()}:{ended.pid} is no longer running" in done.stdout, done.stdout
     assert _item(sandbox, ident)["claimed_by"] != f"lander:{socket.gethostname()}:{ended.pid}"
+    assert "is landing on" not in done.stdout, done.stdout  # the other land does not wait on the dead claim
 
 
 def test_an_operator_hold_releases_a_land_claim_through_the_same_path(sandbox, tmp_path):
