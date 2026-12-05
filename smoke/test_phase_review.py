@@ -9,14 +9,15 @@ adding `notes/<task>.txt`. The cases share it two to a test, since each run of t
 - a duplicated helper revised away in round 1, approved in round 2; then a task added to the approved phase, which the
   chair reopens, and whose new episode is reviewed afresh and quarantined in its first round for missing the goal;
 - reviewers that always revise, stopped after round 3 with the revision budget spent;
-- an initiative-review row queued beside the phase row, which a real `cox worker once` leaves unclaimed while the phase
-  row is ready or claimed and claims once it is finished.
+- the initiative review's row reopened by the chair beside a ready fix phase row, which it leaves `waiting` and
+  releases to `ready` once the fix row is finished (on `test_initiative_review.py`'s machine).
 """
 
 from __future__ import annotations
 
 from runner.scripted import TREE
 from smoke import plan
+from smoke import test_initiative_review as review
 from smoke import test_phase_lane as lanes
 from smoke.test_phase_lane import (
     APPROVE,
@@ -164,38 +165,50 @@ def test_a_duplicated_helper_is_revised_away_and_a_reopened_phase_is_reviewed_af
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
 
 
-QUEUE_REVIEW = (
-    "INSERT INTO phase_queue (initiative, phase, kind, repo, base_ref, branch, requires_json, state, outcome, reason, "
-    "band, seq, budget_usd, queued_at, ready_at, claimed_by, claim_epoch, run_id, claimed_at, heartbeat_at, "
-    "lease_until, attempts, updated_at, updated_by) SELECT initiative, 'initiative', 'initiative_review', repo, "
-    "base_ref, branch, requires_json, 'ready', '', '', band, seq, budget_usd, queued_at, ready_at, '', 0, '', '', '', "
-    "'', 0, updated_at, updated_by FROM phase_queue WHERE initiative = %s AND phase = %s"
-)
-LEASED = ("UPDATE phase_queue SET state = 'claimed', claimed_by = 'other-worker', claim_epoch = 1, attempts = 1, "
-          "lease_until = '2099-01-01T00:00:00Z' WHERE initiative = %s AND phase = %s")
-UNMEETABLE = "UPDATE phase_queue SET requires_json = '[\"os:none\"]' WHERE initiative = %s AND phase = %s"
+review_machine = review.review_machine  # the initiative review's machine, as a fixture of this module too
+
+FIX_FAILED = ("UPDATE phase_queue SET state = 'finished', outcome = 'failed', attempts = 3, lease_until = '', "
+              "reason = 'ran out' WHERE initiative = %s AND phase = 'fix'")
+FIX_FINISHED = ("UPDATE phase_queue SET state = 'finished', outcome = 'approved', lease_until = '' "
+                "WHERE initiative = %s AND phase = 'fix'")
+RELEASED = "the rows it waited behind are finished: it is ready to review"
 
 
-def _review_claim(sandbox) -> tuple:
-    """The initiative review's row: its state, who holds it and its claim epoch."""
-    return tuple(_owner(sandbox, "SELECT state, claimed_by, claim_epoch FROM phase_queue WHERE initiative = %s AND "
-                                 "phase = 'initiative'", args=(INITIATIVE,))[0][0])
+def test_the_chair_reopens_the_initiative_review_waiting_beside_a_ready_fix_and_releases_it_when_the_fix_finishes(
+        review_machine):
+    """The reopen rule on the real path: the review finished failed at the tip, the fix merged and moved the tip, then
+    the operator re-grounded the fix (`cox worker reopen`) before the chair's next pass. That pass reopens the review
+    through `review_changes` and the store's `reopen`: `waiting`, not `ready`, so no worker claims it beside the fix.
+    Once the fix row is finished the next pass releases it."""
+    sandbox, name, env, launchable, clone = review_machine
+    launchable.scripted({**review._plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=APPROVE,
+                                                fix_review_1=APPROVE),
+                         "build@fix": review._build("fix", "notes/fix.txt")})
+    review._phases_built_and_merged(sandbox, env, name, clone)
+    review._queued_review(sandbox)
+    out = review._claim_once(sandbox, env, name)
+    assert review._phase_row(sandbox, "initiative")["outcome"] == "failed", out
+    review._lander(sandbox)
+    fixed = review._fixed(sandbox, env, name, clone)
 
+    assert _owner(sandbox, FIX_FAILED, args=(review.INITIATIVE,))[0] == 1
+    reopened = sandbox.cox("worker", "reopen", f"{review.INITIATIVE}/fix", "--reason", "re-grounded", "--by", "smoke-op",
+                           cwd=sandbox.workspace)
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    assert review._phase_row(sandbox, "fix")["state"] == "ready"
 
-def test_the_initiative_review_is_not_claimed_by_a_real_worker_while_the_fix_phase_is_open(lane_machine):
-    """The claim hold on the real path: `cox worker once` claims through `store_phases.claim_next`. The fix row asks for
-    a capability no worker has, so it never runs; only its state changes, which is what holds the review. The claim
-    once the fix has finished is the store test's."""
-    sandbox, _, name, env, _, _ = lane_machine
-    where = (INITIATIVE, PHASE)
-    _owner(sandbox, QUEUE_REVIEW, args=where)
-    _owner(sandbox, UNMEETABLE, args=where)
-    for held, change in (("ready", None), ("claimed", LEASED)):
-        if change:
-            _owner(sandbox, change, args=where)
-        out = Worker(sandbox, env, "once", "--name", name).finished(timeout=120)
-        assert f"{name} claimed" not in out, (held, out)
-        assert _review_claim(sandbox) == ("ready", "", 0), (held, out)
+    out = review._tick(sandbox)
+    row = review._phase_row(sandbox, "initiative")
+    assert (row["state"], row["outcome"]) == ("waiting", ""), (out, row)
+    assert review._record(sandbox, review.INITIATIVE)["review_tip"]["tip"] == fixed
+
+    out = review._tick(sandbox)  # the fix is still ready: the review stays waiting
+    assert review._phase_row(sandbox, "initiative")["state"] == "waiting", out
+
+    assert _owner(sandbox, FIX_FINISHED, args=(review.INITIATIVE,))[0] == 1
+    out = review._tick(sandbox)
+    row = review._phase_row(sandbox, "initiative")
+    assert (row["state"], row["reason"]) == ("ready", RELEASED), (out, row)
 
 
 def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_with_the_lanes_own_clone(lane_machine):

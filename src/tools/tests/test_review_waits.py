@@ -20,13 +20,6 @@ def test_review_beside_an_open_sibling_of_another_initiative_is_not_held() -> No
     assert not phase_pick.review_held(REVIEW, [_sibling("ready", "other")])
 
 
-def test_choices_drops_a_held_review_row_and_keeps_it_once_the_fix_is_finished() -> None:
-    now = "2026-12-05T00:00:00Z"
-    review = {**REVIEW, "ready_at": now, "attempts": 0}
-    assert phase_pick.choices([review], [], 1, now, [_sibling("claimed")]) == []
-    assert phase_pick.choices([review], [], 1, now, [_sibling("finished")]) == [review]
-
-
 def _changes(sibling_state: str | None, fix_task: str = "approved") -> list[dict]:
     """The chair's changes for a waiting review: `sibling_state` is the fix's queue row, None when it has none yet."""
     merged = {"p1", "fix-1"} if fix_task == "approved" else {"p1"}
