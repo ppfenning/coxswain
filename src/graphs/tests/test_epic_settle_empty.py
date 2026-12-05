@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 
 import pytest
@@ -51,7 +52,9 @@ def test_a_patch_empty_build_whose_checks_pass_is_settled_as_dropped(repo, cart,
     assert store.conn.query_one(f"SELECT kind FROM attempts WHERE task_id = '{TASK}'") is None
 
 
-def test_a_patch_empty_build_with_no_store_row_whose_checks_pass_is_settled(repo, cart, tmp_path) -> None:
+def test_a_patch_empty_build_with_no_store_row_whose_checks_pass_is_settled_as_dropped_and_logs_the_reason(
+    repo, cart, tmp_path, caplog
+) -> None:
     store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
 
     class RowlessBuild(FailingBuild):
@@ -62,13 +65,17 @@ def test_a_patch_empty_build_with_no_store_row_whose_checks_pass_is_settled(repo
                 store.conn.execute("DELETE FROM work_items")
             return super().run(role=role, **kw)
 
-    result, _ = drive(
-        repo, cart, tmp_path, runner=RowlessBuild(EMPTY), work=_work(["true"]), store=store, run_id="epic-settle",
-        work_state="files",
-    )
+    with caplog.at_level(logging.INFO, logger="harness.epic"):
+        result, _ = drive(
+            repo, cart, tmp_path, runner=RowlessBuild(EMPTY), work=_work(["true"]), store=store, run_id="epic-settle",
+            work_state="files",
+        )
 
     assert not [q for q in result["quarantined"] if q["id"] == TASK]
     assert not [q for q in result["quarantined"] if "patch_empty" in q["reason"]]
+    assert _row(store)["state"] == "dropped"
+    assert f"settled {TASK} without a store row; reason: " in caplog.text
+    assert "verify-1" in caplog.text
 
 
 def test_settling_a_task_frees_the_tasks_that_needed_it(repo, cart, tmp_path) -> None:
@@ -134,3 +141,22 @@ def test_drop_task_with_a_reason_leaves_the_row_dropped_with_the_reason_and_free
     assert rows[TASK]["state"] == "dropped"
     assert rows[TASK]["extra"]["settled_reason"] == "verify-1 passed"
     assert rows["t3-cutover"]["needs"] == []
+
+
+def test_drop_task_with_a_reason_and_no_store_drops_the_file_and_the_item_and_logs_the_reason(tmp_path, caplog) -> None:
+    path = tmp_path / f"{TASK}.md"
+    path.write_text(f"---\nid: {TASK}\nstate: ready\nneeds: []\n---\n\nbody\n", encoding="utf-8")
+    items = [{"id": TASK, "phase": "p1-foundations", "state": "ready", "needs": [], "path": str(path)}]
+    ctx = epic.Ctx(
+        repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="epic-settle", date="2026-12-04", max_parallel=1,
+        ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
+        assume=None, fix_attempts=None, initiative_id="demo-initiative", default_ref="main",
+        store=None, work_state="files",
+    )
+
+    with caplog.at_level(logging.INFO, logger="harness.epic"):
+        assert drop_task(ctx, items, items[0], reason="verify-1 passed") is None
+
+    assert items[0]["state"] == "dropped"
+    assert "state: dropped" in path.read_text(encoding="utf-8")
+    assert f"settled {TASK} without a store row; reason: verify-1 passed" in caplog.text
