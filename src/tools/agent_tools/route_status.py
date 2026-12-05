@@ -9,7 +9,6 @@ from typing import Any
 
 from agent_tools import intake_queue, queue_rows, release_gate, run_store
 from agent_tools.intake_state import intake_group, intake_index
-from harness import phase_pick
 
 # Not core.landing.DEFAULT_LAND_AT ("ticket"): callers such as chair_read_docket and cli.py do not pass land_at yet, and
 # `task` keeps their needs as strict as before. The wiring task passes the resolved value explicitly.
@@ -707,11 +706,8 @@ def _initiative_summary(initiative_id: str, own_items: Sequence[Mapping[str, obj
     awaiting_merge = sum(1 for item in own_items if is_awaiting_merge(item))
     done_ids = {item["id"] for item in own_items if is_met_need(item, land_at=land_at)}
 
-    rows = [{"phase": o["id"], "state": o["state"], "merged": o.get("merged")} for o in own_items]
-
     def counts_ready(item: Mapping) -> bool:
-        held = phase_pick.review_held({"phase": item["id"]}, rows)
-        return _ready_unblocked(item, done_ids) and not _blockers_of(item, own_items) and not held
+        return _ready_unblocked(item, done_ids) and not _blockers_of(item, own_items)
 
     ready_phases = sorted({str(item["phase"]) for item in own_items if counts_ready(item)})
     if not ready_phases:
