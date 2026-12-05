@@ -82,8 +82,17 @@ def test_a_patch_empty_build_with_no_verify_commands_is_still_quarantined(repo, 
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "no_work"
-    # Deliberate: with no verify command nothing shows the branch satisfies the task, so the raw failure stands.
-    assert "patch_empty" in entry["reason"] and not entry["reason"].startswith("empty build:")
+    assert entry["reason"].startswith("empty build:")
+    assert "no verify command" in entry["reason"]
+    assert classify_cause(entry["kind"], entry["reason"]) == "ticket"
+
+
+def test_a_patch_empty_build_whose_check_cannot_run_is_quarantined_as_a_harness_fault(repo, cart, tmp_path) -> None:
+    result, _ = _drive(repo, cart, tmp_path, ["no-such-command-xyz"])
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["reason"].startswith("harness fault:")
+    assert classify_cause(entry["kind"], entry["reason"]) == "harness"
 
 
 @pytest.mark.parametrize("output", ["usage limit reached", "Not logged in"])

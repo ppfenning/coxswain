@@ -3,6 +3,7 @@ from harness.stale_base import (
     failing_check_reason,
     is_patch_empty,
     missing_paths,
+    no_verify_reason,
     settle_verdict,
     settled_reason,
     stale_base_reason,
@@ -101,6 +102,14 @@ def test_a_failing_row_is_failed():
 
 def test_no_check_rows_is_failed():
     assert settle_verdict([]) == "failed"
+
+
+def test_no_verify_reason_names_the_task_the_missing_verify_and_the_failure():
+    reason = no_verify_reason("t1", "node 'build' failed: patch_empty")
+    assert reason == (
+        "empty build: t1: the build produced no change and the task has no verify command "
+        "(node 'build' failed: patch_empty)"
+    )
 
 
 def test_settled_reason_names_the_task_and_the_passing_checks():

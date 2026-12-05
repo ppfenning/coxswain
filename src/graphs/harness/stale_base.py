@@ -73,6 +73,11 @@ def failing_check_reason(task: str, feedback: str) -> str:
     return f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the check fails on the branch as it stands:\n{feedback}"
 
 
+def no_verify_reason(task: str, failure: str) -> str:
+    """The quarantine reason for an empty build whose task has no verify command to show the branch satisfies it."""
+    return f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the task has no verify command ({failure})"
+
+
 # Must equal `harness.cause_rule._WRONG_REPOSITORY_PREFIX`, which imports nothing from here.
 WRONG_REPOSITORY_PREFIX = "wrong repository:"
 

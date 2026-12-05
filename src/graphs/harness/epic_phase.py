@@ -21,7 +21,7 @@ from harness.artifacts import scrub, tail_secrets
 from harness.base_check import stale_base_stop
 from harness.base_sync import fetch_origin, merge_in
 from harness.cause_rule import is_auth_failure
-from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_fault
+from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_fault, quarantine_reason
 from harness.digest import build_digest
 from harness.epic_batch import (
     build_batch,
@@ -152,6 +152,7 @@ from harness.resume import load_result, reusable
 from harness.stale_base import (
     failing_check_reason,
     is_patch_empty,
+    no_verify_reason,
     settle_verdict,
     settled_reason,
     stale_base_reason,
@@ -914,10 +915,10 @@ def run_phase_tasks(
                 wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
             )
             # A build with nothing to change whose own checks pass on the phase branch is settled, not quarantined.
-            # With no verify command, or no check row back, nothing shows the branch satisfies the task, so the raw
-            # `patch_empty` failure stands: deliberate, there is no check to name.
+            # A check that timed out or could not run is the host's fault: it is quarantined as a harness fault.
+            # A task with no verify command is quarantined naming that, not as a bare `patch_empty`.
             verify = verify_of(by_id, failed) if empty and not missing else []
-            check_reason: str | None = None
+            check_reason: str | None = no_verify_reason(failed, failure) if empty and not missing and not verify else None
             if verify:
                 _, rows = task_checks(
                     ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
@@ -930,7 +931,13 @@ def run_phase_tasks(
                         continue
                     epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
                 elif rows:
-                    check_reason = failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
+                    # `quarantine_reason` is a harness-fault string exactly when no check really failed.
+                    fault = quarantine_reason(rows)
+                    check_reason = (
+                        fault
+                        if fault is not None and is_harness_fault(fault)
+                        else failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
+                    )
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
