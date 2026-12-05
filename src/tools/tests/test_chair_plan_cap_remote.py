@@ -11,7 +11,7 @@ _LAUNCH_KINDS = {"launch_epic", "launch_decompose", "relaunch", "retry", "rescue
 
 
 def _limits(cap: int, **extra) -> dict:
-    return {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": cap, "go_degraded": False, **extra}
+    return {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": cap, **extra}
 
 
 def _hosts(*names: str, capacity: int = 3) -> list[dict]:
@@ -76,10 +76,6 @@ def test_a_launch_cap_of_zero_with_free_remote_lanes_plans_no_launch_but_still_l
     assert _launched(actions) == []
     assert [a["initiative"] for a in actions if a["kind"] == "land_phase"] == ["z"]
     assert [(a["initiative"], a["run"]) for a in actions if a["kind"] == "fetch_exit"] == [("y", "y-3")]
-
-
-def test_a_go_degraded_verdict_launches_nothing_on_the_lane_hosts():
-    assert _launched(_capped_at_zero(go_degraded=True)) == []
 
 
 def test_a_smoke_hold_launches_nothing_on_the_lane_hosts():

@@ -61,7 +61,7 @@ def _ctx(tmp_path: Path, landing: dict, parsed: list, *, levels: bool = False) -
     return Ctx(repo=tmp_path, cartridge={"landing_areas": landing}, runner=None, specs={}, run_id="r1",
                date="2026-11-20", max_parallel=1, ledger_path=tmp_path / "ledger", provider_profile="p",
                runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt", assume=None, fix_attempts=None,
-               initiative_id="i", default_ref="main", repo_checks=parsed, check_levels=levels)
+               initiative_id="i", default_ref="main", environ={}, repo_checks=parsed, check_levels=levels)
 
 
 # -- the old model, untouched -----------------------------------------------------------------------------------------
