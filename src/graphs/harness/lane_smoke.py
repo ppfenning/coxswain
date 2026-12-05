@@ -31,9 +31,10 @@ from itertools import dropwhile, pairwise
 from typing import Literal
 
 from harness.checks import DEFAULT_CHECK_TIMEOUT_S, check_timeout, is_harness_fault, quarantine_reason
+from harness.smoke_proof import smoke_command, smoke_files
 
-__all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "runs_whole_smoke", "scale_of",
-           "scale_timeouts", "skips_only", "suite_timeout_grants", "with_suite_timeout"]
+__all__ = ["SCALE_VAR", "Smoke", "named_smoke_checks", "outcome", "result_json", "reusable", "runs_whole_smoke",
+           "scale_of", "scale_timeouts", "skips_only", "suite_timeout_grants", "with_suite_timeout"]
 
 SCALE_VAR = "COX_SMOKE_TIMEOUT_SCALE"  # a worker's own factor on every phase smoke check's timeout
 _SCALE_LOW, _SCALE_HIGH = 1.0, 10.0
@@ -52,6 +53,20 @@ class Smoke:
     reason: str = ""
     harness_fault: bool = False
     reusable: bool = False
+
+
+NAMED_SMOKE_TIMEOUT_S = 900  # two named smoke files took 274 s together; the 600 s default leaves little slack
+
+
+def named_smoke_checks(level_checks: Sequence[Mapping[str, object]], *texts: str) -> list[dict[str, object]]:
+    """`level_checks`, then one `named-smoke` check running the `smoke/test_<name>.py` files `texts` name (the phase's
+    goal, each earlier round's reason and revision task). Nothing is added when no file is named or a level check
+    already runs that line, so a phase whose level gate lists nothing still smokes the files its review names."""
+    command = smoke_command(smoke_files(*texts))
+    own = [dict(check) for check in level_checks]
+    if command is None or any(check.get("cmd") == command for check in own):
+        return own
+    return [*own, {"name": "named-smoke", "cmd": command, "timeout": NAMED_SMOKE_TIMEOUT_S}]
 
 
 def skips_only(result: Mapping[str, object]) -> bool:

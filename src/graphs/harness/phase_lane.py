@@ -842,12 +842,18 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     worktree's is (`link_venv`), for `uv run` and `.venv/bin/...` lines. The gate lock is the shared checkout's, the
     one every lane and the lander of this repository take on this machine.
 
+    A smoke file the goal or an earlier round's reason or revision names runs as one more check (`named_smoke_checks`),
+    so a revise phase with no level gate still has a row for it.
+
     The lane runs it once every task has rolled up; L6 runs it again after each revision, with that round's number."""
     c, ctx = lane.claim, lane.ctx
     shared = lane.shared or ctx
-    checks = ctx.level_checks
-    cmds = [str(check.get("cmd") or "") for check in checks]
     started = lane.now()
+    with lane.store_lock:
+        rounds = review_loop.rounds_of(store_phases.review_rounds(lane.conn, c.initiative, c.phase))
+    named = [text for r in review_loop.episode(rounds) for text in (r.reason, str(r.revision.get("body") or ""))]
+    checks = lane_smoke.named_smoke_checks(ctx.level_checks, lane.goal, *named)  # the files the goal or a review names
+    cmds = [str(check.get("cmd") or "") for check in checks]
     with lane.store_lock:
         prior = lane_smoke.reusable(store_phases.smoke_rows(lane.conn, c.initiative, c.phase), tip, cmds, c.worker)
     results: list[dict[str, object]] = []

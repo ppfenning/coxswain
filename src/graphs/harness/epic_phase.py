@@ -682,9 +682,8 @@ def run_phase_tasks(
     ]
 
     by_id = {str(item["id"]): amended.get(str(item["id"]), item) for item in items}
-    goal = phase_goal(initiative, phase)
     if hasattr(ctx.runner, "verify_by_task"):
-        ctx.runner.verify_by_task = {**ctx.runner.verify_by_task, **{t: verify_of(by_id, t, goal) for t in by_id}}
+        ctx.runner.verify_by_task = {**ctx.runner.verify_by_task, **{t: verify_of(by_id, t) for t in by_id}}
     results: list[dict[str, object]] = []
 
     # Resume: a task whose earlier run already produced an approved patch is
@@ -994,8 +993,8 @@ def run_phase_tasks(
             )
             continue
 
-        build = build_task(ctx, phase=phase, task=task, result=result, verify=verify_of(by_id, task, goal))
-        final, build = refix_task(ctx, by_id, phase=phase, task=task, result=result, build=build, goal=goal)
+        build = build_task(ctx, phase=phase, task=task, result=result, verify=verify_of(by_id, task))
+        final, build = refix_task(ctx, by_id, phase=phase, task=task, result=result, build=build)
         build["result"] = final
         built[task] = build
         if "checks" in build:

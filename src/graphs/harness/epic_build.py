@@ -16,7 +16,7 @@ from core import workstore
 from core.jsontypes import is_dict, is_mapping
 from graphs.delivery.budget_estimate import estimate_budget
 from graphs.delivery.lifecycle_propose import DEFAULT_FIX_ATTEMPTS
-from harness import lane_smoke, pool_edge, smoke_proof, warm_pool
+from harness import lane_smoke, pool_edge, warm_pool
 from harness.check_deps import load_dep_map
 from harness.check_gate import repo_gate_lock
 from harness.check_reuse import run_checks_reusing
@@ -538,11 +538,7 @@ def _build_task_checked(
     if verify:
         ran = run_checks(worktree, [{"name": str(i), "cmd": cmd} for i, cmd in enumerate(verify, 1)], env=env)
         record["verify"] = ran
-        rows = checks_evidence(ran, prefix="verify", always_tail=True)
-        record["evidence"].extend(
-            {**row, "check": "phase smoke"} if smoke_proof.is_smoke_command(cmd) else dict(row)
-            for row, cmd in zip(rows, verify, strict=True)
-        )
+        record["evidence"].extend(dict(row) for row in checks_evidence(ran, prefix="verify", always_tail=True))
     return record
 
 
@@ -573,24 +569,8 @@ def task_checks(
         drop_lane(ctx, phase, label)
 
 
-def verify_of(
-    by_id: Mapping[str, Mapping[str, object]], task: str, goal: str = "", review_text: str = ""
-) -> list[str]:
-    """The task's own `verify` commands, then one pytest line over the smoke files its goal, body or review name.
-
-    The line is left off when the ticket's list already holds it. The lane runs it because the builder's sandbox cannot."""
-    item = as_mapping(by_id.get(task))
-    own = [str(c) for c in as_list(item.get("verify"))]
-    command = smoke_proof.smoke_command(smoke_proof.smoke_files(goal, str(item.get("body") or ""), review_text))
-    return [*own, command] if command is not None and command not in own else own
-
-
-def review_text_of(result: Mapping[str, object]) -> str:
-    """What a saved result's review said: its rationale, each finding's detail and every missing item."""
-    review = as_mapping(result.get("review"))
-    findings = [str(as_mapping(f).get("detail") or "") for f in as_list(review.get("findings"))]
-    missing = [str(m) for m in [*as_list(review.get("missing")), *as_list(as_mapping(result.get("handoff")).get("missing"))]]
-    return "\n".join([str(review.get("rationale") or ""), *findings, *missing])
+def verify_of(by_id: Mapping[str, Mapping[str, object]], task: str) -> list[str]:
+    return [str(c) for c in as_list(as_mapping(by_id.get(task)).get("verify"))]
 
 
 _BUDGET_HISTORY_DAYS = 30
@@ -740,7 +720,6 @@ def refix_task(
     task: str,
     result: dict[str, object],
     build: BuildRecord,
-    goal: str = "",
 ) -> tuple[dict[str, object], BuildRecord]:
     """Send an approved build whose checks failed back through the fix loop, while attempts remain.
 
@@ -809,7 +788,6 @@ def refix_task(
                 # Not saved as the task's result, but its plan, build and reviews ran: they are this run's steps.
                 record_steps(ctx, retried[0], phase=phase, task=task)
             break
-        reviewed = review_text_of(result)  # the round just sent back: a smoke file only its review names is run too
         result = retried[0]
         result.setdefault("initiative", ctx.initiative_id)
         result.setdefault("phase", phase)
@@ -821,9 +799,7 @@ def refix_task(
         _release_task(ctx, phase, task)
         drop_lane(ctx, phase, task)
         git_in("-C", str(ctx.repo), "branch", "-D", ctx.scratch_branch(task))
-        build = build_task(
-            ctx, phase=phase, task=task, result=result, verify=verify_of(by_id, task, goal, reviewed)
-        )
+        build = build_task(ctx, phase=phase, task=task, result=result, verify=verify_of(by_id, task))
         build["evidence"].append(
             {"check": "fix loop re-entry", "output": f"revise after {names}: attempts spent {spent:g} of {limit + 1}"}
         )

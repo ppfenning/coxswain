@@ -197,6 +197,28 @@ def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_wit
     assert sandbox.git(repo.path, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
+def test_a_smoke_file_a_review_names_is_run_at_the_revisions_tip_and_its_check_is_the_smoke_row(lane_machine):
+    """Round 1's rationale names `smoke/test_named.py`, a file the phase holds. Round 1's smoke ran only the level gate;
+    round 2's smoke, at the revision's tip, also runs that file, whose check is in the `smoke` row the review reads."""
+    sandbox, _, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=None)
+    _with_file(answers, "t1", "lib/helper.py", HELPER)
+    _with_file(answers, "t2", "lib/copy.py", HELPER)
+    _with_file(answers, "t3", "smoke/test_named.py", "def test_named():\n    assert True\n")
+    answers[f"build@{PHASE}-rev-1"] = _build(DELETE_COPY, ["lib/copy.py"])
+    answers[f"review_phase@{PHASE}-review-1"] = {**REVISE, "rationale": "run smoke/test_named.py at the tip"}
+    answers[f"review_phase@{PHASE}-review-2"] = APPROVE
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    run_id = _row(sandbox)["run_id"]
+    assert "finished approved: the phase review approved it in round 2" in out, (out, _run_log(sandbox, run_id))
+    named = "python -m pytest smoke/test_named.py"
+    cmds = {step: _owner(sandbox, "SELECT result_json->'cmds' FROM step_results WHERE run_id = %s AND step = %s",
+                         args=(run_id, step))[0][0][0] for step in ("phase/smoke/1", "phase/smoke/2")}
+    assert named not in cmds["phase/smoke/1"] and named in cmds["phase/smoke/2"], cmds
+
+
 def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_budget_spent(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=REVISE)  # every round: revise

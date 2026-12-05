@@ -69,6 +69,13 @@ def test_arbitration_may_not_price_an_unwired_or_mocked_change_into_an_approve()
     assert "These are not risks you may price into an approve" in bodies()["arbitrate"]
 
 
+def test_the_phase_review_reads_the_lanes_smoke_row_and_never_asks_the_builder_for_a_run():
+    path = PLUGIN_ROOT / "local-skills" / "skills" / "review-phase" / "SKILL.md"
+    text = " ".join(path.read_text(encoding="utf-8").split())
+    assert "Never ask the builder to quote a smoke run" in text
+    assert "ask for a lane rerun instead" in text
+
+
 def test_phase_validation_answers_in_its_own_schema():
     rules = section(bodies()["validate_phase"])
     assert "`goal_met: false`, with the helper and the wiring it lacks named in `missing`" in rules

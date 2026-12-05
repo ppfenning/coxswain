@@ -46,7 +46,10 @@ _PHASE_VERDICTS = {"approve": "approve", "revise": "revise"}  # anything else qu
 
 QUESTIONS = (
     "Review the whole phase, not one task: the diff below is its branch against its base, every task and revision "
-    "together. Answer two questions, and name the file that proves each answer.\n"
+    "together. The lane has run the smoke files the goal or an earlier round names at this tip, and its result is the "
+    "phase smoke evidence; never ask the builder to quote a smoke run, since its sandbox cannot run one. When a named "
+    "file's row is missing or failed, ask for a lane rerun. Answer two questions, and name the file that proves each "
+    "answer.\n"
     "1. Does the phase meet its goal? Judge against the goal, not the task list: tasks that each passed their own "
     "checks can still not add up, and 'every task finished' is not the goal being met.\n"
     "2. Does it carry fat? Code the goal does not need: a helper written twice, a function or module nothing the "
