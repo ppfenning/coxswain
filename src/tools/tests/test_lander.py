@@ -807,3 +807,26 @@ def test_with_the_default_batch_size_lands_stay_one_at_a_time(world: World) -> N
     _assembled(world, "b", "b.txt")
     lander.run_once(world.ports)
     assert world.forge.merges == [("init/a", "main", "squash")] and world.record("b")["state"] == "assembled"
+
+
+MERGE_P2 = {"id": "phase_merge:ship:p2", "kind": "phase_merge", "initiative": "ship", "phase": "p2"}
+
+
+def test_a_phase_merge_whose_every_task_is_dropped_is_dead() -> None:
+    tasks = [{"id": "t1", "phase": "p1", "state": "approved"}, {"id": "t2", "phase": "p2", "state": "dropped"},
+             {"id": "t3", "phase": "p2", "state": "dropped"}]
+    assert lander.dead_phase(MERGE_P2, tasks) is True
+
+
+def test_a_phase_merge_with_one_live_task_is_not_dead() -> None:
+    tasks = [{"id": "t2", "phase": "p2", "state": "dropped"}, {"id": "t3", "phase": "p2", "state": "approved"}]
+    assert lander.dead_phase(MERGE_P2, tasks) is False
+
+
+def test_a_phase_merge_whose_phase_has_no_tasks_is_not_dead() -> None:
+    assert lander.dead_phase(MERGE_P2, [{"id": "t1", "phase": "p1", "state": "dropped"}]) is False
+
+
+def test_an_initiative_land_is_never_a_dead_phase() -> None:
+    land = {"id": "initiative_land:ship", "kind": "initiative_land", "initiative": "ship", "phase": ""}
+    assert lander.dead_phase(land, [{"id": "t1", "phase": "", "state": "dropped"}]) is False
