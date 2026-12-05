@@ -1,20 +1,14 @@
-# The ticket gate mirrors the CI `checks` job (and the four suites of its `unit` job), so the unwired check sees the
-# final diff against main before a PR opens, not first in CI. The self-hosted runner still runs the same suites as the
-# required test job, so a land waits on CI (`land_checks: ci`). Task checks (.agent-checks) run narrowed to the tests a
+# The ticket gate mirrors the CI `checks` job, so the unwired check sees the final diff against main before a PR
+# opens, not first in CI. The self-hosted runner still runs the same suites as the required test job, so a land waits
+# on CI (`land_checks: ci`). Task checks (.agent-checks) run narrowed to the tests a
 # patch can affect (Pat, 2026-11-10: "only testing what is touched, then leave tests to CI for initiative level PRs").
 # The three check levels live in .agent-checks, not here: its task lines, its `# level: phase` smoke (the phase lane's
 # level gate, run once per phase) and its `# level: initiative` full suite. The old model reads them as one flat list,
 # as before levels. This overlay adds no `level_checks`; `tests/test_repo_gates.py` keeps `ticket_checks` equal to CI.
 landing_areas:
   land_checks: ci
-  # Each cmd is a CI run step written to run from the repository root: a working-directory becomes a `cd` first, CI's
-  # base_ref expression becomes `main` (so the unwired line diffs against origin/main), and a step's env becomes a
-  # prefix. Left out: the two smoke steps and the bare install step, which need the job's Postgres service, the runner
-  # temp directory or a docker forge. Smoke still runs per task from .agent-checks. The four pytest suites carry a
-  # 1800 s timeout, as their `# level: initiative` lines in .agent-checks do, since the runner's default is 600 s.
-  # Those lines differ from the pytest cmds here by the `COX_EXTRAS_GUARD=unit uv run` prefix, and the gate keeps both
-  # because it de-duplicates on exact cmd text. This is deliberate: .agent-checks is the old model's flat list, and
-  # this overlay is the new model's mirror of CI.
+  # Each cmd is a CI run step of the `checks` job written to run from the repository root: CI's base_ref expression
+  # becomes `main` (so the unwired line diffs against origin/main) and a step's env becomes a prefix.
   ticket_checks:
     - name: unwired
       cmd: uv run python .github/check_unwired.py --base origin/main
@@ -28,15 +22,3 @@ landing_areas:
       cmd: python .github/check_clean.py . --require-names
     - name: docs build
       cmd: uv run mkdocs build --strict
-    - name: pytest root
-      cmd: COX_EXTRAS_GUARD=unit uv run pytest -q -n auto
-      timeout: 1800
-    - name: pytest tools
-      cmd: cd src/tools && COX_EXTRAS_GUARD=unit uv run pytest -q -n auto
-      timeout: 1800
-    - name: pytest graphs
-      cmd: cd src/graphs && COX_EXTRAS_GUARD=unit uv run pytest -q -n auto
-      timeout: 1800
-    - name: pytest cartridges
-      cmd: cd src/cartridges && COX_EXTRAS_GUARD=unit uv run pytest -q -n auto
-      timeout: 1800

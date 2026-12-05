@@ -1,6 +1,6 @@
 """The repo's own overlay leaves the full suite to CI: task checks run narrowed, the phase level runs the smoke once,
 the overlay adds no level list (the levels are `.agent-checks` sections), and its ticket gate mirrors CI's `checks` job
-and `unit` suites so the unwired check sees the final diff before a PR opens."""
+so the unwired check sees the final diff before a PR opens."""
 
 import re
 import tomllib
@@ -121,79 +121,45 @@ def test_ci_gates_every_suite_and_both_smoke_parts():
     assert "uv run pytest -q -rs -m forge smoke" in runs
 
 
-# The ticket gate mirrors CI: every run step of the jobs the required `test` check needs becomes a ticket_checks cmd.
-# The three steps that need the job's Postgres service, the runner temp directory or a docker forge are exempt, and
-# smoke still runs per task from .agent-checks. A `uv sync` step is setup for the job, not a check, and is skipped by
-# its own rule, not by an exemption.
-CI_EXEMPT_STEPS = frozenset({"bare install (no extras)", "smoke", "smoke (forge)"})
+# The ticket gate mirrors CI's `checks` job: every run step of that job becomes a ticket_checks cmd. A `uv sync` step
+# is setup for the job, not a check, and is skipped.
 BASE_REF_ARG = re.compile(r"\"?origin/\$\{\{ github\.base_ref \|\| 'main' \}\}\"?")
 
 
-def normalised_ci_cmd(run: str, working_directory: str | None, env: dict[str, str]) -> str:
+def normalised_ci_cmd(run: str, env: dict[str, str]) -> str:
     """A CI run step as a root-relative command: base_ref expression to origin/main, `--require-names` on the clean
-    step, non-secret step env as a prefix, then a working-directory as a `cd` prefix."""
+    step, non-secret step env as a prefix."""
     cmd = BASE_REF_ARG.sub("origin/main", run.strip())
     if "check_clean.py" in cmd and "--require-names" not in cmd:
         cmd = f"{cmd} --require-names"
     prefix = " ".join(f"{key}={value}" for key, value in env.items() if "${{" not in str(value))
-    cmd = f"{prefix} {cmd}" if prefix else cmd
-    directory = (working_directory or ".").strip()
-    return cmd if directory == "." else f"cd {directory} && {cmd}"
+    return f"{prefix} {cmd}" if prefix else cmd
 
 
 def ci_ticket_cmds(ci: dict) -> list[str]:
-    """The normalised run steps of the gated jobs in CI's order: a matrix job once per row, exempt names and
-    `uv sync` setup left out."""
-    cmds: list[str] = []
-    for job in gated_jobs(ci).values():
-        rows = job.get("strategy", {}).get("matrix", {}).get("include") or [{}]
-        for row in rows:
-            for step in job["steps"]:
-                run = step.get("run")
-                if run is None or step.get("name") in CI_EXEMPT_STEPS or str(run).startswith("uv sync"):
-                    continue
-                directory = str(step.get("working-directory", "."))
-                for key, value in row.items():
-                    directory = directory.replace("${{ matrix." + key + " }}", str(value))
-                cmds.append(normalised_ci_cmd(str(run), directory, dict(step.get("env") or {})))
-    return cmds
+    """The normalised run steps of CI's `checks` job in order, `uv sync` setup left out."""
+    return [normalised_ci_cmd(str(step["run"]), dict(step.get("env") or {}))
+            for step in ci["jobs"]["checks"]["steps"]
+            if step.get("run") is not None and not str(step["run"]).startswith("uv sync")]
 
 
 def test_normalised_ci_cmd_rewrites_a_step_into_a_root_command():
     base = "uv run python .github/check_unwired.py --base \"origin/${{ github.base_ref || 'main' }}\""
-    assert normalised_ci_cmd(base, None, {}) == "uv run python .github/check_unwired.py --base origin/main"
-    assert normalised_ci_cmd("uv run pytest -q", "src/tools", {}) == "cd src/tools && uv run pytest -q"
-    assert normalised_ci_cmd("uv run pytest -q", ".", {}) == "uv run pytest -q"
-    assert normalised_ci_cmd("uv run types", None, {"COX_TYPES_REQUIRED": "1"}) == "COX_TYPES_REQUIRED=1 uv run types"
-    assert normalised_ci_cmd("uv run pytest -q", "src/graphs", {"COX_EXTRAS_GUARD": "unit"}) == (
-        "cd src/graphs && COX_EXTRAS_GUARD=unit uv run pytest -q")
+    assert normalised_ci_cmd(base, {}) == "uv run python .github/check_unwired.py --base origin/main"
+    assert normalised_ci_cmd("uv run types", {"COX_TYPES_REQUIRED": "1"}) == "COX_TYPES_REQUIRED=1 uv run types"
     secret = {"COXSWAIN_CLEAN_DENY": "${{ secrets.COXSWAIN_CLEAN_DENY }}"}
-    assert normalised_ci_cmd("python .github/check_clean.py .", None, secret) == CLEAN_LINE
-
-
-def test_ci_ticket_cmds_expands_a_matrix_and_skips_exempt_steps_and_setup():
-    ci = {"jobs": {"test": {"needs": ["unit"]}, "unit": {
-        "strategy": {"matrix": {"include": [{"dir": "."}, {"dir": "src/x"}]}},
-        "steps": [{"uses": "actions/checkout@v4"}, {"run": "uv sync --group dev"},
-                  {"name": "smoke", "run": "uv run pytest smoke"},
-                  {"run": "uv run pytest -q", "working-directory": "${{ matrix.dir }}"}]}}}
-    assert ci_ticket_cmds(ci) == ["uv run pytest -q", "cd src/x && uv run pytest -q"]
+    assert normalised_ci_cmd("python .github/check_clean.py .", secret) == CLEAN_LINE
 
 
 def test_the_ticket_gate_runs_every_ci_check_step():
-    """A run step of the gated jobs, other than the three exemptions, with no ticket_checks cmd fails here."""
-    ci = ci_workflow()
-    steps = {step.get("name") for job in gated_jobs(ci).values() for step in job["steps"]}
-    assert steps >= CI_EXEMPT_STEPS  # a renamed step cannot slip out of the exemptions unseen
+    """A run step of the `checks` job with no ticket_checks cmd fails here."""
     listed = overlay()["landing_areas"]["ticket_checks"]
     names = [entry["name"] for entry in listed]
     assert len(names) == len(set(names))
-    wanted = ci_ticket_cmds(ci)
+    wanted = ci_ticket_cmds(ci_workflow())
     assert wanted != []
     have = [entry["cmd"] for entry in listed]
     assert [cmd for cmd in wanted if cmd not in have] == []
-    # the whole suites outrun the runner's 600 s default, as `.agent-checks` says of the same lines
-    assert [entry["name"] for entry in listed if "pytest" in entry["cmd"] and entry.get("timeout") != 1800] == []
 
 
 def test_the_typed_core_is_strict():
