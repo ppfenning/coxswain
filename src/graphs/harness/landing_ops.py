@@ -358,7 +358,7 @@ def bring_integrate_up(repo: Path | str, *, initiative: str, integrate: str, bra
 
 def integrate_base(
     repo: Path | str, *, initiative: str, integrate: str, branch: str, parent: str, parent_ref: str,
-    paths: Sequence[str], publish: Callable[[str], tuple[bool, str]] | None,
+    paths: Sequence[str], publish: Callable[[str], tuple[bool, str]] | None = None,
 ) -> tuple[list[str] | None, str]:
     """Edge. Make the `integrate` branch hold the conflicted merge of the parent: (the conflicted paths, "") or (None, why it holds).
 

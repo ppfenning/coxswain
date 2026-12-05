@@ -168,6 +168,25 @@ def test_an_integrate_phase_that_keeps_both_sides_of_a_two_sided_conflict_merges
     assert sorted(git("show", f"{INIT}:t1-probe.txt", cwd=repo).splitlines()) == ["main wrote this too", "ok"]
 
 
+def test_an_integrate_phase_that_leaves_the_markers_in_place_is_not_merged_and_names_the_lines(repo, cart, tmp_path) -> None:  # noqa: F811
+    store = _store()
+    first, second = _first_then()
+    _accept_any_text(repo)
+    drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
+    before = git("rev-parse", INIT, cwd=repo)
+    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+
+    runner = Resolves(repo, {"t2-bench": new_file_patch("t2-bench.txt")}, rewrite=lambda lines: [*lines, "a line after the markers"])
+    result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second, runner=runner)
+
+    by = {p["phase"]: p for p in result["phases"]}
+    integrate = by["integrate"]
+    assert integrate["status"] == "partial" and integrate["totals"]["quarantined"] == 1, repr(integrate)
+    assert "nothing was merged" in integrate["reason"] and not integrate.get("initiative_merge"), repr(integrate)
+    assert git("rev-parse", INIT, cwd=repo) == before, "the initiative branch did not move"
+    assert not is_ancestor(repo, INTEGRATE, INIT), "the phase stays unmerged on its branch"
+
+
 def test_a_conflict_while_its_integrate_task_is_still_open_files_no_second_one(repo, cart, tmp_path) -> None:  # noqa: F811
     store = _store()
     first, second = _first_then()

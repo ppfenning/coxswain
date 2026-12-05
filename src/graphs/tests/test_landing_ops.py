@@ -361,7 +361,7 @@ def test_integrate_base_names_the_conflict_and_holds_when_none_is_left(repo):  #
     def base(paths):
         return ops.integrate_base(
             repo, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="main",
-            paths=paths, publish=None,
+            paths=paths,
         )
 
     assert base([]) == (["shared.txt"], ""), "no paths given: the ones the conflicted merge marked are named"
@@ -378,7 +378,7 @@ def test_integrate_base_names_every_path_the_merge_marked_even_when_the_caller_k
     commit(repo, "main", "other.txt", "one\nTWO from the parent\nthree\n")
     found = ops.integrate_base(
         repo, initiative="i", integrate="epic/i/integrate", branch="init/i", parent="main", parent_ref="main",
-        paths=["other.txt"], publish=None,
+        paths=["other.txt"],
     )
     assert found == (["other.txt", "shared.txt"], "")
 
