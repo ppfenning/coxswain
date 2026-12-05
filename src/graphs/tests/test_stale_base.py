@@ -143,9 +143,28 @@ def test_a_docstring_naming_the_words_is_not_registration():
     assert missing_commands(["cox worker service"], lines) == ("cox worker service",)
 
 
-def test_quoted_words_on_separate_lines_are_registration():
-    lines = _in("cli.py", "'worker'", '"service"', '"install"')
+def test_parser_calls_on_separate_lines_are_registration():
+    lines = _in("cli.py", "add_parser('worker')", 'add_parser("service")', 'add_parser("install")')
     assert missing_commands(["cox worker service install"], lines) == ()
+
+
+def _smoke_units_file() -> list[tuple[str, int, str]]:
+    """The shape of a smoke test that drives the chair's own `service` command and asserts a worker's argv list."""
+    argv = _in(
+        "smoke/test_units.py",
+        'assert agent["ProgramArguments"][-7:] == ["worker", "--kind", kind, "--label", "chair", "--profile", str(profile)]',
+        start=133,
+    )
+    call = _in(
+        "smoke/test_units.py",
+        'status = _cox(install, env, home, "chair", "service", "--install", "--queues", "--label", "chair")',
+        start=149,
+    )
+    return [*argv, *call]
+
+
+def test_quoted_words_in_an_argv_list_and_a_call_are_not_registration():
+    assert missing_commands(["cox worker service"], _smoke_units_file()) == ("cox worker service",)
 
 
 STORE_CLI = _in(

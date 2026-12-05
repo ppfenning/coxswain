@@ -669,8 +669,14 @@ class StaleBaseMissing(NamedTuple):
     absent_upstream: tuple[str, ...] = ()
 
 
-# Prose names a command without defining it, so docs, markdown and tests never make a command read as present.
-_NOT_CODE = (":(exclude)docs", ":(exclude,glob)**/tests/**", ":(exclude,glob)**/*.md")
+# Prose names a command without defining it, so docs, markdown, smoke and tests never make a command read as present.
+_NOT_CODE = (
+    ":(exclude)docs",
+    ":(exclude)smoke",
+    ":(exclude,glob)**/tests/**",
+    ":(exclude,glob)**/test_*.py",
+    ":(exclude,glob)**/*.md",
+)
 
 
 def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:

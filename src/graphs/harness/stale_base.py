@@ -116,25 +116,37 @@ def used_commands(body: str) -> tuple[str, ...]:
     return tuple(sorted(used))
 
 
-def _word_pattern(word: str) -> re.Pattern[str]:
-    return re.compile(rf"""(?<![\w-])["']{re.escape(word)}["'](?![\w-])""")
+_QUOTE = r"""["']"""
 
 
-# Lines a command's next word may sit after the previous one. In the real CLI table the worker group is at line 1110
-# and its commands end near 1145; the chair group's `"service"` at 1226 is 52 lines past the nearest `"worker"` (1174).
+def _registration_pattern(word: str, parent: str | None) -> re.Pattern[str]:
+    """A line that registers `word` as a command: an `add_parser("<word>")` call, a `name="<word>"` group, or a table row.
+
+    A row names its parent next to it, `"<word>", "<parent>"`. The first word of a command has no parent, so a row
+    that lists it as the parent of some child, `"<child>", "<word>"`, registers it. A quoted word in an argv list or
+    an assertion matches none of these.
+    """
+    quoted = f"{_QUOTE}{re.escape(word)}{_QUOTE}"
+    call = rf"(?:add_parser\(\s*|\bname\s*=\s*){quoted}"
+    row = rf"{quoted}\s*,\s*{_QUOTE}{re.escape(parent)}{_QUOTE}" if parent else rf"{_QUOTE}[\w-]+{_QUOTE}\s*,\s*{quoted}"
+    return re.compile(rf"(?<![\w-])(?:{call}|{row})(?![\w-])")
+
+
+# Lines a command's next word may sit after the previous one. Words registered further apart than this belong to
+# unrelated registrations that happen to share a table.
 _REGISTRATION_WINDOW = 40
 
 
 def _file_holds(words: Sequence[str], lines: Iterable[tuple[int, str]]) -> bool:
-    """True when each word is a quoted literal, on or within `_REGISTRATION_WINDOW` lines after the previous word's.
+    """True when each word is registered on or within `_REGISTRATION_WINDOW` lines after the previous word's line.
 
-    Only a quoted word is registration evidence; the same word in prose or a docstring does not count. Words far
-    apart are unrelated registrations that happen to share a file.
+    Only a registration form counts (see `_registration_pattern`); the same word in prose, a docstring, an argv list
+    or an assertion does not.
     """
     rows = tuple(lines)
     reach: tuple[int, ...] | None = None
-    for word in words:
-        pattern = _word_pattern(word)
+    for index, word in enumerate(words):
+        pattern = _registration_pattern(word, words[index - 1] if index else None)
         hits = tuple(n for n, text in rows if pattern.search(text))
         reach = tuple(n for n in hits if reach is None or any(0 <= n - p <= _REGISTRATION_WINDOW for p in reach))
         if not reach:
@@ -145,9 +157,9 @@ def _file_holds(words: Sequence[str], lines: Iterable[tuple[int, str]]) -> bool:
 def missing_commands(phrases: Iterable[str], lines: Iterable[tuple[str, int, str]]) -> tuple[str, ...]:
     """The phrases no file holds. `lines` are (path, line number, text) triples.
 
-    A file holds a phrase when it has every word after the program name as a quoted string literal, in order, each
-    within a short window of the one before; prose and docstrings do not count. Nested commands are registered on
-    nearby lines (`add_parser("host")`, then `add_parser("beat")`).
+    A file holds a phrase when it registers every word after the program name, in order, each within a short window
+    of the one before; prose, docstrings and quoted words in argv lists do not count. Nested commands are registered
+    on nearby lines (`add_parser("host")`, then `add_parser("beat")`).
     """
     by_file: dict[str, list[tuple[int, str]]] = {}
     for path, number, text in lines:
