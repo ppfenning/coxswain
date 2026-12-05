@@ -92,6 +92,23 @@ def test_shipped_cartridges_resolve_no_character_list_seat_context(team: str) ->
             assert not spread, f"seat {seat} context is a list of characters: {value!r}"
 
 
+def _shippable_teams() -> list:
+    # `base` leaves required roles unbound and cannot resolve alone, so it is
+    # covered through the shipped cartridges that extend it.
+    # `example-team` binds `example-skills:*`, which no shipped plugin root
+    # provides, so it cannot load here for a reason unrelated to `cast`.
+    shipped = REPO / "cartridges"
+    names = sorted(d.name for d in shipped.iterdir() if (d / "cartridge.yaml").is_file() and d.name != "base")
+    skip = pytest.mark.skip(reason="binds example-skills:* which no shipped skills root provides")
+    return [pytest.param(n, marks=skip) if n == "example-team" else n for n in names]
+
+
+@pytest.mark.parametrize("team", _shippable_teams())
+def test_shipped_cartridges_resolve_with_no_deprecations(team: str) -> None:
+    resolved = load(team, REPO / "cartridges", skill_index=index_from_roots([REPO / "skills-plugins"]))
+    assert resolved["deprecations"] == []
+
+
 def test_write_kinds_deep_merge_rather_than_replace(cartridges: Path, skill_index) -> None:
     resolved = load("acme", cartridges, skill_index=skill_index)
     kind = resolved["write_kinds"]["ticket_create"]
