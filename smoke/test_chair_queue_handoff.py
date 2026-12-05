@@ -245,9 +245,6 @@ def _chair_session(sandbox, timeout: float = 120) -> str:
 def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock_under_its_held_lease(logged_in_launchable):
     launchable = logged_in_launchable
     sandbox = launchable.sandbox
-    # The launch is placed on this machine, so its login is seeded ok in the store row placement reads, not probed.
-    seeded = _host_rows(sandbox).get(socket.gethostname())
-    assert seeded is not None and seeded["versions_json"].get("login_ok") is True, f"host row not seeded login ok: {seeded}"
     _decompose_ready(launchable)
     _queue(_profile(sandbox), "decompose, launch")
     text = plan.work_item_text({"title": "A new idea", "repo": "app"}, "Build the new idea.")
@@ -269,6 +266,9 @@ def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock
     why = worker.stdout + worker.stderr + "\n--- rows ---\n" + json.dumps(rows, default=str) + "\n--- tick ---\n" + out
     assert worker.returncode == 0, why
     assert "1x launch_decompose done" in worker.stdout, why
+    # Read after the launch: no probe or beat replaced the seeded login the placement read.
+    seeded = _host_rows(sandbox).get(socket.gethostname())
+    assert seeded is not None and seeded["versions_json"].get("login_ok") is True, f"host row lost its seeded login ok: {seeded}\n{why}"
     assert [(r[0], r[2]) for r in rows] == [(1, "done")], why  # once, under the worker's first epoch
     # The loop guard met the tick's live lock and let the launch past on the worker's lease, not on an idle lock.
     assert f"decompose launch under chair:launch at epoch 1, beside {session}'s live loop" in rows[0][3], why
