@@ -11,7 +11,9 @@ import harness.epic as epic
 import harness.store_read as read
 import harness.store_work_state as sws
 from harness import work_mirror
-from harness.epic_batch import surviving_branch_reason
+from harness.epic_batch import MERGE_STAGE_REASON, surviving_branch_reason
+from harness.fault_text import SURVIVING_BRANCH_CAUSE
+from harness.store_phases import run_attempt_rows as read_run_attempts
 from harness.store_write import Store
 
 INITIATIVE = "i1"
@@ -152,17 +154,22 @@ def _attempt_causes(ctx) -> list[str]:
     return [r[0] for r in rows]
 
 
-def test_a_merge_added_nothing_refusal_records_no_attempt_and_leaves_the_task_ready(store_conn, item):
+def test_a_merge_added_nothing_refusal_records_a_non_counting_fault_row_and_leaves_the_task_ready(store_conn, item):
     ctx = _ctx(store_conn, "store")
     _put(ctx, item, "ready")
     reason = surviving_branch_reason("the merge added nothing to the phase branch")
-    entry = epic.quarantine_task(
-        ctx, {}, phase="p1", task="t1", reason=reason, kind="infra", cause=("harness", "work not on a surviving branch")
-    )
+    entry = epic.quarantine_task(ctx, {}, phase="p1", task="t1", reason=reason, kind="infra", cause=SURVIVING_BRANCH_CAUSE)
     assert entry["kind"] == "no_work"
     assert f"not recorded: {reason}" in entry["reason"]
-    assert _attempt_causes(ctx) == []
+    assert read_run_attempts(store_conn, RUN) == [{"task_id": "t1", "reason": reason}]
+    assert _attempt_causes(ctx) == ["harness"]
     assert _row_state(ctx) == "ready"
+
+
+def test_a_merge_stage_why_is_tagged_as_the_harness_s_fault_and_a_draft_why_is_not():
+    why = "the merge added nothing to the phase branch"
+    assert surviving_branch_reason(why) == f"{MERGE_STAGE_REASON} {why}"
+    assert surviving_branch_reason("the draft did not land") == "work not on a surviving branch: the draft did not land"
 
 
 def test_a_configured_check_failure_still_records_an_attempt_with_cause_code(store_conn, item):

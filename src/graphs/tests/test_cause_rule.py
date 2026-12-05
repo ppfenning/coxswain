@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 
-from harness import cause_rule
+from harness import cause_rule, fault_text
 from harness.cause_rule import CAUSES, classify_cause, is_auth_failure
 
 
@@ -116,10 +116,15 @@ def test_no_matching_rule_returns_none():
     assert classify_cause("refused", "the reviewer asked for changes") is None
 
 
-def test_the_module_itself_imports_only_typing_and_future():
+def _imports_of(path: str) -> set[str]:
+    tree = ast.parse(Path(path).read_text())
+    named = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    return named | {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+
+
+def test_the_module_itself_imports_only_typing_and_future_and_the_fault_text_leaf():
     # `import harness.cause_rule` runs harness/__init__, which loads the store,
     # so the module's own import statements are checked, not sys.modules.
-    tree = ast.parse(Path(cause_rule.__file__).read_text())
-    named = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    named |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    assert named == {"__future__", "typing"}
+    # `harness.fault_text` is the one allowed harness import: the leaf definition of the fault prefix.
+    assert _imports_of(cause_rule.__file__) == {"__future__", "typing", "harness.fault_text"}
+    assert _imports_of(fault_text.__file__) == {"__future__"}

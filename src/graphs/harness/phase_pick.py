@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
+from harness.fault_text import HARNESS_FAULT_PREFIX
+
 __all__ = [
     "BEAT_LOOP_S",
     "CANDIDATES",
@@ -441,6 +443,11 @@ _WHY_KEYS = ("error", "reason", "quarantine", "why")  # where a failed step row'
 _TASK_FAILURE_CHARS = 200  # each unmerged task's failure in a phase's reason: several can share one line
 
 
+def _cut(line: str) -> str:
+    """Pure. `line` cut to `_TASK_FAILURE_CHARS` characters with an ellipsis."""
+    return line if len(line) <= _TASK_FAILURE_CHARS else line[:_TASK_FAILURE_CHARS - 1].rstrip() + "…"
+
+
 def _rolled_up(rows: Sequence[Mapping[str, object]]) -> bool:
     """Pure. Whether `rows` hold a roll-up step that passed: the one place that says a task's run rolled it up."""
     return any(r.get("kind") == "rollup" and r.get("ok") in (1, True) for r in rows)
@@ -478,7 +485,7 @@ def task_failure(rows: Sequence[Mapping[str, object]]) -> str:
     if found is None:
         return ""
     kind, why = found
-    return f"{kind} failed: {why if len(why) <= _TASK_FAILURE_CHARS else why[:_TASK_FAILURE_CHARS - 1].rstrip() + '…'}"
+    return f"{kind} failed: {_cut(why)}"
 
 
 def attempt_failure(reasons: Sequence[str]) -> str:
@@ -486,15 +493,12 @@ def attempt_failure(reasons: Sequence[str]) -> str:
     latest non-empty one, cut like `task_failure`; "" with none. Read when no step row of the run says why."""
     said = [r.strip() for r in reasons if r and r.strip()]
     line = " ".join(said[-1].splitlines()[0].split()) if said else ""
-    return line if len(line) <= _TASK_FAILURE_CHARS else line[:_TASK_FAILURE_CHARS - 1].rstrip() + "…"
-
-
-_HARNESS_FAULT = "harness fault:"  # must equal `harness.checks.HARNESS_FAULT_PREFIX`; this module imports no harness
+    return _cut(line)
 
 
 def harness_faulted(failures: Mapping[str, str]) -> tuple[str, ...]:
     """Pure. The tasks, sorted, whose last failure line says the harness faulted, not the task (`harness fault:`)."""
-    return tuple(sorted(t for t, why in failures.items() if _HARNESS_FAULT in why))
+    return tuple(sorted(t for t, why in failures.items() if HARNESS_FAULT_PREFIX in why))
 
 
 def _not_rolled_up(missing: Sequence[str], failures: Mapping[str, str]) -> str:

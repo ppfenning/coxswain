@@ -15,7 +15,7 @@ from graphs._contract import proposal
 from harness import termination
 from harness.cause_model import cause_evidence, classify_with_model, one_line
 from harness.cause_rule import classify_cause
-from harness.checks import HARNESS_FAULT_PREFIX, all_passed, coverage_floor_holds, run_checks
+from harness.checks import all_passed, coverage_floor_holds, run_checks
 from harness.epic_branches import DRAFT_KINDS, IDENTITY, STYLE_PASS_PROMPT, STYLE_PASS_SCHEMA, checks_env
 from harness.epic_build import body_stamp, collected_test_ids
 from harness.epic_context import Ctx, git_in, git_raw
@@ -33,6 +33,14 @@ from harness.epic_records import (
 )
 from harness.epic_types import PhaseRecord, Quarantine, TaskEntry, as_list, as_mapping
 from harness.escalate import escalate_self_modification
+from harness.fault_text import (
+    MERGE_ADDED_NOTHING,
+    MERGE_NOT_ATTEMPTED,
+    MERGE_REFUSED,
+    MERGE_STAGE_REASON,
+    MERGE_STAGE_WHYS,
+    SURVIVING_BRANCH_CAUSE,
+)
 from harness.resume import load_result
 from harness.store_write import Store
 from harness.worktree import apply_patch, create_worktree, remove_worktree
@@ -43,9 +51,6 @@ def item_path(item: Mapping[str, object] | None) -> str | None:
     """The work file path of `item`, if it has one."""
     path = (item or {}).get("path")
     return path if isinstance(path, str) else None
-
-
-MERGE_STAGE_REASON = f"{HARNESS_FAULT_PREFIX} work not on a surviving branch:"
 
 
 def surviving_branch_reason(why: str) -> str:
@@ -120,7 +125,10 @@ def quarantine_task(
         # Wrong belief: a failure seen after SIGTERM is a failed build. It is the kill, so it is no attempt and the task stays ready.
         return {"id": task, "phase": phase, "grain": "task", "reason": f"run terminated by signal; not recorded: {reason}", "kind": "no_work"}
     if reason.startswith(MERGE_STAGE_REASON):
-        # Wrong belief: a merge the harness could not keep is a failed attempt. The task did nothing wrong, so it spends none.
+        # Wrong belief: a merge the harness could not keep is a failed attempt. The task did nothing wrong, so it spends none:
+        # the row is an `infra` one, which no attempt count reads, and it carries the fault text the phase verdict refunds on.
+        if ctx.store is not None:
+            _store_attempt(ctx, ctx.store, phase, task, "infra", reason, utc_now(), SURVIVING_BRANCH_CAUSE)
         return {"id": task, "phase": phase, "grain": "task", "reason": f"merge stage fault; not recorded: {reason}", "kind": "no_work"}
     # Before any write, so a `LimitStop` from the classifier leaves nothing half recorded.
     judged = (cause or _cause_of(ctx.runner, kind, reason, result, task)) if ctx.store is not None else None
@@ -144,20 +152,22 @@ def quarantine_task(
     if ctx.store is not None and judged is not None:
         # The store's attempt exists whether or not the item has a file behind it.
         judged_cause, cause_why = judged
-        store = ctx.store
-
-        def attempt() -> None:
-            # The count and the insert retry as one unit, so a retry recounts rather than reusing a stale seq.
-            seq = _next_attempt_seq(store, ctx.run_id, task)
-            store.record_attempt(
-                ctx.run_id, task, seq, phase, kind, detail or reason, ts, epoch=ctx.epoch, cause=judged_cause, cause_why=cause_why
-            )
-
-        ctx.retry.write(attempt, END_WRITE_WINDOW_S)
+        _store_attempt(ctx, ctx.store, phase, task, kind, detail or reason, ts, judged)
         record_task_cause(ctx, phase, task, judged_cause, cause_why, by_id.get(task))
     # A merge conflict leaves the row at approved with its work unlanded; approved is not always finished.
     quarantine_row(ctx, phase, task, approved_is_open=approved_is_open or judged == ("harness", "merge conflict"))
     return entry
+
+
+def _store_attempt(ctx: Ctx, store: Store, phase: str, task: str, kind: str, reason: str, ts: str, cause: tuple[str, str]) -> None:
+    """Write the task's next attempt row, with its (cause, cause_why)."""
+
+    def attempt() -> None:
+        # The count and the insert retry as one unit, so a retry recounts rather than reusing a stale seq.
+        seq = _next_attempt_seq(store, ctx.run_id, task)
+        store.record_attempt(ctx.run_id, task, seq, phase, kind, reason, ts, epoch=ctx.epoch, cause=cause[0], cause_why=cause[1])
+
+    ctx.retry.write(attempt, END_WRITE_WINDOW_S)
 
 
 def _cause_of(runner: NodeRunner, kind: str, reason: str, result: Mapping[str, object] | None, task: str) -> tuple[str, str]:
@@ -554,13 +564,6 @@ def build_batch(
     return batch, slots
 
 
-MERGE_STAGE_WHYS: tuple[str, str, str] = (
-    "the merge into the phase branch was not attempted",
-    "the merge into the phase branch was refused or conflicted",
-    "the merge added nothing to the phase branch",
-)  # the refusals `kept_work_refusal` gives for the harness's merge step; `surviving_branch_reason` tags them
-
-
 def kept_work_refusal(landed: bool, merged: bool | None, escalated: bool, ahead: bool) -> str | None:
     """None when the task's work is on a branch that survives the run, else which part of that failed.
 
@@ -575,11 +578,11 @@ def kept_work_refusal(landed: bool, merged: bool | None, escalated: bool, ahead:
     if not landed:
         return "the draft did not land"
     if merged is None:
-        return MERGE_STAGE_WHYS[0]
+        return MERGE_NOT_ATTEMPTED
     if not merged:
-        return MERGE_STAGE_WHYS[1]
+        return MERGE_REFUSED
     if not ahead:
-        return MERGE_STAGE_WHYS[2]
+        return MERGE_ADDED_NOTHING
     return None
 
 
@@ -697,7 +700,7 @@ def audit_approved_kept(
             task=str(record["id"]),
             reason=f"work not on a surviving branch at the end of the run: {why}",
             kind="no_work",
-            cause=("harness", "work not on a surviving branch"),
+            cause=SURVIVING_BRANCH_CAUSE,
             approved_is_open=True,
         )
         quarantined.append(entry)

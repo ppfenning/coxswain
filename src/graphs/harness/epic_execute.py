@@ -68,6 +68,7 @@ from harness.epic_types import (
     task_record,
 )
 from harness.epic_types import attempt as as_attempt
+from harness.fault_text import SURVIVING_BRANCH_CAUSE
 from harness.gate import apply_arm_for, auto_apply, gate
 from harness.handoff import build_handoff
 from harness.phase_remote import Kind, missing_branch_cause
@@ -234,7 +235,7 @@ def execute_cleared(
                         task=subject,
                         reason=surviving_branch_reason(why),
                         kind="infra",
-                        cause=("harness", "work not on a surviving branch"),
+                        cause=SURVIVING_BRANCH_CAUSE,
                     )
                 )
             return False, why
