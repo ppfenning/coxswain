@@ -197,6 +197,52 @@ def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_wit
     assert sandbox.git(repo.path, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
+def test_a_smoke_file_a_review_names_is_run_at_the_revisions_tip_and_its_check_is_the_smoke_row(lane_machine):
+    """Round 1's rationale names `smoke/test_named.py`, a file the phase holds. Round 1's smoke ran only the level gate;
+    round 2's smoke, at the revision's tip, also runs that file, whose check is in the `smoke` row the review reads."""
+    sandbox, _, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=None)
+    _with_file(answers, "t1", "lib/helper.py", HELPER)
+    _with_file(answers, "t2", "lib/copy.py", HELPER)
+    _with_file(answers, "t3", "smoke/test_named.py", "def test_named(): assert True")
+    answers[f"build@{PHASE}-rev-1"] = _build(DELETE_COPY, ["lib/copy.py"])
+    answers[f"review_phase@{PHASE}-review-1"] = {**REVISE, "rationale": "run smoke/test_named.py at the tip"}
+    answers[f"review_phase@{PHASE}-review-2"] = APPROVE
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    run_id = _row(sandbox)["run_id"]
+    assert "finished approved: the phase review approved it in round 2" in out, (out, _run_log(sandbox, run_id))
+    named = "python -m pytest smoke/test_named.py"
+    cmds = {step: _owner(sandbox, "SELECT result_json->'cmds' FROM step_results WHERE run_id = %s AND step = %s",
+                         args=(run_id, step))[0][0][0] for step in ("phase/smoke/1", "phase/smoke/2")}
+    assert named not in cmds["phase/smoke/1"] and named in cmds["phase/smoke/2"], cmds
+
+
+def test_a_smoke_file_a_review_names_that_fails_reaches_the_next_review_as_a_failed_check(lane_machine):
+    """Round 1's rationale names `smoke/test_named.py`, a file the phase holds that fails, and `smoke/test_gone.py`,
+    which no tip holds. Round 2's smoke runs only the held file; its failure does not end the lane: the row records the
+    failed check and review round 2 runs, reading it."""
+    sandbox, _, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=None)
+    _with_file(answers, "t1", "lib/helper.py", HELPER)
+    _with_file(answers, "t2", "lib/copy.py", HELPER)
+    _with_file(answers, "t3", "smoke/test_named.py", "def test_named(): assert False")
+    answers[f"build@{PHASE}-rev-1"] = _build(DELETE_COPY, ["lib/copy.py"])
+    answers[f"review_phase@{PHASE}-review-1"] = {**REVISE, "rationale": "run smoke/test_named.py and smoke/test_gone.py"}
+    answers[f"review_phase@{PHASE}-review-2"] = APPROVE
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    run_id = _row(sandbox)["run_id"]
+    assert "finished approved: the phase review approved it in round 2" in out, (out, _run_log(sandbox, run_id))
+    assert _phase_steps(sandbox, run_id) == ["phase/smoke/1", "phase/review/1", "phase/smoke/2", "phase/review/2"]
+    ok, result = _owner(sandbox, "SELECT ok, result_json FROM step_results WHERE run_id = %s AND step = %s",
+                        args=(run_id, "phase/smoke/2"))[0][0]
+    assert ok and result["cmds"] == ["python -m pytest smoke/test_named.py"] and result["reusable"] is False, result
+    assert [(c["name"], c["passed"]) for c in result["checks"]] == [("named-smoke", False)], result
+
+
 def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_budget_spent(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=REVISE)  # every round: revise

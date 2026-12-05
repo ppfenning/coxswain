@@ -111,6 +111,7 @@ from harness import (
     phase_pick,
     repo_cache,
     review_loop,
+    smoke_proof,
     store_phases,
 )
 from harness.artifacts import mark_missing, scrub_tails, step_artifacts, tail_secrets
@@ -842,12 +843,21 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     worktree's is (`link_venv`), for `uv run` and `.venv/bin/...` lines. The gate lock is the shared checkout's, the
     one every lane and the lander of this repository take on this machine.
 
+    A smoke file the goal or an earlier round's reason or revision names, and the phase worktree holds, runs as one more
+    check (`named_smoke_checks`), so a revise phase with no level gate still has a row for it. A named file missing at
+    the tip (a typo, a file the revision deleted) adds nothing. Only the level checks gate the lane (`gated`): a failed
+    named check is a failed check in the row, which the next review reads.
+
     The lane runs it once every task has rolled up; L6 runs it again after each revision, with that round's number."""
     c, ctx = lane.claim, lane.ctx
     shared = lane.shared or ctx
-    checks = ctx.level_checks
-    cmds = [str(check.get("cmd") or "") for check in checks]
     started = lane.now()
+    with lane.store_lock:
+        rounds = review_loop.rounds_of(store_phases.review_rounds(lane.conn, c.initiative, c.phase))
+    named = [text for r in review_loop.episode(rounds) for text in (r.reason, str(r.revision.get("body") or ""))]
+    kept = [f for f in smoke_proof.smoke_files(lane.goal, *named) if (lane.phase_worktree / f).is_file()]
+    checks = lane_smoke.named_smoke_checks(ctx.level_checks, kept)  # the files the goal or a review names, at the tip
+    cmds = [str(check.get("cmd") or "") for check in checks]
     with lane.store_lock:
         prior = lane_smoke.reusable(store_phases.smoke_rows(lane.conn, c.initiative, c.phase), tip, cmds, c.worker)
     results: list[dict[str, object]] = []
@@ -874,7 +884,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                                               log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
-        smoke = lane_smoke.outcome(results)
+        smoke = lane_smoke.gated(results)
         result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results)
     row = step_row(run_id=ctx.run_id, step=step_key("phase", "", "smoke", round_), initiative=c.initiative,
                    phase=c.phase, task_id="", kind="smoke", round_=round_, ok=smoke.ok, verdict=smoke.verdict,
@@ -883,6 +893,8 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     written = lane.put([row], {"checks": results})
     lane.log(f"lane: the phase smoke at {tip[:12]} {smoke.verdict}"
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
+             + ("; the smoke files a review named failed, for the review to read"
+                if lane_smoke.named_failed(results) else "")
              + ("" if written else "; its row was not written, the claim is gone"))
     return smoke.ok and written
 

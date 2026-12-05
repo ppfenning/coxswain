@@ -16,7 +16,8 @@ skips beside real passes do not stop reuse. A failure is never reused.
 How a failed smoke ends is the worker's (`phase_pick.lane_verdict`): no review, and the phase is not parked `built`.
 A real failure finishes the phase `failed` at once, since a retry would run the same commands on the same tip. A
 harness fault (a check that could not run, `checks.is_harness_fault`) goes back to the queue once; a second one at
-the same tip finishes it `failed`.
+the same tip finishes it `failed`. A smoke file a review names is not the level gate (`gated`): its failed check is
+in the row the next review reads, and the lane goes on to that review.
 """
 
 from __future__ import annotations
@@ -26,14 +27,16 @@ import posixpath
 import re
 import shlex
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import dropwhile, pairwise
 from typing import Literal
 
 from harness.checks import DEFAULT_CHECK_TIMEOUT_S, check_timeout, is_harness_fault, quarantine_reason
+from harness.smoke_proof import smoke_command
 
-__all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "runs_whole_smoke", "scale_of",
-           "scale_timeouts", "skips_only", "suite_timeout_grants", "with_suite_timeout"]
+__all__ = ["NAMED_CHECK", "SCALE_VAR", "Smoke", "gated", "named_failed", "named_smoke_checks", "outcome", "result_json",
+           "reusable", "runs_whole_smoke", "scale_of", "scale_timeouts", "skips_only", "suite_timeout_grants",
+           "with_suite_timeout"]
 
 SCALE_VAR = "COX_SMOKE_TIMEOUT_SCALE"  # a worker's own factor on every phase smoke check's timeout
 _SCALE_LOW, _SCALE_HIGH = 1.0, 10.0
@@ -52,6 +55,33 @@ class Smoke:
     reason: str = ""
     harness_fault: bool = False
     reusable: bool = False
+
+
+NAMED_CHECK = "named-smoke"  # the check a named smoke file runs as; the level gate never fails on it
+NAMED_SMOKE_TIMEOUT_S = 900  # two named smoke files took 274 s together; the 600 s default leaves little slack
+
+
+def named_smoke_checks(level_checks: Sequence[Mapping[str, object]], files: Sequence[str]) -> list[dict[str, object]]:
+    """`level_checks`, then one `named-smoke` check running `files`: the `smoke/test_<name>.py` files the phase's goal
+    or an earlier round names that exist at the tip, kept by the lane. Nothing is added when `files` is empty or a level
+    check already runs that line, so a phase whose level gate lists nothing still smokes the files its review names."""
+    command = smoke_command(files)
+    own = [dict(check) for check in level_checks]
+    if command is None or any(check.get("cmd") == command for check in own):
+        return own
+    return [*own, {"name": NAMED_CHECK, "cmd": command, "timeout": NAMED_SMOKE_TIMEOUT_S}]
+
+
+def gated(results: Sequence[Mapping[str, object]]) -> Smoke:
+    """The smoke the lane gates on: `outcome` of the level checks of `results` only. A failed `named-smoke` check does
+    not fail it, so the review reads it as a failed check in the row; it only makes a pass not reusable."""
+    smoke = outcome([r for r in results if r.get("name") != NAMED_CHECK])
+    return replace(smoke, reusable=False) if named_failed(results) else smoke
+
+
+def named_failed(results: Sequence[Mapping[str, object]]) -> bool:
+    """Whether a `named-smoke` check in `results` did not pass."""
+    return any(r.get("name") == NAMED_CHECK and r.get("passed") is not True for r in results)
 
 
 def skips_only(result: Mapping[str, object]) -> bool:
