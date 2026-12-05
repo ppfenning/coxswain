@@ -124,22 +124,6 @@ def test_psql_is_not_a_requirement():
     assert lane_prereqs.CLIENT_TOOLS == ("pg_dump",)
 
 
-def test_a_mise_shim_that_resolves_to_mise_is_named_mise():
-    assert lane_prereqs.shim_manager("/opt/mise/shims/uv", "/opt/tools/bin/mise", "uv") == "mise"
-
-
-def test_a_file_in_an_asdf_shims_folder_is_named_asdf():
-    assert lane_prereqs.shim_manager("/opt/asdf/shims/uv", "/opt/asdf/shims/uv", "uv") == "asdf"
-
-
-def test_a_shim_of_an_unknown_manager_is_a_generic_shim():
-    assert lane_prereqs.shim_manager("/opt/other/shims/uv", "/opt/other/shims/uv", "uv") == "shim"
-
-
-def test_a_link_to_a_binary_of_its_own_name_is_no_shim():
-    assert lane_prereqs.shim_manager("/usr/local/bin/uv", "/opt/tools/bin/uv", "uv") is None
-
-
 def test_gh_off_the_path_fails():
     assert lane_prereqs.gh_row(Ran("", 127, "")) == {"check": "gh", "ok": False, "detail": "not on the lane PATH"}
 

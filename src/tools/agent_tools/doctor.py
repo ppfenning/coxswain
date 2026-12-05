@@ -12,7 +12,6 @@ from collections.abc import Callable, Mapping, Sequence
 
 from agent_tools import records, route, schema, setup_install, store_dialect
 from agent_tools.home import Locations
-from agent_tools.lane_prereqs import shim_manager
 from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
@@ -500,12 +499,17 @@ def extras_row(interpreter: str, missing: Sequence[str]) -> dict:
 UV_SHIM = "uv shim"
 
 
+def _is_shim(found: str, resolved: str, tool: str) -> bool:
+    """A shim sits in a folder named `shims`, or resolves to a file that is not `tool` (mise links every shim to itself)."""
+    return posixpath.basename(posixpath.dirname(found)) == "shims" or posixpath.basename(resolved) != tool
+
+
 def uv_shim_row(found: str | None, resolved: str | None) -> dict:
     """Whether `uv` on PATH is a version-manager shim (mise, asdf). Run under another HOME a shim tries to install uv
     and can fail on the network. Advisory: the warning never fails the doctor. `resolved` is the symlink-free path."""
     if found is None:
         return {"check": UV_SHIM, "ok": True, "detail": "uv not on PATH"}
-    if shim_manager(found, found if resolved is None else resolved, "uv") is None:
+    if not _is_shim(found, found if resolved is None else resolved, "uv"):
         return {"check": UV_SHIM, "ok": True, "detail": f"{found} is a real binary"}
     return _home_warn_row(
         UV_SHIM,
