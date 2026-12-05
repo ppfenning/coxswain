@@ -398,11 +398,14 @@ hands the digest to the host.
 Both publishes need a shared store and a `cartridges/` directory in the
 chair's workspace. They work with git on or off. Without either, nothing is
 published. A phase worker then keeps whatever its own workspace holds, which
-may be stale. A remote launch without a publish copies the directory as
-before. The lane host overwrites its own cartridges directory with the
-published files before the run, so a local edit there is replaced. A host
-that cannot produce the same digest stops the launch. A publish that fails
-falls back to the copy.
+may be stale. A remote launch that published hands the lane host the pinned
+digest. The host writes that snapshot to `runs/cartridge-snapshots/<sha12>`
+in its workspace and the run builds from there; its workspace `cartridges/`
+directory is left untouched. A host that cannot produce the same digest
+stops the launch. A remote launch without a publish, or whose publish fails,
+copies the chair's `cartridges/` directory over the host's workspace
+`cartridges/` instead, deleting files the chair does not have, and stops
+when the copy does not match.
 
 The launch pins the snapshot the chair published when it queued the phase. The
 phase worker fetches that digest, writes it to

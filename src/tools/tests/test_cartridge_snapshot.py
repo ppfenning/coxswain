@@ -44,15 +44,12 @@ def test_reading_a_directory_skips_version_control_and_caches(tmp_path: Path) ->
 
 
 @pytest.fixture
-def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    from harness.store_dialect import connect
-    from harness.store_migrate import default_modules, migrate
-
-    conn = connect(f"sqlite:///{tmp_path / 'store.db'}")
-    migrate(conn, "2026-11-12T00:00:00Z", default_modules())
-    monkeypatch.setattr(cs, "_conn", lambda runs_dir: conn)
-    yield tmp_path / "ws" / "runs"
-    conn.close()
+def store(tmp_path: Path) -> Path:
+    """A workspace's runs directory. With no provider profile its store is the sqlite `cox.db` there, which the real
+    `_conn` opens and migrates on first use."""
+    runs = tmp_path / "ws" / "runs"
+    runs.mkdir(parents=True)
+    return runs
 
 
 def test_a_lane_ends_with_exactly_the_published_files(tmp_path: Path, store: Path) -> None:

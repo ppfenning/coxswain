@@ -949,12 +949,6 @@ def _workspace_cartridges(runs_dir: Path) -> str | None:
     return "cartridges" if (runs_dir.parent / "cartridges").is_dir() else None
 
 
-def snapshot_choice(pinned: str | None, latest: str | None) -> tuple[str | None, bool]:
-    """Pure. (the sha a phase worker's launch builds with, whether it fell back): `pinned`, the one published when the
-    phase was queued, else `latest`, the latest published snapshot."""
-    return (pinned, False) if pinned else (latest, True)
-
-
 def _published_snapshot_sha(runs_dir: Path, lane_worker: str | None, graph: str, pinned: str | None = None) -> str | None:
     """Edge. The sha of the snapshot a phase worker's epic launch builds with: `pinned`, the one the chair published
     when it queued the phase (the claimed row's `cartridge_sha`). A row with none, an older row or a phase queued with
@@ -964,10 +958,11 @@ def _published_snapshot_sha(runs_dir: Path, lane_worker: str | None, graph: str,
 
     if lane_worker is None or graph != "epic":
         return None
-    chosen, fell_back = snapshot_choice(pinned, None if pinned else cartridge_snapshot.latest_sha(runs_dir))
-    if fell_back:
-        print(f"cartridges: the phase was queued without a snapshot sha, so it builds with the latest published one ({chosen[:12] if chosen else 'none'})")
-    return chosen
+    if pinned:
+        return pinned
+    latest = cartridge_snapshot.latest_sha(runs_dir)
+    print(f"cartridges: the phase was queued without a snapshot sha, so it builds with the latest published one ({latest[:12] if latest else 'none'})")
+    return latest
 
 
 def _fetch_published_cartridges(runs_dir: Path, sha: str) -> str | None:
