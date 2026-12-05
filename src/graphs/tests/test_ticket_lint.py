@@ -1,7 +1,10 @@
+import pytest
+
 from graphs.delivery.ticket_lint import (
     IdeaHeal,
     Problem,
     heal_idea_reach,
+    how_proven_problems,
     idea_reach_problems,
     idea_reach_refusal,
     lint_refusal_text,
@@ -548,3 +551,51 @@ def test_heal_refuses_a_body_that_is_only_a_path():
 
 def test_heal_gives_no_refusal_for_a_whitespace_only_body():
     assert heal_idea_reach("  \n ", _TREE, "graphs") == IdeaHeal("  \n ", (), None)
+
+
+_TEST = "def test_a() -> None:\n    pass\n"
+SOURCES = {
+    "smoke/test_a.py": _TEST,
+    "smoke/test_forge_b.py": "import pytest\n\npytestmark = [\n    pytest.mark.slow,\n    pytest.mark.forge,\n]\n\n" + _TEST,
+    "smoke/test_forge_c.py": "import pytest\n\n\n@pytest.mark.forge\n" + _TEST,
+    "smoke/test_mixed_d.py": "import pytest\n\npytestmark = other  # forge\n\n" + _TEST,
+    "src/graphs/tests/test_x.py": _TEST,
+}
+
+
+def _proven(line: str, sources=SOURCES):
+    return how_proven_problems([_task(body=f"Do it.\n{line}")], sources)
+
+
+def test_a_body_without_a_how_proven_line_is_a_how_proven_problem():
+    (problem,) = how_proven_problems([_task(body="Do it.")], SOURCES)
+    assert (problem.task, problem.rule) == ("t1", "how_proven")
+    assert "no line starting How this is proven" in problem.detail
+
+
+def test_a_line_naming_an_existing_selected_case_a_unit_test_or_a_new_file_passes():
+    assert _proven("How this is proven: `smoke/test_a.py` runs the real command.") == []
+    assert _proven("How this is proven: smoke/test_mixed_d.py runs the real command.") == []
+    assert _proven("How this is proven: smoke/test_new.py (new) runs the real command.") == []
+    assert _proven("How this is proven: src/graphs/tests/test_x.py, literal inputs.") == []
+
+
+@pytest.mark.parametrize("name", ["test_forge_b", "test_forge_c"])
+def test_a_smoke_case_whose_tests_all_carry_the_forge_mark_is_a_problem(name):
+    assert "forge mark" in _proven(f"How this is proven: smoke/{name}.py runs it.")[0].detail
+
+
+def test_a_line_naming_a_missing_file_or_no_file_is_a_problem():
+    assert "does not exist" in _proven("How this is proven: smoke/test_gone.py runs it.")[0].detail
+    assert "helpers/test_utils.py, which does not exist" in _proven("How this is proven: helpers/test_utils.py.")[0].detail
+    assert "names no smoke case or test file" in _proven("How this is proven: by hand.")[0].detail
+
+
+def test_an_empty_sources_mapping_does_not_turn_the_rule_off():
+    assert "does not exist" in _proven("How this is proven: smoke/test_a.py runs it.", {})[0].detail
+
+
+def test_lint_tickets_checks_how_proven_only_when_given_sources():
+    tasks = [_task(body="Do it.")]
+    assert lint_tickets(tasks, [], [], "graphs") == []
+    assert [p.rule for p in lint_tickets(tasks, [], [], "graphs", sources={})] == ["how_proven"]

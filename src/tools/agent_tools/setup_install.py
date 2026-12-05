@@ -262,7 +262,7 @@ def chair_service_steps(
     made = [{"op": "mkdir", "path": tmpdir, "why": "create the chair agent's TMPDIR"}] if tmpdir and platform == "darwin" else []
     return [
         *made,
-        {"op": "write", "path": target, "text": text, "why": "start the chair service with the machine"},
+        {"op": "write", "path": target, "text": text, "unit": True, "why": "start the chair service with the machine"},
         {"op": "print", "text": f"start the chair service with:\n{activate}"},
     ]
 

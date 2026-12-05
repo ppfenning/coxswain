@@ -19,7 +19,7 @@ def _surfaced(id: str, surfaces: list[str]) -> dict:
 
 def test_eleven_ready_initiatives_with_two_launched_yield_nine_unlaunched_actions_with_reasons():
     facts = _facts(
-        limits={"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False},
+        limits={"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2},
         initiatives=[_unstarted(f"i{n:02}") for n in range(11)],
     )
     actions = plan_tick(facts, NOW)
@@ -86,7 +86,7 @@ def test_a_placement_hint_names_the_scheduled_host_and_leaves_an_unplaced_initia
 
 
 def test_a_launch_cap_of_zero_names_the_pacing():
-    limits = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 0, "go_degraded": False}
+    limits = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 0}
     assert _unlaunched(_facts(initiatives=[_unstarted("a")], limits=limits)) == {"a": "paced against the weekly target"}
 
 
@@ -104,7 +104,7 @@ def test_free_lanes_with_ready_initiatives_and_nothing_launched_give_one_action_
 
 
 def test_a_hard_stop_gives_every_ready_initiative_a_line():
-    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False}
+    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5}
     facts = _facts(initiatives=[_unstarted("a"), _unstarted("b")], limits=limits)
     assert _unlaunched(facts) == {
         "a": "hard stop: nothing launches until the stop lifts",

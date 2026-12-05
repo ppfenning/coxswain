@@ -4,7 +4,7 @@ Symptom, 2026-11-07 02:20 to 02:51: lanes 0/4, steward off, land_at ticket, elev
 chair planned no launch after the commit-carry hold cleared.
 
 No cause could be shown in chair_plan.py, chair_plan_fill.py or chair_carry.py, so no source changed and this file is a
-guard. Reasoned about from the code, with no test here: `_launch_cap` is 0 only for go_degraded or smoke_hold, and
+guard. Reasoned about from the code, with no test here: `_launch_cap` is 0 only for smoke_hold, and
 `_free_lanes` and `_dispatch_room` read max_in_flight minus live_runs. Tested below with literal facts, each beside the
 four-lane control that launches four:
 
@@ -33,7 +33,7 @@ from tests.test_chair_plan import _facts
 _NOW = datetime(2026, 11, 7, 2, 30, tzinfo=UTC)
 _IDS = [f"i{n:02}" for n in range(11)]
 _STARTED = 4  # i00..i03 are in flight (started); i04..i10 have never run
-_LIMITS = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "go_degraded": False}
+_LIMITS = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9}
 _CARRIED = {
     "id": "t1", "initiative": "i00", "repo": "repo-a", "phase": "p", "phase_done": True, "needs": [], "run": "i00-1",
     "needs_fetch": False,
