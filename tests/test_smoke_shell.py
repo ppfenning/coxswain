@@ -26,22 +26,20 @@ def _executable(path, text):
     return path
 
 
-@pytest.mark.parametrize("tool", ["gh", "uv"])
-def test_a_mise_shim_resolves_to_the_binary_mise_names(tmp_path, tool):
-    # A real shim layout: bin/<tool> links to an executable named `mise`, which answers `which <tool>` as mise does.
-    real = _executable(tmp_path / f"real-{tool}", "#!/bin/sh\nexit 0\n")
-    mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which {tool}" ] && echo {real} && exit 0\nexit 2\n')
+def test_a_mise_shim_resolves_to_the_binary_mise_names(tmp_path):
+    # A real shim layout: bin/uv links to an executable named `mise`, which answers `which uv` as mise does.
+    real = _executable(tmp_path / "real-uv", "#!/bin/sh\nexit 0\n")
+    mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / tool).symlink_to(mise)
-    assert gh_replay.real_tool(tool, str(tmp_path / "bin" / tool)) == str(real)
+    (tmp_path / "bin" / "uv").symlink_to(mise)
+    assert gh_replay.real_tool("uv", str(tmp_path / "bin" / "uv")) == str(real)
 
 
-@pytest.mark.parametrize("tool", ["gh", "uv"])
-def test_a_shim_mise_cannot_resolve_fails_with_mises_stderr(tmp_path, tool):
-    mise = _executable(tmp_path / "mise", f"#!/bin/sh\necho '{tool} is not installed' >&2\nexit 1\n")
-    (tmp_path / tool).symlink_to(mise)
-    with pytest.raises(RuntimeError, match=f"{tool} is not installed"):
-        gh_replay.real_tool(tool, str(tmp_path / tool))
+def test_a_shim_mise_cannot_resolve_fails_with_mises_stderr(tmp_path):
+    mise = _executable(tmp_path / "mise", "#!/bin/sh\necho 'uv is not installed' >&2\nexit 1\n")
+    (tmp_path / "uv").symlink_to(mise)
+    with pytest.raises(RuntimeError, match="uv is not installed"):
+        gh_replay.real_tool("uv", str(tmp_path / "uv"))
 
 
 def test_an_asdf_shim_resolves_to_the_binary_asdf_names(tmp_path, monkeypatch):
@@ -62,6 +60,15 @@ def test_an_asdf_shim_asdf_cannot_resolve_fails_with_asdfs_stderr(tmp_path, monk
     _executable(tmp_path / "bin" / "asdf", "#!/bin/sh\necho 'No version is set for uv' >&2\nexit 1\n")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
     with pytest.raises(RuntimeError, match="No version is set for uv"):
+        gh_replay.real_tool("uv", str(shim))
+
+
+def test_a_shims_folder_with_no_asdf_on_path_fails_naming_the_shim(tmp_path, monkeypatch):
+    (tmp_path / "shims").mkdir()
+    (tmp_path / "empty").mkdir()
+    shim = _executable(tmp_path / "shims" / "uv", "#!/bin/sh\nexit 0\n")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    with pytest.raises(RuntimeError, match=f"{shim}.*no `asdf` is on PATH"):
         gh_replay.real_tool("uv", str(shim))
 
 

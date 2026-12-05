@@ -155,23 +155,29 @@ def save(path: Path, recording: dict) -> None:
 
 def real_tool(name: str, found: str | None = None) -> str | None:
     """The `name` binary a test runs: `found` (default `shutil.which(name)`), or, when that is a mise shim (it resolves
-    to an executable named `mise`) or an asdf shim (a script in a folder named `shims`), the binary `mise which <name>`
-    or `asdf which <name>` names under the caller's own environment.
+    to an executable named `mise`) or a shim in a folder named `shims`, the binary `mise which <name>` or
+    `asdf which <name>` names under the caller's own environment. The rule is `agent_tools.doctor.shim_kind`, the one
+    the doctor's uv shim warning uses.
 
     A shim cannot be run under the sandbox's HOME: there mise reads the operator's global config as untrusted from any
     cwd below it, prints "Config files in ... are not trusted" and exits 1 before the tool starts, and from elsewhere it
     falls back to the system tool, or tries to install one, rather than the operator's. A shim the manager cannot
-    resolve raises with the manager's own stderr."""
+    resolve raises with the manager's own stderr. A `shims` folder is taken to be asdf's, so another manager's shims,
+    or an asdf that is only a shell function, raise naming the shim and the missing `asdf`."""
+    from agent_tools.doctor import shim_kind  # the tree's agent_tools: loaded after the conftest's path fix
+
     found = shutil.which(name) if found is None else found
     if found is None:
         return None
-    launcher = Path(os.path.realpath(found))
-    if launcher.name == "mise":
-        command, manager = [str(launcher), "which", name], "mise"
-    elif Path(found).parent.name == "shims":
-        command, manager = ["asdf", "which", name], "asdf"
-    else:
+    launcher = os.path.realpath(found)
+    kind = shim_kind(found, launcher)
+    if kind is None:
         return found
+    manager = "mise" if kind == "mise" else "asdf"
+    executable = launcher if kind == "mise" else shutil.which("asdf")
+    if executable is None:
+        raise RuntimeError(f"{found} is in a `shims` folder and no `asdf` is on PATH to run `asdf which {name}`")
+    command = [executable, "which", name]
     done = subprocess.run(command, capture_output=True, text=True, env=dict(os.environ), timeout=MISE_WHICH_TIMEOUT_S)
     resolved = done.stdout.strip()
     if done.returncode != 0 or not resolved:

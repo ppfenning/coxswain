@@ -16,7 +16,7 @@ from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
 
-__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "uv_shim_row", "worker_role_rows"]
+__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "shim_kind", "store_rows", "unit_path_entries", "uv_shim_row", "worker_role_rows"]
 
 _MISSING = object()
 _SKIPPED = "skipped: no profile"
@@ -499,9 +499,12 @@ def extras_row(interpreter: str, missing: Sequence[str]) -> dict:
 UV_SHIM = "uv shim"
 
 
-def _is_shim(found: str, resolved: str, tool: str) -> bool:
-    """A shim sits in a folder named `shims`, or resolves to a file that is not `tool` (mise links every shim to itself)."""
-    return posixpath.basename(posixpath.dirname(found)) == "shims" or posixpath.basename(resolved) != tool
+def shim_kind(found: str, resolved: str) -> str | None:
+    """"shims" for a file in a folder named `shims` (asdf), "mise" for a path that resolves to the `mise` launcher
+    (mise links every shim to itself), else None. The smoke suite's `real_tool` uses the same rule."""
+    if posixpath.basename(posixpath.dirname(found)) == "shims":
+        return "shims"
+    return "mise" if posixpath.basename(resolved) == "mise" else None
 
 
 def uv_shim_row(found: str | None, resolved: str | None) -> dict:
@@ -509,7 +512,7 @@ def uv_shim_row(found: str | None, resolved: str | None) -> dict:
     and can fail on the network. Advisory: the warning never fails the doctor. `resolved` is the symlink-free path."""
     if found is None:
         return {"check": UV_SHIM, "ok": True, "detail": "uv not on PATH"}
-    if not _is_shim(found, found if resolved is None else resolved, "uv"):
+    if shim_kind(found, found if resolved is None else resolved) is None:
         return {"check": UV_SHIM, "ok": True, "detail": f"{found} is a real binary"}
     return _home_warn_row(
         UV_SHIM,
