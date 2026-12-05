@@ -729,3 +729,33 @@ def test_the_git_only_lists_cover_the_four_behaviours_once_each():
     assert {"push after merge", "re-merge", "roll-up", "resume from task commits"} <= set(named)
     assert all(plan.split_node_id(node)[0].startswith("smoke/") for nodes in named.values() for node in nodes)
 
+
+def test_a_mise_shim_that_resolves_to_mise_is_named_mise():
+    assert plan.shim_manager("/opt/mise/shims/uv", "/opt/tools/bin/mise", "uv") == "mise"
+
+
+def test_a_file_in_an_asdf_shims_folder_is_named_asdf():
+    assert plan.shim_manager("/opt/asdf/shims/uv", "/opt/asdf/shims/uv", "uv") == "asdf"
+
+
+def test_a_shim_of_an_unknown_manager_is_a_generic_shim():
+    assert plan.shim_manager("/opt/other/shims/uv", "/opt/other/shims/uv", "uv") == "shim"
+    assert plan.shim_manager("/opt/other/bin/uv", "/opt/other/bin/launcher", "uv") == "shim"
+
+
+def test_a_standalone_binary_is_no_shim():
+    assert plan.shim_manager("/opt/tools/bin/uv", "/opt/tools/bin/uv", "uv") is None
+
+
+def test_a_symlink_to_a_binary_of_the_same_name_is_no_shim():
+    assert plan.shim_manager("/usr/local/bin/uv", "/opt/tools/bin/uv", "uv") is None
+
+
+def test_the_which_argv_asks_the_manager_for_the_tool():
+    assert plan.manager_which_argv("mise", "uv") == ["mise", "which", "uv"]
+    assert plan.manager_which_argv("asdf", "uv") == ["asdf", "which", "uv"]
+
+
+def test_a_manager_with_no_known_which_gets_no_argv():
+    assert plan.manager_which_argv("shim", "uv") == []
+    assert plan.manager_which_argv("", "uv") == []

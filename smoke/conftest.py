@@ -76,6 +76,23 @@ def _must(argv: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
     return done
 
 
+def _real_tool(tool: str) -> str | None:
+    """The real binary of `tool` on this process's PATH. A mise or asdf shim finds no install once HOME is redirected, so
+    the manager is asked for the binary here, in the caller's own environment; a failed query keeps the found path."""
+    found = shutil.which(tool)
+    if found is None:
+        return None
+    argv = plan.manager_which_argv(plan.shim_manager(found, str(Path(found).resolve()), tool) or "", tool)
+    if not argv:
+        return found
+    try:
+        asked = _run(argv, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return found
+    real = Path(asked.stdout.strip())
+    return str(real) if asked.returncode == 0 and real.is_absolute() and real.is_file() else found
+
+
 def _unavailable(decision: plan.Skip | plan.Fail) -> None:
     if isinstance(decision, plan.Fail):
         pytest.fail(decision.reason, pytrace=False)
@@ -141,7 +158,7 @@ _SITE_PROBE = ("import sysconfig, agent_tools, harness, core; "
 
 
 def _install(tmp_path_factory: pytest.TempPathFactory, name: str, extras: str) -> Install:
-    uv = shutil.which("uv")
+    uv = _real_tool("uv")
     if uv is None:
         _unavailable(plan.unavailable("no uv on PATH to install cox from this tree", required=_required()))
     root = tmp_path_factory.mktemp(name)
@@ -914,7 +931,7 @@ def edge_origin_additive(forge: Forge, tmp_path_factory: pytest.TempPathFactory)
 @pytest.fixture(scope="session")
 def uv_shared() -> dict[str, str]:
     """The caller's uv cache and interpreter folders, which a sandboxed uv reads through (`plan.uv_env`)."""
-    uv = shutil.which("uv")
+    uv = _real_tool("uv")
     if uv is None:
         _unavailable(plan.unavailable("no uv on PATH", required=_required()))
     return plan.uv_env(_must([uv, "cache", "dir"]).stdout.strip(), _must([uv, "python", "dir"]).stdout.strip())
@@ -957,7 +974,8 @@ def edge_machine_additive(forge_sandbox: Sandbox, forge: Forge, edge_origin_addi
 def _edge_machine(forge_sandbox: Sandbox, forge: Forge, edge_origin: EdgeOrigin, uv_shared: dict[str, str]) -> EdgeMachine:
     home = forge_sandbox.home
     # The uv tool's bin first, so `cox` is the checkout's own, and uv's folder, since the upgrade runs uv as a machine would
-    uv_bin = str(Path(shutil.which("uv") or "uv").parent)
+    uv = _real_tool("uv") or "uv"
+    uv_bin = str(Path(uv).parent)
     env = {**forge_sandbox.env, **uv_shared, "PATH": f"{home / '.local' / 'bin'}:{forge_sandbox.env['PATH']}:{uv_bin}"}
     sandbox = replace(forge_sandbox, env=env)
     checkout = home / ".local" / "share" / "coxswain" / "installs" / "coxswain"
@@ -969,7 +987,7 @@ def _edge_machine(forge_sandbox: Sandbox, forge: Forge, edge_origin: EdgeOrigin,
     # What `cox setup install` runs to lay the checkout down, asked of the installed code rather than restated here.
     sync = sandbox.python_json("import json; from agent_tools import setup_install as s; print(json.dumps(list(s.SYNC_ARGV)))")
     _must([*sync], env=env, cwd=checkout)
-    _must(["uv", "tool", "install", "--force", "--quiet", "--editable", f"{checkout}[postgres]"], env=env, cwd=home)
+    _must([uv, "tool", "install", "--force", "--quiet", "--editable", f"{checkout}[postgres]"], env=env, cwd=home)
     config = home / ".config" / "agent-tools"
     (config / "profile.yaml").write_text(
         plan.routing_profile_text(team="smoke", workspace=str(sandbox.workspace), harness_dir=str(checkout / "src" / "graphs"),

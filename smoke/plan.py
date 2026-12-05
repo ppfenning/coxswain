@@ -13,6 +13,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import PurePath
 from urllib.parse import parse_qsl, quote, urlsplit
 
 # Pinned by digest (the multi-arch index of postgres:16), here and in CI's service, so a re-pushed tag cannot change
@@ -664,6 +665,25 @@ def uv_env(cache_dir: str, python_dir: str) -> dict[str, str]:
     read through, so a sync in the sandbox links what the caller already downloaded instead of fetching it again.
     Its tools and their bin stay in the sandbox (XDG_DATA_HOME, `~/.local/bin`)."""
     return {"UV_CACHE_DIR": cache_dir, "UV_PYTHON_INSTALL_DIR": python_dir}
+
+
+def shim_manager(found: str, resolved: str, tool: str) -> str | None:
+    """The version manager (`mise`, `asdf`, or a generic `shim`) behind `found`, or None for a real binary. A shim sits
+    in a folder named `shims`, or resolves to a file that is not `tool` (mise links every shim to itself)."""
+    found_path, resolved_path = PurePath(found), PurePath(resolved)
+    if found_path.parent.name != "shims" and resolved_path.name == tool:
+        return None
+    names = {part.lower() for part in (*found_path.parts, *resolved_path.parts)}
+    if resolved_path.name == "mise" or "mise" in names:
+        return "mise"
+    if names & {"asdf", ".asdf"}:
+        return "asdf"
+    return "shim"
+
+
+def manager_which_argv(manager: str, tool: str) -> list[str]:
+    """The argv that asks `manager` for the real binary of `tool`. Empty for a manager with no known `which`."""
+    return [manager, "which", tool] if manager in ("mise", "asdf") else []
 
 
 def tree_files(listing: str) -> list[str]:
