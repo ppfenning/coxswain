@@ -1,8 +1,10 @@
 """A worker's local launch builds with the snapshot the chair published last, in a directory of its own.
 
-The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` answers None here and the
-publish-succeeds path runs only on Postgres: smoke/test_worker_cartridge_snapshot.py reaches it through the real
-`cox chair run --once`, which pins the published sha on the queued phase.
+The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` answers None here before it calls
+`publish`. Its failing-publish catch and printed message run only on Postgres, in
+smoke/test_worker_cartridge_snapshot.py (`test_a_publish_the_store_cannot_take_is_said_and_returns_none`). The
+publish-succeeds path is reached there through the real `cox chair run --once`, which pins the published sha on the
+queued phase.
 """
 
 from __future__ import annotations
@@ -106,7 +108,7 @@ def test_published_cartridges_publishes_nothing_where_the_store_is_not_shared_or
     assert cs.latest_sha(workspace / "runs") is None
 
 
-def test_publishing_a_directory_with_no_file_raises_so_published_cartridges_can_say_so(workspace: Path, tmp_path: Path) -> None:
+def test_publishing_a_directory_with_no_file_raises_value_error(workspace: Path, tmp_path: Path) -> None:
     empty = tmp_path / "empty"
     empty.mkdir()
     with pytest.raises(ValueError, match="holds no cartridge files"):

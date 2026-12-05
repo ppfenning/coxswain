@@ -311,3 +311,28 @@ def test_a_phase_queued_without_a_sha_falls_back_to_the_latest_published_snapsho
     assert _held(sandbox, _snapshot_folder(sandbox, queued))[1] == queued, "the latest published snapshot is what it built with"
     said = "".join(p.read_text(encoding="utf-8", errors="replace") for p in sandbox.workspace.rglob("*.out"))
     assert "queued without a snapshot sha" in said
+
+
+PUBLISHED = """import contextlib, io, json
+from pathlib import Path
+from agent_tools import cartridge_snapshot as cs
+from agent_tools import cli_route_launch
+
+runs = Path({runs!r})
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    got = cli_route_launch.published_cartridges(runs)
+print(json.dumps([got, out.getvalue(), cs.latest_sha(runs)]))
+"""
+
+
+def _published(sandbox):
+    """(what `published_cartridges` returned, what it printed, the sha the store holds as latest), on the shared store."""
+    return sandbox.python_json(PUBLISHED.format(runs=str(sandbox.workspace / "runs")))
+
+
+def test_a_publish_the_store_cannot_take_is_said_and_returns_none(sandbox):
+    (sandbox.workspace / "cartridges").mkdir()  # a directory with no file: `publish` raises on it
+    got, printed, latest = _published(sandbox)
+    assert got is None and latest is None
+    assert "cartridges: could not publish to the store, copying them instead: ValueError" in printed

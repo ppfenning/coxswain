@@ -132,6 +132,9 @@ def publish(runs_dir: Path, root: Path, by: str | None = None, at: str | None = 
         raise ValueError(f"{root} holds no cartridge files")
     sha = sha_of(files)
     conn = _conn(runs_dir)
+    # `at` is compared as text. Rows written before the microsecond format hold `...:05Z`; new rows hold `...:05.123456Z`.
+    # '.' sorts before 'Z', so an old row sorts after a new one stamped in the same second. The window is one second per
+    # old row, and the column keeps both formats.
     when = at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     if store_cartridges.has(conn, sha):
         store_cartridges.touch(conn, sha, when)

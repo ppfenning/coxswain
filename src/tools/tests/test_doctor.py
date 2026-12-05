@@ -1149,8 +1149,8 @@ def test_lane_host_cartridges_warns_on_every_host_that_differs_including_one_tha
     )
     assert (row["ok"], row["warn"]) == (True, True)
     assert row["detail"] == (
-        "h2 holds cartridges bbbbbbbbbbbb, differs from the latest queued snapshot aaaaaaaaaaaa; "
-        "h3 holds cartridges none, differs from the latest queued snapshot aaaaaaaaaaaa"
+        "h2 holds cartridges bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa; "
+        "h3 holds cartridges none, the chair's latest published are aaaaaaaaaaaa"
     )
 
 
@@ -1158,13 +1158,13 @@ def test_lane_host_cartridges_warns_on_a_stale_workspace_copy_even_when_the_host
     latest = "a" * 40
     row = doctor.cartridge_snapshot_row({"h1": {"fetched": latest, "on_disk": latest, "local": "b" * 40}}, latest)
     assert (row["ok"], row["warn"]) == (True, True)
-    assert row["detail"] == "h1's own workspace cartridges are bbbbbbbbbbbb, differs from the latest queued snapshot aaaaaaaaaaaa"
+    assert row["detail"] == "h1's own workspace cartridges are bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa"
 
 
 def test_lane_host_cartridges_is_quiet_when_every_host_holds_the_latest_sha_or_nothing_was_published():
     held = {"h1": {"fetched": None, "on_disk": "c" * 40}, "h2": {"fetched": "c" * 40, "on_disk": "c" * 40, "local": "c" * 40}}
     assert doctor.cartridge_snapshot_row(held, "c" * 40) == {
-        "check": "lane host cartridges", "ok": True, "detail": "2 hosts hold the latest queued snapshot",
+        "check": "lane host cartridges", "ok": True, "detail": "2 hosts hold the chair's latest published cartridges",
     }
     assert "warn" not in doctor.cartridge_snapshot_row(held, None)
 

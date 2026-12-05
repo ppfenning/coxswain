@@ -247,9 +247,7 @@ def launch_plan(
     else:
         raise ValueError(f"unknown graph {graph!r}: a remote launch plan covers epic and decompose")
     fetch_steps = (
-        []
-        if cartridge_sha is None
-        else [ssh_argv(host.ssh, cartridges_fetch_argv(cartridge_sha, str(snapshot_dir(Path(workspace) / "runs", cartridge_sha))))]
+        [] if cartridge_sha is None or snapshot is None else [ssh_argv(host.ssh, cartridges_fetch_argv(cartridge_sha, snapshot))]
     )
     cartridge_steps = (
         []
