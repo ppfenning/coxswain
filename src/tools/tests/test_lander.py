@@ -672,3 +672,40 @@ def test_with_the_default_batch_size_lands_stay_one_at_a_time(world: World) -> N
     _assembled(world, "b", "b.txt")
     lander.run_once(world.ports)
     assert world.forge.merges == [("init/a", "main", "squash")] and world.record("b")["state"] == "assembled"
+
+
+NOW = "2026-12-04T08:00:00Z"
+
+
+def _claimed(initiative: str, claimed_at: str, by: str = "lander:host-a:11") -> dict[str, str]:
+    return {"id": f"initiative_land:{initiative}", "kind": ls.INITIATIVE_LAND, "initiative": initiative, "repo": "app",
+            "parent": "main", "claimed_at": claimed_at, "claimed_by": by, "lease_until": "2026-12-04T09:00:00Z"}
+
+
+LIVE = {"lander:host-a:11"}
+
+
+def test_a_held_claim_never_goes_first_so_the_live_unheld_one_does() -> None:
+    held, live, mine = _claimed("held", "2026-12-04T05:00:00Z"), _claimed("live", "2026-12-04T06:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
+    assert lander.first_land_on_parent([held, live, mine], {"held"}, LIVE, mine, NOW) == "live"
+
+
+def test_a_claim_whose_claimant_is_not_live_never_goes_first_and_is_listed_for_release() -> None:
+    dead, live, mine = _claimed("dead", "2026-12-04T05:00:00Z", "lander:host-a:12"), _claimed("live", "2026-12-04T06:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
+    assert lander.first_land_on_parent([dead, live, mine], set(), LIVE, mine, NOW) == "live"
+    assert lander.first_land_on_parent([dead, mine], set(), LIVE, mine, NOW) is None
+    assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:99") == [dead]
+    assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:12") == []  # the caller's own claim is left alone
+
+
+def test_a_claimant_on_this_host_is_live_when_its_pid_answers_and_another_hosts_or_unnamed_one_is_taken_as_live() -> None:
+    claims = [_claimed(str(n), "2026-12-04T05:00:00Z", by) for n, by in enumerate(
+        ["lander:host-a:11", "lander:host-a:12", "lander:host-b:13", "gone-worker", "lander:host-a:14"])]
+    assert lander.live_landers(claims, "host-a", lambda pid: pid == 11, "lander:host-a:14") == {
+        "lander:host-a:11", "lander:host-b:13", "gone-worker", "lander:host-a:14"}
+
+
+def test_an_operator_hold_reads_its_reason_from_the_initiative_frontmatter() -> None:
+    assert lander._operator_hold({"initiative": {"held": "true", "hold_reason": "by pat"}}) == "by pat"
+    assert lander._operator_hold({"initiative": {"held": True}}) == "held by the operator"
+    assert lander._operator_hold({"initiative": {}}) is None
