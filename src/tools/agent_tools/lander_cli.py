@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from agent_tools import lander, lander_ports, lander_release, unit_env, unit_tmpdir
+from agent_tools.file_modes import write_unit_text
 from core import landing_record as lr
 from core.jsontypes import is_mapping
 
@@ -385,8 +386,7 @@ def cmd_service(a: argparse.Namespace) -> int:
         text = cli._lander_unit_text(a, ws)
         if text is None:
             return 2
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        write_unit_text(path, text)
         print(path)
         print("\n".join(systemctl_lines()))
         return 0

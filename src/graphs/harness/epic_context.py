@@ -143,6 +143,8 @@ class Ctx:
     fix_attempts: int | None
     initiative_id: str
     default_ref: str
+    # The environment checks start from, read once at the entry point; required, so no check gets a bare child environment.
+    environ: Mapping[str, str] = field(compare=False, repr=False)
     land_at: str = "initiative"
     # The initiative's one branch, from its landing record: set once the run has started the record. Every phase is
     # cut from it, each phase merges back into it when built, and its tip is what the one pull request opens from.
@@ -167,6 +169,8 @@ class Ctx:
     test_database: Mapping[str, str] | None = None
     # Workers each lane's checks may use; None when no lane capacity was stated.
     lane_workers: int | None = None
+    # Workers the level, smoke and suite checks may use: they run after the tasks, so the lane's whole share, not a task's.
+    gate_workers: int | None = None
     # Run-level and mutable, shared by `replace`: lanes holding a database, and the drop records (the cleanup list).
     lane_names: dict[tuple[str, str], str] = field(default_factory=dict[tuple[str, str], str], compare=False, repr=False)
     lane_drops: list[dict[str, object]] = field(default_factory=list[dict[str, object]], compare=False, repr=False)
