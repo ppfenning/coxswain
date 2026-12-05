@@ -24,7 +24,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import PurePath
 
 from agent_tools.chair_login_watch import is_unreachable_reply, versions_of
 from agent_tools.chair_types import Action, ActionKind
@@ -411,20 +410,6 @@ def gh_row(gh: Ran) -> Row:
     if gh.code != 0 or not gh.line.startswith("gh version"):
         return _row(GH_CHECK, False, f"{gh.path} is not a usable gh (exit {gh.code}): {_cut(gh.line)}")
     return _row(GH_CHECK, True, f"{gh.line.strip()} at {gh.path}")
-
-
-def shim_manager(found: str, resolved: str, tool: str) -> str | None:
-    """The version manager (`mise`, `asdf`, or the generic `shim`) behind `found`, None for a real binary. A shim sits
-    in a folder named `shims`, or resolves to a file that is not `tool` (mise links every shim to itself)."""
-    found_path, resolved_path = PurePath(found), PurePath(resolved)
-    if found_path.parent.name != "shims" and resolved_path.name == tool:
-        return None
-    names = {part.lower() for part in (*found_path.parts, *resolved_path.parts)}
-    if resolved_path.name == "mise" or "mise" in names:
-        return "mise"
-    if names & {"asdf", ".asdf"}:
-        return "asdf"
-    return "shim"
 
 
 def df_available_kb(line: str) -> int | None:

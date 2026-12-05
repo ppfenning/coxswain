@@ -155,21 +155,32 @@ def save(path: Path, recording: dict) -> None:
 
 def real_tool(name: str, found: str | None = None) -> str | None:
     """The `name` binary a test runs: `found` (default `shutil.which(name)`), or, when that is a mise shim (it resolves
-    to an executable named `mise`), the binary `mise which <name>` names under the caller's own environment.
+    to an executable named `mise`) or a shim in a folder named `shims`, the binary `mise which <name>` or
+    `asdf which <name>` names under the caller's own environment. The rule is `agent_tools.doctor.shim_kind`, the one
+    the doctor's uv shim warning uses.
 
     A shim cannot be run under the sandbox's HOME: there mise reads the operator's global config as untrusted from any
     cwd below it, prints "Config files in ... are not trusted" and exits 1 before the tool starts, and from elsewhere it
-    falls back to the system tool, or tries to install one, rather than the operator's. A shim mise cannot resolve
-    raises with mise's own stderr."""
+    falls back to the system tool, or tries to install one, rather than the operator's. A shim the manager cannot
+    resolve raises with the manager's own stderr. A `shims` folder with no `asdf` on PATH is not an asdf shim (it may be
+    pyenv's or rbenv's, or asdf may be only a shell function), so the tool is returned unchanged."""
+    from agent_tools.doctor import shim_kind  # the tree's agent_tools: loaded after the conftest's path fix
+
     found = shutil.which(name) if found is None else found
     if found is None:
         return None
-    launcher = Path(os.path.realpath(found))
-    if launcher.name != "mise":
+    launcher = os.path.realpath(found)
+    kind = shim_kind(found, launcher)
+    if kind is None:
         return found
-    done = subprocess.run([str(launcher), "which", name], capture_output=True, text=True, env=dict(os.environ),
-                          timeout=MISE_WHICH_TIMEOUT_S)
+    manager = "mise" if kind == "mise" else "asdf"
+    executable = launcher if kind == "mise" else shutil.which("asdf")
+    if executable is None:
+        return found
+    command = [executable, "which", name]
+    done = subprocess.run(command, capture_output=True, text=True, env=dict(os.environ), timeout=MISE_WHICH_TIMEOUT_S)
     resolved = done.stdout.strip()
     if done.returncode != 0 or not resolved:
-        raise RuntimeError(f"{found} is a mise shim and `mise which {name}` exited {done.returncode}: {done.stderr.strip()}")
+        raise RuntimeError(
+            f"{found} is a {manager} shim and `{manager} which {name}` exited {done.returncode}: {done.stderr.strip()}")
     return resolved

@@ -1,7 +1,7 @@
 """The smoke suite's shell, where it needs no sandbox: no Postgres, no install, no `cox`.
 
-`gh_replay.real_tool` resolving a mise shim (moved from smoke/test_contract_gh.py, which keeps the tests that run the
-real `gh`), and the conftest's refusal to load packages from anywhere but this tree (the guard that replaced
+`gh_replay.real_tool` resolving a mise or asdf shim (moved from smoke/test_contract_gh.py, which keeps the tests that
+run the real `gh`), and the conftest's refusal to load packages from anywhere but this tree (the guard that replaced
 smoke/test_imports_this_tree.py). Real files and real processes; nothing is replaced.
 """
 
@@ -26,39 +26,54 @@ def _executable(path, text):
     return path
 
 
-def test_a_mise_shim_for_gh_resolves_to_the_binary_mise_names(tmp_path):
-    # A real shim layout: bin/gh links to an executable named `mise`, which answers `which gh` as mise does.
-    real = _executable(tmp_path / "real-gh", "#!/bin/sh\nexit 0\n")
-    mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which gh" ] && echo {real} && exit 0\nexit 2\n')
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "gh").symlink_to(mise)
-    assert gh_replay.real_tool("gh", str(tmp_path / "bin" / "gh")) == str(real)
+def test_a_mise_shim_resolves_to_the_binary_mise_names(tmp_path):
+    # A real shim layout: shims/uv links to an executable named `mise`, which answers `which uv` as mise does.
+    real = _executable(tmp_path / "real-uv", "#!/bin/sh\nexit 0\n")
+    mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
+    (tmp_path / "shims").mkdir()
+    (tmp_path / "shims" / "uv").symlink_to(mise)
+    assert gh_replay.real_tool("uv", str(tmp_path / "shims" / "uv")) == str(real)
 
 
 def test_a_shim_mise_cannot_resolve_fails_with_mises_stderr(tmp_path):
-    mise = _executable(tmp_path / "mise", "#!/bin/sh\necho 'gh is not installed' >&2\nexit 1\n")
-    (tmp_path / "gh").symlink_to(mise)
-    with pytest.raises(RuntimeError, match="gh is not installed"):
-        gh_replay.real_tool("gh", str(tmp_path / "gh"))
+    mise = _executable(tmp_path / "mise", "#!/bin/sh\necho 'uv is not installed' >&2\nexit 1\n")
+    (tmp_path / "uv").symlink_to(mise)
+    with pytest.raises(RuntimeError, match="uv is not installed"):
+        gh_replay.real_tool("uv", str(tmp_path / "uv"))
+
+
+def test_an_asdf_shim_resolves_to_the_binary_asdf_names(tmp_path, monkeypatch):
+    # asdf shims are scripts in a `shims` folder, not links to asdf; `asdf which uv` names the real file.
+    real = _executable(tmp_path / "real-uv", "#!/bin/sh\nexit 0\n")
+    (tmp_path / "shims").mkdir()
+    shim = _executable(tmp_path / "shims" / "uv", "#!/bin/sh\nexec asdf exec uv \"$@\"\n")
+    (tmp_path / "bin").mkdir()
+    _executable(tmp_path / "bin" / "asdf", f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    assert gh_replay.real_tool("uv", str(shim)) == str(real)
+
+
+def test_an_asdf_shim_asdf_cannot_resolve_fails_with_asdfs_stderr(tmp_path, monkeypatch):
+    (tmp_path / "shims").mkdir()
+    shim = _executable(tmp_path / "shims" / "uv", "#!/bin/sh\nexit 0\n")
+    (tmp_path / "bin").mkdir()
+    _executable(tmp_path / "bin" / "asdf", "#!/bin/sh\necho 'No version is set for uv' >&2\nexit 1\n")
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(RuntimeError, match="No version is set for uv"):
+        gh_replay.real_tool("uv", str(shim))
+
+
+def test_a_shims_folder_with_no_asdf_on_path_is_returned_unchanged(tmp_path, monkeypatch):
+    (tmp_path / "shims").mkdir()
+    (tmp_path / "empty").mkdir()
+    shim = _executable(tmp_path / "shims" / "uv", "#!/bin/sh\nexit 0\n")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert gh_replay.real_tool("uv", str(shim)) == str(shim)
 
 
 def test_a_plain_gh_binary_is_its_own_answer(tmp_path):
     gh = _executable(tmp_path / "gh", "#!/bin/sh\nexit 0\n")
     assert gh_replay.real_tool("gh", str(gh)) == str(gh)
-
-
-def test_a_mise_shim_of_uv_resolves_to_the_binary_mise_names(tmp_path):
-    real = _executable(tmp_path / "real-uv", "#!/bin/sh\nexit 0\n")
-    mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
-    (tmp_path / "uv").symlink_to(mise)
-    assert gh_replay.real_tool("uv", str(tmp_path / "uv")) == str(real)
-
-
-def test_a_uv_shim_mise_cannot_resolve_fails_with_mises_stderr(tmp_path):
-    mise = _executable(tmp_path / "mise", "#!/bin/sh\necho 'uv is not installed' >&2\nexit 1\n")
-    (tmp_path / "uv").symlink_to(mise)
-    with pytest.raises(RuntimeError, match="uv is not installed"):
-        gh_replay.real_tool("uv", str(tmp_path / "uv"))
 
 
 def test_the_committed_timings_name_every_smoke_file_and_no_deleted_one():
