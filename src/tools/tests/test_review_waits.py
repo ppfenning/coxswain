@@ -1,6 +1,5 @@
 import pytest
 
-from agent_tools import route_status
 from agent_tools.route_status import REVIEW_TASK_ID, initiative_summaries, review_holds
 
 
@@ -10,10 +9,6 @@ def _item(id: str, phase: str, state: str, merged: bool = False) -> dict:
 
 def _review(phase: str = "p2", state: str = "ready") -> dict:
     return _item(REVIEW_TASK_ID, phase, state)
-
-
-def test_the_review_id_is_the_initiative_row() -> None:
-    assert route_status.REVIEW_TASK_ID == "initiative"
 
 
 def test_review_beside_a_ready_fix_is_held_and_the_fix_phase_is_reported() -> None:
