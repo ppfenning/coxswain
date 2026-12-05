@@ -850,6 +850,9 @@ def land_initiative(ports: Ports, initiative: str, *, merge: bool = True, refres
             ls.fail(ports.conn, ident, ports.worker, now=ports.now(), error=detail)
         return Outcome(status, ident, detail, tuple(events))
 
+    # An operator hold lives in the initiative file, never on the landing record, so `_held(record)` below cannot see it.
+    if (operator_hold := _operator_hold(ports.meta(initiative))) is not None:
+        return close("waiting", f"{initiative} is held: {operator_hold}")
     record = ls.get_record(ports.conn, initiative)
     if record is None:
         return close("failed", f"{initiative} has no landing record")
@@ -1758,7 +1761,8 @@ def run_lane(ports: Ports, lane: Lane, *, phase_cap: int = 2, land_cap: int = 1,
     for initiative in lane.initiatives:
         for line in reconcile(ports, initiative):
             ports.log(line)
-    # After reconcile, which may set a hold; before the lands are chosen: a held land never lands, so its claim is let go.
+    # After reconcile, which may set a hold; before the lands are chosen: a land held by its record or by the operator
+    # stops in `land_initiative` (it closes as waiting), so the claim let go here is not taken up and run again.
     for line in [*release_held_claims(ports, mine), *release_dead_claims(ports, mine)]:
         ports.log(line)
     # An empty refusal whose phase a build run has since merged, or whose initiative landed, is told again next time.

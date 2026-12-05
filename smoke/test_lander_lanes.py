@@ -322,6 +322,11 @@ def test_an_operator_hold_releases_a_land_claim_through_the_same_path(sandbox, t
     assert f"{ident}: released its claim: ship is held: " in done.stdout and "look at the failure" in done.stdout, done.stdout
     item = _item(sandbox, ident)
     assert item["state"] == "queued" and item["claimed_by"] == "", item
+    # The land is taken up again in the same pass and stops at the hold: it opens nothing and fails nothing.
+    assert f"{ident}: waiting: ship is held: look at the failure" in done.stdout, done.stdout
+    assert "look at the failure" in item["last_error"], item
+    for line in ("opened the pull request", "landed", "no landing record", f"{ident}: failed"):
+        assert line not in done.stdout, done.stdout
 
 
 def test_an_open_pull_request_missing_a_phase_gets_it_pushed_before_the_land(sandbox, tmp_path):

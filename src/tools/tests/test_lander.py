@@ -722,6 +722,33 @@ def test_an_operator_hold_reads_its_reason_from_the_initiative_frontmatter() -> 
     assert lander._operator_hold({"initiative": {}}) is None
 
 
+def test_an_operator_held_land_stops_at_waiting_and_opens_no_pull_request(world: World) -> None:
+    _assembled(world, "a", "a.txt")
+    world.meta_of["a"] = {"held": "true", "hold_reason": "look at the failure"}
+    world.forge.calls.clear()  # the phase merge's own push: what follows is the land's
+
+    lander.run_once(world.ports)
+
+    assert world.forge.calls == []
+    assert world.record("a")["state"] == "assembled"
+    item = ls.get_item(world.conn, "initiative_land:a")
+    assert (item["state"], item["claimed_by"]) == ("queued", "")
+    assert item["last_error"] == "a is held: look at the failure"
+
+
+def test_an_operator_held_claim_does_not_send_a_live_earlier_one_to_wait_behind_it(world: World) -> None:
+    for name in ("held", "live", "mine"):
+        ls.enqueue(world.conn, ls.INITIATIVE_LAND, name, repo=str(world.repo), parent="main", now="2026-11-12T08:00:00Z")
+    lease = "2026-11-12T23:00:00Z"
+    for name, when in (("held", "2026-11-12T09:00:00Z"), ("live", "2026-11-12T09:30:00Z"), ("mine", "2026-11-12T09:45:00Z")):
+        assert ls.claim(world.conn, f"initiative_land:{name}", "lander-2", now=when, lease_until=lease)
+    world.meta_of["held"] = {"held": True}
+    mine = ls.get_item(world.conn, "initiative_land:mine")
+
+    assert lander._other_land_on_parent(world.ports, mine) == "live"
+    assert lander._other_land_on_parent(world.ports, ls.get_item(world.conn, "initiative_land:live")) is None
+
+
 MERGE_P2 = {"id": "phase_merge:ship:p2", "kind": "phase_merge", "initiative": "ship", "phase": "p2"}
 
 
