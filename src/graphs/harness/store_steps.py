@@ -230,16 +230,21 @@ def _plan(result: Mapping[str, object]) -> tuple[bool, str, JsonObject] | None:
 
 
 def _build(result: Mapping[str, object]) -> tuple[bool, str, JsonObject] | None:
+    """A build stopped before its handoff (`build_stopped`: a checkpoint, a truncated or invalid output, the clean
+    check) failed, and keeps why as its `error`; a handoff's own stop is the handoff row's."""
     build = _mapping(result.get("build"))
     if not build or build.get("reused") is True:
         return None
     facts = _mapping(result.get("change_facts"))
+    stopped = "" if result.get("handoff") is not None else str(result.get("build_stopped") or "")
+    stopped = "" if stopped.startswith("handoff") else stopped
     ok = bool(str(build.get("patch") or "").strip()) and not build.get("quarantine") and result.get("failed_node") != "build"
-    return ok, "", {
+    return ok and not stopped, "stopped" if stopped else "", {
         "patch_ok": _json(facts.get("patch_ok")),
         "changed_lines": _json(facts.get("changed_lines")),
         "files_touched": _json(build.get("files_touched") or []),
         "quarantine": str(build.get("quarantine") or ""),
+        **({"error": stopped[:500]} if stopped else {}),
     }
 
 

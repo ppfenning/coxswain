@@ -159,8 +159,9 @@ TASKS = (("t1", ""), ("t2", ""), ("t3", "[t1, t2]"))  # (task, needs) of the pha
 @pytest.fixture
 def lane_machine(request, launchable, repo) -> Iterator[tuple]:
     """The launchable sandbox as one phase-model machine: the phase cartridge, the three tasks (or the (task, needs)
-    pairs an indirect parameter names) filed and queued by one chair tick, `init/ship` on origin, and a scoped store role for this test's worker, dropped at the end. Yields
-    (sandbox, repo, worker name, the worker's environment, the sha `init/ship` started at)."""
+    pairs an indirect parameter names) filed and queued by one chair tick, `init/ship` on origin, and a scoped store
+    role for this test's worker, dropped at the end. Yields six values: (sandbox, repo, worker name, the worker's
+    environment, the sha `init/ship` started at, the launchable)."""
     sandbox = launchable.sandbox
     marks = sandbox.home / "marks"
     marks.mkdir()

@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 
 from runner.scripted import TREE
+from smoke import plan
 from smoke import test_phase_lane as lanes
 
 Worker, _answers, _row = lanes.Worker, lanes._answers, lanes._row
@@ -60,4 +61,23 @@ def test_a_single_task_phase_whose_build_changed_nothing_spends_its_attempt_and_
 
     row = _row(sandbox)
     assert row["reason"].startswith("tasks not rolled up: t1 (build failed: node 'build' patch_empty: "), (row, out)
+    assert (row["state"], row["attempts"]) == ("ready", 1), row
+
+
+SEAM = plan.new_file_patch("tests/test_t1.py", 'monkeypatch.setattr(app, "x", 1)')  # the H10 clean check refuses it
+
+
+@pytest.mark.parametrize("lane_machine", [(("t1", ""),)], indirect=True)
+def test_a_single_task_phase_whose_build_was_stopped_before_its_handoff_says_why_and_spends_its_attempt(lane_machine):
+    """unstick-2 and -3 (2026-12-02) ended on a passing build row and no other: the build had been stopped at its
+    checkpoint ("the build could not be put into shape"), and the lane wrote that nowhere. A build the clean check
+    stops is the same path: its build row now fails with the stop, and the builder's stop spends the attempt."""
+    sandbox, _repo, name, env, _init_sha, launchable = lane_machine
+    seam = {"patch": SEAM, "summary": "built", "files_touched": ["tests/test_t1.py"], "commands_run": []}
+    launchable.scripted({**_answers({}), "build@t1": seam, TREE: True})
+    out = Worker(sandbox, env, "once", "--name", name).finished()
+
+    row = _row(sandbox)
+    assert row["reason"].startswith("tasks not rolled up: t1 (build failed: clean check: "), (row, out)
+    assert "H10" in row["reason"], row
     assert (row["state"], row["attempts"]) == ("ready", 1), row

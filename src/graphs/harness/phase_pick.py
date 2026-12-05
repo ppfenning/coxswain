@@ -479,11 +479,14 @@ def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
 
 def task_failure(rows: Sequence[Mapping[str, object]]) -> str:
     """Pure. A task's last failure in one run, from that run's step rows of it (as `revision_failure` reads them):
-    `<kind> failed: <why>`, the why cut to `_TASK_FAILURE_CHARS` characters with an ellipsis; "" with no failed row or
-    once a roll-up passed, so the phase's reason names the task alone (`lane_verdict`)."""
-    found = None if _rolled_up(rows) else _last_failure(rows)
-    if found is None:
+    `<kind> failed: <why>`, the why cut to `_TASK_FAILURE_CHARS` characters with an ellipsis. Rows with no failed one
+    and no roll-up mean the lane ended the task without writing why: the harness's fault, said as one
+    (`harness_faulted`). "" with no row or once a roll-up passed."""
+    if not rows or _rolled_up(rows):
         return ""
+    found = _last_failure(rows)
+    if found is None:
+        return f"{HARNESS_FAULT_PREFIX} the lane ended the task with no step failed and no roll-up"
     kind, why = found
     return f"{kind} failed: {_cut(why)}"
 
@@ -564,21 +567,7 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
         why = smoke.reason if smoke is not None else "every task rolled up, but the lane ended before the phase smoke ran"
     else:
         why = _not_rolled_up(missing, failures or {}) if tasks else "the phase has no tasks in the store"
-        # The four phases that once spent their attempts on "tasks not rolled up" (2026-12-02) were not harness
-        # faults, so they still spend them here. Their failing step rows, as the store holds them:
-        # - tests-that-redirect-home-also-clear-xdg-and-uv/p1-b, runs p1-b-1..3, task/...-drop-per-test-xdg-clearing-
-        #   in-install-cli-tests/build: ok 0, {"error": "node 'build' patch_empty: the scratch tree has no changes to
-        #   show for it"}
-        # - re-grounded-quarantine-sticks-the-chair-reopens/stick, runs stick-1..3, task/...-worker-reopen-force/build:
-        #   the same patch_empty row
-        # - approved-phase-that-adds-nothing-merges-as-a-no/unstick, run unstick-1, task/...-noop-phase-merge/handoff:
-        #   ok 0, incomplete, {"missing": ["No passing run of smoke/test_lander_noop_phase.py. ..."]}; runs unstick-2
-        #   and -3 end on a passing build row ("files_touched": []) and write no failing row at all
-        # - failed-phase-smoke-names-its-failing-tests-re/p1-named, runs p1-named-1..5, task/...-smoke-row-names-
-        #   failures/checks: ok 0, "FAILED tests/test_check_levels.py::test_this_repositorys_file_names_the_three_levels"
-        # None wrote an attempt row. The common cause of p1-b and stick is a build that needed no change; main settles
-        # it since #1372, not here. Only a line `harness_faulted` reads refunds, and a task without one only when it
-        # was waiting on such a task.
+        # The four runs of 2026-12-02 behind this rule: commit aa013573d quotes their rows.
         failed = {t for t in missing if t not in waiting or (failures or {}).get(t, "").strip()}
         faulted = failed & set(harness_faulted(failures or {}))
         if faulted and refunds < LOST_REFUNDS and failed <= faulted:

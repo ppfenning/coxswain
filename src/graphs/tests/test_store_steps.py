@@ -120,6 +120,16 @@ def test_the_lifecycle_entry_points_checks_at_the_top_are_read_too():
     assert (checks["kind"], checks["ok"]) == ("checks", 0)
 
 
+def test_a_build_stopped_before_its_handoff_fails_its_row_with_why_and_a_handoff_stop_stays_the_handoff_s():
+    stopped = {**RESULT, "build_only": True, "handoff": None, "build_stopped": "the build could not be put into shape"}
+    build = next(r for r in rows_of(stopped) if r["kind"] == "build")
+    assert (build["ok"], build["verdict"], build["result_json"]["error"]) == (
+        0, "stopped", "the build could not be put into shape")
+    handed = {**RESULT, "build_only": True, "handoff": {"complete": False, "missing": ["x"]},
+              "build_stopped": "handoff incomplete: ['x']"}
+    assert "error" not in next(r for r in rows_of(handed) if r["kind"] == "build")["result_json"]
+
+
 def test_checks_that_only_timed_out_or_could_not_run_keep_the_fault_and_a_real_failure_does_not():
     hung = {"name": "slow", "passed": False, "outcome": "timed_out", "error": "harness fault: check 'slow' timed out after 2s"}
     gone = {"name": "gone", "passed": False, "outcome": "unrunnable", "error": "no such file"}

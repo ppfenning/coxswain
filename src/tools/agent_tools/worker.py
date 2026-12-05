@@ -227,8 +227,9 @@ def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapp
     `store_phases.run_task_rows`) say why each task no run rolled up failed (`phase_pick.task_failure`); a task with no
     failed step row says it by its latest attempt of that run (`attempt_rows`, `store_phases.run_attempt_rows`). The
     tasks that need a harness-faulted one, by the rows' `needs` (`lane_plan.blocked`), are `waiting`."""
-    tasks = sorted(str(r["task_id"]) for r in task_rows
-                   if r.get("kind") == "task" and r.get("phase") == phase and r.get("state") != "dropped")
+    dag = {str(r["task_id"]): _needs(r) for r in task_rows
+           if r.get("kind") == "task" and r.get("phase") == phase and r.get("state") != "dropped"}
+    tasks = sorted(dag)
     rolled = sorted({str(r["task_id"]) for r in rollups if r.get("phase") == phase})
     own = [r for r in smokes if r.get("run_id") == run_id]
     pending = last_round is not None and last_round[1] == "revise" and bool(revision_task) and revision_task not in rolled
@@ -236,8 +237,6 @@ def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapp
             or phase_pick.attempt_failure([str(r.get("reason") or "") for r in attempt_rows if r.get("task_id") == t])
             for t in tasks if t not in rolled}
     failures = {t: why for t, why in said.items() if why}
-    dag = {str(r["task_id"]): _needs(r) for r in task_rows
-           if r.get("kind") == "task" and r.get("phase") == phase and r.get("state") != "dropped"}
     waiting = lane_plan.blocked(dag, phase_pick.harness_faulted(failures))
     return LaneFacts(tuple(tasks), tuple(rolled), last_round, _smoke_of(own[-1], smokes) if own else None, reason,
                      revision=phase_pick.revision_failure(revision_rows) if pending else "",
