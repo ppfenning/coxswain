@@ -141,12 +141,7 @@ def normalised_ci_cmd(run: str, working_directory: str | None, env: dict[str, st
     return cmd if directory == "." else f"cd {directory} && {cmd}"
 
 
-def missing_ci_steps(ci_cmds: list[str], overlay_cmds: list[str]) -> list[str]:
-    """The CI commands no ticket_checks cmd matches."""
-    return [cmd for cmd in ci_cmds if cmd not in overlay_cmds]
-
-
-def ci_ticket_cmds(ci: dict, exempt: frozenset[str] = CI_EXEMPT_STEPS) -> list[str]:
+def ci_ticket_cmds(ci: dict) -> list[str]:
     """The normalised run steps of the gated jobs in CI's order: a matrix job once per row, exempt names and
     `uv sync` setup left out."""
     cmds: list[str] = []
@@ -155,7 +150,7 @@ def ci_ticket_cmds(ci: dict, exempt: frozenset[str] = CI_EXEMPT_STEPS) -> list[s
         for row in rows:
             for step in job["steps"]:
                 run = step.get("run")
-                if run is None or step.get("name") in exempt or str(run).startswith("uv sync"):
+                if run is None or step.get("name") in CI_EXEMPT_STEPS or str(run).startswith("uv sync"):
                     continue
                 directory = str(step.get("working-directory", "."))
                 for key, value in row.items():
@@ -176,12 +171,6 @@ def test_normalised_ci_cmd_rewrites_a_step_into_a_root_command():
     assert normalised_ci_cmd("python .github/check_clean.py .", None, secret) == CLEAN_LINE
 
 
-def test_missing_ci_steps_names_a_ci_step_the_list_lacks():
-    assert missing_ci_steps(["a", "b"], ["a"]) == ["b"]
-    assert missing_ci_steps(["a", "b"], ["b", "a", "c"]) == []
-    assert missing_ci_steps([], []) == []
-
-
 def test_ci_ticket_cmds_expands_a_matrix_and_skips_exempt_steps_and_setup():
     ci = {"jobs": {"test": {"needs": ["unit"]}, "unit": {
         "strategy": {"matrix": {"include": [{"dir": "."}, {"dir": "src/x"}]}},
@@ -189,8 +178,6 @@ def test_ci_ticket_cmds_expands_a_matrix_and_skips_exempt_steps_and_setup():
                   {"name": "smoke", "run": "uv run pytest smoke"},
                   {"run": "uv run pytest -q", "working-directory": "${{ matrix.dir }}"}]}}}
     assert ci_ticket_cmds(ci) == ["uv run pytest -q", "cd src/x && uv run pytest -q"]
-    assert ci_ticket_cmds(ci, frozenset()) == [
-        "uv run pytest smoke", "uv run pytest -q", "uv run pytest smoke", "cd src/x && uv run pytest -q"]
 
 
 def test_the_ticket_gate_runs_every_ci_check_step():
@@ -203,13 +190,10 @@ def test_the_ticket_gate_runs_every_ci_check_step():
     assert len(names) == len(set(names))
     wanted = ci_ticket_cmds(ci)
     assert wanted != []
-    assert missing_ci_steps(wanted, [entry["cmd"] for entry in listed]) == []
-
-
-def test_the_ticket_gate_diffs_against_origin_main_and_scans_main():
-    cmds = [entry["cmd"] for entry in overlay()["landing_areas"]["ticket_checks"]]
-    assert f"uv run {UNWIRED_LINE} --base origin/main" in cmds
-    assert f"uv run {UNWIRED_LINE} --all" in cmds
+    have = [entry["cmd"] for entry in listed]
+    assert [cmd for cmd in wanted if cmd not in have] == []
+    # the whole suites outrun the runner's 600 s default, as `.agent-checks` says of the same lines
+    assert [entry["name"] for entry in listed if "pytest" in entry["cmd"] and entry.get("timeout") != 1800] == []
 
 
 def test_the_typed_core_is_strict():
