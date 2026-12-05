@@ -186,11 +186,6 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
         found = phase_pick.lane_verdict(facts.tasks, facts.rolled_up, facts.last_round, attempts,
                                         smoke=facts.smoke, reason=facts.reason, revision=facts.revision,
                                         failures=facts.failures)
-        # A phase that ends with "tasks not rolled up" is not read as a harness fault, so it keeps its attempt: the
-        # belief that a single-task phase failing the same way three times must be the harness is wrong. A task failure
-        # is its own build, check or handoff step (`facts.failures` says which, with its error line), and a fault of the
-        # machine's that the store records (a lost lane, a timed-out smoke) is refunded above and in `lane_outcome`.
-        # The four runs of 2026-12-02 could not be read here, so no harness cause is established for them.
     if not facts.lost or found.kind != "retry":
         return found
     if refund:
