@@ -6,7 +6,6 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable
 
 from agent_tools import unit_children
 from agent_tools.unit_children import Proc, Target
@@ -38,16 +37,6 @@ def test_a_process_that_is_not_a_session_leader_stops_nothing():
     assert unit_children.stop_children(ps=lambda: f"9999 {os.getpid()} 9999\n", leader=lambda: False) == ()
 
 
-def _wait_until(poll: Callable[[], bool], clock: Callable[[], float], sleep: Callable[[], None], deadline: float) -> bool:
-    """True once `poll` is true; False when `clock` reaches `deadline` first. `poll` always runs at least once."""
-    while True:
-        if poll():
-            return True
-        if clock() >= deadline:
-            return False
-        sleep()
-
-
 def _reaped_or_absent(pid: int) -> bool:
     """A killed child nobody reaped still answers `kill(pid, 0)` on macOS, so reap it before judging the pid gone."""
     try:
@@ -65,25 +54,13 @@ def _reaped_or_absent(pid: int) -> bool:
 
 def _gone(pid: int, timeout: float = 10.0, interval: float = 0.02) -> bool:
     """Edge. Wait up to `timeout` seconds, bounded, for `pid` to be gone; a loaded xdist worker needs several."""
-    return _wait_until(lambda: _reaped_or_absent(pid), time.monotonic, lambda: time.sleep(interval), time.monotonic() + timeout)
-
-
-def test_wait_until_returns_true_at_once_when_the_poll_is_true_the_first_time():
-    sleeps: list[int] = []
-    assert _wait_until(iter([True]).__next__, iter([0.0]).__next__, lambda: sleeps.append(1), 5.0) is True
-    assert sleeps == []
-
-
-def test_wait_until_keeps_polling_and_sleeping_until_the_poll_turns_true():
-    sleeps: list[int] = []
-    assert _wait_until(iter([False, False, True]).__next__, iter([0.0, 1.0]).__next__, lambda: sleeps.append(1), 5.0) is True
-    assert sleeps == [1, 1]
-
-
-def test_wait_until_gives_up_once_the_clock_reaches_the_deadline():
-    sleeps: list[int] = []
-    assert _wait_until(lambda: False, iter([0.0, 1.0, 2.0]).__next__, lambda: sleeps.append(1), 2.0) is False
-    assert sleeps == [1, 1]
+    deadline = time.monotonic() + timeout
+    while True:
+        if _reaped_or_absent(pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(interval)
 
 
 def _sleeper() -> subprocess.Popen:
