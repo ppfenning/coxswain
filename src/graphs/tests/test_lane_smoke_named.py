@@ -41,7 +41,13 @@ def test_a_level_check_already_running_that_line_is_not_given_it_twice() -> None
 
 def test_a_failed_named_check_passes_the_gate_but_is_never_reused() -> None:
     assert gated([LEVEL_PASS, NAMED_FAIL]) == Smoke(True, "passed", reusable=False)
-    assert gated([NAMED_FAIL]) == Smoke(True, "none")
+    assert gated([NAMED_FAIL]) == Smoke(True, "failed", reusable=False)
+
+
+def test_a_named_result_with_no_level_check_sets_a_verdict_that_is_not_none() -> None:
+    assert gated([NAMED_PASS]) == Smoke(True, "passed")
+    assert gated([NAMED_FAIL]).verdict != "none"
+    assert gated([]) == Smoke(True, "none")
 
 
 def test_named_failed_reads_only_a_named_smoke_result_that_did_not_pass() -> None:
