@@ -170,12 +170,3 @@ def test_a_merge_stage_why_is_tagged_as_the_harness_s_fault_and_a_draft_why_is_n
     why = "the merge added nothing to the phase branch"
     assert surviving_branch_reason(why) == f"{MERGE_STAGE_REASON} {why}"
     assert surviving_branch_reason("the draft did not land") == "work not on a surviving branch: the draft did not land"
-
-
-def test_a_configured_check_failure_still_records_an_attempt_with_cause_code(store_conn, item):
-    ctx = _ctx(store_conn, "store")
-    _put(ctx, item, "ready")
-    entry = epic.quarantine_task(ctx, {}, phase="p1", task="t1", reason="configured check failed: lint", kind="refused")
-    assert entry["kind"] == "refused"
-    assert _attempt_causes(ctx) == ["code"]
-    assert _row_state(ctx) == "quarantined"

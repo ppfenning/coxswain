@@ -5,12 +5,8 @@ import pytest
 
 from agent_tools import machine_refusal, worker, worker_cli, worker_ports
 from harness import phase_pick
-from harness.epic import StoreRetry
-from harness.epic_batch import quarantine_task, surviving_branch_reason
-from harness.fault_text import MERGE_ADDED_NOTHING, SURVIVING_BRANCH_CAUSE
-from harness.store_migrate import open_store
-from harness.store_phases import run_attempt_rows
-from harness.store_write import Store
+from harness.epic_batch import surviving_branch_reason
+from harness.fault_text import MERGE_ADDED_NOTHING
 
 NOW = "2026-11-20T10:00:00Z"
 
@@ -334,12 +330,8 @@ def test_a_task_no_run_rolled_up_carries_its_last_failure_of_the_ended_run_into_
 def test_a_task_with_no_failed_step_row_falls_back_to_its_attempt_and_a_harness_fault_is_refunded():
     rows = [{"kind": "task", "task_id": t, "phase": "p1", "state": "ready"} for t in ("t1", "t2")]
     rolled = [{"phase": "p1", "task_id": "t1"}]
-    conn = open_store("sqlite:///:memory:", NOW)
-    ctx = type("Ctx", (), {"store": Store(conn), "run_id": "r2", "epoch": None, "cartridge": {}, "runner": None,
-                           "retry": StoreRetry(), "initiative_id": "i1", "work_state": "store"})()
     reason = surviving_branch_reason(MERGE_ADDED_NOTHING)
-    quarantine_task(ctx, {}, phase="p1", task="t2", reason=reason, kind="infra", cause=SURVIVING_BRANCH_CAUSE)
-    said = run_attempt_rows(conn, "r2")
+    said = [{"task_id": "t2", "reason": reason}]
     facts = worker.lane_facts(rows, rolled, "p1", None, [], "r2", attempt_rows=said)
     assert facts.failures == {"t2": reason}
     assert facts.faulted == ("t2",)

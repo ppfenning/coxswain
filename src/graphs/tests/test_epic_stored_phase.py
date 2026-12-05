@@ -1,10 +1,4 @@
-"""A phase is finished by its stored task state, not by what this run happened to build.
-
-Task notes. Common cause of the four 'tasks not rolled up' failures (p1-b, unstick, stick, p1-named): a merge into the
-phase branch that added nothing or was refused, which `quarantine_task` dropped with no attempt row, so the phase verdict
-could not see the harness fault. unknown: the run-log lines of the four runs, which this build could not read; the check
-that proves the cause is test_epic_store_authority_write.py::test_a_merge_added_nothing_refusal_records_a_non_counting_fault_row_and_leaves_the_task_ready.
-"""
+"""A phase is finished by its stored task state, not by what this run happened to build."""
 
 from __future__ import annotations
 
