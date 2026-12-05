@@ -489,8 +489,7 @@ def task_failure(rows: Sequence[Mapping[str, object]]) -> str:
 
 
 def attempt_failure(reasons: Sequence[str]) -> str:
-    """Pure. A task's last failure line from the reasons of its recorded attempts (oldest first): the first line of the
-    latest non-empty one, cut like `task_failure`; "" with none. Read when no step row of the run says why."""
+    """Pure. The first line of the latest non-empty attempt reason, cut like `task_failure`; "" with none."""
     said = [r.strip() for r in reasons if r and r.strip()]
     line = " ".join(said[-1].splitlines()[0].split()) if said else ""
     return _cut(line)
@@ -502,9 +501,7 @@ def harness_faulted(failures: Mapping[str, str]) -> tuple[str, ...]:
 
 
 def _not_rolled_up(missing: Sequence[str], failures: Mapping[str, str]) -> str:
-    """Pure. The reason of a phase with tasks left: the tasks alone, comma-separated, when none says why it failed;
-    else each as `<task> (<its last failure line>)` (or the task alone when it says nothing), `; `-separated, since a
-    failure line can hold a comma."""
+    """Pure. `tasks not rolled up: ` then each task, with its failure line in parentheses when one is known."""
     said = {t: failures[t].strip() for t in missing if failures.get(t, "").strip()}
     if not said:
         return f"tasks not rolled up: {', '.join(missing)}"
@@ -529,10 +526,8 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     (a review that decided nothing, a revision that did not roll up, a lane that stopped). Each such retry counts its
     claim, so a loop that never finishes is bounded; nothing is parked, since the lane reviews its own phase. A last
     round of `revise` whose revision task did not roll up says why (`revision`, `revision_failure`'s), ahead of the
-    smoke: the smoke that stood before that round says nothing of why the lane ended. A phase with tasks left names each
-    with its last failure in the ended run (`failures`, `task_failure`'s by task), or alone when none is known. When
-    every task left is `faulted` (the harness's fault, `harness_faulted`), the retry is refunded, `LOST_REFUNDS` times an
-    episode (`refunds` is the count the claim's reason carries); past them it counts like any other.
+    smoke: the smoke that stood before that round says nothing of why the lane ended. Tasks left name their `failures`;
+    a retry whose tasks are all `faulted` is refunded, up to `LOST_REFUNDS` times.
 
     No failed smoke is quarantined: the chair reopens a quarantined phase whose tasks are still ready, which would
     run the same smoke on the same tip without bound; `failed` stays finished, for the operator."""

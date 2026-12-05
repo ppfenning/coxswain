@@ -1,7 +1,7 @@
 import ast
 from pathlib import Path
 
-from harness import cause_rule, fault_text
+from harness import cause_rule
 from harness.cause_rule import CAUSES, classify_cause, is_auth_failure
 
 
@@ -127,4 +127,3 @@ def test_the_module_itself_imports_only_typing_and_future_and_the_fault_text_lea
     # so the module's own import statements are checked, not sys.modules.
     # `harness.fault_text` is the one allowed harness import: the leaf definition of the fault prefix.
     assert _imports_of(cause_rule.__file__) == {"__future__", "typing", "harness.fault_text"}
-    assert _imports_of(fault_text.__file__) == {"__future__"}

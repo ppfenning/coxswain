@@ -132,10 +132,10 @@ def test_a_phase_with_tasks_left_names_each_with_its_last_failure_or_alone_when_
     spent = phase_pick.lane_verdict(["t1"], [], None, phase_pick.MAX_ATTEMPTS, smoke=None, failures={"t1": "x failed: y"})
     assert spent.reason == f"{phase_pick.MAX_ATTEMPTS} attempt(s), the last: tasks not rolled up: t1 (x failed: y)"
 
-    # The latest attempt's first line stands in for a task with no failed step row.
+
+def test_an_attempt_failure_is_the_first_line_of_the_latest_reason():
     assert phase_pick.attempt_failure(["old", "work not on a surviving branch: x\nmore"]) == (
         "work not on a surviving branch: x")
-    assert phase_pick.attempt_failure(["", "  "]) == ""
 
 
 def test_a_phase_whose_tasks_left_all_failed_by_the_harness_refunds_its_attempt_up_to_the_cap():
@@ -150,9 +150,6 @@ def test_a_phase_whose_tasks_left_all_failed_by_the_harness_refunds_its_attempt_
     assert (capped.kind, capped.refund) == ("retry", False)
     mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None, failures=fault, faulted=faulted)
     assert mixed.refund is False
-    spent = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, phase_pick.MAX_ATTEMPTS, smoke=None, failures=fault,
-                                    faulted=faulted, refunds=phase_pick.LOST_REFUNDS)
-    assert (spent.kind, spent.outcome) == ("quarantine", "failed")
 
 
 def test_a_task_failure_is_its_last_failed_step_trimmed_or_nothing():

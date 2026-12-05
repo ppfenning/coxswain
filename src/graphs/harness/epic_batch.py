@@ -34,6 +34,7 @@ from harness.epic_records import (
 from harness.epic_types import PhaseRecord, Quarantine, TaskEntry, as_list, as_mapping
 from harness.escalate import escalate_self_modification
 from harness.fault_text import (
+    END_OF_RUN_REASON,
     MERGE_ADDED_NOTHING,
     MERGE_NOT_ATTEMPTED,
     MERGE_REFUSED,
@@ -698,7 +699,7 @@ def audit_approved_kept(
             by_id,
             phase=str(record["phase"]),
             task=str(record["id"]),
-            reason=f"work not on a surviving branch at the end of the run: {why}",
+            reason=f"{END_OF_RUN_REASON} {why}",
             kind="no_work",
             cause=SURVIVING_BRANCH_CAUSE,
             approved_is_open=True,

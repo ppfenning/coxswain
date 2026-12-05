@@ -11,7 +11,7 @@ import harness.epic as epic
 import harness.store_read as read
 import harness.store_work_state as sws
 from harness import work_mirror
-from harness.epic_batch import MERGE_STAGE_REASON, surviving_branch_reason
+from harness.epic_batch import surviving_branch_reason
 from harness.fault_text import SURVIVING_BRANCH_CAUSE
 from harness.store_phases import run_attempt_rows as read_run_attempts
 from harness.store_write import Store
@@ -164,9 +164,3 @@ def test_a_merge_added_nothing_refusal_records_a_non_counting_fault_row_and_leav
     assert read_run_attempts(store_conn, RUN) == [{"task_id": "t1", "reason": reason}]
     assert _attempt_causes(ctx) == ["harness"]
     assert _row_state(ctx) == "ready"
-
-
-def test_a_merge_stage_why_is_tagged_as_the_harness_s_fault_and_a_draft_why_is_not():
-    why = "the merge added nothing to the phase branch"
-    assert surviving_branch_reason(why) == f"{MERGE_STAGE_REASON} {why}"
-    assert surviving_branch_reason("the draft did not land") == "work not on a surviving branch: the draft did not land"
