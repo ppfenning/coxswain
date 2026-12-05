@@ -42,8 +42,6 @@ from harness.resume import write_atomic
 from harness.stale_base import (
     CommandTable,
     absent_from_table,
-    grep_lines,
-    missing_commands,
     missing_paths,
     parse_command_table,
     split_by_default,
@@ -675,16 +673,6 @@ class StaleBaseMissing(NamedTuple):
     absent_upstream: tuple[str, ...] = ()
 
 
-# Prose names a command without defining it, so docs, markdown, smoke and tests never make a command read as present.
-_NOT_CODE = (
-    ":(exclude)docs",
-    ":(exclude)smoke",
-    ":(exclude,glob)**/tests/**",
-    ":(exclude,glob)**/test_*.py",
-    ":(exclude,glob)**/*.md",
-)
-
-
 # Run in a child python with the tree's own source roots first on the path: prints the tree's `COMMAND_TABLE` as
 # JSON, `[[group, [{"name", "group", "subcommands": [...]}, ...]], ...]`. Exits 3 when `agent_tools` would come from
 # anywhere but the tree, so the harness's installed copy never answers for the tree under test.
@@ -706,10 +694,10 @@ print(json.dumps([[g.name, [row(r) for r in rows]] for g, rows in COMMAND_TABLE]
 def tree_command_table(worktree: str) -> CommandTable | None:
     """Edge. The command table of the CLI checked out at `worktree`; None when the tree has no `agent_tools` CLI
     (another repo) or its table cannot be loaded."""
-    src = Path(worktree) / "src"
-    tools = src / "tools"
     if not has_command_cli(worktree):
         return None
+    src = Path(worktree) / "src"
+    tools = src / "tools"
     argv = [sys.executable, "-I", "-c", _DUMP_COMMAND_TABLE, str(tools), str(src / "cartridges")]
     try:
         proc = subprocess.run(argv, cwd=worktree, capture_output=True, text=True, timeout=120)
@@ -733,25 +721,13 @@ def has_command_cli(worktree: str) -> bool:
 def absent_commands(worktree: str, body: str) -> tuple[str, ...]:
     """Edge. The body's used command phrases that are no path of the tree's command table.
 
-    Empty for a tree with no CLI: a `cox` phrase in another repository's ticket names coxswain tooling, not that
-    repository's code. A coxswain tree whose table cannot load is still coxswain, so its phrases are read from the
-    tracked code instead; empty when that cannot be read either.
+    Empty whenever the tree's table cannot be had, for any cause: no CLI (a `cox` phrase in another repository's ticket
+    names coxswain tooling, not that repository's code), a timeout, an import error or a nonzero exit. No table means
+    no command check, so the ticket is not held on commands.
     """
     phrases = used_commands(body)
-    if not phrases or not has_command_cli(worktree):
-        return ()
-    table = tree_command_table(worktree)
-    if table is not None:
-        return absent_from_table(phrases, table)
-    # Every word after `cox`, since nested commands put each word on its own line; the path keeps a file's lines together.
-    words = sorted({w for p in phrases for w in p.split()[1:]})
-    ok, found = git_in(
-        "-C", worktree, "grep", "-I", "-n", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD", "--", ".", *_NOT_CODE
-    )
-    # `git grep` exits 1 with no output when nothing matches; any output on failure is an error, not an absence.
-    if not ok and found:
-        return ()
-    return missing_commands(phrases, grep_lines(found))
+    table = tree_command_table(worktree) if phrases else None
+    return () if table is None else absent_from_table(phrases, table)
 
 
 def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> StaleBaseMissing:

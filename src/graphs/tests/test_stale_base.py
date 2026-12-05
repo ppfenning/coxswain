@@ -10,9 +10,7 @@ from harness.stale_base import (
     absent_from_table,
     command_in_table,
     command_phrases,
-    grep_lines,
     is_patch_empty,
-    missing_commands,
     missing_paths,
     missing_target_reason,
     parse_command_table,
@@ -202,21 +200,7 @@ def test_this_repo_s_own_table_holds_its_nested_commands_and_not_worker_service(
     assert absent_from_table([*real, "cox worker service"], table) == ("cox worker service",)
 
 
-def test_missing_commands_reads_only_registration_lines_as_present():
-    lines = [
-        ("cli.py", 1, 'sub.add_parser("worker")'),
-        ("cli.py", 2, 'sub.add_parser("run")'),
-        ("units.py", 9, 'argv = ["worker", "service"]'),
-    ]
-    assert missing_commands(["cox worker run", "cox worker service"], lines) == ("cox worker service",)
-
-
-def test_grep_lines_splits_the_path_and_line_number_from_the_text():
-    output = "HEAD:src/a.py:3:x = 1\nHEAD:src/b.py:12:y: dict = {}\nHEAD:src/c.py:x:no number\n"
-    assert grep_lines(output) == (("src/a.py", 3, "x = 1"), ("src/b.py", 12, "y: dict = {}"))
-
-
-def test_a_coxswain_tree_whose_table_cannot_load_still_reports_an_absent_command(tmp_path):
+def test_a_coxswain_tree_whose_table_cannot_load_has_no_absent_commands(tmp_path):
     cli = tmp_path / "src" / "tools" / "agent_tools" / "cli.py"
     cli.parent.mkdir(parents=True)
     cli.write_text("def broken(:\n", encoding="utf-8")
@@ -227,7 +211,7 @@ def test_a_coxswain_tree_whose_table_cannot_load_still_reports_an_absent_command
         subprocess.run(["git", "-C", str(tmp_path), *argv], check=True, capture_output=True)
     body = "Edit the installer that `cox worker service` writes, and run `cox route launch`."
     assert tree_command_table(str(tmp_path)) is None
-    assert absent_commands(str(tmp_path), body) == ("cox worker service",)
+    assert absent_commands(str(tmp_path), body) == ()
 
 
 def test_a_tree_without_a_command_table_has_no_absent_commands(tmp_path):
