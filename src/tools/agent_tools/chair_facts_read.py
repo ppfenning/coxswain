@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal, SupportsFloat, SupportsIndex, SupportsInt
 
-from agent_tools import chair_smoke, forge, pacing, phase_all_dropped, queue_rows
+from agent_tools import chair_smoke, forge, pacing, queue_rows
 from agent_tools.budget import MonthBudget
 from agent_tools.chair import lease_holder
 from agent_tools.chair_action_rows import row_view
@@ -708,14 +708,6 @@ def ticket_surfaces(items: Sequence[Row], ready_ids: Mapping[str, Collection[str
         initiative: sorted({s for i in items if i["initiative"] == initiative and i["id"] in ids for s in _surfaces_of(i)})
         for initiative, ids in ready_ids.items()
     }
-
-
-def settled_phases(rows: Sequence[Row]) -> list[str]:
-    """The phases of `rows` whose every task was dropped, in order of first appearance: each settles approved.
-
-    A phase with no row is not listed: it is unknown, not dropped."""
-    phases = dict.fromkeys(str(r["phase"]) for r in rows if r.get("phase"))
-    return [phase for phase in phases if phase_all_dropped.phase_all_dropped(rows, phase)]
 
 
 def phase_facts(rows: Sequence[Row], land_at: str, claimed: Collection[str] = frozenset()) -> list[PhaseFacts]:

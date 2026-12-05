@@ -59,7 +59,6 @@ from itertools import count
 from typing import cast
 
 from agent_tools import chair_initiative_review, phase_all_dropped
-from agent_tools.chair_facts_read import settled_phases
 from agent_tools.chair_phase_quarantine import MARK_KEY
 from agent_tools.chair_types import Action, ActionKind, Facts, InitiativeFacts
 from agent_tools.lane_prereqs import DOCKER_CAPABILITY
@@ -269,7 +268,6 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
       one nobody wants this pass whose place in `placed` moved (its own requirements and repository kept);
     - `reopen` for a finished (approved or quarantined) or withdrawn row whose phase is wanted again;
     - `withdraw` for a waiting or ready row whose phase is withheld (`withheld`);
-    (`settles` adds `settle` for a row whose phase had every task dropped; `plan` keeps such a row out of this pass);
     - `exhaust` for a row whose claims ran out while nobody holds it (`phase_pick.exhausted`).
     The store re-checks each against the state it moves from, so a row a worker claimed meanwhile is left alone."""
     by_key = {_key(r): r for r in stored}
@@ -315,13 +313,14 @@ def _settleable(row: Row, now: str) -> bool:
 
 
 def settles(stored: Sequence[Row], tasks: Sequence[Row], now: str) -> list[dict[str, object]]:
-    """The `settle` changes for each stored row of a phase whose every task was dropped (`settled_phases`) that the
-    store can settle (`_settleable`). A phase with nothing to build is approved, as the worker's launch settles it
-    (`phase_all_dropped.REASON`), so nothing waits on it for ever."""
-    initiatives = dict.fromkeys(str(t.get("initiative")) for t in tasks)
-    dropped = {(i, p) for i in initiatives for p in settled_phases([t for t in tasks if str(t.get("initiative")) == i])}
+    """The `settle` changes for each stored row of a phase whose every task was dropped that the store can settle
+    (`_settleable`). A phase with nothing to build is approved, as the worker's launch settles it
+    (`phase_all_dropped.REASON`), so nothing waits on it for ever. `plan` keeps such a row out of `changes`."""
+    by_initiative = {i: [t for t in tasks if str(t.get("initiative")) == i] for i in {str(t.get("initiative")) for t in tasks}}
     return [{"op": "settle", "initiative": key[0], "phase": key[1], "reason": phase_all_dropped.REASON}
-            for row in stored if (key := _key(row)) in dropped and _settleable(row, now)]
+            for row in stored
+            if (key := _key(row))[0] in by_initiative and phase_all_dropped.phase_all_dropped(by_initiative[key[0]], key[1])
+            and _settleable(row, now)]
 
 
 def lost_runs(stored: Sequence[Row], now: str) -> list[Action]:
