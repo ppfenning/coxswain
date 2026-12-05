@@ -79,6 +79,7 @@ from graphs._contract import (
     review_tier,
 )
 from graphs.delivery.clean_gate import clean_gate_outcome
+from graphs.delivery.h10_gate import with_h10
 from graphs.delivery.lifecycle_checkpoints import _Asking, _checkpoint_context, _Elevated, _escalate, _resume_build
 from graphs.delivery.lifecycle_patch import _build_output_valid, _change_facts, _hints, _patch_sections, patch_parses
 from graphs.delivery.lifecycle_plan import _Author, _plan_attack, _plan_competition, _plan_gate
@@ -454,11 +455,13 @@ def _run(
 
     # A hit on the clean check is a build fault the builder can fix, so it is
     # caught here, before the handoff and before any reviewer reads the patch.
-    clean_finding, clean_status = (
+    gate_finding, clean_status = (
         (None, "none")
         if frozen
         else clean_gate_outcome(build.get("patch") or "", checkpoint.checks, checkpoint.repo_dir)
     )
+    # The H10 finding rides in the same variable, after the clean text, so the flow below is unchanged.
+    clean_finding = None if frozen else with_h10(gate_finding, build.get("patch") or "")
     clean_gate_row = _clean_gate_row(1, clean_finding, clean_status)
 
     facts = _change_facts(build)
@@ -647,7 +650,8 @@ def _run(
         facts = _change_facts(build)
         # The same gate on every retry, before that round's handoff and review:
         # a retry that still carries the hit is flagged again, with no reviewer paid.
-        clean_finding, clean_status = clean_gate_outcome(build.get("patch") or "", checkpoint.checks, checkpoint.repo_dir)
+        gate_finding, clean_status = clean_gate_outcome(build.get("patch") or "", checkpoint.checks, checkpoint.repo_dir)
+        clean_finding = with_h10(gate_finding, build.get("patch") or "")
         clean_gate_row = _clean_gate_row(int(attempts), clean_finding, clean_status) or clean_gate_row
         prior_clean = clean_finding is not None
         if clean_finding is not None:
