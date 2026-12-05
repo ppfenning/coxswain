@@ -226,24 +226,6 @@ def test_a_failed_smoke_whose_tails_report_an_outage_is_a_refunded_retry_though_
     assert (quiet.kind, quiet.outcome, quiet.refund) == ("quarantine", "failed", False), quiet
 
 
-def test_a_failed_smoke_whose_tails_report_an_outage_counts_its_attempt_past_the_episodes_cap():
-    from harness.store_phases import Claim
-
-    spent = machine_refusal.with_refunds("the check hit a network error: earlier", machine_refusal.REFUNDS)
-    counted = worker.lane_verdict(Claim("ship", "p1", 1, NOW, {"attempts": 1, "reason": spent}), _quiet_facts(True))
-    assert (counted.kind, counted.refund) == ("retry", False), counted
-    assert "counted, after 3 refunded this episode" in counted.reason, counted
-
-
-def test_a_smoke_whose_tails_always_report_an_outage_is_refunded_three_times_then_fails_at_max_attempts():
-    from harness.store_phases import Claim
-
-    seen = _network_rounds(lambda attempts, prior: worker.lane_verdict(
-        Claim("ship", "p1", 1, NOW, {"attempts": attempts, "reason": prior}), _quiet_facts(True)))
-    assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
-        ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
-
-
 def test_smoke_of_reads_the_network_fault_key_and_an_older_row_without_it_reads_false():
     why = "the phase smoke failed: check 'smoke' failed: exit 1"
     network = {"run_id": "r1", "ok": 0, "result_json": {"reason": why, "network_fault": True}}

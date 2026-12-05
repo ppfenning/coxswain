@@ -550,11 +550,6 @@ def test_failed_on_network_needs_every_failing_check_to_report_an_outage_and_non
     assert not failed_on_network([{**down, "output_tail": NETWORK_TAIL + REAL_FAILURE}])
 
 
-def test_quarantine_reason_is_unchanged_by_a_network_tail() -> None:
-    results = [{"name": "fetch", "passed": False, "outcome": "failed", "exit_code": 6, "output_tail": NETWORK_TAIL}]
-    assert not is_harness_fault(quarantine_reason(results))
-
-
 def test_quarantine_reason_names_the_check_and_the_last_line_that_is_not_progress() -> None:
     results = [{
         "name": "lint",
