@@ -529,6 +529,14 @@ def run_task_rows(conn: Connection, initiative: str, phase: str, run_id: str) ->
     return [{**dict(zip(columns, r, strict=True)), "result_json": json_load(r[5])} for r in rows]
 
 
+def run_attempt_rows(conn: Connection, run_id: str) -> list[Row]:
+    """Edge. Every attempt run `run_id` recorded, as {task_id, reason}, oldest first: what `phase_pick.attempt_failure`
+    reads for a task no step row of the run says why it failed."""
+    p = conn.dialect.placeholder
+    rows = conn.query_all(f"SELECT task_id, reason FROM attempts WHERE run_id = {p} ORDER BY ts, seq", (run_id,))
+    return [{"task_id": r[0], "reason": r[1]} for r in rows]
+
+
 def _kind_rows(conn: Connection, kind: str, initiative: str, phase: str, run_id: str) -> list[Row]:
     p = conn.dialect.placeholder
     columns = ("run_id", "round", "ok", "verdict", "subject_sha", "result_json", "finished_at", "worker")

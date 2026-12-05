@@ -21,6 +21,6 @@ def test_a_phase_whose_task_did_not_build_says_that_task_s_failed_step_in_its_re
     out = Worker(sandbox, env, "once", "--name", name).finished()
 
     row = _row(sandbox)
-    assert row["reason"].startswith("tasks not rolled up: t1: build failed: "), (row, out)
-    assert row["reason"].split("build failed: ", 1)[1].strip(), row
+    assert row["reason"].startswith("tasks not rolled up: t1 (build failed: "), (row, out)
+    assert row["reason"].split("build failed: ", 1)[1].strip(" )"), row
     assert (row["state"], row["attempts"]) == ("ready", 1), row

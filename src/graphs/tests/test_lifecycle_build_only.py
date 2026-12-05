@@ -120,17 +120,39 @@ def test_a_revision_failure_reads_the_last_failed_step_or_says_where_the_lane_en
 def test_a_phase_with_tasks_left_names_each_with_its_last_failure_or_alone_when_none_is_known():
     build = "node 'build' patch_empty: the builder returned no patch"
     one = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 1, smoke=None, failures={"t2": f"build failed: {build}"})
-    assert (one.kind, one.reason) == ("retry", f"tasks not rolled up: t2: build failed: {build}")
+    assert (one.kind, one.reason) == ("retry", f"tasks not rolled up: t2 (build failed: {build})")
     # A task with no failure known keeps today's wording, alone or beside one that has.
     assert phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 1, smoke=None, failures={}).reason == (
         "tasks not rolled up: t2")
     both = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None,
                                    failures={"t1": "checks failed: python .github/check_types.py — 2 errors",
                                              "t3": "handoff failed: handoff incomplete: [tests]"})
-    assert both.reason == ("tasks not rolled up: t1: checks failed: python .github/check_types.py — 2 errors; t2; "
-                           "t3: handoff failed: handoff incomplete: [tests]")
+    assert both.reason == ("tasks not rolled up: t1 (checks failed: python .github/check_types.py — 2 errors); t2; "
+                           "t3 (handoff failed: handoff incomplete: [tests])")
     spent = phase_pick.lane_verdict(["t1"], [], None, phase_pick.MAX_ATTEMPTS, smoke=None, failures={"t1": "x failed: y"})
-    assert spent.reason == f"{phase_pick.MAX_ATTEMPTS} attempt(s), the last: tasks not rolled up: t1: x failed: y"
+    assert spent.reason == f"{phase_pick.MAX_ATTEMPTS} attempt(s), the last: tasks not rolled up: t1 (x failed: y)"
+
+    # The latest attempt's first line stands in for a task with no failed step row.
+    assert phase_pick.attempt_failure(["old", "work not on a surviving branch: x\nmore"]) == (
+        "work not on a surviving branch: x")
+    assert phase_pick.attempt_failure(["", "  "]) == ""
+
+
+def test_a_phase_whose_tasks_left_all_failed_by_the_harness_refunds_its_attempt_up_to_the_cap():
+    fault = {"t2": "build failed: harness fault: check 'lint' could not run"}
+    faulted = phase_pick.harness_faulted(fault)
+    assert faulted == ("t2",)
+    first = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault, faulted=faulted)
+    assert (first.kind, first.refund) == ("retry", True)
+    assert phase_pick.refunds_of(first.reason)[0] == 1 and "tasks not rolled up: t2 (build failed: harness" in first.reason
+    capped = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault, faulted=faulted,
+                                     refunds=phase_pick.LOST_REFUNDS)
+    assert (capped.kind, capped.refund) == ("retry", False)
+    mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None, failures=fault, faulted=faulted)
+    assert mixed.refund is False
+    spent = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, phase_pick.MAX_ATTEMPTS, smoke=None, failures=fault,
+                                    faulted=faulted, refunds=phase_pick.LOST_REFUNDS)
+    assert (spent.kind, spent.outcome) == ("quarantine", "failed")
 
 
 def test_a_task_failure_is_its_last_failed_step_trimmed_or_nothing():

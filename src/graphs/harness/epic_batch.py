@@ -14,7 +14,7 @@ from core.workstore import WorkStoreError, record_attempt
 from graphs._contract import proposal
 from harness import termination
 from harness.cause_model import cause_evidence, classify_with_model, one_line
-from harness.cause_rule import MERGE_STAGE_WHYS, classify_cause
+from harness.cause_rule import classify_cause
 from harness.checks import HARNESS_FAULT_PREFIX, all_passed, coverage_floor_holds, run_checks
 from harness.epic_branches import DRAFT_KINDS, IDENTITY, STYLE_PASS_PROMPT, STYLE_PASS_SCHEMA, checks_env
 from harness.epic_build import body_stamp, collected_test_ids
@@ -554,6 +554,13 @@ def build_batch(
     return batch, slots
 
 
+MERGE_STAGE_WHYS: tuple[str, str, str] = (
+    "the merge into the phase branch was not attempted",
+    "the merge into the phase branch was refused or conflicted",
+    "the merge added nothing to the phase branch",
+)  # the refusals `kept_work_refusal` gives for the harness's merge step; `surviving_branch_reason` tags them
+
+
 def kept_work_refusal(landed: bool, merged: bool | None, escalated: bool, ahead: bool) -> str | None:
     """None when the task's work is on a branch that survives the run, else which part of that failed.
 
@@ -568,11 +575,11 @@ def kept_work_refusal(landed: bool, merged: bool | None, escalated: bool, ahead:
     if not landed:
         return "the draft did not land"
     if merged is None:
-        return "the merge into the phase branch was not attempted"
+        return MERGE_STAGE_WHYS[0]
     if not merged:
-        return "the merge into the phase branch was refused or conflicted"
+        return MERGE_STAGE_WHYS[1]
     if not ahead:
-        return "the merge added nothing to the phase branch"
+        return MERGE_STAGE_WHYS[2]
     return None
 
 

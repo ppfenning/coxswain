@@ -481,19 +481,36 @@ def task_failure(rows: Sequence[Mapping[str, object]]) -> str:
     return f"{kind} failed: {why if len(why) <= _TASK_FAILURE_CHARS else why[:_TASK_FAILURE_CHARS - 1].rstrip() + '…'}"
 
 
+def attempt_failure(reasons: Sequence[str]) -> str:
+    """Pure. A task's last failure line from the reasons of its recorded attempts (oldest first): the first line of the
+    latest non-empty one, cut like `task_failure`; "" with none. Read when no step row of the run says why."""
+    said = [r.strip() for r in reasons if r and r.strip()]
+    line = " ".join(said[-1].splitlines()[0].split()) if said else ""
+    return line if len(line) <= _TASK_FAILURE_CHARS else line[:_TASK_FAILURE_CHARS - 1].rstrip() + "…"
+
+
+_HARNESS_FAULT = "harness fault:"  # must equal `harness.checks.HARNESS_FAULT_PREFIX`; this module imports no harness
+
+
+def harness_faulted(failures: Mapping[str, str]) -> tuple[str, ...]:
+    """Pure. The tasks, sorted, whose last failure line says the harness faulted, not the task (`harness fault:`)."""
+    return tuple(sorted(t for t, why in failures.items() if _HARNESS_FAULT in why))
+
+
 def _not_rolled_up(missing: Sequence[str], failures: Mapping[str, str]) -> str:
     """Pure. The reason of a phase with tasks left: the tasks alone, comma-separated, when none says why it failed;
-    else each as `<task>: <its failure>` (or the task alone when it says nothing), `; `-separated, since a failure
-    line can hold a comma."""
+    else each as `<task> (<its last failure line>)` (or the task alone when it says nothing), `; `-separated, since a
+    failure line can hold a comma."""
     said = {t: failures[t].strip() for t in missing if failures.get(t, "").strip()}
     if not said:
         return f"tasks not rolled up: {', '.join(missing)}"
-    return "tasks not rolled up: " + "; ".join(f"{t}: {said[t]}" if t in said else t for t in missing)
+    return "tasks not rolled up: " + "; ".join(f"{t} ({said[t]})" if t in said else t for t in missing)
 
 
 def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round: tuple[int, str] | None, attempts: int,
                  max_attempts: int = MAX_ATTEMPTS, *, smoke: SmokeSeen | None, reason: str = "",
-                 revision: str = "", failures: Mapping[str, str] | None = None) -> Verdict:
+                 revision: str = "", failures: Mapping[str, str] | None = None,
+                 faulted: Collection[str] = (), refunds: int = 0) -> Verdict:
     """The ack or nack for a phase whose lane ended, from what the store holds for it: the phase's tasks (dropped ones
     left out), the tasks whose roll-up put a commit on the phase branch, its last review round and that round's
     `reason`, and the phase smoke the ended lane wrote, or None when it wrote none (`lane_smoke`).
@@ -509,7 +526,9 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     claim, so a loop that never finishes is bounded; nothing is parked, since the lane reviews its own phase. A last
     round of `revise` whose revision task did not roll up says why (`revision`, `revision_failure`'s), ahead of the
     smoke: the smoke that stood before that round says nothing of why the lane ended. A phase with tasks left names each
-    with its last failure in the ended run (`failures`, `task_failure`'s by task), or alone when none is known.
+    with its last failure in the ended run (`failures`, `task_failure`'s by task), or alone when none is known. When
+    every task left is `faulted` (the harness's fault, `harness_faulted`), the retry is refunded, `LOST_REFUNDS` times an
+    episode (`refunds` is the count the claim's reason carries); past them it counts like any other.
 
     No failed smoke is quarantined: the chair reopens a quarantined phase whose tasks are still ready, which would
     run the same smoke on the same tip without bound; `failed` stays finished, for the operator."""
@@ -536,6 +555,8 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
         why = smoke.reason if smoke is not None else "every task rolled up, but the lane ended before the phase smoke ran"
     else:
         why = _not_rolled_up(missing, failures or {}) if tasks else "the phase has no tasks in the store"
+        if missing and refunds < LOST_REFUNDS and set(missing) <= set(faulted):
+            return refusal(with_refunds(why, refunds + 1), attempts)
     if attempts >= max_attempts:
         return Verdict("quarantine", "failed", f"{attempts} attempt(s), the last: {why}")
     return Verdict("retry", "", why, backoff_s(attempts))
