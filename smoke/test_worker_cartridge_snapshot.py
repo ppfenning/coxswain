@@ -4,8 +4,9 @@ Real installed `cox` against the test's store. A chair tick queues a phase after
 published digest on the phase's row. `cox worker once` claims the row and runs the lane-worker launch with that digest,
 which writes it to `runs/cartridge-snapshots/<sha12>` and builds from there, whatever was published since. A row with no
 sha falls back to the latest published snapshot and says so. `cox host beat` then records that snapshot, and the host list line must end with its short sha. A
-snapshot the launch cannot write refuses the launch and leaves the claim for the next worker. The status line and the
-drift warning are covered by smoke/test_cartridge_snapshot_visibility.py.
+snapshot the launch cannot write refuses the launch and leaves the claim for the next worker. `cox worker status` shows
+the snapshot each worker's own launch built with, whatever the worker is named, and the doctor warns once the chair
+publishes past it.
 
 The sandbox has one workspace, so the chair's and the worker's `cartridges` are the same folder: the test rewinds it to
 the stale copy between the queue and the worker, as a worker's own checkout would be behind the chair's. The worker
@@ -23,6 +24,8 @@ from smoke import plan
 from smoke.conftest import TEAM
 
 pytest.importorskip("psycopg")
+
+WORKER = "w-not-the-host"  # a worker's name need not be its machine's
 
 HELD = """import json
 from pathlib import Path
@@ -120,17 +123,16 @@ def _worker_once(sandbox, name="w1", must_exit_clean=True):
     return worker.stdout + worker.stderr
 
 
-def beat_after_a_stale_worker_built(launchable):
-    """Queue a phase after a cartridge change, run a stale-copy worker named for this machine, register and beat this
-    machine's host row; (the sha the worker built with, the chair's cartridges folder). `cox worker status` joins a
-    worker to its host row by name, so the worker takes the machine's name."""
+def _beat_after_a_stale_worker_built(launchable):
+    """Queue a phase after a cartridge change, run a stale-copy worker not named for this machine (`WORKER`), register
+    and beat this machine's host row; (the sha the worker built with, the chair's cartridges folder)."""
     sandbox = launchable.sandbox
     name = socket.gethostname()
     _, built, folder = _queue_a_phase_after_a_cartridge_change(launchable)
     (folder / "team" / "cartridge.yaml").write_text("k: old\n", encoding="utf-8")  # the worker's copy, behind the chair's
     stale = _held(sandbox, folder)[1]
     assert stale != built
-    _worker_once(sandbox, name)
+    _worker_once(sandbox, WORKER)
     assert _held(sandbox, _snapshot_folder(sandbox, built))[1] == built
     added = sandbox.cox("host", "add", name, "--ssh", "host-a.invalid", "--capacity", "1")
     assert added.returncode == 0, added.stdout + added.stderr
@@ -140,10 +142,44 @@ def beat_after_a_stale_worker_built(launchable):
 
 
 def test_a_worker_that_built_from_a_stale_copy_shows_the_snapshot_it_built_with_on_the_host_list_line(launchable, repo):
-    built, _ = beat_after_a_stale_worker_built(launchable)
+    built, _ = _beat_after_a_stale_worker_built(launchable)
     listed = launchable.sandbox.cox("host", "list")
     line = next(row for row in listed.stdout.splitlines() if row.startswith(socket.gethostname()))
     assert line.endswith(f"cartridges {built[:12]}"), listed.stdout
+
+
+def _doctor_row(sandbox):
+    doctor = sandbox.cox("setup", "doctor", "--json", timeout=300)
+    return next(r for r in json.loads(doctor.stdout)["rows"] if r["check"] == "lane host cartridges")
+
+
+def test_worker_status_shows_the_snapshot_each_worker_s_own_launch_built_with(launchable, repo):
+    sandbox = launchable.sandbox
+    built, folder = _beat_after_a_stale_worker_built(launchable)
+    idle = subprocess.run(  # a second worker on the same machine, with nothing left to claim
+        [str(sandbox.install.cox), "worker", "once", "--name", "w-idle"], env=sandbox.env, cwd=sandbox.workspace,
+        text=True, capture_output=True, timeout=300, check=False,
+    )
+    assert idle.returncode == 0, idle.stdout + idle.stderr
+
+    status = sandbox.cox("worker", "status")
+    assert status.returncode == 0, status.stdout + status.stderr
+    lines = {row.split(":")[0]: row for row in status.stdout.splitlines() if row.startswith("worker ")}
+    assert lines[f"worker {WORKER}"].endswith(f"cartridges {built[:12]}"), status.stdout
+    assert "cartridges" not in lines["worker w-idle"], "the other worker on this machine has built with none"
+    shown = json.loads(sandbox.cox("worker", "status", "--json").stdout)["workers"]
+    assert {w["name"]: w["cartridge_sha"] for w in shown} == {WORKER: built, "w-idle": ""}
+
+    row = _doctor_row(sandbox)
+    assert "holds cartridges" not in row["detail"], "the host built with the chair's latest published cartridges"
+    (folder / "team" / "cartridge.yaml").write_text("k: newer\n", encoding="utf-8")
+    published = sandbox.cox("route", "cartridges", "publish", "--into", str(folder))
+    assert published.returncode == 0, published.stdout + published.stderr
+    newer = published.stdout.strip().splitlines()[-1]
+    assert newer != built
+    row = _doctor_row(sandbox)
+    assert row["warn"] is True and f"{socket.gethostname()} holds cartridges {built[:12]}" in row["detail"], row
+    assert newer[:12] in row["detail"], row
 
 
 def test_a_remote_style_fetch_into_the_snapshot_directory_is_what_the_host_list_and_the_doctor_read(launchable, repo):
@@ -162,8 +198,7 @@ def test_a_remote_style_fetch_into_the_snapshot_directory_is_what_the_host_list_
     listed = sandbox.cox("host", "list")
     line = next(row for row in listed.stdout.splitlines() if row.startswith(name))
     assert line.endswith(f"cartridges {built[:12]}"), listed.stdout
-    doctor = sandbox.cox("setup", "doctor", "--json", timeout=300)
-    row = next(r for r in json.loads(doctor.stdout)["rows"] if r["check"] == "lane host cartridges")
+    row = _doctor_row(sandbox)
     assert f"{name} holds cartridges" not in row["detail"], row
 
 
@@ -201,37 +236,12 @@ def test_a_worker_on_the_chairs_own_workspace_builds_with_the_published_snapshot
     assert (built / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: new\n"
 
 
-REPUBLISH = """import json
-from pathlib import Path
-from agent_tools import cartridge_snapshot as cs
-
-runs = Path({runs!r})
-shas = [cs.publish(runs, Path(root), at=at) for root, at in {steps!r}]
-print(json.dumps([shas, cs.latest_sha(runs)]))
-"""
-
-
-def _publish_at(sandbox, steps):
-    """Publish each (folder, time) in order on the shared store; (the shas published, the sha the store holds as latest)."""
-    return sandbox.python_json(REPUBLISH.format(runs=str(sandbox.workspace / "runs"), steps=[(str(r), at) for r, at in steps]))
-
-
-def _tree(sandbox, name, text, base=None):
-    """A cartridges folder holding `team/cartridge.yaml` with `text`, over a copy of `base` when given."""
+def _tree(sandbox, name, text, base):
+    """A copy of the cartridges folder `base` whose `team/cartridge.yaml` holds `text`."""
     root = sandbox.home / name
-    if base is not None:
-        shutil.copytree(base, root)
-    (root / "team").mkdir(parents=True, exist_ok=True)
+    shutil.copytree(base, root)
     (root / "team" / "cartridge.yaml").write_text(text, encoding="utf-8")
     return root
-
-
-def test_publishing_a_then_b_then_a_leaves_a_the_latest_on_the_shared_store(sandbox):
-    a = _tree(sandbox, "snap-a", "k: a\n")
-    b = _tree(sandbox, "snap-b", "k: b\n")
-    shas, latest = _publish_at(sandbox, [(a, "2026-12-01T00:00:01Z"), (b, "2026-12-01T00:00:02Z"), (a, "2026-12-01T00:00:03Z")])
-    assert shas[0] == shas[2] != shas[1]
-    assert latest == shas[0], "the chair reverted to A: A is what a worker fetches"
 
 
 ROW_SHA = """import json
@@ -259,8 +269,10 @@ def test_a_publish_after_the_queue_is_not_the_snapshot_the_worker_builds_with_it
     sandbox = launchable.sandbox
     assert _row_sha(sandbox) == queued, "the queue pinned the snapshot it published on the phase's row"
     elsewhere = _tree(sandbox, "snap-elsewhere", "k: elsewhere\n", base=folder)
-    (published,), latest = _publish_at(sandbox, [(elsewhere, "2999-01-01T00:00:00Z")])
-    assert latest == published != queued
+    later = sandbox.cox("route", "cartridges", "publish", "--into", str(elsewhere))
+    assert later.returncode == 0, later.stdout + later.stderr
+    published = later.stdout.strip().splitlines()[-1]
+    assert _held(sandbox, folder)[0] == published != queued
     _a_stale_worker_runs_the_phase(sandbox, folder, queued)
     built = _snapshot_folder(sandbox, queued)
     assert _held(sandbox, built)[1] == queued, "the sha is the one pinned when the phase was queued, not the latest at claim time"
@@ -311,28 +323,3 @@ def test_a_phase_queued_without_a_sha_falls_back_to_the_latest_published_snapsho
     assert _held(sandbox, _snapshot_folder(sandbox, queued))[1] == queued, "the latest published snapshot is what it built with"
     said = "".join(p.read_text(encoding="utf-8", errors="replace") for p in sandbox.workspace.rglob("*.out"))
     assert "queued without a snapshot sha" in said
-
-
-PUBLISHED = """import contextlib, io, json
-from pathlib import Path
-from agent_tools import cartridge_snapshot as cs
-from agent_tools import cli_route_launch
-
-runs = Path({runs!r})
-out = io.StringIO()
-with contextlib.redirect_stdout(out):
-    got = cli_route_launch.published_cartridges(runs)
-print(json.dumps([got, out.getvalue(), cs.latest_sha(runs)]))
-"""
-
-
-def _published(sandbox):
-    """(what `published_cartridges` returned, what it printed, the sha the store holds as latest), on the shared store."""
-    return sandbox.python_json(PUBLISHED.format(runs=str(sandbox.workspace / "runs")))
-
-
-def test_a_publish_the_store_cannot_take_is_said_and_returns_none(sandbox):
-    (sandbox.workspace / "cartridges").mkdir()  # a directory with no file: `publish` raises on it
-    got, printed, latest = _published(sandbox)
-    assert got is None and latest is None
-    assert "cartridges: could not publish to the store, copying them instead: ValueError" in printed

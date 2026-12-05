@@ -1,10 +1,9 @@
 """A worker's local launch builds with the snapshot the chair published last, in a directory of its own.
 
-The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` answers None here before it calls
-`publish`. Its failing-publish catch and printed message run only on Postgres, in
-smoke/test_worker_cartridge_snapshot.py (`test_a_publish_the_store_cannot_take_is_said_and_returns_none`). The
-publish-succeeds path is reached there through the real `cox chair run --once`, which pins the published sha on the
-queued phase.
+The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` returns None here; the publish it
+gates (`_publish_workspace_cartridges`) runs against that sqlite store for real. The lane-worker launch that calls
+`_fetch_published_cartridges` and `_record_worker_cartridges` is covered on Postgres by
+smoke/test_worker_cartridge_snapshot.py.
 """
 
 from __future__ import annotations
@@ -113,3 +112,63 @@ def test_publishing_a_directory_with_no_file_raises_value_error(workspace: Path,
     empty.mkdir()
     with pytest.raises(ValueError, match="holds no cartridge files"):
         cs.publish(workspace / "runs", empty)
+
+
+def test_a_workspace_with_cartridges_publishes_them_and_returns_the_sha_it_stored(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs = workspace / "runs"
+    got = crl._publish_workspace_cartridges(runs)
+    assert got == cs.latest_sha(runs) == cs.sha_of(cs.read_tree(workspace / "cartridges"))
+    assert capsys.readouterr().out == ""
+
+
+def test_a_workspace_with_no_cartridges_directory_publishes_nothing_and_says_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs = tmp_path / "bare" / "runs"
+    runs.mkdir(parents=True)
+    assert crl._publish_workspace_cartridges(runs) is None
+    assert capsys.readouterr().out == "" and cs.latest_sha(runs) is None
+
+
+def test_a_publish_the_store_cannot_take_is_said_and_returns_none(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    runs = tmp_path / "empty" / "runs"
+    runs.mkdir(parents=True)
+    (runs.parent / "cartridges").mkdir()  # a directory with no file: `publish` raises on it
+    assert crl._publish_workspace_cartridges(runs) is None
+    assert "cartridges: could not publish to the store, copying them instead: ValueError" in capsys.readouterr().out
+    assert cs.latest_sha(runs) is None
+
+
+def _register(runs: Path, name: str) -> None:
+    from agent_tools import run_store
+    from harness import store_phases
+    from harness.store_dialect import connect
+
+    conn = connect(run_store.store_url_for(runs))
+    try:
+        assert store_phases.register(conn, name, [], 1, "up", "v", {}, machine_id=f"m-{name}").ok
+    finally:
+        conn.close()
+
+
+def test_each_worker_s_launch_records_the_snapshot_it_built_with_on_its_own_row(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from agent_tools import worker_ports
+
+    runs = workspace / "runs"
+    first = cs.publish(runs, workspace / "cartridges")
+    _write(workspace / "cartridges", "team/cartridge.yaml", b"k: second\n")
+    second = cs.publish(runs, workspace / "cartridges")
+    for name in ("w-a", "w-b"):  # two workers on one machine, neither named for it
+        _register(runs, name)
+    crl._record_worker_cartridges(runs, "w-a", first)
+    crl._record_worker_cartridges(runs, "w-b", second)
+    crl._record_worker_cartridges(runs, "w-gone", second)
+    assert capsys.readouterr().out == f"cartridges: no worker w-gone is registered to record snapshot {second[:12]} on\n"
+    workers, _ = worker_ports.read_workers(runs)
+    assert {str(w["name"]): w["cartridge_sha"] for w in workers} == {"w-a": first, "w-b": second}
+    _register(runs, "w-a")  # a re-registration keeps what the last launch recorded
+    assert {str(w["name"]): w["cartridge_sha"] for w in worker_ports.read_workers(runs)[0]}["w-a"] == first

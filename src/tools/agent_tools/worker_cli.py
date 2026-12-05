@@ -20,7 +20,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
-from agent_tools import cartridge_snapshot, host_cmd, run_store, worker, worker_ports
+from agent_tools import cartridge_snapshot, worker, worker_ports
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
 from harness.worker_identity import worker_view
 
@@ -54,20 +54,9 @@ def _held(row: Mapping[str, object], now: str) -> str:
     return f"lapsed at {claim.get('lease_until')}{ago} ({was}){run}{marked}, claimable"
 
 
-def _cartridges(snapshots: Mapping[str, Mapping[str, str | None]], name: str) -> str:
-    """Pure. The line's cartridges tail: the host's reported sha, `none`, or `unknown` when no host beat bears `name`."""
-    if name not in snapshots:
-        return f", cartridges unknown (no host beat named {name})"
-    return f", cartridges {snapshots[name].get('fetched') or 'none'}"
-
-
-def status_lines(
-    phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str,
-    snapshots: Mapping[str, Mapping[str, str | None]] | None = None,
-) -> list[str]:
-    """Pure. One line per queued phase, then one per worker, as of the store's `now`. With `snapshots` (each host's
-    beat record by name) a worker line ends with the snapshot its host's last `cox host beat` reported, not the last
-    launch: `none` for a host that beat holding none, `unknown` for a worker no host row carries the name of."""
+def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
+    """Pure. One line per queued phase, then one per worker, as of the store's `now`. A worker line ends with the
+    cartridge snapshot that worker's own last launch built with (its row's `cartridge_sha`), once it built with one."""
     lines: list[str] = []
     for row in phases:
         state = str(row.get("state"))
@@ -93,7 +82,7 @@ def status_lines(
                      f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {view.get('beat_at')}"
                      + (f" ({worker_identity.beat_age_text(age)} ago)" if isinstance(age, int) else "")
                      + (f", machine {view.get('machine_id')}" if view.get("machine_id") else "")
-                     + (_cartridges(snapshots, str(view.get("name"))) if snapshots is not None else ""))
+                     + (f", cartridges {str(view.get('cartridge_sha'))[:12]}" if view.get("cartridge_sha") else ""))
     if not workers:
         lines.append("no worker has registered")
     return lines
@@ -166,13 +155,11 @@ def cmd_status(a: argparse.Namespace) -> int:
         phases, workers, now = store.call(worker_ports.status)
     finally:
         store.close()
-    snapshots = {str(r["name"]): host_cmd.cartridge_snapshot_of(r) for r in run_store.hosts(ws / "runs")}
     if a.json:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
-        held = [{**worker_view(w, now), "cartridge_snapshot": snapshots.get(str(w.get("name")))} for w in workers]
-        print(json.dumps({"now": now, "phases": shown, "workers": held}, indent=2, default=str))
+        print(json.dumps({"now": now, "phases": shown, "workers": [worker_view(w, now) for w in workers]}, indent=2, default=str))
     else:
-        print("\n".join(status_lines(phases, workers, now, snapshots)))
+        print("\n".join(status_lines(phases, workers, now)))
     return 0
 
 

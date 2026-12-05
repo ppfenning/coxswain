@@ -560,6 +560,8 @@ def _route_launch(a: argparse.Namespace) -> int:
             _print_held_claim_hint(a, runs_dir, lock_before)
             _machine_refused(lane_worker, "machine", fetch_refusal)
             return 2
+        if lane_worker is not None:
+            _record_worker_cartridges(runs_dir, lane_worker, snapshot_sha)
     # `lane.path` puts the lane interpreter's folder first, so child_env's prefixes (spec §4: the repository venv
     # bin, then the harness bin) land ahead of it and the interpreter's folder precedes the caller's own entries.
     env = route.child_env({**os.environ, "PATH": lane.path}, **child_env_args)
@@ -1003,18 +1005,44 @@ def _fetch_published_cartridges(runs_dir: Path, sha: str) -> str | None:
     return None
 
 
+def _record_worker_cartridges(runs_dir: Path, worker_name: str, sha: str) -> None:
+    """Edge. Record snapshot `sha`, now in place for the launch, on worker `worker_name`'s own row, the one
+    `cox worker status` shows. A store that does not take it is said and does not stop the launch."""
+    from agent_tools import worker_ports
+    from harness import store_phases
+
+    store = worker_ports.Store(runs_dir, migrate=False)
+    try:
+        if not store.call(lambda c: store_phases.record_cartridges(c, worker_name, sha)):
+            print(f"cartridges: no worker {worker_name} is registered to record snapshot {sha[:12]} on")
+    except Exception as exc:
+        print(f"cartridges: could not record snapshot {sha[:12]} for worker {worker_name}: {type(exc).__name__}: {exc}")
+    finally:
+        store.close()
+
+
 def published_cartridges(runs_dir: Path) -> str | None:
     """Edge. The sha of the chair's cartridges, published to the store, whether the workspace is in git or out of it:
     the store is shared and the workspace holds a cartridges directory. None keeps the copy by rsync.
     A publish that fails also returns None, after saying so: the launch then copies them as before.
     Publishing happens when a phase is queued or queued again (insert, reopen, review, rereview), so a chair edit no
     phase followed is never published and the doctor cannot warn about a worker that lacks it."""
-    from agent_tools import cartridge_snapshot, courier_bus
+    from agent_tools import courier_bus
 
     # The fetch step the sha buys writes with --replace into the host's own snapshot directory, so a lane host's
     # workspace `cartridges`, edited or stale, is neither read nor overwritten.
+    if not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
+        return None
+    return _publish_workspace_cartridges(runs_dir)
+
+
+def _publish_workspace_cartridges(runs_dir: Path) -> str | None:
+    """Edge. `published_cartridges` on a store it already found shared: the sha the workspace's cartridges directory
+    published, None when there is no such directory, or after saying so when the publish fails."""
+    from agent_tools import cartridge_snapshot
+
     folder = _workspace_cartridges(runs_dir)  # the same directory the rsync copies
-    if folder is None or not courier_bus.uses_store(runs_dir.parent / "courier.jsonl"):
+    if folder is None:
         return None
     try:
         return cartridge_snapshot.publish(runs_dir, runs_dir.parent / folder)

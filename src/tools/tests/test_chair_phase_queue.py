@@ -76,6 +76,15 @@ def test_every_write_that_queues_a_phase_again_carries_the_published_sha_and_the
     assert chair_phase_queue.pin_changes(changes, None) == changes
 
 
+def test_only_changes_that_queue_a_phase_to_build_ask_for_a_publish():
+    def change(op):
+        return {"op": op, "initiative": "ship", "phase": "p1"}
+
+    assert chair_phase_queue.pins([change("update"), change("mark_lost"), change("rereview")])
+    assert not chair_phase_queue.pins([change("update"), change("withdraw"), change("mark_lost")])
+    assert not chair_phase_queue.pins([])
+
+
 def test_a_new_phase_is_inserted_and_a_stored_one_left_alone():
     want = chair_phase_queue.rows([_phase_initiative("ship", ("p1", [_task("t1", "p1")]))], True)
     assert _ops(chair_phase_queue.changes(want, [], STAMP)) == [("insert", "ship", "p1")]

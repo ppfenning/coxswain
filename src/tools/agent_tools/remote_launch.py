@@ -215,7 +215,11 @@ def launch_plan(
     launch builds from that directory (`--cartridges-dir`), never from the workspace `cartridges`."""
     place = locate if locate is not None else (lambda path: f"{host.ssh}:{path}")
     workspace = host.workspace_dir.rstrip("/")
-    snapshot = None if cartridge_sha is None else str(snapshot_dir(Path(workspace) / "runs", cartridge_sha))
+    snapshot: str | None = None
+    fetch_steps: list[list[str]] = []
+    if cartridge_sha is not None:
+        snapshot = str(snapshot_dir(Path(workspace) / "runs", cartridge_sha))
+        fetch_steps = [ssh_argv(host.ssh, cartridges_fetch_argv(cartridge_sha, snapshot))]
     src = f"work/{initiative}"
     remote_dir = f"{workspace}/{src}"
     if graph == "decompose":
@@ -246,9 +250,6 @@ def launch_plan(
         )
     else:
         raise ValueError(f"unknown graph {graph!r}: a remote launch plan covers epic and decompose")
-    fetch_steps = (
-        [] if cartridge_sha is None or snapshot is None else [ssh_argv(host.ssh, cartridges_fetch_argv(cartridge_sha, snapshot))]
-    )
     cartridge_steps = (
         []
         if cartridges is None or cartridge_sha is not None

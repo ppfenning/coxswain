@@ -376,7 +376,9 @@ def _queue_phases(action: Action, deps: Deps) -> Result:
     from harness import store_api
 
     changes = action.get("changes", [])
-    sha = cli_route_launch.published_cartridges(deps.runs_dir) if changes else None  # the snapshot a worker's claim builds with
+    # The snapshot a worker's claim builds with, published only when a change queues a phase to build: a lost-run mark
+    # or a reorder pins nothing, so it publishes nothing.
+    sha = cli_route_launch.published_cartridges(deps.runs_dir) if chair_phase_queue.pins(changes) else None
     written = store_api.apply_phase_changes(
         run_store.store_url_for(deps.runs_dir), chair_phase_queue.pin_changes(changes, sha), "chair-loop", _stamp_now(),
     )

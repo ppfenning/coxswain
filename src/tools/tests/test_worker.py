@@ -73,21 +73,17 @@ def test_status_says_who_holds_a_claim_and_when_one_has_lapsed():
     assert worker_cli.status_lines([], [], NOW) == ["the phase queue is empty", "", "no worker has registered"]
 
 
-def test_status_shows_the_cartridge_snapshot_each_worker_last_fetched():
+def test_status_shows_the_cartridge_snapshot_each_worker_s_own_last_launch_built_with():
     workers = [
-        {"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW},
-        {"name": "w2", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW},
+        {"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "abc123" * 8},
+        {"name": "w2", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "def456" * 8},
+        {"name": "w3", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": ""},
     ]
-    snapshots = {"w1": {"fetched": "abc123", "on_disk": "abc123"}, "w2": {"fetched": None, "on_disk": None}}
-    lines = worker_cli.status_lines([], workers, NOW, snapshots)
-    assert lines[-2:] == [f"worker w1: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges abc123",
-                          f"worker w2: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges none"]
-
-
-def test_a_worker_no_host_beat_names_shows_unknown_not_none():
-    workers = [{"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW}]
-    assert worker_cli.status_lines([], workers, NOW, {"host-a": {"fetched": "abc123", "on_disk": None}})[-1] == (
-        f"worker w1: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges unknown (no host beat named w1)")
+    assert worker_cli.status_lines([], workers, NOW)[-3:] == [
+        f"worker w1: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges abc123abc123",
+        f"worker w2: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges def456def456",
+        f"worker w3: up, 1 lane(s), [], beat {NOW} (0s ago)",
+    ]
 
 
 def test_status_reads_a_worker_s_standing_from_its_beat_age_not_its_stored_state():
