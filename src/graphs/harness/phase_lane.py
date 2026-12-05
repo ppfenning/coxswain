@@ -886,7 +886,6 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
         smoke = lane_smoke.gated(results)
         result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results)
-    named_failed = [r for r in results if r.get("name") == lane_smoke.NAMED_CHECK and r.get("passed") is not True]
     row = step_row(run_id=ctx.run_id, step=step_key("phase", "", "smoke", round_), initiative=c.initiative,
                    phase=c.phase, task_id="", kind="smoke", round_=round_, ok=smoke.ok, verdict=smoke.verdict,
                    result=cast(JsonObject, json.loads(json.dumps(result, default=str))), finished_at="",
@@ -894,7 +893,8 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     written = lane.put([row], {"checks": results})
     lane.log(f"lane: the phase smoke at {tip[:12]} {smoke.verdict}"
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
-             + ("; the smoke files a review named failed, for the review to read" if named_failed else "")
+             + ("; the smoke files a review named failed, for the review to read"
+                if lane_smoke.named_failed(results) else "")
              + ("" if written else "; its row was not written, the claim is gone"))
     return smoke.ok and written
 

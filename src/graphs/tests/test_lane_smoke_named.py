@@ -3,7 +3,7 @@ level checks alone decide the smoke, a failed named check is only recorded."""
 
 from __future__ import annotations
 
-from harness.lane_smoke import NAMED_CHECK, NAMED_SMOKE_TIMEOUT_S, Smoke, gated, named_smoke_checks
+from harness.lane_smoke import NAMED_CHECK, NAMED_SMOKE_TIMEOUT_S, Smoke, gated, named_failed, named_smoke_checks
 
 LEVEL = [{"name": "suite", "cmd": "pytest -q smoke", "timeout": 1800}]
 LINE = "python -m pytest smoke/test_host_a.py smoke/test_host_b.py"
@@ -43,6 +43,12 @@ def test_a_level_check_already_running_that_line_is_not_given_it_twice() -> None
 def test_a_failed_named_check_passes_the_gate_but_is_never_reused() -> None:
     assert gated([LEVEL_PASS, NAMED_FAIL]) == Smoke(True, "passed", reusable=False)
     assert gated([NAMED_FAIL]) == Smoke(True, "none")
+
+
+def test_named_failed_reads_only_a_named_smoke_result_that_did_not_pass() -> None:
+    assert not named_failed([])
+    assert not named_failed([LEVEL_FAIL, NAMED_PASS])
+    assert named_failed([LEVEL_PASS, NAMED_FAIL])
 
 
 def test_the_level_checks_alone_decide_the_gate() -> None:

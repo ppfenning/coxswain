@@ -34,8 +34,9 @@ from typing import Literal
 from harness.checks import DEFAULT_CHECK_TIMEOUT_S, check_timeout, is_harness_fault, quarantine_reason
 from harness.smoke_proof import smoke_command
 
-__all__ = ["NAMED_CHECK", "SCALE_VAR", "Smoke", "gated", "named_smoke_checks", "outcome", "result_json", "reusable",
-           "runs_whole_smoke", "scale_of", "scale_timeouts", "skips_only", "suite_timeout_grants", "with_suite_timeout"]
+__all__ = ["NAMED_CHECK", "SCALE_VAR", "Smoke", "gated", "named_failed", "named_smoke_checks", "outcome", "result_json",
+           "reusable", "runs_whole_smoke", "scale_of", "scale_timeouts", "skips_only", "suite_timeout_grants",
+           "with_suite_timeout"]
 
 SCALE_VAR = "COX_SMOKE_TIMEOUT_SCALE"  # a worker's own factor on every phase smoke check's timeout
 _SCALE_LOW, _SCALE_HIGH = 1.0, 10.0
@@ -75,8 +76,12 @@ def gated(results: Sequence[Mapping[str, object]]) -> Smoke:
     """The smoke the lane gates on: `outcome` of the level checks of `results` only. A failed `named-smoke` check does
     not fail it, so the review reads it as a failed check in the row; it only makes a pass not reusable."""
     smoke = outcome([r for r in results if r.get("name") != NAMED_CHECK])
-    named_failed = any(r.get("name") == NAMED_CHECK and r.get("passed") is not True for r in results)
-    return replace(smoke, reusable=False) if named_failed else smoke
+    return replace(smoke, reusable=False) if named_failed(results) else smoke
+
+
+def named_failed(results: Sequence[Mapping[str, object]]) -> bool:
+    """Whether a `named-smoke` check in `results` did not pass."""
+    return any(r.get("name") == NAMED_CHECK and r.get("passed") is not True for r in results)
 
 
 def skips_only(result: Mapping[str, object]) -> bool:
