@@ -27,8 +27,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from agent_tools import lane_prereqs, machine_refusal
-from harness import initiative_review, phase_pick
+from agent_tools import forge_probe, lane_prereqs, machine_refusal
+from harness import initiative_review, network_fault, phase_pick
 
 if TYPE_CHECKING:
     from harness.store_phases import Claim
@@ -116,17 +116,35 @@ def refused(returncode: int, output: str) -> bool:
     return returncode == 2 and any(marker in output for marker in REFUSALS)
 
 
+def network_verdict(why: str, attempts: int, prior: str = "") -> phase_pick.Verdict:
+    """The nack for a launch or a phase smoke that hit a network error (`why`), after the claim's `prior` reason. A
+    network error is the machine's link failing, not the phase, so it is bounded as a machine's refusal is and shares
+    its count (`machine_refusal.REFUNDS`, `machine_refusal.refunds_of`): while the episode has refunds left the claim
+    goes back after the backoff with its attempt refunded and the count one up; past them it counts its attempt, as a
+    failed launch's does, so output that always reports a network error still runs the phase out of attempts."""
+    refunds = machine_refusal.refunds_of(prior)
+    if refunds < machine_refusal.REFUNDS:
+        return phase_pick.refusal(machine_refusal.with_refunds(why, refunds + 1), attempts)
+    counted = f"{why}; counted, after {machine_refusal.REFUNDS} refunded this episode"
+    found = phase_pick.verdict([], attempts, launch_error=counted)
+    return replace(found, reason=machine_refusal.with_refunds(found.reason, refunds))
+
+
 def launch_verdict(returncode: int, output: str, attempts: int,
                    prior: str = "") -> tuple[phase_pick.Verdict, machine_refusal.Refusal | None]:
     """The nack for a launch that exited before its lane started, and the refusal of this machine's that caused it, if
     one did. This machine's refusal (`machine_refusal.of`: a dirty or missing checkout, a guard of the machine's)
     gives the claim back at once with its attempt refunded, `machine_refusal.REFUNDS` times an episode (counted on the
     claim's `prior` reason; past them it counts), and the worker sets the repository aside; a gate's
-    (`refused`) gives it back refunded after the backoff; anything else is a failed launch, a counted attempt."""
-    last = next((line for line in reversed(output.splitlines()) if line.strip()), "")
+    (`refused`) gives it back refunded after the backoff; output that reports a network error does too, within the
+    episode's cap (`network_verdict`), and counts its attempt past it (no repository is set aside either way);
+    anything else is a failed launch, a counted attempt."""
+    last = forge_probe.one_line(output, "")
     found = machine_refusal.of(returncode, output)
     if found is not None:
         return machine_refusal.verdict(found, attempts, prior), found
+    if network_fault.is_network_error(output):
+        return network_verdict(f"the launch hit a network error: {last}", attempts, prior), None
     if refused(returncode, output):
         return phase_pick.refusal(f"the launch was refused: {last}", attempts), None
     return phase_pick.verdict([], attempts, launch_error=f"the launch exited {returncode}: {last}"), None
@@ -174,8 +192,19 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     `phase_pick.LOST_REFUNDS` times an episode (`phase_pick.lost_refund`). What the store holds still decides an ack
     or a real failure; any retry, including one the attempts would otherwise have ended, goes back with the attempt
     refunded (`phase_pick.refusal`) and the episode's count one up on the row's reason. A loss at the first check, or
-    one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up."""
+    one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up.
+
+    A phase review that has not decided, whose failed smoke reports a network error, goes back as a launch that hit one
+    does (`network_verdict`): refunded after the backoff within the episode's cap, a counted attempt past it. Only
+    `smoke.network` decides it, as recorded from the checks' tails by `checks.failed_on_network`; the reason's text is not
+    searched for a marker."""
     prior = str(claim.row.get("reason") or "")
+    smoke = facts.smoke
+    decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
+    if (not decided and claim.row.get("kind") != initiative_review.KIND and smoke is not None and not smoke.ok
+            and smoke.network):
+        last = forge_probe.one_line(smoke.reason, "")
+        return network_verdict(f"the check hit a network error: {last}", attempts_of(claim), prior)
     refunds = phase_pick.refunds_of(prior)[0]
     refund = bool(facts.lost) and phase_pick.lost_refund(prior, facts.checked)
     attempts = attempts_of(claim) - (1 if refund else 0)
@@ -248,14 +277,16 @@ def _host_of(row: Mapping[str, object]) -> str:
 def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]]) -> phase_pick.SmokeSeen:
     """A `smoke` step row as the worker reads it; a row with no reason says its verdict. A harness fault counts every
     harness fault of the phase at the same tip, in any run. A timed-out check counts every smoke row of the phase
-    with one on the row's host, in any run and at any tip."""
+    with one on the row's host, in any run and at any tip. `network_fault` is read as recorded; an older row reads false."""
     result = row.get("result_json")
     reason = str(result.get("reason") or "") if isinstance(result, Mapping) else ""
     faults = sum(1 for r in smokes if _fault(r) and r.get("subject_sha") == row.get("subject_sha")) if _fault(row) else 0
+    network = isinstance(result, Mapping) and result.get("network_fault") is True
     host = _host_of(row)
     timeouts = sum(1 for r in smokes if _timed_out(r) and _host_of(r) == host) if host and _timed_out(row) else 0
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
-                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts)
+                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts,
+                                network)
 
 
 @dataclass(frozen=True)
