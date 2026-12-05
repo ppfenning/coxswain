@@ -6,6 +6,7 @@ import subprocess
 from types import SimpleNamespace
 
 import harness.epic as epic
+import harness.phase_pick as phase_pick
 import harness.store_read as read
 from harness.epic import BranchFacts, end_of_run_refusal
 from harness.resume import load_result
@@ -95,8 +96,9 @@ def test_a_phase_branch_deleted_after_the_move_ends_quarantined(repo, cart, tmp_
     task = next(t for t in result["tasks"] if t["id"] == TASK)
     assert (task["status"], task["state"], task["outcome"]) == ("quarantined", "quarantined", "harness_fault")
     assert task["reason"] == (
-        f"work not on a surviving branch at the end of the run: branch {PHASE_BRANCH} no longer exists"
+        f"harness fault: work not on a surviving branch at the end of the run: branch {PHASE_BRANCH} no longer exists"
     )
+    assert phase_pick.harness_faulted({TASK: task["reason"]}) == (TASK,)
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     # `no_work` carries no `patch_kept`: the branch that kept the work is the thing that is gone.
     assert entry == {
@@ -131,7 +133,8 @@ def test_a_phase_branch_recreated_without_the_task_merge_ends_quarantined(
     task = next(t for t in result["tasks"] if t["id"] == TASK)
     assert task["status"] == "quarantined"
     assert task["reason"] == (
-        f"work not on a surviving branch at the end of the run: branch {PHASE_BRANCH} no longer contains the merge of {DRAFT}"
+        "harness fault: work not on a surviving branch at the end of the run: "
+        f"branch {PHASE_BRANCH} no longer contains the merge of {DRAFT}"
     )
     sibling = next(t for t in result["tasks"] if t["id"] == "t2-bench")
     assert (sibling["state"], states["t2-bench"]) == ("approved", "approved")

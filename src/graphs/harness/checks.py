@@ -26,6 +26,7 @@ from typing import Any
 
 from graphs.delivery.clean_gate import clean_checks, clean_refusal
 from harness.check_scope import TOUCHED_ONLY
+from harness.fault_text import HARNESS_FAULT_PREFIX
 from harness.lane_workers import XDIST_VAR
 from harness.worktree import linked_venv_bin, shared_venv_env
 
@@ -59,7 +60,6 @@ __all__ = [
     "serial_rerun_cmd",
 ]
 
-HARNESS_FAULT_PREFIX = "harness fault:"
 DEFAULT_CHECK_TIMEOUT_S = 600  # a check without its own `# timeout:` gets this many seconds
 _OUTSIDE_SURFACES_PREFIX = "configured check failed outside surfaces: "
 _FAILED_LINE_RE = re.compile(r"^FAILED (\S+?)::", re.MULTILINE)

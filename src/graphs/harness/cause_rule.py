@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Literal, get_args
 
+from harness.fault_text import HARNESS_FAULT_PREFIX
+
 Cause = Literal["ticket", "code", "review", "harness", "unknown"]
 CAUSES: tuple[str, ...] = get_args(Cause)
 
@@ -38,9 +40,6 @@ _AUTH_MARKERS: tuple[str, ...] = (
 TRANSIENT_AUTH: tuple[str, ...] = ("failed to refresh oauth token",)
 
 
-# Must equal `harness.checks.HARNESS_FAULT_PREFIX`; this module imports nothing from the harness.
-_HARNESS_FAULT_PREFIX = "harness fault:"
-
 # Matched as a literal prefix only; the parse helper for these reasons is not used here.
 _OUTSIDE_SURFACES_PREFIX = "configured check failed outside surfaces:"
 _OUTSIDE_SURFACES_WHY = "tests outside surfaces"
@@ -67,7 +66,7 @@ def classify_cause(kind: str, reason: str) -> Cause | None:
         return "harness"
     if "worktree" in reason and "could not be" in reason:
         return "harness"
-    if reason.startswith(_HARNESS_FAULT_PREFIX):
+    if reason.startswith(HARNESS_FAULT_PREFIX):
         return "harness"
     if reason.startswith(_OUTSIDE_SURFACES_PREFIX):
         return "ticket"

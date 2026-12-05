@@ -5,6 +5,8 @@ import pytest
 
 from agent_tools import machine_refusal, worker, worker_cli, worker_ports
 from harness import phase_pick
+from harness.epic_batch import surviving_branch_reason
+from harness.fault_text import MERGE_ADDED_NOTHING
 
 NOW = "2026-11-20T10:00:00Z"
 
@@ -322,7 +324,20 @@ def test_a_task_no_run_rolled_up_carries_its_last_failure_of_the_ended_run_into_
            {"task_id": "t2", "kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "patch_empty: x"}}]
     facts = worker.lane_facts(rows, rolled, "p1", None, [], "r2", run_rows=ran)
     assert facts.failures == {"t2": "build failed: patch_empty: x"}
-    assert worker.lane_verdict(_claim(), facts).reason == "tasks not rolled up: t2: build failed: patch_empty: x; t3"
+    assert worker.lane_verdict(_claim(), facts).reason == "tasks not rolled up: t2 (build failed: patch_empty: x); t3"
+
+
+def test_a_task_with_no_failed_step_row_falls_back_to_its_attempt_and_a_harness_fault_is_refunded():
+    rows = [{"kind": "task", "task_id": t, "phase": "p1", "state": "ready"} for t in ("t1", "t2")]
+    rolled = [{"phase": "p1", "task_id": "t1"}]
+    reason = surviving_branch_reason(MERGE_ADDED_NOTHING)
+    said = [{"task_id": "t2", "reason": reason}]
+    facts = worker.lane_facts(rows, rolled, "p1", None, [], "r2", attempt_rows=said)
+    assert facts.failures == {"t2": reason}
+    assert facts.faulted == ("t2",)
+    verdict = worker.lane_verdict(_claim(), facts)
+    assert (verdict.kind, verdict.refund) == ("retry", True)
+    assert f"tasks not rolled up: t2 ({reason})" in verdict.reason
 
 
 def _smoke(run: str, ok: int, sha: str = "a1", reason: str = "", fault: bool = False) -> dict[str, object]:
