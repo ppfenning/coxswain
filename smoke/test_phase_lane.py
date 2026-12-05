@@ -153,7 +153,8 @@ def _run_log(sandbox, run_id: str) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
-TASKS = (("t1", ""), ("t2", ""), ("t3", "[t1, t2]"))  # (task, needs) of the phase `lane_machine` files
+# (task, needs) of the phase `lane_machine` files
+TASKS = (("t1", ""), ("t2", ""), ("t3", "[t1, t2]"))
 
 
 @pytest.fixture

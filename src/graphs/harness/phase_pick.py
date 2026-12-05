@@ -567,7 +567,7 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
         why = smoke.reason if smoke is not None else "every task rolled up, but the lane ended before the phase smoke ran"
     else:
         why = _not_rolled_up(missing, failures or {}) if tasks else "the phase has no tasks in the store"
-        # The four runs of 2026-12-02 behind this rule: commit aa013573d quotes their rows.
+        # A task with no failure row that only waits on a faulted task is not a task failure, so it keeps the refund.
         failed = {t for t in missing if t not in waiting or (failures or {}).get(t, "").strip()}
         faulted = failed & set(harness_faulted(failures or {}))
         if faulted and refunds < LOST_REFUNDS and failed <= faulted:
