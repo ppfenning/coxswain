@@ -54,6 +54,15 @@ def test_each_review_body_names_a_mock_the_patch_adds_and_an_unwired_symbol(role
     assert "smoke suite (docs/smoke.md) grows" in rules
 
 
+@pytest.mark.parametrize("role", ("review_charter", "review_adversary", "validate_phase"))
+def test_the_smoke_question_reads_the_lane_row_and_asks_for_a_lane_rerun(role):
+    rules = section(bodies()[role])
+    assert "The smoke proof is the lane's `phase smoke` row." in rules
+    assert "never ask the builder to quote a smoke run" in rules
+    assert "the finding asks for a lane rerun of that file and names it in `missing`." in rules
+    assert "A failing row is a finding on the code or test, quoting the row's tail." in rules
+
+
 @pytest.mark.parametrize("role", ("review_charter", "review_adversary", "arbitrate"))
 def test_task_review_and_arbitration_say_revise(role):
     assert section(bodies()[role]).count("**revise**") >= 2
