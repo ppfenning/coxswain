@@ -26,7 +26,7 @@ from typing import Any
 
 from graphs.delivery.clean_gate import clean_checks, clean_refusal
 from harness.check_scope import TOUCHED_ONLY
-from harness.fault_text import HARNESS_FAULT_PREFIX
+from harness.fault_text import HARNESS_FAULT_PREFIX, check_fault
 from harness.lane_workers import XDIST_VAR
 from harness.worktree import linked_venv_bin, shared_venv_env
 
@@ -791,9 +791,7 @@ def quarantine_reason(
     real_failures = [r for r in results if not r.get("passed") and r.get("outcome") not in faults]
     if not real_failures:
         fault = next(r for r in results if r.get("outcome") in faults)
-        if fault.get("outcome") == "timed_out":
-            return str(fault.get("error"))
-        return f"{HARNESS_FAULT_PREFIX} check '{fault['name']}' could not run: {fault.get('error')}"
+        return check_fault(str(fault["name"]), str(fault.get("outcome")), str(fault.get("error")))
     failing = [r for r in results if not r.get("passed")]
     tails = [str(r.get("output_tail") or "") for r in failing]
     # Each failing check's tail must hold pytest's whole summary block; otherwise a

@@ -44,6 +44,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Literal, cast
 
+from harness.fault_text import check_fault
 from harness.store_dialect import Connection, Json, JsonObject, insert_ignore, json_load, json_text
 from harness.store_types import StepRow
 
@@ -291,7 +292,11 @@ def _checks(result: Mapping[str, object], run_id: str) -> tuple[bool, str, JsonO
          "outcome": str(c.get("outcome") or ""), **({"output_tail": tail} if i in kept and (tail := _tail(c)) else {})}
         for i, c in enumerate(ran)
     ]
-    return all(c.get("passed") is True for c in ran), "", {"checks": each}
+    # Checks that only timed out or could not run keep why, so the phase's reason can tell a harness fault (`phase_pick`).
+    fault = next((c for c in ran if c.get("passed") is not True and str(c.get("outcome") or "") in FAULT_OUTCOMES), None)
+    said: JsonObject = {} if refused or fault is None else {
+        "error": check_fault(str(fault.get("name") or ""), str(fault.get("outcome")), str(fault.get("error")))}
+    return all(c.get("passed") is True for c in ran), "", {"checks": each, **said}
 
 
 def _tail(check: Mapping[str, object]) -> str:

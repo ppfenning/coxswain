@@ -24,3 +24,22 @@ def test_a_phase_whose_task_did_not_build_says_that_task_s_failed_step_in_its_re
     assert row["reason"].startswith("tasks not rolled up: t1 (build failed: "), (row, out)
     assert row["reason"].split("build failed: ", 1)[1].strip(" )"), row
     assert (row["state"], row["attempts"]) == ("ready", 1), row
+
+
+HANG = "test ! -e notes/t1.txt || sleep 30"  # t1's task check outlasts its 2 s mark; t2's passes at once
+
+
+def test_a_phase_whose_task_check_timed_out_goes_back_ready_with_its_attempt_refunded_and_says_why(lane_machine):
+    """t1's task check times out, a harness fault (`checks.quarantine_reason`): the claim goes back with t1's fault
+    in its reason and no attempt spent. t3, which needs t1, never starts and does not stand in the refund's way."""
+    sandbox, repo, name, env, _init_sha, launchable = lane_machine
+    (repo.path / ".agent-checks").write_text(f"# level: task\n{HANG} # timeout: 2\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "the task level")
+    launchable.scripted(_answers({"t1": 1, "t2": 1}))
+    out = Worker(sandbox, env, "once", "--name", name).finished()
+
+    row = _row(sandbox)
+    fault = f"t1 (checks failed: harness fault: check '{HANG}' timed out after 2s); t3"
+    assert row["reason"] == f"tasks not rolled up: {fault} [lost lanes refunded: 1]", (row, out)
+    assert (row["state"], row["attempts"]) == ("ready", 0), row

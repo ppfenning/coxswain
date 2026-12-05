@@ -12,3 +12,9 @@ MERGE_STAGE_WHYS: tuple[str, str, str] = (MERGE_NOT_ATTEMPTED, MERGE_REFUSED, ME
 MERGE_STAGE_REASON = f"{HARNESS_FAULT_PREFIX} work not on a surviving branch:"
 END_OF_RUN_REASON = f"{HARNESS_FAULT_PREFIX} work not on a surviving branch at the end of the run:"
 SURVIVING_BRANCH_CAUSE: tuple[str, str] = ("harness", "work not on a surviving branch")
+
+
+def check_fault(name: str, outcome: str, error: str) -> str:
+    """Pure. Why a check that timed out (`outcome`) or could not run failed: its own timeout line, else that it could
+    not run; what `checks.quarantine_reason` says and a `checks` step row keeps (`store_steps`)."""
+    return error if outcome == "timed_out" else f"{HARNESS_FAULT_PREFIX} check '{name}' could not run: {error}"

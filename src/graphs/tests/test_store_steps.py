@@ -120,6 +120,15 @@ def test_the_lifecycle_entry_points_checks_at_the_top_are_read_too():
     assert (checks["kind"], checks["ok"]) == ("checks", 0)
 
 
+def test_checks_that_only_timed_out_or_could_not_run_keep_the_fault_and_a_real_failure_does_not():
+    hung = {"name": "slow", "passed": False, "outcome": "timed_out", "error": "harness fault: check 'slow' timed out after 2s"}
+    gone = {"name": "gone", "passed": False, "outcome": "unrunnable", "error": "no such file"}
+    said = [rows_of({**RESULT, "change_facts": {}, "checks": c})[-1]["result_json"].get("error") for c in ([hung], [gone])]
+    assert said == [hung["error"], "harness fault: check 'gone' could not run: no such file"]
+    real = {"name": "note", "passed": False, "outcome": "failed", "exit_code": 1}
+    assert "error" not in rows_of({**RESULT, "change_facts": {}, "checks": [hung, real]})[-1]["result_json"]
+
+
 def test_an_arbitration_is_its_own_row_and_a_revise_is_not_ok():
     judged = {**RESULT, "review": {"verdict": "revise", "findings": ["x"]},
               "arbitration": {"verdict": "approve", "sided_with": "adversary", "reasoning": "r"}}

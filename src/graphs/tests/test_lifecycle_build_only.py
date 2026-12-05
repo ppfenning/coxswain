@@ -147,7 +147,10 @@ def test_a_phase_whose_tasks_left_all_failed_by_the_harness_refunds_its_attempt_
     capped = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault,
                                      refunds=phase_pick.LOST_REFUNDS)
     assert (capped.kind, capped.refund) == ("retry", False)
-    mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None, failures=fault)
+    # A task left with no failure of its own (one that needed t2) does not block the refund; a builder's failure does.
+    assert phase_pick.lane_verdict(["t1", "t2", "t3"], ["t1"], None, 1, smoke=None, failures=fault).refund is True
+    mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None,
+                                    failures={**fault, "t1": "build failed: patch_empty: x"})
     assert mixed.refund is False
 
 
