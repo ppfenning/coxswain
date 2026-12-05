@@ -12,7 +12,7 @@ import socket
 
 import pytest
 
-from smoke.test_worker_cartridge_snapshot import _beat_after_a_stale_worker_built
+from smoke.test_worker_cartridge_snapshot import beat_after_a_stale_worker_built
 
 pytest.importorskip("psycopg")
 
@@ -25,7 +25,7 @@ def _row(sandbox):
 def test_the_status_and_the_doctor_follow_the_snapshot_a_stale_worker_built_with(launchable, repo):
     sandbox = launchable.sandbox
     name = socket.gethostname()
-    built, folder = _beat_after_a_stale_worker_built(launchable)
+    built, folder = beat_after_a_stale_worker_built(launchable)
 
     status = sandbox.cox("worker", "status")
     assert status.returncode == 0, status.stdout + status.stderr

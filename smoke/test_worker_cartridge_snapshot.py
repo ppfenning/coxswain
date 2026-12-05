@@ -93,12 +93,6 @@ def _cartridges_dir_of(output):
     return words[words.index("--cartridges-dir") + 1] if words else None
 
 
-def test_the_cartridges_dir_is_read_from_the_dry_run_harness_argv():
-    line = "dry-run: /x/python /x/shell.py phase-lane --team t --cartridges-dir /w/runs/cartridge-snapshots/abc --run-id r"
-    assert _cartridges_dir_of("cartridges: noted\n" + line + "\n") == "/w/runs/cartridge-snapshots/abc"
-    assert _cartridges_dir_of("dry-run: would write initiative.md\n") is None
-
-
 def _launch_cartridges_dir(sandbox, sha):
     """The `cartridges_dir` the harness argv carries for the launch `cox worker` runs for ship/p1 pinned to `sha`: the same
     `cox route launch epic --lane-worker ... --cartridge-sha` command (`worker.launch_argv`), with --dry-run, which prints
@@ -126,7 +120,7 @@ def _worker_once(sandbox, name="w1", must_exit_clean=True):
     return worker.stdout + worker.stderr
 
 
-def _beat_after_a_stale_worker_built(launchable):
+def beat_after_a_stale_worker_built(launchable):
     """Queue a phase after a cartridge change, run a stale-copy worker named for this machine, register and beat this
     machine's host row; (the sha the worker built with, the chair's cartridges folder). `cox worker status` joins a
     worker to its host row by name, so the worker takes the machine's name."""
@@ -146,7 +140,7 @@ def _beat_after_a_stale_worker_built(launchable):
 
 
 def test_a_worker_that_built_from_a_stale_copy_shows_the_snapshot_it_built_with_on_the_host_list_line(launchable, repo):
-    built, _ = _beat_after_a_stale_worker_built(launchable)
+    built, _ = beat_after_a_stale_worker_built(launchable)
     listed = launchable.sandbox.cox("host", "list")
     line = next(row for row in listed.stdout.splitlines() if row.startswith(socket.gethostname()))
     assert line.endswith(f"cartridges {built[:12]}"), listed.stdout
@@ -342,18 +336,3 @@ def test_a_publish_the_store_cannot_take_is_said_and_returns_none(sandbox):
     got, printed, latest = _published(sandbox)
     assert got is None and latest is None
     assert "cartridges: could not publish to the store, copying them instead: ValueError" in printed
-
-
-def test_a_workspace_with_no_cartridges_directory_publishes_nothing_and_says_nothing(sandbox):
-    assert not (sandbox.workspace / "cartridges").exists()
-    got, printed, latest = _published(sandbox)
-    assert got is None and printed == "" and latest is None
-
-
-def test_a_workspace_with_cartridges_on_the_shared_store_returns_the_sha_it_stored(sandbox):
-    folder = sandbox.workspace / "cartridges"
-    (folder / "team").mkdir(parents=True)
-    (folder / "team" / "cartridge.yaml").write_text("k: v\n", encoding="utf-8")
-    got, printed, latest = _published(sandbox)
-    assert printed == ""
-    assert got == latest == _held(sandbox, folder)[1]

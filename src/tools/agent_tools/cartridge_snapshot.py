@@ -122,7 +122,8 @@ def _conn(runs_dir: Path) -> Any:
 
 def publish(runs_dir: Path, root: Path, by: str | None = None, at: str | None = None) -> str:
     """Edge: store the cartridges under `root` and return their sha. The same files are stored once; publishing them
-    again makes them the latest. `at` is the publish time, now when None.
+    again makes them the latest. `at` is the publish time, now when None, to the microsecond so that two publishes in
+    one second keep their order.
     Raises when the directory holds no file or the store cannot take the snapshot."""
     from harness import store_cartridges
 
@@ -131,7 +132,10 @@ def publish(runs_dir: Path, root: Path, by: str | None = None, at: str | None = 
         raise ValueError(f"{root} holds no cartridge files")
     sha = sha_of(files)
     conn = _conn(runs_dir)
-    when = at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # `at` is compared as text. Rows written before the microsecond format hold `...:05Z`; new rows hold `...:05.123456Z`.
+    # '.' sorts before 'Z', so an old row sorts after a new one stamped in the same second. The window is one second per
+    # old row, and the column keeps both formats.
+    when = at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     if store_cartridges.has(conn, sha):
         store_cartridges.touch(conn, sha, when)
     else:
