@@ -16,7 +16,7 @@ from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
 
-__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "shim_kind", "store_rows", "unit_path_entries", "uv_shim_row", "worker_role_rows"]
+__all__ = ["artifacts_rows", "asdf_data_dir", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "shim_kind", "store_rows", "unit_path_entries", "uv_shim_row", "worker_role_rows"]
 
 _MISSING = object()
 _SKIPPED = "skipped: no profile"
@@ -499,14 +499,20 @@ def extras_row(interpreter: str, missing: Sequence[str]) -> dict:
 UV_SHIM = "uv shim"
 
 
-def shim_kind(found: str, resolved: str, asdf_dir: str) -> str | None:
+def asdf_data_dir() -> str:
+    """Edge. The asdf data dir with symlinks resolved: `$ASDF_DATA_DIR`, else `~/.asdf`."""
+    return os.path.realpath(os.environ.get("ASDF_DATA_DIR") or os.path.expanduser("~/.asdf"))
+
+
+def shim_kind(resolved: str, asdf_dir: str) -> str | None:
     """"mise" for a path that resolves to the `mise` launcher (mise links every shim to itself, and keeps them in a
     `shims` folder, so this is tested first), "shims" for a file in the `shims` folder of `asdf_dir` (the asdf data
     dir), else None: a `shims` folder of pyenv, rbenv or any other manager is not classified.
+    Both paths must be symlink-free, as `os.path.realpath` and `asdf_data_dir` return them.
     The smoke suite's `real_tool` uses the same rule."""
     if posixpath.basename(resolved) == "mise":
         return "mise"
-    shims = posixpath.dirname(found)
+    shims = posixpath.dirname(resolved)
     is_asdf = posixpath.basename(shims) == "shims" and posixpath.dirname(shims) == posixpath.normpath(asdf_dir)
     return "shims" if is_asdf else None
 
@@ -516,7 +522,7 @@ def uv_shim_row(found: str | None, resolved: str | None, asdf_dir: str) -> dict:
     and can fail on the network. Advisory: the warning never fails the doctor. `resolved` is the symlink-free path."""
     if found is None:
         return {"check": UV_SHIM, "ok": True, "detail": "uv not on PATH"}
-    if shim_kind(found, found if resolved is None else resolved, asdf_dir) is None:
+    if shim_kind(found if resolved is None else resolved, asdf_dir) is None:
         return {"check": UV_SHIM, "ok": True, "detail": f"{found} is a real binary"}
     return _home_warn_row(
         UV_SHIM,

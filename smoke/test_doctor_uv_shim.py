@@ -13,24 +13,24 @@ import subprocess
 DOCTOR_TIMEOUT_S = 300
 
 
-def _doctor(sandbox, path: str, asdf_dir) -> tuple[int, dict[str, dict]]:
-    """`cox setup doctor --json` as a person runs it in a shell: the sandbox env with `path` as PATH and the asdf data
-    dir set to `asdf_dir`."""
+def _doctor(sandbox, path: str) -> tuple[int, dict[str, dict]]:
+    """`cox setup doctor --json` as a person runs it in a shell: the sandbox env with `path` as PATH. The sandbox
+    does not pass ASDF_DATA_DIR through, so the doctor reads the default `~/.asdf` under the sandbox HOME."""
     done = subprocess.run([str(sandbox.install.cox), "setup", "doctor", "--json"],
-                          env={**sandbox.env, "PATH": path, "ASDF_DATA_DIR": str(asdf_dir)},
+                          env={**sandbox.env, "PATH": path},
                           cwd=sandbox.home, capture_output=True, text=True, timeout=DOCTOR_TIMEOUT_S)
     return done.returncode, {row["check"]: row for row in json.loads(done.stdout)["rows"]}
 
 
-def test_a_hand_run_doctor_warns_on_a_shimmed_uv_and_does_not_fail_for_it(sandbox, tmp_path):
-    shims = tmp_path / ".asdf" / "shims"
+def test_a_hand_run_doctor_warns_on_a_shimmed_uv_and_does_not_fail_for_it(sandbox):
+    shims = sandbox.home / ".asdf" / "shims"
     shims.mkdir(parents=True)
     shim = shims / "uv"
     shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     shim.chmod(shim.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
-    bare_rc, bare = _doctor(sandbox, sandbox.env["PATH"], tmp_path / ".asdf")
-    shimmed_rc, shimmed = _doctor(sandbox, f"{shims}:{sandbox.env['PATH']}", tmp_path / ".asdf")
+    bare_rc, bare = _doctor(sandbox, sandbox.env["PATH"])
+    shimmed_rc, shimmed = _doctor(sandbox, f"{shims}:{sandbox.env['PATH']}")
 
     assert bare["uv shim"]["ok"] is True and "warn" not in bare["uv shim"], bare["uv shim"]
     assert shimmed["uv shim"]["ok"] is True and shimmed["uv shim"]["warn"] is True, shimmed["uv shim"]

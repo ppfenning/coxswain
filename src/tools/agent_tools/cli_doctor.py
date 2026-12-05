@@ -679,8 +679,7 @@ def _doctor_extras_rows() -> list[dict]:
 def _doctor_uv_shim_rows() -> list[dict]:
     """Edge. The `uv shim` row: where `uv` is on PATH and the file it really is."""
     found = shutil.which("uv")
-    asdf_dir = os.environ.get("ASDF_DATA_DIR") or os.path.expanduser("~/.asdf")
-    return [doctor.uv_shim_row(found, os.path.realpath(found) if found else None, asdf_dir)]
+    return [doctor.uv_shim_row(found, os.path.realpath(found) if found else None, doctor.asdf_data_dir())]
 
 
 def _doctor_steward_rows(profile: dict | None) -> list[dict]:

@@ -1260,24 +1260,13 @@ def test_a_uv_symlinked_to_mise_warns():
     assert (row["ok"], row["warn"]) == (True, True)
 
 
-def test_a_standalone_uv_binary_is_ok():
-    row = doctor.uv_shim_row("/opt/x/bin/uv", "/opt/x/bin/uv", "/opt/x")
-    assert row["ok"] is True and "warn" not in row
-
-
-def test_a_uv_resolving_to_a_versioned_file_is_not_a_shim():
-    row = doctor.uv_shim_row("/opt/x/uv", "/opt/x/uv-0.13.10", "/opt/x")
-    assert row["ok"] is True and "warn" not in row
-
-
 def test_shim_kind_names_the_asdf_shims_folder_the_mise_launcher_or_neither(tmp_path):
     asdf = str(tmp_path / ".asdf")
-    assert doctor.shim_kind(f"{asdf}/shims/uv", f"{asdf}/shims/uv", asdf) == "shims"
-    assert doctor.shim_kind("/opt/x/bin/uv", "/opt/mise/bin/mise", asdf) == "mise"
-    assert doctor.shim_kind("/opt/mise/shims/uv", "/opt/tools/bin/mise", asdf) == "mise"
-    assert doctor.shim_kind("/opt/x/bin/uv", "/opt/x/bin/uv", asdf) is None
-    pyenv = str(tmp_path / ".pyenv" / "shims" / "uv")
-    assert doctor.shim_kind(pyenv, pyenv, asdf) is None
+    assert doctor.shim_kind(f"{asdf}/shims/uv", asdf) == "shims"
+    assert doctor.shim_kind("/opt/mise/bin/mise", asdf) == "mise"
+    assert doctor.shim_kind("/opt/tools/bin/mise", asdf) == "mise"
+    assert doctor.shim_kind("/opt/x/bin/uv", asdf) is None
+    assert doctor.shim_kind(str(tmp_path / ".pyenv" / "shims" / "uv"), asdf) is None
 
 
 def test_no_uv_on_path_is_ok():

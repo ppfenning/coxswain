@@ -165,13 +165,14 @@ def real_tool(name: str, found: str | None = None) -> str | None:
     resolve raises with the manager's own stderr. A `shims` folder outside the asdf data dir (pyenv's, rbenv's) is not
     an asdf shim and never raises, whether or not asdf is on PATH: the tool is returned unchanged. So is an asdf shim
     when no `asdf` is on PATH (asdf may be only a shell function)."""
-    from agent_tools.doctor import shim_kind  # the tree's agent_tools: loaded after the conftest's path fix
+    # the tree's agent_tools: loaded after the conftest's path fix
+    from agent_tools.doctor import asdf_data_dir, shim_kind
 
     found = shutil.which(name) if found is None else found
     if found is None:
         return None
     launcher = os.path.realpath(found)
-    kind = shim_kind(found, launcher, os.environ.get("ASDF_DATA_DIR") or os.path.expanduser("~/.asdf"))
+    kind = shim_kind(launcher, asdf_data_dir())
     if kind is None:
         return found
     manager = "mise" if kind == "mise" else "asdf"
