@@ -214,14 +214,6 @@ def drop_stale_triage_flag(ctx: Ctx, task: str) -> None:
         epic_log.warning("stale triage request on %s not removed from its row: %s", task, why)
 
 
-def _follow_state(ctx: Ctx, item: EpicItem, state: str) -> None:
-    """After the store row holds `state`: the file's state line (best effort) and the driver's copy of the item."""
-    if item.get("path") and not repair_file_state(item, state):
-        epic_log.warning("store moved %s to %s; file state line not written, regenerate-states repairs it", item.get("id"), state)
-    with ctx.items_lock:
-        item["state"] = state
-
-
 def _move_task(ctx: Ctx, item: EpicItem, state: str) -> str | None:
     """Move one task outside the gate; None when moved, else why not. Never called holding `items_lock`.
 
@@ -234,7 +226,10 @@ def _move_task(ctx: Ctx, item: EpicItem, state: str) -> str | None:
         refused = store_first(ctx, item, state)
         if refused is not None:
             return refused
-        _follow_state(ctx, item, state)
+        if item.get("path") and not repair_file_state(item, state):
+            epic_log.warning("store moved %s to %s; file state line not written, regenerate-states repairs it", item.get("id"), state)
+        with ctx.items_lock:
+            item["state"] = state
         return None
     if item.get("path") and not repair_file_state(item, state):
         return f"the state line of {item.get('id')} could not be written"
@@ -380,8 +375,8 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | Non
 
     Every task that needed it stops needing it first (`validate_dag` refuses a not-done task that needs a dropped
     one), so the board stays a valid DAG; a drop that is then refused puts those needs back. With a `reason`, it is kept
-    as `settled_reason` on the row: before the move under work_state store, so the move's compare-and-set still guards
-    the state, and after it under files, onto the mirror row the move wrote. A reason that cannot be kept is logged."""
+    as `settled_reason` on the row, written only after the move succeeds in both work states, so a refused drop leaves
+    no reason behind. A reason that cannot be kept is logged."""
     task = str(item["id"])
     with ctx.items_lock:
         by_id = {str(i["id"]): i for i in items}
@@ -393,14 +388,9 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | Non
     def settle(row: dict[str, object]) -> dict[str, object]:
         return {"extra": {**row_extra(row), "settled_reason": reason}}
 
-    if reason is None:
-        failure = _move_task(ctx, item, "dropped")
-    elif store_authoritative(ctx):
-        failure = _update_row(ctx, task, settle) or _move_task(ctx, item, "dropped")
-    else:
-        failure = _move_task(ctx, item, "dropped")
-        if failure is None and (why := _update_row(ctx, task, settle)) is not None:
-            epic_log.warning("settled_reason of %s not stored: %s; reason: %s", task, why, reason)
+    failure = _move_task(ctx, item, "dropped")
+    if failure is None and reason is not None and (why := _update_row(ctx, task, settle)) is not None:
+        epic_log.warning("settled_reason of %s not stored: %s; reason: %s", task, why, reason)
     if failure is not None:
         _restore_needs(ctx, by_id, before)
     return failure
