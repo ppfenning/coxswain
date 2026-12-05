@@ -246,6 +246,40 @@ def test_a_publish_after_the_queue_is_not_the_snapshot_the_worker_builds_with_it
     assert _row_sha(sandbox) == queued, "the claimed row still carries the queued sha"
 
 
+FAIL_ROW = """import json
+from pathlib import Path
+from agent_tools import run_store
+from harness import store_dialect
+
+conn = store_dialect.connect(run_store.store_url_for(Path({runs!r})))
+try:
+    with conn.transaction():
+        changed = conn.execute("UPDATE phase_queue SET state = 'finished', outcome = 'failed', attempts = 3, lease_until = ''")
+    print(json.dumps(changed))
+finally:
+    conn.close()
+"""
+
+
+def test_a_phase_reopened_after_a_cartridge_change_builds_with_the_snapshot_published_since_its_first_queue(launchable, repo):
+    _, first, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    sandbox = launchable.sandbox
+    assert sandbox.python_json(FAIL_ROW.format(runs=str(sandbox.workspace / "runs"))) == 1  # the phase finished failed
+    (folder / "team" / "cartridge.yaml").write_text("k: newer\n", encoding="utf-8")  # the chair's second change
+    published = sandbox.cox("route", "cartridges", "publish", "--into", str(folder))
+    assert published.returncode == 0, published.stdout + published.stderr
+    second = published.stdout.strip().splitlines()[-1]
+    assert second != first
+    reopened = sandbox.cox("worker", "reopen", "ship/p1", "--reason", "cartridge changed", "--by", "smoke-op", cwd=sandbox.workspace)
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    assert _row_sha(sandbox) == second, "the reopen pinned the snapshot published since the first queue"
+    _a_stale_worker_runs_the_phase(sandbox, folder, second)  # the worker's copy is `k: old`
+    built = _snapshot_folder(sandbox, second)
+    assert _held(sandbox, built)[1] == second, "the launch's cartridges directory is the second snapshot's"
+    assert (built / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: newer\n"
+    assert not _snapshot_folder(sandbox, first).exists(), "the first queue's snapshot was never fetched"
+
+
 def test_a_phase_queued_without_a_sha_falls_back_to_the_latest_published_snapshot_and_says_so(launchable, repo):
     _, queued, folder = _queue_a_phase_after_a_cartridge_change(launchable)
     sandbox = launchable.sandbox

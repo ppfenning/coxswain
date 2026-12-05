@@ -372,14 +372,13 @@ def _close_initiative(action: Action, deps: Deps) -> Result:
 def _queue_phases(action: Action, deps: Deps) -> Result:
     """Edge. The tick's `phase_queue` writes for ready phases (`chair_phase_queue.changes`), in one transaction at the
     store's time. Each write names the state it moves from, so a repeat, or a worker's claim in between, changes nothing."""
-    from agent_tools import cli_route_launch
+    from agent_tools import chair_phase_queue, cli_route_launch
     from harness import store_api
 
     changes = action.get("changes", [])
     sha = cli_route_launch.published_cartridges(deps.runs_dir) if changes else None  # the snapshot a worker's claim builds with
-    pinned = [{**c, "cartridge_sha": sha} if sha is not None and c.get("op") == "insert" else c for c in changes]
     written = store_api.apply_phase_changes(
-        run_store.store_url_for(deps.runs_dir), pinned, "chair-loop", _stamp_now(),
+        run_store.store_url_for(deps.runs_dir), chair_phase_queue.pin_changes(changes, sha), "chair-loop", _stamp_now(),
     )
     if isinstance(written, store_api.Failed):
         return make_result(action, "failed", f"phase queue: {written.detail}")

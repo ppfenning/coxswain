@@ -62,6 +62,12 @@ def test_only_a_phase_workers_epic_launch_builds_from_a_snapshot(workspace: Path
     assert crl._published_snapshot_sha(runs, "w1", "decompose", "pinned") is None
 
 
+def test_the_choice_of_snapshot_is_the_pinned_one_else_the_latest_and_says_which() -> None:
+    assert crl.snapshot_choice("queued", "later") == ("queued", False)
+    assert crl.snapshot_choice(None, "later") == ("later", True)
+    assert crl.snapshot_choice("", None) == (None, True)
+
+
 def test_the_pinned_sha_wins_over_a_later_publish_and_latest_is_used_only_without_one(
     workspace: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
