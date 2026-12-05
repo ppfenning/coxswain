@@ -404,9 +404,12 @@ published files before the run, so a local edit there is replaced. A host
 that cannot produce the same digest stops the launch. A publish that fails
 falls back to the copy.
 
-A phase worker writes the latest published snapshot to
+The launch pins the snapshot the chair published when it queued the phase. The
+phase worker fetches that digest, writes it to
 `runs/cartridge-snapshots/<sha12>` in its workspace and builds the epic graph
-from that directory. Its workspace `cartridges/` directory is neither read nor
+from that directory, whatever was published since. A phase queued without a
+sha, an older row or one queued with nothing published, falls back to the
+latest published snapshot and says so. Its workspace `cartridges/` directory is neither read nor
 written, so a stale copy is not used and an uncommitted edit there, on the
 chair's own machine or any other, is kept and never built with. A decompose
 launch on a worker does not fetch and uses the workspace copy. When nothing

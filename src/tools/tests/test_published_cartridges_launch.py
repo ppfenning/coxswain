@@ -40,7 +40,7 @@ def test_a_stale_worker_workspace_builds_from_the_snapshot_published_after_the_c
     _write(folder, "team/cartridge.yaml", b"k: stale\n")  # the worker's own copy, behind the chair's
     (folder / "team" / "context" / "builders.md").unlink()
     stale = cs.read_tree(folder)
-    assert crl._published_snapshot_sha(runs, "w1", "epic") == new
+    assert crl._published_snapshot_sha(runs, "w1", "epic", new) == new
     assert crl._fetch_published_cartridges(runs, new) is None
     built = cs.snapshot_dir(runs, new)
     assert cs.sha_of(cs.read_tree(built)) == new
@@ -58,5 +58,26 @@ def test_a_snapshot_the_store_does_not_hold_is_refused_and_writes_nothing(worksp
 def test_only_a_phase_workers_epic_launch_builds_from_a_snapshot(workspace: Path) -> None:
     runs = workspace / "runs"
     cs.publish(runs, workspace / "cartridges")
-    assert crl._published_snapshot_sha(runs, None, "epic") is None
-    assert crl._published_snapshot_sha(runs, "w1", "decompose") is None
+    assert crl._published_snapshot_sha(runs, None, "epic", "pinned") is None
+    assert crl._published_snapshot_sha(runs, "w1", "decompose", "pinned") is None
+
+
+def test_the_choice_of_snapshot_is_the_pinned_one_else_the_latest_and_says_which() -> None:
+    assert crl.snapshot_choice("queued", "later") == ("queued", False)
+    assert crl.snapshot_choice(None, "later") == ("later", True)
+    assert crl.snapshot_choice("", None) == (None, True)
+
+
+def test_the_pinned_sha_wins_over_a_later_publish_and_latest_is_used_only_without_one(
+    workspace: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    runs, folder = workspace / "runs", workspace / "cartridges"
+    queued = cs.publish(runs, folder)
+    _write(folder, "team/cartridge.yaml", b"k: later\n")
+    later = cs.publish(runs, folder)
+    assert later != queued and cs.latest_sha(runs) == later
+    assert crl._published_snapshot_sha(runs, "w1", "epic", queued) == queued
+    assert capsys.readouterr().out == "", "a pinned sha falls back to nothing, so says nothing"
+    for unpinned in (None, ""):
+        assert crl._published_snapshot_sha(runs, "w1", "epic", unpinned) == later
+        assert "queued without a snapshot sha" in capsys.readouterr().out

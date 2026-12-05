@@ -1,8 +1,9 @@
-"""A worker builds with the cartridge snapshot the chair published, and `cox host list` shows the one it holds.
+"""A worker builds with the cartridge snapshot the chair published when it queued the phase, and `cox host list` shows the one it holds.
 
-Real installed `cox` against the test's store. A chair tick queues a phase after a cartridge change, then `cox worker
-once` runs the phase's lane-worker launch, which writes the published digest to `runs/cartridge-snapshots/<sha12>` and
-builds from there. `cox host beat` then records that snapshot, and the host list line must end with its short sha. A
+Real installed `cox` against the test's store. A chair tick queues a phase after a cartridge change and pins the
+published digest on the phase's row. `cox worker once` claims the row and runs the lane-worker launch with that digest,
+which writes it to `runs/cartridge-snapshots/<sha12>` and builds from there, whatever was published since. A row with no
+sha falls back to the latest published snapshot and says so. `cox host beat` then records that snapshot, and the host list line must end with its short sha. A
 snapshot the launch cannot write refuses the launch and leaves the claim for the next worker. The status line and the
 drift warning are covered by smoke/test_cartridge_snapshot_visibility.py.
 
@@ -210,16 +211,83 @@ def test_publishing_a_then_b_then_a_leaves_a_the_latest_on_the_shared_store(sand
     assert latest == shas[0], "the chair reverted to A: A is what a worker fetches"
 
 
-def test_a_publish_between_the_queue_and_the_claim_is_the_snapshot_the_worker_builds_with(launchable, repo):
+ROW_SHA = """import json
+from pathlib import Path
+from agent_tools import run_store
+from harness import store_dialect, store_phases
+
+conn = store_dialect.connect(run_store.store_url_for(Path({runs!r})))
+try:
+    {write}
+    print(json.dumps(store_phases.get_row(conn, "ship", "p1")["cartridge_sha"]))
+finally:
+    conn.close()
+"""
+
+
+def _row_sha(sandbox, clear=False):
+    """The `cartridge_sha` of the ship/p1 queue row; with `clear`, first blanked, as a row queued before the column was."""
+    write = "pass" if not clear else "\n    with conn.transaction():\n        conn.execute(\"UPDATE phase_queue SET cartridge_sha = ''\")"
+    return sandbox.python_json(ROW_SHA.format(runs=str(sandbox.workspace / "runs"), write=write))
+
+
+def test_a_publish_after_the_queue_is_not_the_snapshot_the_worker_builds_with_it_builds_with_the_queued_one(launchable, repo):
     _, queued, folder = _queue_a_phase_after_a_cartridge_change(launchable)
     sandbox = launchable.sandbox
+    assert _row_sha(sandbox) == queued, "the queue pinned the snapshot it published on the phase's row"
     elsewhere = _tree(sandbox, "snap-elsewhere", "k: elsewhere\n", base=folder)
     (published,), latest = _publish_at(sandbox, [(elsewhere, "2999-01-01T00:00:00Z")])
     assert latest == published != queued
-    _a_stale_worker_runs_the_phase(sandbox, folder, published)
-    built = _snapshot_folder(sandbox, published)
-    assert _held(sandbox, built)[1] == published, "the sha is the latest at claim time, not the one pinned when the phase was queued"
-    assert (built / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: elsewhere\n"
+    _a_stale_worker_runs_the_phase(sandbox, folder, queued)
+    built = _snapshot_folder(sandbox, queued)
+    assert _held(sandbox, built)[1] == queued, "the sha is the one pinned when the phase was queued, not the latest at claim time"
+    assert (built / "team" / "cartridge.yaml").read_text(encoding="utf-8") != "k: elsewhere\n"
+    assert not _snapshot_folder(sandbox, published).exists(), "the later publish was never fetched"
+    assert _row_sha(sandbox) == queued, "the claimed row still carries the queued sha"
+
+
+FAIL_ROW = """import json
+from pathlib import Path
+from agent_tools import run_store
+from harness import store_dialect
+
+conn = store_dialect.connect(run_store.store_url_for(Path({runs!r})))
+try:
+    with conn.transaction():
+        changed = conn.execute("UPDATE phase_queue SET state = 'finished', outcome = 'failed', attempts = 3, lease_until = ''")
+    print(json.dumps(changed))
+finally:
+    conn.close()
+"""
+
+
+def test_a_phase_reopened_after_a_cartridge_change_builds_with_the_snapshot_published_since_its_first_queue(launchable, repo):
+    _, first, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    sandbox = launchable.sandbox
+    assert sandbox.python_json(FAIL_ROW.format(runs=str(sandbox.workspace / "runs"))) == 1  # the phase finished failed
+    (folder / "team" / "cartridge.yaml").write_text("k: newer\n", encoding="utf-8")  # the chair's second change
+    published = sandbox.cox("route", "cartridges", "publish", "--into", str(folder))
+    assert published.returncode == 0, published.stdout + published.stderr
+    second = published.stdout.strip().splitlines()[-1]
+    assert second != first
+    reopened = sandbox.cox("worker", "reopen", "ship/p1", "--reason", "cartridge changed", "--by", "smoke-op", cwd=sandbox.workspace)
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    assert _row_sha(sandbox) == second, "the reopen pinned the snapshot published since the first queue"
+    _a_stale_worker_runs_the_phase(sandbox, folder, second)  # the worker's copy is `k: old`
+    built = _snapshot_folder(sandbox, second)
+    assert _held(sandbox, built)[1] == second, "the launch's cartridges directory is the second snapshot's"
+    assert (built / "team" / "cartridge.yaml").read_text(encoding="utf-8") == "k: newer\n"
+    assert not _snapshot_folder(sandbox, first).exists(), "the first queue's snapshot was never fetched"
+
+
+def test_a_phase_queued_without_a_sha_falls_back_to_the_latest_published_snapshot_and_says_so(launchable, repo):
+    _, queued, folder = _queue_a_phase_after_a_cartridge_change(launchable)
+    sandbox = launchable.sandbox
+    assert _row_sha(sandbox, clear=True) == "", "an older row carries no sha"
+    _a_stale_worker_runs_the_phase(sandbox, folder, queued)
+    assert _held(sandbox, _snapshot_folder(sandbox, queued))[1] == queued, "the latest published snapshot is what it built with"
+    said = "".join(p.read_text(encoding="utf-8", errors="replace") for p in sandbox.workspace.rglob("*.out"))
+    assert "queued without a snapshot sha" in said
 
 
 PUBLISHED = """import contextlib, io, json

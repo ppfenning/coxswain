@@ -67,6 +67,15 @@ def test_a_held_closed_or_stopped_phase_is_not_wanted():
     assert [r["phase"] for r in chair_phase_queue.rows(initiatives, True, held_phases={("ship", "p1")})] == ["p2"]
 
 
+def test_every_write_that_queues_a_phase_again_carries_the_published_sha_and_the_others_do_not():
+    ops = ["insert", "reopen", "review", "rereview", "update", "withdraw", "mark_lost"]
+    changes = [{"op": op, "initiative": "ship", "phase": "p1"} for op in ops]
+    pinned = chair_phase_queue.pin_changes(changes, "sha-b")
+    assert [c.get("cartridge_sha") for c in pinned] == ["sha-b"] * 4 + [None] * 3
+    assert all("cartridge_sha" not in c for c in changes), "the planned changes are not mutated"
+    assert chair_phase_queue.pin_changes(changes, None) == changes
+
+
 def test_a_new_phase_is_inserted_and_a_stored_one_left_alone():
     want = chair_phase_queue.rows([_phase_initiative("ship", ("p1", [_task("t1", "p1")]))], True)
     assert _ops(chair_phase_queue.changes(want, [], STAMP)) == [("insert", "ship", "p1")]

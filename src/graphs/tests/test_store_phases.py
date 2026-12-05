@@ -628,6 +628,32 @@ def test_a_review_that_carries_a_place_moves_the_row_there_and_one_without_keeps
     assert (row["state"], row["band"], row["seq"]) == ("ready", 0, 3)
 
 
+def _sha(conn):
+    return store_phases.get_row(conn, "ship", "p1")["cartridge_sha"]
+
+
+def test_a_reopen_a_review_and_a_rereview_restamp_the_sha_and_one_without_keeps_the_rows(conn):
+    """A phase queued again builds with the snapshot published for that queue; a write carrying none leaves its own."""
+    store_phases.apply_changes(conn, [_change(cartridge_sha="sha-a")], "chair-loop")
+    assert _sha(conn) == "sha-a"
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    again = {"initiative": "ship", "phase": "p1", "epoch": claim.epoch, "reason": "again"}
+    for state, outcome, op in (("finished", "failed", "reopen"), ("built", "", "review"), ("finished", "revised", "rereview")):
+        _set(conn, "p1", state=state, outcome=outcome, lease_until="", cartridge_sha="sha-a")
+        assert store_phases.apply_changes(conn, [{**again, "op": op}], "chair-loop") == 1
+        assert _sha(conn) == "sha-a", f"a {op} with no sha keeps the row's"
+        _set(conn, "p1", state=state, outcome=outcome, lease_until="")
+        assert store_phases.apply_changes(conn, [{**again, "op": op, "cartridge_sha": "sha-b"}], "chair-loop") == 1
+        assert _sha(conn) == "sha-b", f"a {op} carrying one restamps the row"
+
+
+def test_the_operator_reopen_stamps_the_latest_published_sha_it_is_given(conn):
+    store_phases.apply_changes(conn, [_change(cartridge_sha="sha-a")], "chair-loop")
+    _set(conn, "p1", state="finished", outcome="failed", attempts=3, lease_until="")
+    done = store_phases.reopen_phase(conn, "ship", "p1", "op", "again", cartridge_sha="sha-b")
+    assert done.verdict == "reopen" and _sha(conn) == "sha-b"
+
+
 def _old_park(conn, claim):
     """An L1 worker's park, as it shipped: `built`, the claim's attempt given back."""
     p = conn.dialect.placeholder
