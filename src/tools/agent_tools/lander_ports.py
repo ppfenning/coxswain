@@ -48,7 +48,9 @@ def parse_worker(name: str) -> tuple[str, int] | None:
 
 def worker_alive(name: str, host: str, pid_exists: Callable[[int], bool]) -> bool:
     """Pure. A worker on `host` is alive only while its pid exists. One on another host, or whose name does not parse,
-    cannot be probed from here and is taken as alive: only its lease frees it."""
+    cannot be probed from here and is taken as alive: only its lease frees it. A pid that exists is not proof the lander
+    lives: a pid recycled after a reboot reads as alive too, and its claim also waits for the lease. No lease row or
+    beat is consulted."""
     parsed = parse_worker(name)
     return parsed is None or parsed[0] != host or pid_exists(parsed[1])
 
