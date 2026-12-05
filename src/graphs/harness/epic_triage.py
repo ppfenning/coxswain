@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import difflib
+import json
+import subprocess
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, NamedTuple, cast
@@ -37,9 +40,12 @@ from harness.gate import apply_arm_for
 from harness.phase_remote import Kind, fetch_branch
 from harness.resume import write_atomic
 from harness.stale_base import (
+    CommandTable,
+    absent_from_table,
     grep_lines,
     missing_commands,
     missing_paths,
+    parse_command_table,
     split_by_default,
     ticket_paths,
     used_commands,
@@ -679,11 +685,55 @@ _NOT_CODE = (
 )
 
 
+# Run in a child python with the tree's own source roots first on the path: prints the tree's `COMMAND_TABLE` as
+# JSON, `[[group, [{"name", "group", "subcommands": [...]}, ...]], ...]`. Exits 3 when `agent_tools` would come from
+# anywhere but the tree, so the harness's installed copy never answers for the tree under test.
+_DUMP_COMMAND_TABLE = """
+import json, sys
+from pathlib import Path
+tools = Path(sys.argv[1]).resolve()
+sys.path[:0] = sys.argv[1:]
+import agent_tools
+if not Path(agent_tools.__file__).resolve().is_relative_to(tools):
+    sys.exit(3)
+from agent_tools.cli import COMMAND_TABLE
+def row(r):
+    return {"name": r.name, "group": r.group, "subcommands": [row(c) for c in getattr(r, "subcommands", ())]}
+print(json.dumps([[g.name, [row(r) for r in rows]] for g, rows in COMMAND_TABLE]))
+"""
+
+
+def tree_command_table(worktree: str) -> CommandTable | None:
+    """Edge. The command table of the CLI checked out at `worktree`; None when the tree has no `agent_tools` CLI
+    (another repo) or its table cannot be loaded."""
+    src = Path(worktree) / "src"
+    tools = src / "tools"
+    if not (tools / "agent_tools" / "cli.py").is_file():
+        return None
+    argv = [sys.executable, "-I", "-c", _DUMP_COMMAND_TABLE, str(tools), str(src / "cartridges")]
+    try:
+        proc = subprocess.run(argv, cwd=worktree, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return None
+    lines = proc.stdout.strip().splitlines()
+    if proc.returncode != 0 or not lines:
+        return None
+    try:
+        raw = json.loads(lines[-1])
+    except ValueError:
+        return None
+    return parse_command_table(raw)
+
+
 def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
-    """Edge. The body's used command phrases no tracked code line of the head holds; empty when the lines cannot be read."""
+    """Edge. The body's used command phrases that are no path of the tree's command table; for a tree without one,
+    those no tracked code line of the head holds. Empty when neither can be read."""
     phrases = used_commands(body)
     if not phrases:
         return ()
+    table = tree_command_table(worktree)
+    if table is not None:
+        return absent_from_table(phrases, table)
     # Every word after `cox`, since nested commands put each word on its own line; the path keeps a file's lines together.
     words = sorted({w for p in phrases for w in p.split()[1:]})
     ok, found = git_in(

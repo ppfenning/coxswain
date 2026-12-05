@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Sequence
+from typing import NamedTuple
 
+from core.jsontypes import is_list, is_mapping
 from graphs.delivery.repo_layout import foreign_repo
 
 _NEW_MARKER = "(new)"
@@ -167,6 +169,74 @@ def missing_commands(phrases: Iterable[str], lines: Iterable[tuple[str, int, str
     return tuple(
         sorted({p for p in phrases if not any(_file_holds(p.split()[1:], rows) for rows in by_file.values())})
     )
+
+
+class TableRow(NamedTuple):
+    """One row of a CLI's command table: its name, the group it is filed under, and the rows nested under it.
+
+    A nested row's `group` names the root group, not the row above it (the `epic` row of `cox route launch epic`
+    reads group `route`), so nesting is read from `subcommands` alone, never from `group`.
+    """
+
+    name: str
+    group: str
+    subcommands: tuple[TableRow, ...] = ()
+
+
+# (group name, the group's rows) pairs, in table order: `agent_tools.cli.COMMAND_TABLE` as plain data.
+CommandTable = tuple[tuple[str, tuple[TableRow, ...]], ...]
+
+
+def command_in_table(table: CommandTable, words: Sequence[str]) -> bool:
+    """True when `words` (the phrase after the program name) is a path of the table: a group, then a row of that
+    group, then a row nested in that row's `subcommands`, level by level."""
+    if not words:
+        return False
+    rows: tuple[TableRow, ...] | None = None
+    for name, group_rows in table:
+        if name == words[0]:
+            rows = (*(rows or ()), *group_rows)
+    if rows is None:
+        return False
+    for word in words[1:]:
+        row = next((r for r in rows if r.name == word), None)
+        if row is None:
+            return False
+        rows = row.subcommands
+    return True
+
+
+def absent_from_table(phrases: Iterable[str], table: CommandTable) -> tuple[str, ...]:
+    """The phrases whose words after the program name are no path of `table`, sorted and unique."""
+    return tuple(sorted({p for p in phrases if not command_in_table(table, p.split()[1:])}))
+
+
+def _table_row(raw: object) -> TableRow | None:
+    if not is_mapping(raw):
+        return None
+    name, group, nested = raw.get("name"), raw.get("group"), raw.get("subcommands", [])
+    if not isinstance(name, str) or not isinstance(group, str) or not is_list(nested):
+        return None
+    children = tuple(_table_row(n) for n in nested)
+    kept = tuple(c for c in children if c is not None)
+    return TableRow(name, group, kept) if len(kept) == len(children) else None
+
+
+def parse_command_table(raw: object) -> CommandTable | None:
+    """The table from its JSON form, `[[group, [{"name", "group", "subcommands": [...]}, ...]], ...]`; None when
+    any part has another shape."""
+    if not is_list(raw):
+        return None
+    table: list[tuple[str, tuple[TableRow, ...]]] = []
+    for entry in raw:
+        if not is_list(entry) or len(entry) != 2 or not isinstance(entry[0], str) or not is_list(entry[1]):
+            return None
+        rows = tuple(_table_row(r) for r in entry[1])
+        kept = tuple(r for r in rows if r is not None)
+        if len(kept) != len(rows):
+            return None
+        table.append((entry[0], kept))
+    return tuple(table)
 
 
 _GREP_PREFIX = "HEAD:"

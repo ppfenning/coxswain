@@ -1,12 +1,20 @@
+from pathlib import Path
+
+from harness.epic_triage import tree_command_table
 from harness.stale_base import (
     MISSING_TARGET_PREFIX,
     WRONG_REPOSITORY_PREFIX,
+    CommandTable,
+    TableRow,
+    absent_from_table,
+    command_in_table,
     command_phrases,
     grep_lines,
     is_patch_empty,
     missing_commands,
     missing_paths,
     missing_target_reason,
+    parse_command_table,
     split_by_default,
     stale_base_reason,
     ticket_paths,
@@ -236,3 +244,59 @@ def test_a_command_the_ticket_relies_on_is_a_used_command():
 
 def test_a_command_added_in_one_sentence_and_used_in_the_next_is_used():
     assert used_commands("Add `cox a b`. Then run `cox a b` in the doctor.") == ("cox a b",)
+
+
+ROUTE_TABLE: CommandTable = (
+    ("worker", (TableRow("run", "worker"), TableRow("status", "worker"))),
+    ("chair", (TableRow("service", "chair"),)),
+    (
+        "route",
+        (
+            TableRow("status", "route"),
+            # Nested rows name the root group, `route`, not the row above them, as cli_tables_route.py writes them.
+            TableRow("launch", "route", (TableRow("epic", "route"), TableRow("route", "route"))),
+        ),
+    ),
+)
+
+
+def test_a_group_without_the_word_does_not_hold_it_though_another_group_registers_it():
+    assert not command_in_table(ROUTE_TABLE, ["worker", "service"])
+
+
+def test_a_nested_row_naming_the_root_group_resolves_under_the_row_above_it():
+    assert command_in_table(ROUTE_TABLE, ["route", "launch", "epic"])
+    assert not command_in_table(ROUTE_TABLE, ["route", "epic"])
+
+
+def test_a_two_word_and_a_three_word_real_command_are_present():
+    assert command_in_table(ROUTE_TABLE, ["worker", "run"])
+    assert command_in_table(ROUTE_TABLE, ["route", "launch", "route"])
+
+
+def test_an_unknown_leaf_or_group_is_absent():
+    assert absent_from_table(["cox route launch stop", "cox zzqx run", "cox worker run"], ROUTE_TABLE) == (
+        "cox route launch stop",
+        "cox zzqx run",
+    )
+
+
+def test_the_json_form_parses_to_the_table_and_another_shape_is_refused():
+    raw = [["route", [{"name": "launch", "group": "route", "subcommands": [{"name": "epic", "group": "route"}]}]]]
+    assert parse_command_table(raw) == (("route", (TableRow("launch", "route", (TableRow("epic", "route"),)),)),)
+    assert parse_command_table([["route", [{"name": 3, "group": "route"}]]]) is None
+    assert parse_command_table({"route": []}) is None
+
+
+def test_this_repo_s_own_table_holds_its_nested_commands_and_not_worker_service():
+    table = tree_command_table(str(Path(__file__).resolve().parents[3]))
+    assert table is not None
+    real = [
+        "cox route launch epic",
+        "cox route chair take",
+        "cox route leader status",
+        "cox route chair converse send",
+        "cox setup store switch",
+        "cox setup token status",
+    ]
+    assert absent_from_table([*real, "cox worker service"], table) == ("cox worker service",)
