@@ -535,6 +535,10 @@ def test_quarantine_reason_does_not_hide_a_real_failure_behind_an_unrunnable_one
 
 NETWORK_TAIL = "fatal: unable to access 'https://forge.example/r.git/': Could not resolve host: forge.example\n"
 REAL_FAILURE = "FAILED tests/test_x.py::test_y - assert 1 == 2\n"
+NETWORK_NODE_TAIL = (
+    "ERROR smoke/test_x.py::test_y - fatal: unable to access 'https://forge.example/r.git/': "
+    "Could not resolve host: forge.example\n"
+) * 3
 
 
 def test_failed_on_network_needs_every_failing_check_to_report_an_outage_and_none_to_fail_a_test() -> None:
@@ -548,6 +552,7 @@ def test_failed_on_network_needs_every_failing_check_to_report_an_outage_and_non
     assert not failed_on_network([timed])
     assert not failed_on_network([down, other])
     assert not failed_on_network([{**down, "output_tail": NETWORK_TAIL + REAL_FAILURE}])
+    assert failed_on_network([{**down, "output_tail": NETWORK_NODE_TAIL}])
 
 
 def test_quarantine_reason_names_the_check_and_the_last_line_that_is_not_progress() -> None:

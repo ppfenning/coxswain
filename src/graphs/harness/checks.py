@@ -782,12 +782,18 @@ def _reason_detail(excerpt: str, exit_code: Any) -> str:
     return f"exit {exit_code}" if lines and exit_code is not None else ""
 
 
+def _tail_is_outage(tail: str) -> bool:
+    """A tail reports an outage when it carries a network marker and every pytest node line carries one too."""
+    node_lines = (tail[m.start():].split("\n", 1)[0] for m in _PYTEST_NODE_RE.finditer(tail))
+    return is_network_error(tail) and all(is_network_error(ln) for ln in node_lines)
+
+
 def failed_on_network(results: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether every failing check that ran (not an unrunnable or timed-out one) has a tail reporting a network error
-    and no pytest FAILED/ERROR line naming a test: a test that failed is the work's failure, whatever else it printed."""
+    """Whether every failing check that ran (not an unrunnable or timed-out one) has a tail reporting a network error.
+    A pytest FAILED/ERROR node line without a network marker is a test that failed: the work's failure."""
     ran = [r for r in results if not r.get("passed") and r.get("outcome") not in ("unrunnable", "timed_out")]
     tails = [str(r.get("output_tail") or "") for r in ran]
-    return bool(ran) and all(is_network_error(t) and not _PYTEST_NODE_RE.search(t) for t in tails)
+    return bool(ran) and all(_tail_is_outage(t) for t in tails)
 
 
 def quarantine_reason(
