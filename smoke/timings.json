@@ -29,6 +29,7 @@
 "smoke/test_dash_feed.py": 5.4,
 "smoke/test_doctor_lane_prereqs.py": 1.2,
 "smoke/test_doctor_running_install.py": 0.9,
+"smoke/test_doctor_uv_shim.py": 5.0,
 "smoke/test_doctor_warm_postgres.py": 9.9,
 "smoke/test_edge_upgrade.py": 0.0,
 "smoke/test_forge_land.py": 0.0,

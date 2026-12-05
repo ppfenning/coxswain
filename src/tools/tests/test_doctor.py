@@ -1246,3 +1246,24 @@ def test_a_missing_profile_cascade_skips_required_rows_and_makes_the_upgrade_exi
     rows = doctor.checks({**_good_facts(), "profile_text": None})
     assert [r["detail"] for r in rows if r["check"] == "harness venv"] == ["skipped: no profile"]
     assert _blocks(rows) == 1
+
+
+def test_a_uv_in_a_shims_directory_warns_naming_the_path_and_the_fix():
+    row = doctor.uv_shim_row("/opt/x/shims/uv", "/opt/x/shims/uv")
+    assert (row["check"], row["ok"], row["warn"]) == ("uv shim", True, True)
+    assert "/opt/x/shims/uv" in row["detail"] and "pin the tool version" in row["detail"]
+    assert "earlier on PATH" in row["detail"]
+
+
+def test_a_uv_symlinked_to_mise_warns():
+    row = doctor.uv_shim_row("/opt/x/bin/uv", "/opt/x/bin/mise")
+    assert (row["ok"], row["warn"]) == (True, True)
+
+
+def test_a_standalone_uv_binary_is_ok():
+    row = doctor.uv_shim_row("/opt/x/bin/uv", "/opt/x/bin/uv")
+    assert row["ok"] is True and "warn" not in row
+
+
+def test_no_uv_on_path_is_ok():
+    assert doctor.uv_shim_row(None, None) == {"check": "uv shim", "ok": True, "detail": "uv not on PATH"}

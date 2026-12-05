@@ -676,6 +676,12 @@ def _doctor_extras_rows() -> list[dict]:
     return [doctor.extras_row(sys.executable, missing)]
 
 
+def _doctor_uv_shim_rows() -> list[dict]:
+    """Edge. The `uv shim` row: where `uv` is on PATH and the file it really is."""
+    found = shutil.which("uv")
+    return [doctor.uv_shim_row(found, os.path.realpath(found) if found else None)]
+
+
 def _doctor_steward_rows(profile: dict | None) -> list[dict]:
     """Edge. The steward row; skipped without a profile. A missing or malformed `chair` reads as off."""
     if profile is None:
@@ -808,6 +814,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_dash_build_rows(profile),
         *_doctor_running_install_rows(profile),
         *_doctor_extras_rows(),
+        *_doctor_uv_shim_rows(),
         *_doctor_tmpdir_rows(profile),
         *_doctor_steward_rows(profile),
         *_doctor_lane_rows(profile),
