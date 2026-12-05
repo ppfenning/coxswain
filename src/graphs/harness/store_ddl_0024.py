@@ -30,11 +30,8 @@ ADDITIVE_EXEMPT = {
     ),
 }
 
-# Table, column, type, the column's tail after its type.
-_COLUMNS: tuple[tuple[str, str, str, str], ...] = (("phase_queue", "cartridge_sha", "TEXT", " NOT NULL DEFAULT ''"),)
-
-# Table and column that the ALTERs append; store_copy reads this 2-tuple shape, matching ddl20/ddl23.
-ADDED: tuple[tuple[str, str], ...] = tuple((t, c) for t, c, _, _ in _COLUMNS)
+# Table and column that the ALTER appends; store_copy reads this 2-tuple shape, matching ddl20/ddl23.
+ADDED: tuple[tuple[str, str], ...] = (("phase_queue", "cartridge_sha"),)
 
 # The watched table whose trigger this migration replaces, with its columns from here on (0021's `WATCHED` shape).
 WATCHED: tuple[tuple[str, tuple[str, ...]], ...] = (("phase_queue", (*dict(WATCHED_0021)["phase_queue"], "cartridge_sha")),)
@@ -48,7 +45,7 @@ def _trigger(table: str, columns: tuple[str, ...]) -> str:
 
 def statements(dialect: Dialect) -> tuple[str, ...]:
     """The one ALTER on both dialects; on Postgres, then, the phase_queue trigger with cartridge_sha in its UPDATE OF list."""
-    alters = tuple(f"ALTER TABLE {t} ADD COLUMN {c} {k}{tail}" for t, c, k, tail in _COLUMNS)
+    alters = ("ALTER TABLE phase_queue ADD COLUMN cartridge_sha TEXT NOT NULL DEFAULT ''",)
     if dialect.name != "postgres":
         return alters
     return (*alters, *(_trigger(t, cs) for t, cs in WATCHED))

@@ -83,6 +83,35 @@ def _a_stale_worker_runs_the_phase(sandbox, folder, latest):
     assert stale != latest
     _worker_once(sandbox)
     assert _held(sandbox, folder)[1] == stale, "the worker builds from its snapshot directory and does not write the workspace copy"
+    handed = _launch_cartridges_dir(sandbox, latest)
+    assert handed == str(_snapshot_folder(sandbox, latest)), "the harness is handed the snapshot directory, not the workspace copy"
+
+
+def _cartridges_dir_of(output):
+    """The directory after `--cartridges-dir` on the harness argv a dry-run launch prints; None when it prints none."""
+    words = next((line.split() for line in output.splitlines() if line.startswith("dry-run: ") and " --cartridges-dir " in line), [])
+    return words[words.index("--cartridges-dir") + 1] if words else None
+
+
+def test_the_cartridges_dir_is_read_from_the_dry_run_harness_argv():
+    line = "dry-run: /x/python /x/shell.py phase-lane --team t --cartridges-dir /w/runs/cartridge-snapshots/abc --run-id r"
+    assert _cartridges_dir_of("cartridges: noted\n" + line + "\n") == "/w/runs/cartridge-snapshots/abc"
+    assert _cartridges_dir_of("dry-run: would write initiative.md\n") is None
+
+
+def _launch_cartridges_dir(sandbox, sha):
+    """The `cartridges_dir` the harness argv carries for the launch `cox worker` runs for ship/p1 pinned to `sha`: the same
+    `cox route launch epic --lane-worker ... --cartridge-sha` command (`worker.launch_argv`), with --dry-run, which prints
+    the argv built from `launch_profile` and starts nothing."""
+    dry = sandbox.cox(
+        "route", "launch", "epic", "--local", "--initiative", "work/ship", "--phase", "p1", "--run-id", "dry-probe",
+        "--label", "dry-probe", "--no-claim", "--lane-worker", "w1", "--claim-epoch", "1", "--cartridge-sha", sha, "--dry-run",
+        cwd=sandbox.workspace,
+    )
+    assert dry.returncode == 0, dry.stdout + dry.stderr
+    found = _cartridges_dir_of(dry.stdout)
+    assert found is not None, dry.stdout + dry.stderr
+    return found
 
 
 def _worker_once(sandbox, name="w1", must_exit_clean=True):
