@@ -742,3 +742,26 @@ def test_reopen_refuses_a_claimed_an_approved_and_an_unqueued_phase_and_a_dry_ru
     assert store_phases.reopen_phase(conn, "ship", "p9", "pat", "x").verdict == "absent"
     assert store_phases.reopen_phase(conn, "ship", "p2", "pat", "x", dry_run=True).verdict == "reopen"
     assert {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")} == before
+
+
+def test_an_initiative_review_is_not_claimed_while_a_fix_row_is_open(conn):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5), _change("fix-1")], "chair-loop")
+    first = store_phases.claim_next(conn, "w1", [], 1)
+    assert first is not None and first.phase == "fix-1"
+    assert store_phases.claim_next(conn, "w2", [], 1) is None  # the fix row is claimed: the review stays ready
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "ready"
+    _set(conn, "fix-1", state="finished", outcome="approved", lease_until="")
+    second = store_phases.claim_next(conn, "w2", [], 1)
+    assert second is not None and second.phase == "initiative"
+
+
+def test_reopening_an_initiative_review_beside_an_open_fix_row_leaves_it_waiting(conn):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5), _change("fix-1")], "chair-loop")
+    _set(conn, "initiative", state="finished", outcome="quarantined")
+    reopen = _change("initiative", op="reopen", seq=5, epoch=0, reason="the operator re-grounded the fix")
+    assert store_phases.apply_changes(conn, [reopen], "chair-loop") == 1
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "waiting"
+    _set(conn, "fix-1", state="finished", outcome="approved")
+    release = {"op": "release", "initiative": "ship", "phase": "initiative", "reason": "the fix finished"}
+    assert store_phases.apply_changes(conn, [release], "chair-loop") == 1
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "ready"
