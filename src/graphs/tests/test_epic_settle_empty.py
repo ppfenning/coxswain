@@ -51,6 +51,26 @@ def test_a_patch_empty_build_whose_checks_pass_is_settled_as_dropped(repo, cart,
     assert store.conn.query_one(f"SELECT kind FROM attempts WHERE task_id = '{TASK}'") is None
 
 
+def test_a_patch_empty_build_with_no_store_row_whose_checks_pass_is_settled(repo, cart, tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+
+    class RowlessBuild(FailingBuild):
+        """The build ends patch_empty on a task whose store row the files-mode mirror has not written."""
+
+        def run(self, *, role, **kw):
+            if role == "build":
+                store.conn.execute("DELETE FROM work_items")
+            return super().run(role=role, **kw)
+
+    result, _ = drive(
+        repo, cart, tmp_path, runner=RowlessBuild(EMPTY), work=_work(["true"]), store=store, run_id="epic-settle",
+        work_state="files",
+    )
+
+    assert not [q for q in result["quarantined"] if q["id"] == TASK]
+    assert not [q for q in result["quarantined"] if "patch_empty" in q["reason"]]
+
+
 def test_settling_a_task_frees_the_tasks_that_needed_it(repo, cart, tmp_path) -> None:
     work = initiative()  # t3-cutover (p2) needs t1-probe (p1)
     probe = {**work["items"][0], "surfaces": ["README.md"], "verify": ["true"]}
@@ -92,34 +112,25 @@ def test_a_failing_check_whose_output_prints_a_harness_marker_is_still_the_ticke
     assert classify_cause("no_work", reason) == "ticket"
 
 
-def test_a_refused_settled_reason_puts_the_drop_and_the_dependents_needs_back(tmp_path) -> None:
-    real = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+def test_drop_task_with_a_reason_leaves_the_row_dropped_with_the_reason_and_frees_dependents(tmp_path) -> None:
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
     items = [{**i, "needs": list(i["needs"])} for i in initiative()["items"] if i["id"] in (TASK, "t3-cutover")]
     for item in items:
-        store_queue.upsert(real.conn, {
+        store_queue.upsert(store.conn, {
             "initiative": "demo-initiative", "task_id": item["id"], "kind": "task", "phase": item["phase"],
             "state": item["state"], "needs": item["needs"], "title": item["title"], "surfaces": [], "body": item["body"],
             "extra": {},
         })
-    # The real store refuses the reason write: settled_reason lives inside the extra_json column.
-    real.conn.execute(
-        "CREATE TRIGGER refuse_settled_reason BEFORE UPDATE OF extra_json ON work_items "
-        "WHEN json_extract(NEW.extra_json, '$.settled_reason') IS NOT NULL "
-        "BEGIN SELECT RAISE(ABORT, 'settled_reason write refused'); END"
-    )
     ctx = epic.Ctx(
         repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="epic-settle", date="2026-12-04", max_parallel=1,
         ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
         assume=None, fix_attempts=None, initiative_id="demo-initiative", default_ref="main",
-        store=real, work_state="store",
+        store=store, work_state="store",
     )
 
-    why = drop_task(ctx, items, items[0], reason="verify-1 passed on the phase branch")
+    assert drop_task(ctx, items, items[0], reason="verify-1 passed") is None
 
-    assert why is not None and "settled_reason write refused" in why
-    assert items[0]["state"] == "ready"
-    assert items[1]["needs"] == [TASK]
-    reloaded = {r["task_id"]: r for r in store_queue.read(real.conn, "demo-initiative")}
-    assert reloaded[TASK]["state"] == "ready"
-    assert "settled_reason" not in (reloaded[TASK].get("extra") or {})
-    assert reloaded["t3-cutover"]["needs"] == [TASK]
+    rows = {r["task_id"]: r for r in store_queue.read(store.conn, "demo-initiative")}
+    assert rows[TASK]["state"] == "dropped"
+    assert rows[TASK]["extra"]["settled_reason"] == "verify-1 passed"
+    assert rows["t3-cutover"]["needs"] == []

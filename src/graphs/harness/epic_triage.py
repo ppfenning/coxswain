@@ -372,27 +372,27 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | Non
     """Drop a task; None when done, else why not, with nothing changed.
 
     Every task that needed it stops needing it first (`validate_dag` refuses a not-done task that needs a dropped
-    one), so the board stays a valid DAG; a drop that is then refused puts those needs back. With a `reason`, it is
-    kept on the row as `settled_reason`, and a refused write puts the needs and the state back, so the task is never
-    left dropped without it."""
+    one), so the board stays a valid DAG; a drop that is then refused puts those needs back. With a `reason` and a
+    store, the state and `settled_reason` go onto the row in one update; with no store there is no row to keep it on."""
     task = str(item["id"])
-    previous = str(item.get("state") or "")
     with ctx.items_lock:
         by_id = {str(i["id"]): i for i in items}
         snapshot = [dict(i) for i in items]
     before, why = _move_needs(ctx, by_id, dropped_needs(snapshot, task))
     if why is not None:
         return why
-    if (why := _move_task(ctx, item, "dropped")) is not None:
-        _restore_needs(ctx, by_id, before)
-        return why
-    if reason is None:
-        return None
-    why = _update_row(ctx, task, lambda row: {"extra": {**row_extra(row), "settled_reason": reason}})
+    why: str | None = "no reason to keep"
+    if reason is not None:
+        why = _update_row(ctx, task, lambda row: {"state": "dropped", "extra": {**row_extra(row), "settled_reason": reason}})
+        if why is None:
+            item["state"] = "dropped"
+            if item.get("path") and not repair_file_state(item, "dropped"):
+                epic_log.warning("store dropped %s; file state line not written, regenerate-states repairs it", task)
+    if why is not None and (reason is None or why.startswith("no store")):
+        # No reason, or no store row to keep it on (files mode writes its mirror row after the file): the plain move.
+        why = _move_task(ctx, item, "dropped")
     if why is not None:
         _restore_needs(ctx, by_id, before)
-        if previous and (undone := _move_task(ctx, item, previous)) is not None:
-            epic_log.warning("%s left dropped, its settled reason was refused and the move back failed: %s", task, undone)
     return why
 
 
