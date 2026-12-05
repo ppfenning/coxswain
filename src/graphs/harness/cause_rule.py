@@ -50,13 +50,22 @@ _OUTSIDE_SURFACES_WHY = "tests outside surfaces"
 _WRONG_REPOSITORY_PREFIX = "wrong repository:"
 
 
+# The three texts `epic_batch.kept_work_refusal` returns when the merge into the phase branch is not kept. The merge
+# is the harness's step, so none of them is the ticket's fault.
+MERGE_STAGE_WHYS: tuple[str, ...] = (
+    "the merge into the phase branch was not attempted",
+    "the merge into the phase branch was refused or conflicted",
+    "the merge added nothing to the phase branch",
+)
+
+
 def is_auth_failure(reason: str) -> bool:
     """True when the reason carries an authentication marker; `classify_cause` asks the same."""
     return any(marker in reason.lower() for marker in _AUTH_MARKERS)
 
 
 def classify_cause(kind: str, reason: str) -> Cause | None:
-    """An authentication failure first, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository as ticket, any other stale base as harness, ticket; None when no rule matches."""
+    """An authentication failure first, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, a merge into the phase branch that was not kept as harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository as ticket, any other stale base as harness, ticket; None when no rule matches."""
     if is_auth_failure(reason):
         return "harness"
     if any(marker in reason.lower() for marker in _LIMIT_MARKERS):
@@ -68,6 +77,8 @@ def classify_cause(kind: str, reason: str) -> Cause | None:
     if "worktree" in reason and "could not be" in reason:
         return "harness"
     if reason.startswith(_HARNESS_FAULT_PREFIX):
+        return "harness"
+    if any(why in reason for why in MERGE_STAGE_WHYS):
         return "harness"
     if reason.startswith(_OUTSIDE_SURFACES_PREFIX):
         return "ticket"

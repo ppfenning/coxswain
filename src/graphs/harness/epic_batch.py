@@ -14,8 +14,8 @@ from core.workstore import WorkStoreError, record_attempt
 from graphs._contract import proposal
 from harness import termination
 from harness.cause_model import cause_evidence, classify_with_model, one_line
-from harness.cause_rule import classify_cause
-from harness.checks import all_passed, coverage_floor_holds, run_checks
+from harness.cause_rule import MERGE_STAGE_WHYS, classify_cause
+from harness.checks import HARNESS_FAULT_PREFIX, all_passed, coverage_floor_holds, run_checks
 from harness.epic_branches import DRAFT_KINDS, IDENTITY, STYLE_PASS_PROMPT, STYLE_PASS_SCHEMA, checks_env
 from harness.epic_build import body_stamp, collected_test_ids
 from harness.epic_context import Ctx, git_in, git_raw
@@ -43,6 +43,16 @@ def item_path(item: Mapping[str, object] | None) -> str | None:
     """The work file path of `item`, if it has one."""
     path = (item or {}).get("path")
     return path if isinstance(path, str) else None
+
+
+MERGE_STAGE_REASON = f"{HARNESS_FAULT_PREFIX} work not on a surviving branch:"
+
+
+def surviving_branch_reason(why: str) -> str:
+    """The quarantine reason for work off a surviving branch; a merge-stage `why` is tagged as the harness's fault."""
+    if why in MERGE_STAGE_WHYS:
+        return f"{MERGE_STAGE_REASON} {why}"
+    return f"work not on a surviving branch: {why}"
 
 
 def quarantine_task(
@@ -95,6 +105,8 @@ def quarantine_task(
 
     A failure seen while the run is terminating is the operator's kill, not the task's: nothing is recorded and the task stays ready.
 
+    A merge into the phase branch that was refused or added nothing (`MERGE_STAGE_REASON`) is the harness's fault, not the task's: no attempt is recorded and the task stays ready.
+
     `cause`, a (cause, cause_why) the caller already knows, replaces that judgment.
     `rescue_task` passes it for `rescue_failed`, whose cause a rule fixed.
 
@@ -107,6 +119,9 @@ def quarantine_task(
     if termination.is_terminating():
         # Wrong belief: a failure seen after SIGTERM is a failed build. It is the kill, so it is no attempt and the task stays ready.
         return {"id": task, "phase": phase, "grain": "task", "reason": f"run terminated by signal; not recorded: {reason}", "kind": "no_work"}
+    if reason.startswith(MERGE_STAGE_REASON):
+        # Wrong belief: a merge the harness could not keep is a failed attempt. The task did nothing wrong, so it spends none.
+        return {"id": task, "phase": phase, "grain": "task", "reason": f"merge stage fault; not recorded: {reason}", "kind": "no_work"}
     # Before any write, so a `LimitStop` from the classifier leaves nothing half recorded.
     judged = (cause or _cause_of(ctx.runner, kind, reason, result, task)) if ctx.store is not None else None
     patch_kept = kind in ("unverified", "infra")
