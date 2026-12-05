@@ -175,8 +175,36 @@ def test_a_patch_empty_build_using_a_command_no_file_holds_is_the_ticket_s(repo,
     assert runner.builds == 1
 
 
+SMOKE_UNITS = (
+    'assert agent["ProgramArguments"][-7:] == ["worker", "--kind", kind, "--label", "chair", "--profile", str(profile)]\n'
+    + "\n" * 15
+    + 'status = _cox(install, env, home, "chair", "service", "--install", "--queues", "--label", "chair")\n'
+)
+
+
+def test_a_smoke_file_quoting_the_words_does_not_make_a_missing_command_present(repo, cart, tmp_path) -> None:
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "test_units_stub.py").write_text(SMOKE_UNITS, encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "a smoke test that quotes worker and service", cwd=repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check the units that `cox worker service` writes.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-smoke-quoted")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "stale_base"
+    assert entry["reason"].startswith("missing target:")
+    assert "cox worker service" in entry["reason"]
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert tuple(attempt) == ("stale_base", "ticket")
+    assert runner.builds == 1
+
+
 def test_a_patch_empty_build_naming_a_command_a_tracked_file_holds_stays_no_work(repo, cart, tmp_path) -> None:
-    # check.py holds the line `import pathlib`, so the words after the program name are in a tracked file.
+    (repo / "held_stub.py").write_text('add_parser("import")\nadd_parser("pathlib")\n', encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "held command", cwd=repo)
     work = _command_task("Add `cox import pathlib` to the installer.")
     store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
     runner = FailingBuild("node 'build' failed: patch_empty")
@@ -186,6 +214,42 @@ def test_a_patch_empty_build_naming_a_command_a_tracked_file_holds_stays_no_work
     assert entry["kind"] == "no_work"
     attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
     assert attempt[0] == "no_work"
+
+
+def test_a_patch_empty_build_using_a_nested_command_the_cli_registers_stays_no_work(repo, cart, tmp_path) -> None:
+    # The words of `cox host beat` sit on separate lines of one file, as the real CLI registers them.
+    (repo / "cli_stub.py").write_text(
+        'host = commands.add_parser("host", help="list hosts")\n'
+        'beat = host_actions.add_parser("beat", help="stamp a time")\n',
+        encoding="utf-8",
+    )
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "nested command", cwd=repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = FailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check what `cox host beat` stamps.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-nested-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "no_work"
+    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
+    assert attempt[0] == "no_work"
+
+
+def test_a_patch_empty_build_naming_a_command_only_a_docstring_mentions_is_the_ticket_s(repo, cart, tmp_path) -> None:
+    (repo / "ddl_stub.py").write_text('"""`workers` is one row per worker service."""\n', encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "prose only", cwd=repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check the units that `cox worker service` writes.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-prose-command")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "stale_base"
+    assert entry["reason"].startswith("missing target:")
+    assert "cox worker service" in entry["reason"]
+    assert runner.builds == 1
 
 
 def test_a_command_named_only_in_docs_is_still_missing_from_the_base(repo, cart, tmp_path) -> None:
@@ -211,3 +275,61 @@ def test_a_surface_marked_new_never_counts_as_missing(repo, cart, tmp_path) -> N
 
     assert entry["kind"] == "no_work"
     assert attempt[0] == "no_work"
+
+
+# A tree with its own command table: `worker` has no `service`, though a decoy tuple puts the words in the row form
+# the text match took for a registration; `epic` is nested under `launch` but names the root group `route`.
+TREE_CLI = """from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Row:
+    name: str
+    group: str
+    subcommands: tuple = ()
+
+
+@dataclass(frozen=True)
+class Group:
+    name: str
+
+
+DECOY = ("run", "worker"), ("service", "worker")
+COMMAND_TABLE = [
+    (Group("worker"), [Row("run", "worker")]),
+    (Group("route"), [Row("launch", "route", (Row("epic", "route"),))]),
+]
+"""
+
+
+def _with_table(repo) -> None:
+    package = repo / "src" / "tools" / "agent_tools"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "cli.py").write_text(TREE_CLI, encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "a command table", cwd=repo)
+
+
+def test_a_command_the_tree_s_table_lacks_is_the_ticket_s_despite_a_row_form_decoy(repo, cart, tmp_path) -> None:
+    _with_table(repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = CountingFailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check the units that `cox worker service` writes.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-table-absent")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "stale_base"
+    assert "cox worker service" in entry["reason"]
+    assert runner.builds == 1
+
+
+def test_a_nested_command_in_the_tree_s_table_stays_no_work(repo, cart, tmp_path) -> None:
+    _with_table(repo)
+    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
+    runner = FailingBuild("node 'build' failed: patch_empty")
+    work = _command_task("Check what `cox route launch epic` starts.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-table-nested")
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["kind"] == "no_work"

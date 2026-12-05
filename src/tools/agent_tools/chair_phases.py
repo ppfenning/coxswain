@@ -40,6 +40,11 @@ def _phase_parents(items: Sequence[Row]) -> dict[str, set[str]]:
     }
 
 
+def states_by_id(items: Sequence[Row]) -> dict[str, str]:
+    """Task id to state, as strings, for every row given."""
+    return {str(item["id"]): str(item.get("state")) for item in items}
+
+
 def launchable_phases(
     items: Sequence[Row], land_at: str, foreign_states: Mapping[str, str] | None = None
 ) -> dict[str, list[str]]:
@@ -50,8 +55,8 @@ def launchable_phases(
 
     `items` are the rows of one initiative (`id`, `phase`, `state`, `merged`, `needs`). A ready task counts only when
     its own needs are met; a need naming no row is unmet without `foreign_states`. With it (task id to state, for every
-    task of the store) the need is met once that task is done or dropped, or has no row left. Phases keep their
-    first-appearance order.
+    task of the store) the need is met once that task is done, or has no row left. A dropped task never adds its code,
+    so it holds the dependent. Phases keep their first-appearance order.
     """
     from core.landing import is_initiative  # lazy: core sits beside agent_tools in one venv
 
@@ -82,8 +87,10 @@ def launchable_phases(
             if foreign_states is None:
                 return False
             # `foreign_states` holds every task row of the store, so an id missing from it has no row left (archived
-            # or purged): it reads as dropped, not as a need that can never be met.
-            return foreign_states.get(str(need), "dropped") in ("done", "dropped")
+            # or purged after landing): it reads as done, not as a need that can never be met. A dropped task is not
+            # met, since the code it would have added never arrives. `done` is the state the chair sets once the task's
+            # phase went through the landing path; this reads that state and does not check which branch holds the code.
+            return foreign_states.get(str(need), "done") == "done"
 
         return all(met_need(need) for need in _needs(item))
 
