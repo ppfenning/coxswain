@@ -1,9 +1,9 @@
-"""A build that returns `patch_empty` for a ticket naming a command its base lacks is the ticket's fault, end to end.
+"""A build that returns `patch_empty` in a repository without the cox CLI is never held for a `cox` phrase, end to end.
 
 `cox route launch epic` starts the real harness; the scripted runner answers the build with an empty patch, applied in
-a scratch tree of the phase's base, which fails the node as `patch_empty`. The ticket relies on a `cox` command no
-tracked code of the base holds, so the task is quarantined as a missing target: reason `missing target:`, attempt
-cause `ticket`. The task is held, and a second launch builds nothing and spends no second attempt.
+a scratch tree of the phase's base, which fails the node as `patch_empty`. The base registers no `cox` commands, so a
+`cox` phrase in the ticket names coxswain tooling, not this repository's code: the task is quarantined as `no_work`,
+not held as a `stale_base` missing target.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from smoke import plan
 psycopg = pytest.importorskip("psycopg")
 
 INITIATIVE, TASK = "ship", "t1"
-MISSING = "cox frobnicate widgets"
+COMMAND = "cox frobnicate widgets"
 EMPTY_BUILD = {"patch": "", "summary": "nothing to change", "files_touched": [], "commands_run": []}
 EXIT_WAIT_S = 120
 
@@ -51,7 +51,7 @@ def _attempts(sandbox) -> list[tuple]:
         ).fetchall()
 
 
-def test_a_build_whose_ticket_names_a_missing_command_holds_the_task_with_cause_ticket_and_spends_no_second_attempt(
+def test_a_build_whose_ticket_names_a_cox_command_in_a_repo_without_the_cox_cli_is_not_a_ticket_defect(
     launchable, repo
 ):
     sandbox = launchable.sandbox
@@ -62,8 +62,8 @@ def test_a_build_whose_ticket_names_a_missing_command_holds_the_task_with_cause_
     sandbox.write(
         f"work/{INITIATIVE}/p1/{TASK}.md",
         plan.work_item_text(
-            {"id": TASK, "title": "Use a missing command", "state": "ready", "phase": "p1", "repo": "app"},
-            f"Run `{MISSING}` and write its output to notes/{TASK}.txt.",
+            {"id": TASK, "title": "Use a coxswain command", "state": "ready", "phase": "p1", "repo": "app"},
+            f"Run `{COMMAND}` and write its output to notes/{TASK}.txt (new).",
         ),
     )
     imported = sandbox.cox("route", "import")
@@ -71,14 +71,8 @@ def test_a_build_whose_ticket_names_a_missing_command_holds_the_task_with_cause_
     answers = plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE])
     launchable.scripted({**answers, "build": EMPTY_BUILD, TREE: True})
 
-    first_log = _launched(sandbox, "ship-1")
+    log = _launched(sandbox, "ship-1")
 
-    first = _attempts(sandbox)
-    assert [(kind, cause) for _, _, kind, cause, _ in first] == [("stale_base", "ticket")], (first, first_log[-3000:])
-    assert first[0][4].startswith("missing target:") and MISSING in first[0][4], first
-    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "quarantined"
-
-    _launched(sandbox, "ship-2")
-
-    assert _attempts(sandbox) == first
-    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "quarantined"
+    attempts = _attempts(sandbox)
+    assert [kind for _, _, kind, _, _ in attempts] == ["no_work"], (attempts, log[-3000:])
+    assert not any(str(reason).startswith("missing target:") for *_, reason in attempts), attempts

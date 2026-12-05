@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from harness.epic_triage import tree_command_table
+from harness.epic_triage import absent_commands, tree_command_table
 from harness.stale_base import (
     MISSING_TARGET_PREFIX,
     WRONG_REPOSITORY_PREFIX,
@@ -9,9 +9,7 @@ from harness.stale_base import (
     absent_from_table,
     command_in_table,
     command_phrases,
-    grep_lines,
     is_patch_empty,
-    missing_commands,
     missing_paths,
     missing_target_reason,
     parse_command_table,
@@ -125,107 +123,6 @@ def test_command_phrases_drops_a_phrase_with_a_flag_or_a_path():
     assert command_phrases("run `cox runs --json now` or `cox a src/b.py`") == ()
 
 
-def _in(path: str, *texts: str, start: int = 1) -> list[tuple[str, int, str]]:
-    return [(path, start + i, t) for i, t in enumerate(texts)]
-
-
-def test_missing_commands_lists_the_phrases_no_line_holds():
-    lines = _in(
-        "cli.py",
-        'sub.add_parser("worker")',
-        'sub.add_parser("service")',
-        'sub.add_parser("install")',
-        "def other(): pass",
-    )
-    assert missing_commands(["cox worker service install", "cox chair queue stop"], lines) == ("cox chair queue stop",)
-
-
-def test_missing_commands_needs_the_words_in_order():
-    phrase = "cox worker service install"
-    assert missing_commands([phrase], _in("a.py", "service worker install")) == (phrase,)
-    assert missing_commands([phrase], _in("a.py", "worker service installer")) == (phrase,)
-
-
-def test_a_docstring_naming_the_words_is_not_registration():
-    lines = _in("store_ddl_0020.py", "`workers` is one row per worker service, written")
-    assert missing_commands(["cox worker service"], lines) == ("cox worker service",)
-
-
-def test_parser_calls_on_separate_lines_are_registration():
-    lines = _in("cli.py", "add_parser('worker')", 'add_parser("service")', 'add_parser("install")')
-    assert missing_commands(["cox worker service install"], lines) == ()
-
-
-def _smoke_units_file() -> list[tuple[str, int, str]]:
-    """The shape of a smoke test that drives the chair's own `service` command and asserts a worker's argv list."""
-    argv = _in(
-        "smoke/test_units.py",
-        'assert agent["ProgramArguments"][-7:] == ["worker", "--kind", kind, "--label", "chair", "--profile", str(profile)]',
-        start=133,
-    )
-    call = _in(
-        "smoke/test_units.py",
-        'status = _cox(install, env, home, "chair", "service", "--install", "--queues", "--label", "chair")',
-        start=149,
-    )
-    return [*argv, *call]
-
-
-def test_quoted_words_in_an_argv_list_and_a_call_are_not_registration():
-    assert missing_commands(["cox worker service"], _smoke_units_file()) == ("cox worker service",)
-
-
-STORE_CLI = _in(
-    "store_cli.py",
-    'host = commands.add_parser("host", help="upsert or list the hosts table")',
-    'upsert_host = host_actions.add_parser("upsert", help="insert a host")',
-    'beat = host_actions.add_parser("beat", help="stamp a time")',
-    'route = commands.add_parser("route")',
-    'launch = route_actions.add_parser("launch")',
-    'epic = launch_actions.add_parser("epic")',
-)
-
-
-def test_a_nested_command_registered_on_separate_lines_is_present():
-    assert missing_commands(["cox host beat", "cox route launch epic"], STORE_CLI) == ()
-
-
-def test_a_nested_command_with_an_unregistered_word_is_missing():
-    assert missing_commands(["cox host frobnicate", "cox route launch stop"], STORE_CLI) == (
-        "cox host frobnicate",
-        "cox route launch stop",
-    )
-
-
-def test_nested_command_words_out_of_order_or_across_files_are_missing():
-    assert missing_commands(["cox beat host"], STORE_CLI) == ("cox beat host",)
-    split = _in("a.py", 'add_parser("host")') + _in("b.py", 'add_parser("beat")')
-    assert missing_commands(["cox host beat"], split) == ("cox host beat",)
-
-
-def _cli_table() -> list[tuple[str, int, str]]:
-    """The shape of the real CLI table: a `worker` group, then a `chair` group whose own `service` sits further down."""
-    worker = _in("cli.py", 'name="worker", help="the phase worker"', '"run", "worker", "claim phases"', start=1110)
-    chair = _in("cli.py", 'name="chair", help="the chair loop"', '"worker", "chair", "run one kind"', start=1149)
-    service = _in("cli.py", '"service", "chair", "write the systemd user unit"', start=1226)
-    filler = _in("cli.py", *["    pass"] * 1000, start=1300)
-    return [*worker, *chair, *service, *filler]
-
-
-def test_an_absent_command_whose_quoted_words_are_unrelated_registrations_far_apart_is_missing():
-    assert missing_commands(["cox worker service"], _cli_table()) == ("cox worker service",)
-
-
-def test_a_command_registered_beside_its_group_in_the_same_table_is_present():
-    landed = [*_cli_table(), *_in("cli.py", '"service", "worker", "install the worker unit"', start=1140)]
-    assert missing_commands(["cox worker service", "cox worker run"], landed) == ()
-
-
-def test_grep_lines_splits_the_path_and_line_number_from_the_text():
-    output = "HEAD:src/a.py:3:x = 1\nHEAD:src/b.py:12:y: dict = {}\nHEAD:src/c.py:x:no number\n"
-    assert grep_lines(output) == (("src/a.py", 3, "x = 1"), ("src/b.py", 12, "y: dict = {}"))
-
-
 def test_missing_target_reason_starts_with_the_prefix_and_lists_files_and_commands():
     reason = missing_target_reason("t1-probe", ["src/b.py", "src/a.py"], ["cox worker service install"])
     assert reason.startswith(MISSING_TARGET_PREFIX)
@@ -300,3 +197,11 @@ def test_this_repo_s_own_table_holds_its_nested_commands_and_not_worker_service(
         "cox setup token status",
     ]
     assert absent_from_table([*real, "cox worker service"], table) == ("cox worker service",)
+
+
+def test_a_tree_without_a_command_table_has_no_absent_commands(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+    body = "Run `cox zzqx frobnicate widgets` and check what `cox route launch epic` starts."
+    assert tree_command_table(str(tmp_path)) is None
+    assert absent_commands(str(tmp_path), body) == ()

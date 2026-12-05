@@ -42,8 +42,6 @@ from harness.resume import write_atomic
 from harness.stale_base import (
     CommandTable,
     absent_from_table,
-    grep_lines,
-    missing_commands,
     missing_paths,
     parse_command_table,
     split_by_default,
@@ -675,16 +673,6 @@ class StaleBaseMissing(NamedTuple):
     absent_upstream: tuple[str, ...] = ()
 
 
-# Prose names a command without defining it, so docs, markdown, smoke and tests never make a command read as present.
-_NOT_CODE = (
-    ":(exclude)docs",
-    ":(exclude)smoke",
-    ":(exclude,glob)**/tests/**",
-    ":(exclude,glob)**/test_*.py",
-    ":(exclude,glob)**/*.md",
-)
-
-
 # Run in a child python with the tree's own source roots first on the path: prints the tree's `COMMAND_TABLE` as
 # JSON, `[[group, [{"name", "group", "subcommands": [...]}, ...]], ...]`. Exits 3 when `agent_tools` would come from
 # anywhere but the tree, so the harness's installed copy never answers for the tree under test.
@@ -725,24 +713,14 @@ def tree_command_table(worktree: str) -> CommandTable | None:
     return parse_command_table(raw)
 
 
-def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
-    """Edge. The body's used command phrases that are no path of the tree's command table; for a tree without one,
-    those no tracked code line of the head holds. Empty when neither can be read."""
+def absent_commands(worktree: str, body: str) -> tuple[str, ...]:
+    """Edge. The body's used command phrases that are no path of the tree's command table. Empty for a tree without
+    one: a `cox` phrase in another repository's ticket names coxswain tooling, not that repository's code."""
     phrases = used_commands(body)
     if not phrases:
         return ()
     table = tree_command_table(worktree)
-    if table is not None:
-        return absent_from_table(phrases, table)
-    # Every word after `cox`, since nested commands put each word on its own line; the path keeps a file's lines together.
-    words = sorted({w for p in phrases for w in p.split()[1:]})
-    ok, found = git_in(
-        "-C", worktree, "grep", "-I", "-n", "-w", "-F", *(a for w in words for a in ("-e", w)), "HEAD", "--", ".", *_NOT_CODE
-    )
-    # `git grep` exits 1 with no output when nothing matches; any output on failure is an error, not an absence.
-    if not ok and found:
-        return ()
-    return missing_commands(phrases, grep_lines(found))
+    return absent_from_table(phrases, table) if table is not None else ()
 
 
 def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> StaleBaseMissing:
@@ -757,7 +735,7 @@ def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> Stal
     upstream = default_branch_paths(ctx) if lacking else None
     # An unreadable default branch leaves every path with the base, so the free harness retry survives.
     present, absent = split_by_default(lacking, upstream) if upstream is not None else (lacking, ())
-    return StaleBaseMissing(present, _absent_commands(worktree, body), absent)
+    return StaleBaseMissing(present, absent_commands(worktree, body), absent)
 
 
 def invoke_failure_kind(failure: str) -> Literal["infra", "no_work"]:

@@ -160,113 +160,21 @@ def test_a_patch_empty_build_adding_a_command_no_file_holds_stays_no_work(repo, 
     assert attempt[0] == "no_work"
 
 
-def test_a_patch_empty_build_using_a_command_no_file_holds_is_the_ticket_s(repo, cart, tmp_path) -> None:
-    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
-    runner = CountingFailingBuild("node 'build' failed: patch_empty")
-    work = _command_task("Check the units that `cox zzqx frobnicate widgets` writes.")
-    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-missing-command")
-
-    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
-    assert entry["kind"] == "stale_base"
-    assert entry["reason"].startswith("missing target:")
-    assert "cox zzqx frobnicate widgets" in entry["reason"]
-    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
-    assert tuple(attempt) == ("stale_base", "ticket")
-    assert runner.builds == 1
-
-
-SMOKE_UNITS = (
-    'assert agent["ProgramArguments"][-7:] == ["worker", "--kind", kind, "--label", "chair", "--profile", str(profile)]\n'
-    + "\n" * 15
-    + 'status = _cox(install, env, home, "chair", "service", "--install", "--queues", "--label", "chair")\n'
-)
-
-
-def test_a_smoke_file_quoting_the_words_does_not_make_a_missing_command_present(repo, cart, tmp_path) -> None:
-    (repo / "smoke").mkdir()
-    (repo / "smoke" / "test_units_stub.py").write_text(SMOKE_UNITS, encoding="utf-8")
+def test_a_command_in_a_tree_without_a_command_table_never_holds_the_ticket(repo, cart, tmp_path) -> None:
+    # Another repository registers no `cox` commands, so a `cox` phrase its ticket uses names coxswain tooling.
+    (repo / "cli_stub.py").write_text('add_parser("zzqx")\n', encoding="utf-8")
     git("add", "-A", cwd=repo)
-    git("commit", "-qm", "a smoke test that quotes worker and service", cwd=repo)
-    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
-    runner = CountingFailingBuild("node 'build' failed: patch_empty")
-    work = _command_task("Check the units that `cox worker service` writes.")
-    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-smoke-quoted")
-
-    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
-    assert entry["kind"] == "stale_base"
-    assert entry["reason"].startswith("missing target:")
-    assert "cox worker service" in entry["reason"]
-    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
-    assert tuple(attempt) == ("stale_base", "ticket")
-    assert runner.builds == 1
-
-
-def test_a_patch_empty_build_naming_a_command_a_tracked_file_holds_stays_no_work(repo, cart, tmp_path) -> None:
-    (repo / "held_stub.py").write_text('add_parser("import")\nadd_parser("pathlib")\n', encoding="utf-8")
-    git("add", "-A", cwd=repo)
-    git("commit", "-qm", "held command", cwd=repo)
-    work = _command_task("Add `cox import pathlib` to the installer.")
+    git("commit", "-qm", "a parser call that is no command table", cwd=repo)
     store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
     runner = FailingBuild("node 'build' failed: patch_empty")
-    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-held-command")
+    work = _command_task("Check the units that `cox zzqx frobnicate widgets` writes.")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-foreign-command")
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "no_work"
+    assert not entry["reason"].startswith("missing target:")
     attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
     assert attempt[0] == "no_work"
-
-
-def test_a_patch_empty_build_using_a_nested_command_the_cli_registers_stays_no_work(repo, cart, tmp_path) -> None:
-    # The words of `cox host beat` sit on separate lines of one file, as the real CLI registers them.
-    (repo / "cli_stub.py").write_text(
-        'host = commands.add_parser("host", help="list hosts")\n'
-        'beat = host_actions.add_parser("beat", help="stamp a time")\n',
-        encoding="utf-8",
-    )
-    git("add", "-A", cwd=repo)
-    git("commit", "-qm", "nested command", cwd=repo)
-    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
-    runner = FailingBuild("node 'build' failed: patch_empty")
-    work = _command_task("Check what `cox host beat` stamps.")
-    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-nested-command")
-
-    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
-    assert entry["kind"] == "no_work"
-    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
-    assert attempt[0] == "no_work"
-
-
-def test_a_patch_empty_build_naming_a_command_only_a_docstring_mentions_is_the_ticket_s(repo, cart, tmp_path) -> None:
-    (repo / "ddl_stub.py").write_text('"""`workers` is one row per worker service."""\n', encoding="utf-8")
-    git("add", "-A", cwd=repo)
-    git("commit", "-qm", "prose only", cwd=repo)
-    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
-    runner = CountingFailingBuild("node 'build' failed: patch_empty")
-    work = _command_task("Check the units that `cox worker service` writes.")
-    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-prose-command")
-
-    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
-    assert entry["kind"] == "stale_base"
-    assert entry["reason"].startswith("missing target:")
-    assert "cox worker service" in entry["reason"]
-    assert runner.builds == 1
-
-
-def test_a_command_named_only_in_docs_is_still_missing_from_the_base(repo, cart, tmp_path) -> None:
-    (repo / "docs").mkdir()
-    (repo / "docs" / "plan.md").write_text("Later: cox zzqx frobnicate widgets.\n", encoding="utf-8")
-    git("add", "-A", cwd=repo)
-    git("commit", "-qm", "docs only", cwd=repo)
-    store = Store(open_store("sqlite:///:memory:", datetime.now(UTC).isoformat()))
-    runner = CountingFailingBuild("node 'build' failed: patch_empty")
-    work = _command_task("Check the units that `cox zzqx frobnicate widgets` writes.")
-    result, _ = drive(repo, cart, tmp_path, runner=runner, work=work, store=store, run_id="epic-docs-command")
-
-    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
-    assert entry["reason"].startswith("missing target:")
-    attempt = store.conn.query_one(f"SELECT kind, cause FROM attempts WHERE task_id = '{TASK}'")
-    assert tuple(attempt) == ("stale_base", "ticket")
-    assert runner.builds == 1
 
 
 def test_a_surface_marked_new_never_counts_as_missing(repo, cart, tmp_path) -> None:
