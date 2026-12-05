@@ -80,7 +80,7 @@ def test_the_hold_reason_is_marked_for_a_person_and_names_the_runs_and_the_repea
 def _facts(**overrides):
     base = {
         "lease": {"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [{"id": "demo", "repo": "r", "started": True, "ready_tasks": [{"id": "demo-t2", "needs": []}], "landed": set()}],

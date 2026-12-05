@@ -128,6 +128,32 @@ def test_the_tick_withdraws_a_held_initiative_s_phase():
     assert _ops(action["changes"]) == [("withdraw", "ship", "p1")]
 
 
+def test_the_tick_withdraws_the_ready_row_of_a_phase_whose_every_task_is_dropped():
+    initiatives = [_phase_initiative("ship", ("p1", [_task("t1", "p1")]), ("p2", [_task("t2", "p2")]))]
+    dropped = [{"initiative": "ship", "phase": "p1", "task_id": "t1", "state": "dropped"}]
+    queue = {**_queue([_stored("p1"), _stored("p2", seq=1)]), "tasks": dropped}
+    (action,) = [a for a in plan_tick({**_tick_facts(initiatives=initiatives), "phase_queue": queue}, NOW) if a["kind"] == "queue_phases"]
+    assert [o for o in _ops(action["changes"]) if o[0] == "withdraw"] == [("withdraw", "ship", "p1")]  # p2 only moves up
+
+
+def test_only_a_phase_with_every_task_dropped_is_listed():
+    def row(phase, state, task_id):
+        return {"initiative": "ship", "phase": phase, "task_id": task_id, "state": state}
+
+    tasks = [row("p1", "dropped", "a"), row("p1", "dropped", "b"), row("p2", "dropped", "c"), row("p2", "ready", "d")]
+    assert chair_phase_queue.dropped_phases(tasks) == frozenset({("ship", "p1")})
+    assert chair_phase_queue.dropped_phases([]) == frozenset()
+
+
+def test_a_phase_with_a_dropped_and_a_ready_task_keeps_its_ready_row():
+    initiatives = [_phase_initiative("ship", ("p1", [_task("t2", "p1")]))]
+    tasks = [{"initiative": "ship", "phase": "p1", "task_id": "t1", "state": "dropped"},
+             {"initiative": "ship", "phase": "p1", "task_id": "t2", "state": "ready"}]
+    queue = {**_queue([_stored("p1")]), "tasks": tasks}
+    planned = plan_tick({**_tick_facts(initiatives=initiatives), "phase_queue": queue}, NOW)
+    assert not [a for a in planned if a["kind"] == "queue_phases"]
+
+
 def test_no_old_model_action_is_planned_for_a_phase_initiative():
     """A started phase initiative with ready work, and quarantines in it and in a phase initiative the docket does not
     list: the old model would clear its branches and relaunch it, retry one task and rescue another. None of that is
