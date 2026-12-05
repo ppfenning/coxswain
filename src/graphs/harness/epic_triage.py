@@ -708,7 +708,7 @@ def tree_command_table(worktree: str) -> CommandTable | None:
     (another repo) or its table cannot be loaded."""
     src = Path(worktree) / "src"
     tools = src / "tools"
-    if not (tools / "agent_tools" / "cli.py").is_file():
+    if not has_command_cli(worktree):
         return None
     argv = [sys.executable, "-I", "-c", _DUMP_COMMAND_TABLE, str(tools), str(src / "cartridges")]
     try:
@@ -725,11 +725,20 @@ def tree_command_table(worktree: str) -> CommandTable | None:
     return parse_command_table(raw)
 
 
-def _absent_commands(worktree: str, body: str) -> tuple[str, ...]:
-    """Edge. The body's used command phrases that are no path of the tree's command table; for a tree without one,
-    those no tracked code line of the head holds. Empty when neither can be read."""
+def has_command_cli(worktree: str) -> bool:
+    """Edge. True when the tree at `worktree` is coxswain, so it ships the `agent_tools` CLI."""
+    return (Path(worktree) / "src" / "tools" / "agent_tools" / "cli.py").is_file()
+
+
+def absent_commands(worktree: str, body: str) -> tuple[str, ...]:
+    """Edge. The body's used command phrases that are no path of the tree's command table.
+
+    Empty for a tree with no CLI: a `cox` phrase in another repository's ticket names coxswain tooling, not that
+    repository's code. A coxswain tree whose table cannot load is still coxswain, so its phrases are read from the
+    tracked code instead; empty when that cannot be read either.
+    """
     phrases = used_commands(body)
-    if not phrases:
+    if not phrases or not has_command_cli(worktree):
         return ()
     table = tree_command_table(worktree)
     if table is not None:
@@ -757,7 +766,7 @@ def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> Stal
     upstream = default_branch_paths(ctx) if lacking else None
     # An unreadable default branch leaves every path with the base, so the free harness retry survives.
     present, absent = split_by_default(lacking, upstream) if upstream is not None else (lacking, ())
-    return StaleBaseMissing(present, _absent_commands(worktree, body), absent)
+    return StaleBaseMissing(present, absent_commands(worktree, body), absent)
 
 
 def invoke_failure_kind(failure: str) -> Literal["infra", "no_work"]:
