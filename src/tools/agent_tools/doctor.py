@@ -500,11 +500,12 @@ UV_SHIM = "uv shim"
 
 
 def shim_kind(found: str, resolved: str) -> str | None:
-    """"shims" for a file in a folder named `shims` (asdf), "mise" for a path that resolves to the `mise` launcher
-    (mise links every shim to itself), else None. The smoke suite's `real_tool` uses the same rule."""
-    if posixpath.basename(posixpath.dirname(found)) == "shims":
-        return "shims"
-    return "mise" if posixpath.basename(resolved) == "mise" else None
+    """"mise" for a path that resolves to the `mise` launcher (mise links every shim to itself, and keeps them in a
+    `shims` folder, so this is tested first), "shims" for another file in a folder named `shims` (asdf), else None.
+    The smoke suite's `real_tool` uses the same rule."""
+    if posixpath.basename(resolved) == "mise":
+        return "mise"
+    return "shims" if posixpath.basename(posixpath.dirname(found)) == "shims" else None
 
 
 def uv_shim_row(found: str | None, resolved: str | None) -> dict:

@@ -1266,13 +1266,14 @@ def test_a_standalone_uv_binary_is_ok():
 
 
 def test_a_uv_resolving_to_a_versioned_file_is_not_a_shim():
-    assert doctor.uv_shim_row("/opt/x/uv", "/opt/x/uv-0.13.10")["ok"] is True
-    assert "warn" not in doctor.uv_shim_row("/opt/x/uv", "/opt/x/uv-0.13.10")
+    row = doctor.uv_shim_row("/opt/x/uv", "/opt/x/uv-0.13.10")
+    assert row["ok"] is True and "warn" not in row
 
 
 def test_shim_kind_names_the_shims_folder_the_mise_launcher_or_neither():
     assert doctor.shim_kind("/opt/x/shims/uv", "/opt/x/shims/uv") == "shims"
     assert doctor.shim_kind("/opt/x/bin/uv", "/opt/mise/bin/mise") == "mise"
+    assert doctor.shim_kind("/opt/mise/shims/uv", "/opt/tools/bin/mise") == "mise"
     assert doctor.shim_kind("/opt/x/bin/uv", "/opt/x/bin/uv") is None
 
 

@@ -27,12 +27,12 @@ def _executable(path, text):
 
 
 def test_a_mise_shim_resolves_to_the_binary_mise_names(tmp_path):
-    # A real shim layout: bin/uv links to an executable named `mise`, which answers `which uv` as mise does.
+    # A real shim layout: shims/uv links to an executable named `mise`, which answers `which uv` as mise does.
     real = _executable(tmp_path / "real-uv", "#!/bin/sh\nexit 0\n")
     mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "uv").symlink_to(mise)
-    assert gh_replay.real_tool("uv", str(tmp_path / "bin" / "uv")) == str(real)
+    (tmp_path / "shims").mkdir()
+    (tmp_path / "shims" / "uv").symlink_to(mise)
+    assert gh_replay.real_tool("uv", str(tmp_path / "shims" / "uv")) == str(real)
 
 
 def test_a_shim_mise_cannot_resolve_fails_with_mises_stderr(tmp_path):
