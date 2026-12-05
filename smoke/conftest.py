@@ -25,6 +25,7 @@ import urllib.request
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -563,6 +564,24 @@ def make_launchable(sandbox: Sandbox, repo_path: Path, tmp_path: Path, extra: di
         encoding="utf-8",
     )
     return Launchable(sandbox=sandbox, cartridges=cartridges, skills=skills, worktrees=worktrees)
+
+
+@pytest.fixture
+def logged_in_launchable(launchable: Launchable) -> Launchable:
+    """The `launchable` sandbox with this machine's host row written, its login stated as ok, through the store CLI
+    the placement reads, so no login probe runs and none can read as lapsed. It is a separate fixture from
+    `launchable`: once the hosts table has a row, `cox runs move` stops reading the profile's `lane_hosts`
+    (`_lane_host_candidates`), which other launchable tests rely on."""
+    sandbox = launchable.sandbox
+    name = socket.gethostname()
+    store = ["harness.store_cli", "--store-url", sandbox.store_url, "host"]
+    added = sandbox.harness(*store, "upsert", name, "--ssh", name, "--capacity", "3", "--by", "smoke")
+    assert added.returncode == 0, added.stdout + added.stderr
+    # login_ok and login_failures are stated, as chair_login_check.py writes a passing check
+    login = {"login_ok": True, "login_failures": 0, "login_checked_at": datetime.now(UTC).isoformat()}
+    done = sandbox.harness(*store, "login", name, "--login-json", json.dumps(login, sort_keys=True))
+    assert done.returncode == 0, done.stdout + done.stderr
+    return launchable
 
 
 # --- the sandbox forge ---------------------------------------------------------------------------------------------
