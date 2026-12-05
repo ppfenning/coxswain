@@ -84,6 +84,14 @@ def test_decompose_keeps_a_helper_and_its_wiring_in_one_task():
     assert "A done-when names a runtime behaviour at an entry point." in text
 
 
+def test_decompose_asks_each_task_how_it_is_proven():
+    text = bodies()["decompose"]
+    assert "Every task body carries a line starting How this is proven." in text
+    assert "by its path under `smoke/`, an existing file or a new one marked `(new)`" in text
+    assert "is one the phase smoke selects, not one behind the forge mark" in text
+    assert "`smoke/timings.json` is a surface of that task as well" in text
+
+
 def test_plan_wires_what_it_adds():
     text = bodies()["plan"]
     assert "A step that adds a function also wires it." in text

@@ -13,7 +13,7 @@ def _entry(cause: str, task_id: str = "t") -> dict:
 def _facts(*quarantines: dict) -> Facts:
     return {
         "lease": {"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [{"id": "i", "started": False, "ready_tasks": [{"id": "i-t", "needs": []}], "landed": set()}],
