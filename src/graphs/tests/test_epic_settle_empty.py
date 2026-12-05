@@ -11,6 +11,7 @@ import pytest
 
 from harness import epic, store_queue
 from harness.cause_rule import classify_cause
+from harness.checks import quarantine_reason
 from harness.epic_triage import drop_task
 from harness.stale_base import failing_check_reason
 from harness.store_migrate import open_store
@@ -82,8 +83,22 @@ def test_a_patch_empty_build_with_no_verify_commands_is_still_quarantined(repo, 
 
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "no_work"
-    # Deliberate: with no verify command nothing shows the branch satisfies the task, so the raw failure stands.
-    assert "patch_empty" in entry["reason"] and not entry["reason"].startswith("empty build:")
+    assert entry["reason"].startswith("empty build:")
+    assert "no verify command" in entry["reason"]
+    assert classify_cause(entry["kind"], entry["reason"]) == "ticket"
+
+
+def test_a_patch_empty_build_whose_check_cannot_run_is_quarantined_as_a_harness_fault(repo, cart, tmp_path) -> None:
+    result, _ = _drive(repo, cart, tmp_path, ["no-such-command-xyz"])
+
+    entry = next(q for q in result["quarantined"] if q["id"] == TASK)
+    assert entry["reason"].startswith("harness fault:")
+    assert classify_cause(entry["kind"], entry["reason"]) == "harness"
+
+
+def test_a_timed_out_check_on_an_empty_build_is_a_harness_fault_not_the_tickets() -> None:
+    reason = quarantine_reason([{"name": "verify-1", "passed": False, "outcome": "timed_out", "error": "harness fault: check 'verify-1' timed out after 5s"}])
+    assert classify_cause("no_work", reason or "") == "harness"
 
 
 @pytest.mark.parametrize("output", ["usage limit reached", "Not logged in"])

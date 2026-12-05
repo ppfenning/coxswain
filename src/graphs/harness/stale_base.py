@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from typing import Literal
 
 from graphs.delivery.repo_layout import foreign_repo
 
@@ -51,12 +50,19 @@ def stale_base_reason(task: str, missing: Iterable[str]) -> str:
     return f"{task}: the build base predates files the ticket needs: {', '.join(sorted(set(missing)))}"
 
 
-SettleVerdict = Literal["satisfied", "failed"]
+def settle_verdict(rows: Sequence[Mapping[str, object]]) -> bool:
+    """True when at least one check ran and every row passed."""
+    return bool(rows) and all(r.get("passed") for r in rows)
 
 
-def settle_verdict(rows: Sequence[Mapping[str, object]]) -> SettleVerdict:
-    """`satisfied` when at least one check ran and every row passed, else `failed`."""
-    return "satisfied" if rows and all(r.get("passed") for r in rows) else "failed"
+# Must equal the `outcome` values `harness.checks` gives a check that timed out or could not run.
+_FAULT_OUTCOMES = ("timed_out", "unrunnable")
+
+
+def only_harness_faults(rows: Sequence[Mapping[str, object]]) -> bool:
+    """True when a row failed and every failed row timed out or could not run: the host's fault, not the ticket's."""
+    failed = [r for r in rows if not r.get("passed")]
+    return bool(failed) and all(r.get("outcome") in _FAULT_OUTCOMES for r in failed)
 
 
 def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
@@ -71,6 +77,11 @@ EMPTY_BUILD_PREFIX = "empty build:"
 def failing_check_reason(task: str, feedback: str) -> str:
     """The quarantine reason for an empty build whose own checks fail; `feedback` is the failing check's scrubbed output."""
     return f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the check fails on the branch as it stands:\n{feedback}"
+
+
+def no_verify_reason(task: str, failure: str) -> str:
+    """The quarantine reason for an empty build whose task has no verify command to show the branch satisfies it."""
+    return f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the task has no verify command ({failure})"
 
 
 # Must equal `harness.cause_rule._WRONG_REPOSITORY_PREFIX`, which imports nothing from here.

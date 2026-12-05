@@ -3,6 +3,8 @@ from harness.stale_base import (
     failing_check_reason,
     is_patch_empty,
     missing_paths,
+    no_verify_reason,
+    only_harness_faults,
     settle_verdict,
     settled_reason,
     stale_base_reason,
@@ -91,16 +93,40 @@ _PASS = [{"name": "verify-1", "passed": True}, {"name": "verify-2", "passed": Tr
 
 
 def test_passing_rows_are_satisfied():
-    assert settle_verdict(_PASS) == "satisfied"
+    assert settle_verdict(_PASS) is True
 
 
 def test_a_failing_row_is_failed():
     rows = [_PASS[0], {"name": "verify-2", "passed": False}, {"name": "verify-3", "passed": False}]
-    assert settle_verdict(rows) == "failed"
+    assert settle_verdict(rows) is False
 
 
 def test_no_check_rows_is_failed():
-    assert settle_verdict([]) == "failed"
+    assert settle_verdict([]) is False
+
+
+_TIMED_OUT = {"name": "verify-2", "passed": False, "outcome": "timed_out"}
+_UNRUNNABLE = {"name": "verify-3", "passed": False, "outcome": "unrunnable"}
+_EXITED = {"name": "verify-4", "passed": False, "outcome": "failed"}
+
+
+def test_a_timed_out_or_unrunnable_row_alone_is_a_harness_fault():
+    assert only_harness_faults([_PASS[0], _TIMED_OUT]) is True
+    assert only_harness_faults([_UNRUNNABLE, _TIMED_OUT]) is True
+
+
+def test_a_row_that_ran_and_failed_is_not_a_harness_fault():
+    assert only_harness_faults([_TIMED_OUT, _EXITED]) is False
+    assert only_harness_faults(_PASS) is False
+    assert only_harness_faults([]) is False
+
+
+def test_no_verify_reason_names_the_task_the_missing_verify_and_the_failure():
+    reason = no_verify_reason("t1", "node 'build' failed: patch_empty")
+    assert reason == (
+        "empty build: t1: the build produced no change and the task has no verify command "
+        "(node 'build' failed: patch_empty)"
+    )
 
 
 def test_settled_reason_names_the_task_and_the_passing_checks():
