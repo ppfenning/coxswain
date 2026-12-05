@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Literal
 
 from graphs.delivery.repo_layout import foreign_repo
 
@@ -50,19 +51,12 @@ def stale_base_reason(task: str, missing: Iterable[str]) -> str:
     return f"{task}: the build base predates files the ticket needs: {', '.join(sorted(set(missing)))}"
 
 
-def settle_verdict(rows: Sequence[Mapping[str, object]]) -> bool:
-    """True when at least one check ran and every row passed."""
-    return bool(rows) and all(r.get("passed") for r in rows)
+SettleVerdict = Literal["satisfied", "failed"]
 
 
-# Must equal the `outcome` values `harness.checks` gives a check that timed out or could not run.
-_FAULT_OUTCOMES = ("timed_out", "unrunnable")
-
-
-def only_harness_faults(rows: Sequence[Mapping[str, object]]) -> bool:
-    """True when a row failed and every failed row timed out or could not run: the host's fault, not the ticket's."""
-    failed = [r for r in rows if not r.get("passed")]
-    return bool(failed) and all(r.get("outcome") in _FAULT_OUTCOMES for r in failed)
+def settle_verdict(rows: Sequence[Mapping[str, object]]) -> SettleVerdict:
+    """`satisfied` when at least one check ran and every row passed, else `failed`."""
+    return "satisfied" if rows and all(r.get("passed") for r in rows) else "failed"
 
 
 def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
