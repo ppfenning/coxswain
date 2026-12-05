@@ -525,6 +525,8 @@ def intake_entries(files: dict[str, str]) -> list[dict[str, Any]]:
 # ready nor done, so a quarantined task's siblings still show and its dependents wait.
 STATES = frozenset({"todo", "ready", "in_progress", "blocked", "done", "dropped", "approved", "merged", "quarantined"})
 TERMINAL = frozenset({"done", "dropped"})
+# The task id of an initiative's review row: it waits behind the initiative's other open rows.
+REVIEW_TASK_ID = "initiative"
 
 
 def is_merged(row: Mapping[str, object]) -> bool:
@@ -628,6 +630,19 @@ def _blockers_of(item: Mapping, own_items: Sequence) -> list[Mapping]:
     ]
 
 
+def review_holds(item: Mapping, own_items: Sequence[Mapping]) -> list[Mapping]:
+    """Open siblings the review row waits behind: `ready`, `in_progress`, or `approved` and unmerged.
+    Any other row, and any other state, holds nothing, so a quarantined fix task cannot deadlock the review."""
+    if item["id"] != REVIEW_TASK_ID:
+        return []
+    return [
+        other
+        for other in own_items
+        if other["id"] != REVIEW_TASK_ID
+        and (other["state"] in {"ready", "in_progress"} or is_awaiting_merge(other))
+    ]
+
+
 def launch_blockers(items: list) -> list[str]:
     """Sorted `file` of every `blocked` item, in one initiative's `items`,
     that a `ready` task sits behind (see `_blockers_of`). A launch would
@@ -699,7 +714,8 @@ def _initiative_summary(initiative_id: str, own_items: Sequence[Mapping[str, obj
     what its siblings are. Otherwise an `approved` item counts as neither
     ready nor done and is surfaced as `awaiting_merge`, unless it carries the
     merge flag: then it is done for the needs of its own initiative. Under
-    `land_at` ticket or level an unmerged approved need is met too.
+    `land_at` ticket or level an unmerged approved need is met too. A review
+    row held by `review_holds` counts as neither ready nor a phase.
     """
     if any(item["state"] not in STATES for item in own_items):
         return {"id": initiative_id, "phase": None, "ready": 0}
@@ -707,7 +723,7 @@ def _initiative_summary(initiative_id: str, own_items: Sequence[Mapping[str, obj
     done_ids = {item["id"] for item in own_items if is_met_need(item, land_at=land_at)}
 
     def counts_ready(item: Mapping) -> bool:
-        return _ready_unblocked(item, done_ids) and not _blockers_of(item, own_items)
+        return _ready_unblocked(item, done_ids) and not _blockers_of(item, own_items) and not review_holds(item, own_items)
 
     ready_phases = sorted({str(item["phase"]) for item in own_items if counts_ready(item)})
     if not ready_phases:
