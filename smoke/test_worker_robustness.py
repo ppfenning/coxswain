@@ -72,6 +72,58 @@ def test_a_dirty_checkout_gives_the_claim_back_unspent_and_sets_the_repo_aside_u
     _no_ssh(calls)
 
 
+NETWORK_LINE = ("routing: git fetch origin in the coxswain checkout exited 128: "
+                "fatal: unable to access the forge: Could not resolve host")  # E1, 2026-12-03
+
+
+def test_a_launch_that_exits_on_a_network_error_leaves_the_phase_ready_with_its_attempt_unspent(launchable, repo):
+    sandbox, calls = _ssh_trap(launchable.sandbox)
+    _queued(launchable, sandbox)
+    shim = sandbox.home / "trap-bin" / "cox"  # the worker's launch finds `cox` on PATH; only that launch hits the outage
+    shim.write_text(f'#!/bin/sh\ncase "$*" in\n"route launch epic"*) echo "{NETWORK_LINE}" >&2; exit 2;;\nesac\n'
+                    f'exec {sandbox.install.cox} "$@"\n', encoding="utf-8")
+    shim.chmod(0o755)
+    worker = Worker(sandbox, "run", "--name", "offline")
+    try:
+        row = _until(lambda: (r := _row(sandbox)) and r["state"] == "ready" and r["claim_epoch"] >= 1
+                     and r["reason"].startswith("the launch hit a network error") and r, 120, "the claim to go back")
+        assert row["attempts"] == 0, row  # claimed, its attempt refunded
+        assert row["reason"].endswith(NETWORK_LINE), row
+        assert "(no attempt counted)" in worker.said(), worker.said()
+        assert "stops advertising" not in worker.said(), worker.said()  # a network error sets no repository aside
+        assert "repo:app" in _workers(sandbox)["offline"], _workers(sandbox)
+    finally:
+        worker.signal(signal.SIGINT)
+        worker.proc.wait(timeout=60)
+        worker.kill()
+    _no_ssh(calls)
+
+
+CHECK_LINE = "fatal: unable to access the forge: Could not resolve host: forge.example"
+
+
+def test_a_phase_check_that_fails_on_a_network_error_leaves_the_phase_ready_with_its_attempt_unspent(launchable, repo):
+    """The task builds and rolls up; the phase smoke (the cartridge's `level_checks`) then reports the outage."""
+    sandbox, calls = _ssh_trap(launchable.sandbox)
+    path = launchable.cartridges / TEAM / "cartridge.yaml"
+    cartridge = json.loads(path.read_text(encoding="utf-8"))
+    cartridge["landing_areas"]["level_checks"] = [{"name": "offline", "cmd": f'echo "{CHECK_LINE}" >&2; exit 1'}]
+    path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
+    _queued(launchable, sandbox)
+    worker = Worker(sandbox, "run", "--name", "offline-check")
+    try:
+        row = _until(lambda: (r := _row(sandbox)) and r["state"] == "ready" and r["claim_epoch"] >= 1
+                     and r["reason"].startswith("the check hit a network error") and r, 240, "the claim to go back")
+        assert row["state"] == "ready" and row["attempts"] == 0, row  # claimed, its attempt refunded
+        assert "Could not resolve host: forge.example" in row["reason"], row
+        assert "(no attempt counted)" in worker.said(), worker.said()
+    finally:
+        worker.signal(signal.SIGINT)
+        worker.proc.wait(timeout=60)
+        worker.kill()
+    _no_ssh(calls)
+
+
 def _deaf_cartridge(launchable, marks) -> None:
     """The phase cartridge with a check that records its pid, ignores TERM (its sleep inherits the ignore) and sleeps
     far past any lease."""
