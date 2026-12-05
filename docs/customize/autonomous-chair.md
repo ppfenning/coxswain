@@ -432,9 +432,12 @@ epic launch always passes `--replace`, which is why it overwrites an edit.
 A builder reads the published snapshot, not the cartridges in a worker's own
 workspace checkout. It is easy to believe an edit committed to that checkout
 reaches the builder, and it does not. `cox worker status` shows the snapshot
-a worker last used. Each worker line ends with `cartridges` and the sha its
-last fetch left, or `none`. A local edit to the worker's cartridges does not
-change that value. `cox host list` shows something else. It ends each host
+each worker last used. Once a worker's own launch has fetched a snapshot, its
+line ends with `cartridges` and the first 12 characters of that sha, whatever
+the worker is named and however many workers share its machine; `--json`
+carries the full sha as `cartridge_sha`. A worker that has not built with a
+snapshot shows none. A local edit to the worker's cartridges does not change
+that value. `cox host list` shows something else. It ends each host
 line with `cartridges` and the first 12 characters of the sha of the
 cartridges the host built with. Every phase worker, local or remote, builds
 from `runs/cartridge-snapshots/<sha12>` and never touches its workspace
@@ -444,7 +447,10 @@ published sha: the one the host built with, and the one of the host's own
 workspace `cartridges`. It warns and names the host when either differs. A
 worker whose local copy is stale therefore warns in the doctor even when
 `cox worker status` shows that it built with the latest snapshot. A host
-that has not launched a phase reads as `none`.
+that has not built with a snapshot yet is noted, not warned about. The chair
+publishes its copy only when it queues a phase, so a copy that matches the
+chair host's own is an edit waiting for the next queue, not a stale one: the
+row notes it and does not warn.
 
 With a shared store the courier bus is the store's `courier_log` table, one
 bus for every machine, with git on or off. The first write loads what

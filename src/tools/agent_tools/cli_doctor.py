@@ -570,15 +570,21 @@ def _doctor_home_rows(profile: dict | None) -> list[dict]:
 
 
 def _lane_host_cartridge_row(workspace: str | None) -> dict:
-    """Edge. Each beaten host's snapshot record against the sha of the chair's last published snapshot, not its working tree."""
-    from agent_tools import cartridge_snapshot
+    """Edge. Each beaten host's snapshot record against the sha of the chair's last published snapshot, not its working
+    tree; the host the chair record names is the chair's."""
+    from agent_tools import cartridge_snapshot, chair
 
     root = Path(workspace).expanduser() / "runs" if workspace else None
     runs = root if root is not None and root.is_dir() else None
     rows = run_store.hosts(runs) if runs is not None else []
     held = {str(r["name"]): host_cmd.cartridge_snapshot_of(r) for r in rows if r.get("beat_at") is not None}
     latest = cartridge_snapshot.latest_sha(runs) if runs is not None else None
-    return doctor.cartridge_snapshot_row(held, latest)
+    try:
+        record = chair.read(runs) if runs is not None else None
+    except (OSError, ValueError):
+        record = None
+    host = record.get("host") if record is not None else None
+    return doctor.cartridge_snapshot_row(held, latest, host if isinstance(host, str) else None)
 
 
 def _doctor_dash_build_rows(profile: dict | None) -> list[dict]:

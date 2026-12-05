@@ -45,6 +45,7 @@ __all__ = [
     "live_claims",
     "plan_removal",
     "put_steps_fenced",
+    "record_cartridges",
     "register",
     "release",
     "removal_plan",
@@ -66,7 +67,7 @@ PHASE_COLUMNS: tuple[str, ...] = (
 )
 WORKER_COLUMNS: tuple[str, ...] = (
     "name", "capabilities_json", "lanes", "threads", "state", "version", "doctor_json", "doctor_at", "started_at", "beat_at",
-    "machine_id",
+    "machine_id", "cartridge_sha",
 )
 _JSON_COLUMNS = frozenset({"requires_json", "capabilities_json", "doctor_json"})
 _MAX_PAGES = 64  # pages of candidates one claim reads before it gives up: 1024 claimable rows ahead of the first it meets
@@ -618,7 +619,7 @@ def register(conn: Connection, name: str, capabilities: Sequence[str], lanes: in
                 "name": name, "capabilities_json": sorted(set(capabilities)), "lanes": lanes, "threads": 0,
                 "state": state, "version": version, "doctor_json": doctor, "doctor_at": now,
                 "started_at": str(prior["started_at"]) if kept and prior is not None else now, "beat_at": now,
-                "machine_id": machine_id,
+                "machine_id": machine_id, "cartridge_sha": str(prior["cartridge_sha"]) if prior is not None else "",
             }
             values = [json_text(row[c]) if c in _JSON_COLUMNS else row[c] for c in WORKER_COLUMNS]
             if prior is None:
@@ -695,6 +696,14 @@ def beat_worker(conn: Connection, name: str, machine_id: str) -> bool:
         now = store_now(conn)
         return conn.execute(f"UPDATE workers SET beat_at = {p} WHERE name = {p} AND machine_id = {p}",
                             (now, name, machine_id)) == 1
+
+
+def record_cartridges(conn: Connection, name: str, sha: str) -> bool:
+    """Edge. The snapshot worker `name`'s launch builds with, on its own row, for `cox worker status`. False when no
+    worker of that name is registered."""
+    p = conn.dialect.placeholder
+    with conn.transaction():
+        return conn.execute(f"UPDATE workers SET cartridge_sha = {p} WHERE name = {p}", (sha, name)) == 1
 
 
 def list_workers(conn: Connection) -> list[Row]:

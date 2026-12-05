@@ -724,27 +724,35 @@ def lane_host_paths_row(hosts: Sequence[ObservedHost]) -> dict:
     return {"check": check, "ok": True, "detail": f"{len(hosts)} hosts on the monorepo checkout"}
 
 
-def cartridge_snapshot_row(snapshots: Mapping[str, Mapping[str, str | None]], latest: str | None) -> dict:
-    """Warn-only: a host whose built cartridges (`on_disk`) or whose own workspace copy (`local`) are not the chair's last
-    published `latest`. A host that never fetched a snapshot is compared too and shows as `none`. A host with no
-    workspace copy recorded is not warned about its copy."""
+def cartridge_snapshot_row(
+    snapshots: Mapping[str, Mapping[str, str | None]], latest: str | None, chair: str | None = None,
+) -> dict:
+    """Warn-only: a host whose built cartridges (`on_disk`) or whose own workspace copy (`local`) are stale against the
+    chair's last published `latest`. A host that has not built with a snapshot yet is not stale, and nor is a copy
+    that matches the chair host's own (`chair`, by host name): the chair publishes its copy only when it queues a
+    phase, so that copy is waiting for the next queue, and the row says so without warning. A host with no workspace
+    copy recorded is not warned about its copy."""
     check = "lane host cartridges"
     if latest is None:
         return {"check": check, "ok": True, "detail": "the chair has published no cartridge snapshot to compare against"}
+    pending = (snapshots.get(chair) or {}).get("local") if chair is not None else None
     built = [
-        f"{name} holds cartridges {(held.get('on_disk') or 'none')[:12]}, the chair's latest published are {latest[:12]}"
+        f"{name} holds cartridges {str(held['on_disk'])[:12]}, the chair's latest published are {latest[:12]}"
         for name, held in sorted(snapshots.items())
-        if held.get("on_disk") != latest
+        if held.get("on_disk") not in (None, latest)
     ]
     own = [
         f"{name}'s own workspace cartridges are {str(held['local'])[:12]}, the chair's latest published are {latest[:12]}"
         for name, held in sorted(snapshots.items())
-        if held.get("local") not in (None, latest)
+        if held.get("local") not in (None, latest, pending)
     ]
+    notes = [f"{name} has not built with a snapshot yet" for name, held in sorted(snapshots.items()) if held.get("on_disk") is None]
+    if pending not in (None, latest):
+        notes.append(f"the chair's own cartridges ({str(pending)[:12]}) are not published yet: the next queued phase publishes them")
     findings = [*built, *own]
     if findings:
-        return {"check": check, "ok": True, "warn": True, "detail": "; ".join(findings)}
-    return {"check": check, "ok": True, "detail": f"{len(snapshots)} hosts hold the chair's latest published cartridges"}
+        return {"check": check, "ok": True, "warn": True, "detail": "; ".join([*findings, *notes])}
+    return {"check": check, "ok": True, "detail": "; ".join([f"{len(snapshots)} hosts hold the chair's latest published cartridges", *notes])}
 
 
 _STORE_CHECK = "shared store"

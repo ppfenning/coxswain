@@ -307,6 +307,11 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
 PINNED_OPS = frozenset({"insert", "reopen", "review", initiative_review.REREVIEW_OP})  # the writes that make a row ready to build
 
 
+def pins(changes: Sequence[dict[str, object]]) -> bool:
+    """Whether any of `changes` queues a phase to build (`PINNED_OPS`): only then is a snapshot published for them."""
+    return any(c.get("op") in PINNED_OPS for c in changes)
+
+
 def pin_changes(changes: Sequence[dict[str, object]], sha: str | None) -> list[dict[str, object]]:
     """New changes: each write that queues a phase again carries `sha`, the snapshot published for this queue. All
     unchanged when `sha` is None (nothing was published)."""
