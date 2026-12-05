@@ -86,6 +86,5 @@ def test_a_tick_leaves_the_live_claim_of_an_all_dropped_phase_to_its_worker(laun
     assert before[0] == "claimed", before
 
     for _ in range(2):
-        out = _tick(sandbox)
-        assert "settle" not in out, out
-        assert _row(sandbox) == before
+        out = _tick(sandbox)  # the chair offers the settle; the store refuses it for a live claim
+        assert _row(sandbox) == before, out

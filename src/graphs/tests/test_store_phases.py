@@ -746,12 +746,14 @@ def test_reopen_refuses_a_claimed_an_approved_and_an_unqueued_phase_and_a_dry_ru
 
 def test_a_settle_finishes_approved_every_row_but_a_live_claim_or_an_approved_one(conn):
     reason = "every task of the phase was dropped"
-    store_phases.apply_changes(conn, [_change("p1"), _change("p2"), _change("p3")], "chair-loop")
+    store_phases.apply_changes(conn, [_change("p1"), _change("p2"), _change("p3"), _change("p4")], "chair-loop")
     store_phases.claim_next(conn, "w1", [], 1)  # p1 is held by a live claim
     _set(conn, "p2", state="finished", outcome="failed")
-    settle = [_change(p, op="settle", reason=reason) for p in ("p1", "p2", "p3")]
+    _set(conn, "p4", state="finished", outcome="approved", reason="the phase review approved it")
+    settle = [_change(p, op="settle", reason=reason) for p in ("p1", "p2", "p3", "p4")]
     assert store_phases.apply_changes(conn, settle, "chair-loop") == 2
     assert store_phases.apply_changes(conn, settle, "chair-loop") == 0
-    rows = {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")}
+    rows = {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3", "p4")}
+    assert rows["p4"]["reason"] == "the phase review approved it"
     assert rows["p1"]["state"] == "claimed"
     assert [(rows[p]["state"], rows[p]["outcome"], rows[p]["reason"]) for p in ("p2", "p3")] == [("finished", "approved", reason)] * 2

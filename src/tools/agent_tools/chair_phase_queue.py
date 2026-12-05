@@ -304,23 +304,17 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
     return out
 
 
-def _settleable(row: Row, now: str) -> bool:
-    """The states the store's `settle` moves from: waiting, ready or withdrawn; finished failed or revised; claimed with
-    a lapsed lease. Never a live claim, a built or quarantined row, or one already approved."""
-    state = row.get("state")
-    return (state in ("waiting", "ready", "cancelled") or (state == "finished" and row.get("outcome") in ("failed", "revised"))
-            or phase_pick.lapsed(row, now))
-
-
-def settles(stored: Sequence[Row], tasks: Sequence[Row], now: str) -> list[dict[str, object]]:
-    """The `settle` changes for each stored row of a phase whose every task was dropped that the store can settle
-    (`_settleable`). A phase with nothing to build is approved, as the worker's launch settles it
-    (`phase_all_dropped.REASON`), so nothing waits on it for ever. `plan` keeps such a row out of `changes`."""
+def settles(stored: Sequence[Row], tasks: Sequence[Row]) -> list[dict[str, object]]:
+    """The `settle` changes for each stored row of a phase whose every task was dropped, bar one already approved. A
+    phase with nothing to build is approved, as the worker's launch settles it (`phase_all_dropped.REASON`), so
+    nothing waits on it for ever. Which rows move is the store's conditional UPDATE: it refuses a live claim and a
+    built or quarantined row, as `withdraw` and `exhaust` leave their states to it. `plan` keeps such a row out of
+    `changes`."""
     by_initiative = {i: [t for t in tasks if str(t.get("initiative")) == i] for i in {str(t.get("initiative")) for t in tasks}}
     return [{"op": "settle", "initiative": key[0], "phase": key[1], "reason": phase_all_dropped.REASON}
             for row in stored
             if (key := _key(row))[0] in by_initiative and phase_all_dropped.phase_all_dropped(by_initiative[key[0]], key[1])
-            and _settleable(row, now)]
+            and not (row.get("state") == "finished" and row.get("outcome") == "approved")]
 
 
 def lost_runs(stored: Sequence[Row], now: str) -> list[Action]:
@@ -442,7 +436,7 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     placed = placements(wanted, queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
                         queue.get("priorities") or {}, leaving)
     wanted = ordered(wanted, placed)
-    settle = settles(queue["rows"], queue.get("tasks") or [], now)
+    settle = settles(queue["rows"], queue.get("tasks") or [])
     settling = {_key(s) for s in settle}
     open_rows = [r for r in queue["rows"] if _key(r) not in settling]  # a settled row is not also withdrawn or exhausted
     found = [*changes(wanted, open_rows, now, held, held_phases, closed, stopped, placed), *settle, *quarantine, *reviews]

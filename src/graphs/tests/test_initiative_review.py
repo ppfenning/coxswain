@@ -38,6 +38,24 @@ def test_a_revise_waits_for_its_revision_phase_to_merge_then_the_next_round_revi
     assert (step.action, step.round, progress.revisions) == ("review", 2, frozenset({1}))
 
 
+def _item(phase: str, state: str) -> dict:
+    return {"id": f"{phase}-{state}", "phase": phase, "state": state}
+
+
+def test_a_phase_of_only_dropped_tasks_is_all_dropped_and_a_phase_with_one_task_left_or_none_is_not():
+    items = [_item("revise-1", "dropped"), _item("p1", "dropped"), {**_item("p1", "ready"), "id": "t2"}, _item("p2", "approved")]
+    assert ir.all_dropped_phases(items) == frozenset({"revise-1"})
+    assert ir.all_dropped_phases([]) == frozenset()
+
+
+def test_a_revise_whose_revision_phase_was_all_dropped_takes_its_next_round_though_the_record_never_merged_it():
+    rounds, stored_merged = [R(1, "revise", "dedupe")], {"p1"}  # the lander records no merge of a phase with nothing to merge
+    dropped = ir.all_dropped_phases([_item("p1", "approved"), _item("revise-1", "dropped")])
+    assert ir.next_step(rounds, stored_merged)[0].action == "build_revision"
+    step, progress = ir.next_step(rounds, stored_merged | dropped)
+    assert (step.action, step.round, progress.revisions) == ("review", 2, frozenset({1}))
+
+
 def test_an_approve_or_a_quarantine_finishes_and_only_the_current_episode_counts():
     assert ir.next_step([R(1, "revise"), R(2, "approve")], {"revise-1"})[0] == review_loop.Step("finish", 2, "approved")
     held = ir.next_step([R(1, "quarantine", "goal missed")], set())[0]
