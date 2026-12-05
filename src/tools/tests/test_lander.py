@@ -163,6 +163,15 @@ class World:
         self.forge.origin = origin
         return origin
 
+    def refuse_pushes_of(self, origin: Path, branch: str, message: str) -> Path:
+        """Install a pre-receive hook on `origin` that refuses pushes of `branch` with `message`; returns the hook."""
+        hook = origin / "hooks" / "pre-receive"
+        hook.write_text(
+            f'#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = refs/heads/{branch} ]; then echo "{message}" >&2; exit 1; fi\ndone\n'
+        )
+        hook.chmod(0o755)
+        return hook
+
     def now(self) -> str:
         self.clock += 1
         return f"2026-11-12T{10 + self.clock // 3600:02d}:{self.clock % 3600 // 60:02d}:{self.clock % 60:02d}Z"
@@ -406,9 +415,7 @@ def test_the_conflicted_integrate_branch_is_published_before_the_rectify_task_is
 def test_a_refused_push_of_the_conflicted_branch_files_no_rectify_task_and_tells_the_chair(tmp_path: Path) -> None:
     world = World(tmp_path)
     origin = world.add_origin(tmp_path)
-    hook = origin / "hooks" / "pre-receive"
-    hook.write_text('#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = refs/heads/epic/i/integrate ]; then echo "protected branch" >&2; exit 1; fi\ndone\n')
-    hook.chmod(0o755)
+    world.refuse_pushes_of(origin, "epic/i/integrate", "protected branch")
     out = _conflicting_land(world)
     assert world.rectified == []
     [(topic, payload)] = world.notes
@@ -422,9 +429,7 @@ def test_a_refused_push_of_the_conflicted_branch_files_no_rectify_task_and_tells
 def test_a_push_refused_on_one_tick_is_pushed_and_filed_on_the_next(tmp_path: Path) -> None:
     world = World(tmp_path)
     origin = world.add_origin(tmp_path)
-    hook = origin / "hooks" / "pre-receive"
-    hook.write_text('#!/bin/sh\nwhile read old new ref; do\n  if [ "$ref" = refs/heads/epic/i/integrate ]; then echo "flaky" >&2; exit 1; fi\ndone\n')
-    hook.chmod(0o755)
+    hook = world.refuse_pushes_of(origin, "epic/i/integrate", "flaky")
     _conflicting_land(world)
     assert world.rectified == []
     hook.unlink()
