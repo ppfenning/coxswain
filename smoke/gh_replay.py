@@ -155,22 +155,23 @@ def save(path: Path, recording: dict) -> None:
 
 def real_tool(name: str, found: str | None = None) -> str | None:
     """The `name` binary a test runs: `found` (default `shutil.which(name)`), or, when that is a mise shim (it resolves
-    to an executable named `mise`) or a shim in a folder named `shims`, the binary `mise which <name>` or
-    `asdf which <name>` names under the caller's own environment. The rule is `agent_tools.doctor.shim_kind`, the one
-    the doctor's uv shim warning uses.
+    to an executable named `mise`) or an asdf shim (a file in the `shims` folder of the asdf data dir, `$ASDF_DATA_DIR`
+    or `~/.asdf`), the binary `mise which <name>` or `asdf which <name>` names under the caller's own environment.
+    The rule is `agent_tools.doctor.shim_kind`, the one the doctor's uv shim warning uses.
 
     A shim cannot be run under the sandbox's HOME: there mise reads the operator's global config as untrusted from any
     cwd below it, prints "Config files in ... are not trusted" and exits 1 before the tool starts, and from elsewhere it
     falls back to the system tool, or tries to install one, rather than the operator's. A shim the manager cannot
-    resolve raises with the manager's own stderr. A `shims` folder with no `asdf` on PATH is not an asdf shim (it may be
-    pyenv's or rbenv's, or asdf may be only a shell function), so the tool is returned unchanged."""
+    resolve raises with the manager's own stderr. A `shims` folder outside the asdf data dir (pyenv's, rbenv's) is not
+    an asdf shim and never raises, whether or not asdf is on PATH: the tool is returned unchanged. So is an asdf shim
+    when no `asdf` is on PATH (asdf may be only a shell function)."""
     from agent_tools.doctor import shim_kind  # the tree's agent_tools: loaded after the conftest's path fix
 
     found = shutil.which(name) if found is None else found
     if found is None:
         return None
     launcher = os.path.realpath(found)
-    kind = shim_kind(found, launcher)
+    kind = shim_kind(found, launcher, os.environ.get("ASDF_DATA_DIR") or os.path.expanduser("~/.asdf"))
     if kind is None:
         return found
     manager = "mise" if kind == "mise" else "asdf"

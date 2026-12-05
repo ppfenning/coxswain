@@ -1249,33 +1249,36 @@ def test_a_missing_profile_cascade_skips_required_rows_and_makes_the_upgrade_exi
 
 
 def test_a_uv_in_a_shims_directory_warns_naming_the_path_and_the_fix():
-    row = doctor.uv_shim_row("/opt/x/shims/uv", "/opt/x/shims/uv")
+    row = doctor.uv_shim_row("/opt/x/shims/uv", "/opt/x/shims/uv", "/opt/x")
     assert (row["check"], row["ok"], row["warn"]) == ("uv shim", True, True)
     assert "/opt/x/shims/uv" in row["detail"] and "pin the tool version" in row["detail"]
     assert "earlier on PATH" in row["detail"]
 
 
 def test_a_uv_symlinked_to_mise_warns():
-    row = doctor.uv_shim_row("/opt/x/bin/uv", "/opt/x/bin/mise")
+    row = doctor.uv_shim_row("/opt/x/bin/uv", "/opt/x/bin/mise", "/opt/x")
     assert (row["ok"], row["warn"]) == (True, True)
 
 
 def test_a_standalone_uv_binary_is_ok():
-    row = doctor.uv_shim_row("/opt/x/bin/uv", "/opt/x/bin/uv")
+    row = doctor.uv_shim_row("/opt/x/bin/uv", "/opt/x/bin/uv", "/opt/x")
     assert row["ok"] is True and "warn" not in row
 
 
 def test_a_uv_resolving_to_a_versioned_file_is_not_a_shim():
-    row = doctor.uv_shim_row("/opt/x/uv", "/opt/x/uv-0.13.10")
+    row = doctor.uv_shim_row("/opt/x/uv", "/opt/x/uv-0.13.10", "/opt/x")
     assert row["ok"] is True and "warn" not in row
 
 
-def test_shim_kind_names_the_shims_folder_the_mise_launcher_or_neither():
-    assert doctor.shim_kind("/opt/x/shims/uv", "/opt/x/shims/uv") == "shims"
-    assert doctor.shim_kind("/opt/x/bin/uv", "/opt/mise/bin/mise") == "mise"
-    assert doctor.shim_kind("/opt/mise/shims/uv", "/opt/tools/bin/mise") == "mise"
-    assert doctor.shim_kind("/opt/x/bin/uv", "/opt/x/bin/uv") is None
+def test_shim_kind_names_the_asdf_shims_folder_the_mise_launcher_or_neither(tmp_path):
+    asdf = str(tmp_path / ".asdf")
+    assert doctor.shim_kind(f"{asdf}/shims/uv", f"{asdf}/shims/uv", asdf) == "shims"
+    assert doctor.shim_kind("/opt/x/bin/uv", "/opt/mise/bin/mise", asdf) == "mise"
+    assert doctor.shim_kind("/opt/mise/shims/uv", "/opt/tools/bin/mise", asdf) == "mise"
+    assert doctor.shim_kind("/opt/x/bin/uv", "/opt/x/bin/uv", asdf) is None
+    pyenv = str(tmp_path / ".pyenv" / "shims" / "uv")
+    assert doctor.shim_kind(pyenv, pyenv, asdf) is None
 
 
 def test_no_uv_on_path_is_ok():
-    assert doctor.uv_shim_row(None, None) == {"check": "uv shim", "ok": True, "detail": "uv not on PATH"}
+    assert doctor.uv_shim_row(None, None, "/opt/x") == {"check": "uv shim", "ok": True, "detail": "uv not on PATH"}

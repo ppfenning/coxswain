@@ -699,8 +699,9 @@ def test_without_a_development_install_or_the_dash_checkout_the_dash_build_row_h
 
 def test_a_shims_directory_holding_uv_first_on_path_adds_a_uv_shim_warning(tmp_path, monkeypatch, capsys):
     profile, *_ = _good_setup(tmp_path, monkeypatch)
-    shim = tmp_path / "shims" / "uv"
+    shim = tmp_path / ".asdf" / "shims" / "uv"
     _write_executable(shim, "#!/bin/sh\n")
+    monkeypatch.setenv("ASDF_DATA_DIR", str(tmp_path / ".asdf"))
     monkeypatch.setenv("PATH", os.pathsep.join([str(shim.parent), os.environ["PATH"]]))
     rc = main(["setup", "doctor", "--profile", str(profile), "--json"])
     rows = {r["check"]: r for r in json.loads(capsys.readouterr().out)["rows"]}

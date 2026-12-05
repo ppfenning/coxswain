@@ -499,21 +499,24 @@ def extras_row(interpreter: str, missing: Sequence[str]) -> dict:
 UV_SHIM = "uv shim"
 
 
-def shim_kind(found: str, resolved: str) -> str | None:
+def shim_kind(found: str, resolved: str, asdf_dir: str) -> str | None:
     """"mise" for a path that resolves to the `mise` launcher (mise links every shim to itself, and keeps them in a
-    `shims` folder, so this is tested first), "shims" for another file in a folder named `shims` (asdf), else None.
+    `shims` folder, so this is tested first), "shims" for a file in the `shims` folder of `asdf_dir` (the asdf data
+    dir), else None: a `shims` folder of pyenv, rbenv or any other manager is not classified.
     The smoke suite's `real_tool` uses the same rule."""
     if posixpath.basename(resolved) == "mise":
         return "mise"
-    return "shims" if posixpath.basename(posixpath.dirname(found)) == "shims" else None
+    shims = posixpath.dirname(found)
+    is_asdf = posixpath.basename(shims) == "shims" and posixpath.dirname(shims) == posixpath.normpath(asdf_dir)
+    return "shims" if is_asdf else None
 
 
-def uv_shim_row(found: str | None, resolved: str | None) -> dict:
+def uv_shim_row(found: str | None, resolved: str | None, asdf_dir: str) -> dict:
     """Whether `uv` on PATH is a version-manager shim (mise, asdf). Run under another HOME a shim tries to install uv
     and can fail on the network. Advisory: the warning never fails the doctor. `resolved` is the symlink-free path."""
     if found is None:
         return {"check": UV_SHIM, "ok": True, "detail": "uv not on PATH"}
-    if shim_kind(found, found if resolved is None else resolved) is None:
+    if shim_kind(found, found if resolved is None else resolved, asdf_dir) is None:
         return {"check": UV_SHIM, "ok": True, "detail": f"{found} is a real binary"}
     return _home_warn_row(
         UV_SHIM,
