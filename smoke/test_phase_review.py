@@ -173,7 +173,6 @@ QUEUE_REVIEW = (
 )
 LEASED = ("UPDATE phase_queue SET state = 'claimed', claimed_by = 'other-worker', claim_epoch = 1, attempts = 1, "
           "lease_until = '2099-01-01T00:00:00Z' WHERE initiative = %s AND phase = %s")
-FINISHED = "UPDATE phase_queue SET state = 'finished', outcome = 'approved' WHERE initiative = %s AND phase = %s"
 UNMEETABLE = "UPDATE phase_queue SET requires_json = '[\"os:none\"]' WHERE initiative = %s AND phase = %s"
 
 
@@ -183,9 +182,10 @@ def _review_claim(sandbox) -> tuple:
                                  "phase = 'initiative'", args=(INITIATIVE,))[0][0])
 
 
-def test_the_initiative_review_is_claimed_by_a_real_worker_only_once_the_fix_phase_has_finished(lane_machine):
+def test_the_initiative_review_is_not_claimed_by_a_real_worker_while_the_fix_phase_is_open(lane_machine):
     """The claim hold on the real path: `cox worker once` claims through `store_phases.claim_next`. The fix row asks for
-    a capability no worker has, so it never runs; only its state changes, which is what holds the review."""
+    a capability no worker has, so it never runs; only its state changes, which is what holds the review. The claim
+    once the fix has finished is the store test's."""
     sandbox, _, name, env, _, _ = lane_machine
     where = (INITIATIVE, PHASE)
     _owner(sandbox, QUEUE_REVIEW, args=where)
@@ -196,12 +196,6 @@ def test_the_initiative_review_is_claimed_by_a_real_worker_only_once_the_fix_pha
         out = Worker(sandbox, env, "once", "--name", name).finished(timeout=120)
         assert f"{name} claimed" not in out, (held, out)
         assert _review_claim(sandbox) == ("ready", "", 0), (held, out)
-
-    _owner(sandbox, FINISHED, args=where)
-    worker = Worker(sandbox, env, "once", "--name", name)
-    worker.proc.wait(timeout=420)  # the review lane that follows the claim is not under test, only the claim
-    assert f"{name} claimed {INITIATIVE}/initiative" in worker.said(), worker.said()
-    assert _review_claim(sandbox)[2] == 1, worker.said()
 
 
 def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_with_the_lanes_own_clone(lane_machine):

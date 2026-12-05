@@ -162,8 +162,7 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             (requires, change.get("band", 1), change.get("seq", 0), change.get("repo") or "", now, by, initiative, phase),
         ) == 1
     if op == "reopen":
-        held = phase == phase_pick.REVIEW_PHASE and phase_pick.review_held(
-            {"phase": phase}, _siblings_of(conn, [str(initiative)]))
+        held = phase_pick.review_held({"phase": phase, "initiative": initiative}, _siblings_of(conn, [str(initiative)]))
         reopened = "waiting" if held else "ready"
 
         def reopen_from(state: str) -> bool:

@@ -346,17 +346,16 @@ def exhausted(row: Row, now: str, max_attempts: int = MAX_ATTEMPTS) -> bool:
 
 
 REVIEW_PHASE = "initiative"  # the initiative review's row: it waits behind the initiative's other open rows
-_HOLDING = frozenset({"ready", "claimed", "in_progress", "built"})
+_HOLDING = frozenset({"ready", "claimed", "built"})
 
 
 def review_held(row: Row, siblings: Sequence[Row]) -> bool:
-    """The initiative review's row (`REVIEW_PHASE`) waits while a sibling of its initiative, which the caller passes, is
-    `ready`, `claimed`, `in_progress` or `built`, or `approved` and not merged. Any other row and any other state holds
-    nothing, so a quarantined fix cannot deadlock the review."""
+    """The initiative review's row (`REVIEW_PHASE`) waits while another phase of its initiative in `siblings` is `ready`,
+    `claimed` or `built`. Any other row and any other state holds nothing, so a quarantined fix cannot deadlock it."""
     if row.get("phase") != REVIEW_PHASE:
         return False
     return any(
-        s.get("phase") != REVIEW_PHASE and (s.get("state") in _HOLDING or (s.get("state") == "approved" and not s.get("merged")))
+        s.get("initiative") == row.get("initiative") and s.get("phase") != REVIEW_PHASE and s.get("state") in _HOLDING
         for s in siblings
     )
 
@@ -380,7 +379,7 @@ def choices(rows: Sequence[Row], capabilities: Collection[str], free: int, now: 
     return [
         r for r in sorted(rows, key=_order)
         if claimable(r, now) and meets(_requires(r), capabilities)
-        and not review_held(r, [s for s in siblings if s.get("initiative") == r.get("initiative")])
+        and not review_held(r, siblings)
     ]
 
 
