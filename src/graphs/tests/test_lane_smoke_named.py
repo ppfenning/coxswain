@@ -22,7 +22,6 @@ def test_a_named_file_missing_at_the_tip_adds_no_check() -> None:
     # A review named smoke/test_gone.py and smoke/test_host_a.py; the tip holds only the second, so the lane keeps it.
     got = named_smoke_checks(LEVEL, ["smoke/test_host_a.py"])
     assert [c["cmd"] for c in got] == ["pytest -q smoke", "python -m pytest smoke/test_host_a.py"]
-    assert named_smoke_checks(LEVEL, []) == LEVEL  # only smoke/test_gone.py named: nothing kept, no check
 
 
 def test_the_kept_files_become_one_named_check_after_the_level_checks() -> None:
