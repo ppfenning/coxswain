@@ -8,7 +8,9 @@ The machine is `test_phase_lane.py`'s (`lane_machine`): three tasks t1, t2 and t
 adding `notes/<task>.txt`. The cases share it two to a test, since each run of the machine costs about a minute:
 - a duplicated helper revised away in round 1, approved in round 2; then a task added to the approved phase, which the
   chair reopens, and whose new episode is reviewed afresh and quarantined in its first round for missing the goal;
-- reviewers that always revise, stopped after round 3 with the revision budget spent.
+- reviewers that always revise, stopped after round 3 with the revision budget spent;
+- an initiative-review row queued beside the phase row, which a real `cox worker once` leaves unclaimed while the phase
+  row is ready or claimed and claims once it is finished.
 """
 
 from __future__ import annotations
@@ -160,6 +162,46 @@ def test_a_duplicated_helper_is_revised_away_and_a_reopened_phase_is_reviewed_af
     assert tasks["t4"][2] == {"cause": "review", "reason": reason, "run": row["run_id"]}, tasks
     assert _row(sandbox)["state"] == "finished"  # not reopened while its task waited for the quarantine
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
+
+
+QUEUE_REVIEW = (
+    "INSERT INTO phase_queue (initiative, phase, kind, repo, base_ref, branch, requires_json, state, outcome, reason, "
+    "band, seq, budget_usd, queued_at, ready_at, claimed_by, claim_epoch, run_id, claimed_at, heartbeat_at, "
+    "lease_until, attempts, updated_at, updated_by) SELECT initiative, 'initiative', 'initiative_review', repo, "
+    "base_ref, branch, requires_json, 'ready', '', '', band, seq, budget_usd, queued_at, ready_at, '', 0, '', '', '', "
+    "'', 0, updated_at, updated_by FROM phase_queue WHERE initiative = %s AND phase = %s"
+)
+LEASED = ("UPDATE phase_queue SET state = 'claimed', claimed_by = 'other-worker', claim_epoch = 1, attempts = 1, "
+          "lease_until = '2099-01-01T00:00:00Z' WHERE initiative = %s AND phase = %s")
+FINISHED = "UPDATE phase_queue SET state = 'finished', outcome = 'approved' WHERE initiative = %s AND phase = %s"
+UNMEETABLE = "UPDATE phase_queue SET requires_json = '[\"os:none\"]' WHERE initiative = %s AND phase = %s"
+
+
+def _review_claim(sandbox) -> tuple:
+    """The initiative review's row: its state, who holds it and its claim epoch."""
+    return tuple(_owner(sandbox, "SELECT state, claimed_by, claim_epoch FROM phase_queue WHERE initiative = %s AND "
+                                 "phase = 'initiative'", args=(INITIATIVE,))[0][0])
+
+
+def test_the_initiative_review_is_claimed_by_a_real_worker_only_once_the_fix_phase_has_finished(lane_machine):
+    """The claim hold on the real path: `cox worker once` claims through `store_phases.claim_next`. The fix row asks for
+    a capability no worker has, so it never runs; only its state changes, which is what holds the review."""
+    sandbox, _, name, env, _, _ = lane_machine
+    where = (INITIATIVE, PHASE)
+    _owner(sandbox, QUEUE_REVIEW, args=where)
+    _owner(sandbox, UNMEETABLE, args=where)
+    for held, change in (("ready", None), ("claimed", LEASED)):
+        if change:
+            _owner(sandbox, change, args=where)
+        out = Worker(sandbox, env, "once", "--name", name).finished(timeout=120)
+        assert f"{name} claimed" not in out, (held, out)
+        assert _review_claim(sandbox) == ("ready", "", 0), (held, out)
+
+    _owner(sandbox, FINISHED, args=where)
+    worker = Worker(sandbox, env, "once", "--name", name)
+    worker.proc.wait(timeout=420)  # the review lane that follows the claim is not under test, only the claim
+    assert f"{name} claimed {INITIATIVE}/initiative" in worker.said(), worker.said()
+    assert _review_claim(sandbox)[2] == 1, worker.said()
 
 
 def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_with_the_lanes_own_clone(lane_machine):

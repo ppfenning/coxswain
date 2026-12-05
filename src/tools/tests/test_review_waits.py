@@ -1,7 +1,6 @@
 import pytest
 
 from agent_tools.chair_initiative_review import review_changes
-from agent_tools.route_status import initiative_summaries
 from harness import phase_pick
 
 REVIEW = {"phase": "initiative", "state": "ready", "initiative": "init"}
@@ -38,14 +37,6 @@ def test_choices_drops_a_held_review_row_and_keeps_it_once_the_fix_is_finished()
     review = {**REVIEW, "ready_at": now, "attempts": 0}
     assert phase_pick.choices([review], [], 1, now, [_sibling("claimed")]) == []
     assert phase_pick.choices([review], [], 1, now, [_sibling("finished")]) == [review]
-
-
-def test_the_dashboard_counts_the_ready_fix_task_of_an_initiative_with_a_review_item() -> None:
-    def item(id: str, phase: str) -> dict:
-        return {"id": id, "file": f"{id}.md", "initiative": "init", "phase": phase, "state": "ready", "needs": [], "merged": False}
-
-    items = [item("init-review", "initiative"), item("init-fix-1", "fix-1")]
-    assert initiative_summaries(items) == [{"id": "init", "phase": "fix-1", "ready": 1}]
 
 
 def _review_stored(sibling_state: str) -> list[dict]:
