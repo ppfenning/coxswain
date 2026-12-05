@@ -237,8 +237,9 @@ def test_a_smoke_file_a_review_names_that_fails_reaches_the_next_review_as_a_fai
     run_id = _row(sandbox)["run_id"]
     assert "finished approved: the phase review approved it in round 2" in out, (out, _run_log(sandbox, run_id))
     assert _phase_steps(sandbox, run_id) == ["phase/smoke/1", "phase/review/1", "phase/smoke/2", "phase/review/2"]
-    ok, result = _owner(sandbox, "SELECT ok, result_json FROM step_results WHERE run_id = %s AND step = %s",
-                        args=(run_id, "phase/smoke/2"))[0][0]
+    ok, verdict, result = _owner(sandbox, "SELECT ok, verdict, result_json FROM step_results WHERE run_id = %s AND step = %s",
+                                 args=(run_id, "phase/smoke/2"))[0][0]
+    assert verdict == "failed", verdict
     assert ok and result["cmds"] == ["python -m pytest smoke/test_named.py"] and result["reusable"] is False, result
     assert [(c["name"], c["passed"]) for c in result["checks"]] == [("named-smoke", False)], result
 

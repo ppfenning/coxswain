@@ -73,10 +73,13 @@ def named_smoke_checks(level_checks: Sequence[Mapping[str, object]], files: Sequ
 
 
 def gated(results: Sequence[Mapping[str, object]]) -> Smoke:
-    """The smoke the lane gates on: `outcome` of the level checks of `results` only. A failed `named-smoke` check does
-    not fail it, so the review reads it as a failed check in the row; it only makes a pass not reusable."""
+    """The smoke the lane gates on: the level checks decide `ok`. A failed `named-smoke` check never fails it and makes
+    a pass not reusable; it sets the verdict (`passed` or `failed`, never `none`) only when no level check ran."""
     smoke = outcome([r for r in results if r.get("name") != NAMED_CHECK])
-    return replace(smoke, reusable=False) if named_failed(results) else smoke
+    failed = named_failed(results)
+    if smoke.verdict == "none" and any(r.get("name") == NAMED_CHECK for r in results):
+        return Smoke(True, "failed" if failed else "passed")
+    return replace(smoke, reusable=False) if failed else smoke
 
 
 def named_failed(results: Sequence[Mapping[str, object]]) -> bool:
