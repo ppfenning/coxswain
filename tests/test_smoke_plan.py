@@ -729,3 +729,11 @@ def test_the_git_only_lists_cover_the_four_behaviours_once_each():
     assert {"push after merge", "re-merge", "roll-up", "resume from task commits"} <= set(named)
     assert all(plan.split_node_id(node)[0].startswith("smoke/") for nodes in named.values() for node in nodes)
 
+
+def test_the_which_argv_asks_mise_or_asdf_for_the_tool():
+    assert plan.manager_which_argv("mise", "uv") == ["mise", "which", "uv"]
+
+
+def test_no_manager_or_a_generic_shim_gets_no_argv():
+    assert plan.manager_which_argv("shim", "uv") == []
+    assert plan.manager_which_argv(None, "uv") == []

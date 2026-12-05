@@ -46,13 +46,12 @@ tree_imports.use_this_tree(ROOT)
 # One reader of a Forgejo branch answer, shared with the code under test: the forge's own parser, imported from this
 # tree (not from whatever checkout the runner's venv installed), since the fixtures poll the same endpoint it does.
 from agent_tools.forge_forgejo import parse_branch_tip  # noqa: E402
+from agent_tools.lane_prereqs import shim_manager  # noqa: E402
 
 # The harness backs a store up with `pg_dump` before it migrates one that holds something (`harness.store_migrate`,
 # `should_back_up`); a fresh smoke database is not backed up, but test_store_backup_pg_dump.py migrates one that is.
 # Linux has pg_dump in /usr/bin; Homebrew puts it under /opt/homebrew, off the minimal PATH, so the folder the
 # caller's PATH finds it in is added after the system's, and nothing else from that PATH comes with it.
-PG_DUMP = shutil.which("pg_dump")
-SYSTEM_PATH = plan.system_path_with("/usr/local/bin:/usr/bin:/bin", str(Path(PG_DUMP).parent) if PG_DUMP else None)
 READY_TIMEOUT_S = 120
 # Every command the fixtures run is bounded: a hung git, docker or uv fails the test that waited on it.
 COMMAND_TIMEOUT_S = 600
@@ -74,6 +73,27 @@ def _must(argv: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
     if done.returncode != 0:
         raise RuntimeError(f"{argv[:4]} exited {done.returncode}: {done.stderr.strip() or done.stdout.strip()}")
     return done
+
+
+def _real_tool(tool: str) -> str | None:
+    """The real binary of `tool` on this process's PATH. A mise or asdf shim finds no install once HOME is redirected, so
+    the manager is asked for the binary here, in the caller's own environment; a failed query keeps the found path."""
+    found = shutil.which(tool)
+    if found is None:
+        return None
+    argv = plan.manager_which_argv(shim_manager(found, str(Path(found).resolve()), tool), tool)
+    if not argv:
+        return found
+    try:
+        asked = _run(argv, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return found
+    real = Path(asked.stdout.strip())
+    return str(real) if asked.returncode == 0 and real.is_absolute() and real.is_file() else found
+
+
+PG_DUMP = _real_tool("pg_dump")
+SYSTEM_PATH = plan.system_path_with("/usr/local/bin:/usr/bin:/bin", str(Path(PG_DUMP).parent) if PG_DUMP else None)
 
 
 def _unavailable(decision: plan.Skip | plan.Fail) -> None:
@@ -141,7 +161,7 @@ _SITE_PROBE = ("import sysconfig, agent_tools, harness, core; "
 
 
 def _install(tmp_path_factory: pytest.TempPathFactory, name: str, extras: str) -> Install:
-    uv = shutil.which("uv")
+    uv = _real_tool("uv")
     if uv is None:
         _unavailable(plan.unavailable("no uv on PATH to install cox from this tree", required=_required()))
     root = tmp_path_factory.mktemp(name)
@@ -204,7 +224,7 @@ def postgres() -> Iterator[str]:
     """The URL of the session's Postgres server: the one `COX_SMOKE_POSTGRES_URL` names, else a container started here
     and removed at the end of the session. The warm server's URL (`plan.WARM_URL`) falling silent falls back to a
     container; any other URL that does not answer fails the run (`plan.postgres_source`)."""
-    docker = shutil.which("docker")
+    docker = _real_tool("docker")
     url = os.environ.get(plan.URL_ENV)
     broken_ok = plan.is_required(os.environ.get(plan.BROKEN_DOCKER_OK_ENV))
     reachable = bool(url) and plan.loopback_refusal(url) is None and _answers(url)
@@ -444,7 +464,7 @@ def sandbox(tmp_path: Path, install: Install, store_url: str) -> Sandbox:
         encoding="utf-8",
     )
     (home / ".gitconfig").write_text(plan.gitconfig_text(), encoding="utf-8")
-    git = shutil.which("git")
+    git = _real_tool("git")
     if git is None:
         _unavailable(plan.unavailable("no git on PATH", required=_required()))
     # git's own folder too, for a host whose git is not under SYSTEM_PATH (a Homebrew prefix, say)
@@ -677,7 +697,7 @@ def _pull(image: str) -> None:
 @pytest.fixture(scope="session")
 def forge() -> Iterator[Forge]:
     """A Forgejo container on a loopback port, with one admin user and a token, removed at the end of the session."""
-    docker = shutil.which("docker")
+    docker = _real_tool("docker")
     broken_ok = plan.is_required(os.environ.get(plan.BROKEN_DOCKER_OK_ENV))
     decision = plan.forge_source(docker, _docker_ok(docker), required=_required(), broken_docker_ok=broken_ok)
     if isinstance(decision, plan.Skip | plan.Fail):
@@ -873,7 +893,7 @@ def _edge_origin(forge: Forge, tmp_path_factory: pytest.TempPathFactory, label: 
     """This tree as one commit on the forge, and one commit more that writes `newer_files` (path: text). CI is
     reported green on both, through commit statuses, as Forgejo Actions would."""
     work = tmp_path_factory.mktemp(label)
-    git_bin = shutil.which("git")
+    git_bin = _real_tool("git")
     if git_bin is None:
         _unavailable(plan.unavailable("no git on PATH", required=_required()))
     env = _clean_env(work / "home", [str(Path(git_bin).parent)])
@@ -914,7 +934,7 @@ def edge_origin_additive(forge: Forge, tmp_path_factory: pytest.TempPathFactory)
 @pytest.fixture(scope="session")
 def uv_shared() -> dict[str, str]:
     """The caller's uv cache and interpreter folders, which a sandboxed uv reads through (`plan.uv_env`)."""
-    uv = shutil.which("uv")
+    uv = _real_tool("uv")
     if uv is None:
         _unavailable(plan.unavailable("no uv on PATH", required=_required()))
     return plan.uv_env(_must([uv, "cache", "dir"]).stdout.strip(), _must([uv, "python", "dir"]).stdout.strip())
@@ -957,7 +977,8 @@ def edge_machine_additive(forge_sandbox: Sandbox, forge: Forge, edge_origin_addi
 def _edge_machine(forge_sandbox: Sandbox, forge: Forge, edge_origin: EdgeOrigin, uv_shared: dict[str, str]) -> EdgeMachine:
     home = forge_sandbox.home
     # The uv tool's bin first, so `cox` is the checkout's own, and uv's folder, since the upgrade runs uv as a machine would
-    uv_bin = str(Path(shutil.which("uv") or "uv").parent)
+    uv = _real_tool("uv") or "uv"
+    uv_bin = str(Path(uv).parent)
     env = {**forge_sandbox.env, **uv_shared, "PATH": f"{home / '.local' / 'bin'}:{forge_sandbox.env['PATH']}:{uv_bin}"}
     sandbox = replace(forge_sandbox, env=env)
     checkout = home / ".local" / "share" / "coxswain" / "installs" / "coxswain"
@@ -969,7 +990,7 @@ def _edge_machine(forge_sandbox: Sandbox, forge: Forge, edge_origin: EdgeOrigin,
     # What `cox setup install` runs to lay the checkout down, asked of the installed code rather than restated here.
     sync = sandbox.python_json("import json; from agent_tools import setup_install as s; print(json.dumps(list(s.SYNC_ARGV)))")
     _must([*sync], env=env, cwd=checkout)
-    _must(["uv", "tool", "install", "--force", "--quiet", "--editable", f"{checkout}[postgres]"], env=env, cwd=home)
+    _must([uv, "tool", "install", "--force", "--quiet", "--editable", f"{checkout}[postgres]"], env=env, cwd=home)
     config = home / ".config" / "agent-tools"
     (config / "profile.yaml").write_text(
         plan.routing_profile_text(team="smoke", workspace=str(sandbox.workspace), harness_dir=str(checkout / "src" / "graphs"),
@@ -1007,7 +1028,7 @@ def _until_ok(argv: list[str], what: str) -> subprocess.CompletedProcess[str]:
 def object_store(tmp_path_factory: pytest.TempPathFactory) -> Iterator[ObjectStore]:
     """A single-node Garage container on a loopback port, with one bucket and one key, removed at the end of the
     session. The key is chosen here and imported, so no command output the fixture reads carries the secret."""
-    docker = shutil.which("docker")
+    docker = _real_tool("docker")
     broken_ok = plan.is_required(os.environ.get(plan.BROKEN_DOCKER_OK_ENV))
     decision = plan.container_source("the sandbox object store", docker, _docker_ok(docker), required=_required(),
                                      broken_docker_ok=broken_ok)
