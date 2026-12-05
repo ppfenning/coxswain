@@ -334,7 +334,6 @@ def test_a_task_with_no_failed_step_row_falls_back_to_its_attempt_and_a_harness_
     said = [{"task_id": "t2", "reason": reason}]
     facts = worker.lane_facts(rows, rolled, "p1", None, [], "r2", attempt_rows=said)
     assert facts.failures == {"t2": reason}
-    assert facts.faulted == ("t2",)
     verdict = worker.lane_verdict(_claim(), facts)
     assert (verdict.kind, verdict.refund) == ("retry", True)
     assert f"tasks not rolled up: t2 ({reason})" in verdict.reason

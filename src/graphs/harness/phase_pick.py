@@ -511,7 +511,7 @@ def _not_rolled_up(missing: Sequence[str], failures: Mapping[str, str]) -> str:
 def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round: tuple[int, str] | None, attempts: int,
                  max_attempts: int = MAX_ATTEMPTS, *, smoke: SmokeSeen | None, reason: str = "",
                  revision: str = "", failures: Mapping[str, str] | None = None,
-                 faulted: Collection[str] = (), refunds: int = 0) -> Verdict:
+                 refunds: int = 0) -> Verdict:
     """The ack or nack for a phase whose lane ended, from what the store holds for it: the phase's tasks (dropped ones
     left out), the tasks whose roll-up put a commit on the phase branch, its last review round and that round's
     `reason`, and the phase smoke the ended lane wrote, or None when it wrote none (`lane_smoke`).
@@ -527,7 +527,7 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     claim, so a loop that never finishes is bounded; nothing is parked, since the lane reviews its own phase. A last
     round of `revise` whose revision task did not roll up says why (`revision`, `revision_failure`'s), ahead of the
     smoke: the smoke that stood before that round says nothing of why the lane ended. Tasks left name their `failures`;
-    a retry whose tasks are all `faulted` is refunded, up to `LOST_REFUNDS` times.
+    a retry whose tasks all failed by `harness_faulted` is refunded, up to `LOST_REFUNDS` times.
 
     No failed smoke is quarantined: the chair reopens a quarantined phase whose tasks are still ready, which would
     run the same smoke on the same tip without bound; `failed` stays finished, for the operator."""
@@ -554,6 +554,7 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
         why = smoke.reason if smoke is not None else "every task rolled up, but the lane ended before the phase smoke ran"
     else:
         why = _not_rolled_up(missing, failures or {}) if tasks else "the phase has no tasks in the store"
+        faulted = harness_faulted(failures or {})
         if missing and refunds < LOST_REFUNDS and set(missing) <= set(faulted):
             return refusal(with_refunds(why, refunds + 1), attempts)
     if attempts >= max_attempts:

@@ -140,15 +140,14 @@ def test_an_attempt_failure_is_the_first_line_of_the_latest_reason():
 
 def test_a_phase_whose_tasks_left_all_failed_by_the_harness_refunds_its_attempt_up_to_the_cap():
     fault = {"t2": "build failed: harness fault: check 'lint' could not run"}
-    faulted = phase_pick.harness_faulted(fault)
-    assert faulted == ("t2",)
-    first = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault, faulted=faulted)
+    assert phase_pick.harness_faulted(fault) == ("t2",)
+    first = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault)
     assert (first.kind, first.refund) == ("retry", True)
     assert phase_pick.refunds_of(first.reason)[0] == 1 and "tasks not rolled up: t2 (build failed: harness" in first.reason
-    capped = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault, faulted=faulted,
+    capped = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault,
                                      refunds=phase_pick.LOST_REFUNDS)
     assert (capped.kind, capped.refund) == ("retry", False)
-    mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None, failures=fault, faulted=faulted)
+    mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None, failures=fault)
     assert mixed.refund is False
 
 
