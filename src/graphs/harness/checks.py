@@ -32,7 +32,6 @@ from harness.worktree import linked_venv_bin, shared_venv_env
 
 __all__ = [
     "DEFAULT_CHECK_TIMEOUT_S",
-    "HARNESS_FAULT_PREFIX",
     "LEVELS",
     "NEW_MODEL_ONLY",
     "TOUCHED_ONLY",

@@ -8,6 +8,9 @@ the worker's own lane-end wiring (`worker_ports.build`).
 
 from __future__ import annotations
 
+import pytest
+
+from runner.scripted import TREE
 from smoke import test_phase_lane as lanes
 
 Worker, _answers, _row = lanes.Worker, lanes._answers, lanes._row
@@ -43,3 +46,18 @@ def test_a_phase_whose_task_check_timed_out_goes_back_ready_with_its_attempt_ref
     fault = f"t1 (checks failed: harness fault: check '{HANG}' timed out after 2s); t3"
     assert row["reason"] == f"tasks not rolled up: {fault} [lost lanes refunded: 1]", (row, out)
     assert (row["state"], row["attempts"]) == ("ready", 0), row
+
+
+@pytest.mark.parametrize("lane_machine", [(("t1", ""),)], indirect=True)
+def test_a_single_task_phase_whose_build_changed_nothing_spends_its_attempt_and_says_patch_empty(lane_machine):
+    """The cause of two of the four phases that failed on "tasks not rolled up" (p1-b and stick, 2026-12-02): every
+    run's build row of the one task was `{"error": "node 'build' patch_empty: ..."}`. A build that changed nothing is
+    the task's outcome, not a harness fault, so the claim spends its attempt, and the reason now says why."""
+    sandbox, _repo, name, env, _init_sha, launchable = lane_machine
+    empty = {"patch": "", "summary": "nothing to change", "files_touched": [], "commands_run": []}
+    launchable.scripted({**_answers({}), "build@t1": empty, TREE: True})  # built in its tree, as Claude Code builds
+    out = Worker(sandbox, env, "once", "--name", name).finished()
+
+    row = _row(sandbox)
+    assert row["reason"].startswith("tasks not rolled up: t1 (build failed: node 'build' patch_empty: "), (row, out)
+    assert (row["state"], row["attempts"]) == ("ready", 1), row

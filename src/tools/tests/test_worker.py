@@ -6,7 +6,7 @@ import pytest
 from agent_tools import machine_refusal, worker, worker_cli, worker_ports
 from harness import phase_pick
 from harness.epic_batch import surviving_branch_reason
-from harness.fault_text import MERGE_ADDED_NOTHING
+from harness.fault_text import MERGE_NOT_ATTEMPTED
 
 NOW = "2026-11-20T10:00:00Z"
 
@@ -330,13 +330,26 @@ def test_a_task_no_run_rolled_up_carries_its_last_failure_of_the_ended_run_into_
 def test_a_task_with_no_failed_step_row_falls_back_to_its_attempt_and_a_harness_fault_is_refunded():
     rows = [{"kind": "task", "task_id": t, "phase": "p1", "state": "ready"} for t in ("t1", "t2")]
     rolled = [{"phase": "p1", "task_id": "t1"}]
-    reason = surviving_branch_reason(MERGE_ADDED_NOTHING)
+    reason = surviving_branch_reason(MERGE_NOT_ATTEMPTED)
     said = [{"task_id": "t2", "reason": reason}]
     facts = worker.lane_facts(rows, rolled, "p1", None, [], "r2", attempt_rows=said)
     assert facts.failures == {"t2": reason}
     verdict = worker.lane_verdict(_claim(), facts)
     assert (verdict.kind, verdict.refund) == ("retry", True)
     assert f"tasks not rolled up: t2 ({reason})" in verdict.reason
+
+
+def test_the_tasks_waiting_on_a_harness_faulted_task_are_read_from_their_needs_and_only_they_waive_the_refund():
+    rows = [{"kind": "task", "task_id": "t1", "phase": "p1", "state": "ready"},
+            {"kind": "task", "task_id": "t2", "phase": "p1", "state": "ready", "needs": ["t1"]},
+            {"kind": "task", "task_id": "t3", "phase": "p1", "state": "ready"}]
+    ran = [{"task_id": "t1", "kind": "checks", "ok": 0, "verdict": "failed",
+            "result_json": {"error": "harness fault: check 'x' timed out after 2s"}}]
+    facts = worker.lane_facts(rows, [{"phase": "p1", "task_id": "t3"}], "p1", None, [], "r2", run_rows=ran)
+    assert facts.waiting == ("t2",)
+    assert worker.lane_verdict(_claim(), facts).refund is True
+    unrelated = worker.lane_facts(rows, [], "p1", None, [], "r2", run_rows=ran)  # t3 never ran and needs nothing
+    assert unrelated.waiting == ("t2",) and worker.lane_verdict(_claim(), unrelated).refund is False
 
 
 def _smoke(run: str, ok: int, sha: str = "a1", reason: str = "", fault: bool = False) -> dict[str, object]:

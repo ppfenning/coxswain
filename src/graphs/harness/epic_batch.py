@@ -39,7 +39,6 @@ from harness.fault_text import (
     MERGE_NOT_ATTEMPTED,
     MERGE_REFUSED,
     MERGE_STAGE_REASON,
-    MERGE_STAGE_WHYS,
     SURVIVING_BRANCH_CAUSE,
 )
 from harness.resume import load_result
@@ -55,8 +54,10 @@ def item_path(item: Mapping[str, object] | None) -> str | None:
 
 
 def surviving_branch_reason(why: str) -> str:
-    """The quarantine reason for work off a surviving branch; a merge-stage `why` is tagged as the harness's fault."""
-    if why in MERGE_STAGE_WHYS:
+    """The quarantine reason for work off a surviving branch. Only a merge that never ran is tagged as the harness's
+    fault: a refused merge (`MERGE_REFUSED`, a conflict) or one that added nothing (`MERGE_ADDED_NOTHING`, the work is
+    already on the branch) is the task's outcome, and spends its attempt."""
+    if why == MERGE_NOT_ATTEMPTED:
         return f"{MERGE_STAGE_REASON} {why}"
     return f"work not on a surviving branch: {why}"
 
@@ -111,7 +112,7 @@ def quarantine_task(
 
     A failure seen while the run is terminating is the operator's kill, not the task's: nothing is recorded and the task stays ready.
 
-    A merge into the phase branch that was refused or added nothing (`MERGE_STAGE_REASON`) is the harness's fault, not the task's: no quarantine is recorded and the task stays ready. An `infra` attempt row is still written so the phase verdict can read the fault text.
+    A merge into the phase branch that was never attempted (`MERGE_STAGE_REASON`) is the harness's fault, not the task's: no quarantine is recorded and the task stays ready. An `infra` attempt row is still written so the phase verdict can read the fault text.
 
     `cause`, a (cause, cause_why) the caller already knows, replaces that judgment.
     `rescue_task` passes it for `rescue_failed`, whose cause a rule fixed.
@@ -126,7 +127,7 @@ def quarantine_task(
         # Wrong belief: a failure seen after SIGTERM is a failed build. It is the kill, so it is no attempt and the task stays ready.
         return {"id": task, "phase": phase, "grain": "task", "reason": f"run terminated by signal; not recorded: {reason}", "kind": "no_work"}
     if reason.startswith(MERGE_STAGE_REASON):
-        # Wrong belief: a refused or empty merge is a failed attempt. It is the harness's fault, so no quarantine is recorded:
+        # Wrong belief: a merge that never ran is a failed attempt. It is the harness's fault, so no quarantine is recorded:
         # the `infra` row is written only so the phase verdict can read the fault text and refund on it.
         if ctx.store is not None:
             _store_attempt(ctx, ctx.store, phase, task, "infra", reason, utc_now(), SURVIVING_BRANCH_CAUSE)

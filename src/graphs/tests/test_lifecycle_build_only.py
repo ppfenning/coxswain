@@ -147,11 +147,24 @@ def test_a_phase_whose_tasks_left_all_failed_by_the_harness_refunds_its_attempt_
     capped = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault,
                                      refunds=phase_pick.LOST_REFUNDS)
     assert (capped.kind, capped.refund) == ("retry", False)
-    # A task left with no failure of its own (one that needed t2) does not block the refund; a builder's failure does.
-    assert phase_pick.lane_verdict(["t1", "t2", "t3"], ["t1"], None, 1, smoke=None, failures=fault).refund is True
     mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None,
                                     failures={**fault, "t1": "build failed: patch_empty: x"})
     assert mixed.refund is False
+
+
+def test_a_fault_is_the_text_after_the_step_lead_starting_with_the_prefix_never_the_prefix_quoted_later():
+    quoted = {"t2": "checks failed: FAILED tests/test_x.py::test_y - assert 'harness fault: x' == ''"}
+    assert phase_pick.harness_faulted(quoted) == ()
+    assert phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 1, smoke=None, failures=quoted).refund is False
+    assert phase_pick.harness_faulted({"t2": "harness fault: work not on a surviving branch: x"}) == ("t2",)
+
+
+def test_a_task_left_with_no_failure_waives_the_refund_check_only_when_it_was_waiting_on_a_faulted_task():
+    fault = {"t2": "build failed: harness fault: check 'lint' could not run"}
+    waited = phase_pick.lane_verdict(["t1", "t2", "t3"], ["t1"], None, 1, smoke=None, failures=fault, waiting=["t3"])
+    assert (waited.kind, waited.refund) == ("retry", True)
+    unsaid = phase_pick.lane_verdict(["t1", "t2", "t3"], ["t1"], None, 1, smoke=None, failures=fault)
+    assert (unsaid.kind, unsaid.refund) == ("retry", False)
 
 
 def test_a_task_failure_is_its_last_failed_step_trimmed_or_nothing():

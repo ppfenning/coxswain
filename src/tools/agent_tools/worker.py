@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from agent_tools import lane_prereqs, machine_refusal
-from harness import initiative_review, phase_pick
+from harness import initiative_review, lane_plan, phase_pick
 
 if TYPE_CHECKING:
     from harness.store_phases import Claim
@@ -164,6 +164,7 @@ class LaneFacts:
     checked: bool = False  # whether a check of that lane read its lease before the loss (the lost mark says)
     revision: str = ""  # why a last `revise` round's revision task did not roll up (`phase_pick.revision_failure`)
     failures: Mapping[str, str] = field(default_factory=dict)  # task -> its last failure in the ended run, if not rolled up
+    waiting: tuple[str, ...] = ()  # tasks left that need, directly or through others, a task the harness faulted
 
 
 def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
@@ -185,7 +186,7 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     else:
         found = phase_pick.lane_verdict(facts.tasks, facts.rolled_up, facts.last_round, attempts,
                                         smoke=facts.smoke, reason=facts.reason, revision=facts.revision,
-                                        failures=facts.failures, refunds=refunds)
+                                        failures=facts.failures, refunds=refunds, waiting=facts.waiting)
     if not facts.lost or found.kind != "retry":
         return found
     if refund:
@@ -224,7 +225,8 @@ def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapp
     of `revise` names its revision task (`revision_task`), whose step rows of the ended run (`revision_rows`) say why
     it did not roll up, unless a roll-up of any run holds it. The ended run's task step rows (`run_rows`,
     `store_phases.run_task_rows`) say why each task no run rolled up failed (`phase_pick.task_failure`); a task with no
-    failed step row says it by its latest attempt of that run (`attempt_rows`, `store_phases.run_attempt_rows`)."""
+    failed step row says it by its latest attempt of that run (`attempt_rows`, `store_phases.run_attempt_rows`). The
+    tasks that need a harness-faulted one, by the rows' `needs` (`lane_plan.blocked`), are `waiting`."""
     tasks = sorted(str(r["task_id"]) for r in task_rows
                    if r.get("kind") == "task" and r.get("phase") == phase and r.get("state") != "dropped")
     rolled = sorted({str(r["task_id"]) for r in rollups if r.get("phase") == phase})
@@ -234,9 +236,18 @@ def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapp
             or phase_pick.attempt_failure([str(r.get("reason") or "") for r in attempt_rows if r.get("task_id") == t])
             for t in tasks if t not in rolled}
     failures = {t: why for t, why in said.items() if why}
+    dag = {str(r["task_id"]): _needs(r) for r in task_rows
+           if r.get("kind") == "task" and r.get("phase") == phase and r.get("state") != "dropped"}
+    waiting = lane_plan.blocked(dag, phase_pick.harness_faulted(failures))
     return LaneFacts(tuple(tasks), tuple(rolled), last_round, _smoke_of(own[-1], smokes) if own else None, reason,
                      revision=phase_pick.revision_failure(revision_rows) if pending else "",
-                     failures=failures)
+                     failures=failures, waiting=tuple(t for t in waiting if t not in rolled))
+
+
+def _needs(row: Mapping[str, object]) -> tuple[str, ...]:
+    """Pure. A work-item row's `needs`, as task ids; () when it has none."""
+    needs = row.get("needs")
+    return tuple(str(n) for n in needs) if isinstance(needs, list | tuple) else ()
 
 
 def _fault(row: Mapping[str, object]) -> bool:

@@ -495,9 +495,18 @@ def attempt_failure(reasons: Sequence[str]) -> str:
     return _cut(line)
 
 
+_STEP_FAILED = re.compile(r"[\w-]+ failed: ")  # `task_failure`'s `<kind> failed: ` lead
+
+
 def harness_faulted(failures: Mapping[str, str]) -> tuple[str, ...]:
-    """Pure. The tasks, sorted, whose last failure line says the harness faulted, not the task (`harness fault:`)."""
-    return tuple(sorted(t for t, why in failures.items() if HARNESS_FAULT_PREFIX in why))
+    """Pure. The tasks, sorted, whose last failure line, after any `<kind> failed: ` lead (`task_failure`), starts
+    with `HARNESS_FAULT_PREFIX`: the harness faulted, not the task. The prefix anywhere else in the line is the
+    task's own output quoting it, never a fault."""
+    def said(why: str) -> str:
+        lead = _STEP_FAILED.match(why)
+        return why[lead.end():] if lead else why
+
+    return tuple(sorted(t for t, why in failures.items() if said(why).startswith(HARNESS_FAULT_PREFIX)))
 
 
 def _not_rolled_up(missing: Sequence[str], failures: Mapping[str, str]) -> str:
@@ -511,7 +520,7 @@ def _not_rolled_up(missing: Sequence[str], failures: Mapping[str, str]) -> str:
 def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round: tuple[int, str] | None, attempts: int,
                  max_attempts: int = MAX_ATTEMPTS, *, smoke: SmokeSeen | None, reason: str = "",
                  revision: str = "", failures: Mapping[str, str] | None = None,
-                 refunds: int = 0) -> Verdict:
+                 refunds: int = 0, waiting: Collection[str] = ()) -> Verdict:
     """The ack or nack for a phase whose lane ended, from what the store holds for it: the phase's tasks (dropped ones
     left out), the tasks whose roll-up put a commit on the phase branch, its last review round and that round's
     `reason`, and the phase smoke the ended lane wrote, or None when it wrote none (`lane_smoke`).
@@ -527,7 +536,8 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     claim, so a loop that never finishes is bounded; nothing is parked, since the lane reviews its own phase. A last
     round of `revise` whose revision task did not roll up says why (`revision`, `revision_failure`'s), ahead of the
     smoke: the smoke that stood before that round says nothing of why the lane ended. Tasks left name their `failures`;
-    a retry whose tasks that failed all failed by `harness_faulted` is refunded, up to `LOST_REFUNDS` times.
+    a retry whose tasks left all failed by `harness_faulted`, or never started because they were `waiting` on such a
+    task, is refunded, up to `LOST_REFUNDS` times. Any other task left, with a failure or without one, spends it.
 
     No failed smoke is quarantined: the chair reopens a quarantined phase whose tasks are still ready, which would
     run the same smoke on the same tip without bound; `failed` stays finished, for the operator."""
@@ -554,10 +564,24 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
         why = smoke.reason if smoke is not None else "every task rolled up, but the lane ended before the phase smoke ran"
     else:
         why = _not_rolled_up(missing, failures or {}) if tasks else "the phase has no tasks in the store"
-        # A task with no failure of its own (one that needed a faulted task) neither earns nor blocks the refund.
-        said = {t for t in missing if (failures or {}).get(t, "").strip()}
-        faulted = said & set(harness_faulted(failures or {}))
-        if faulted and refunds < LOST_REFUNDS and said <= faulted:
+        # The four phases that once spent their attempts on "tasks not rolled up" (2026-12-02) were not harness
+        # faults, so they still spend them here. Their failing step rows, as the store holds them:
+        # - tests-that-redirect-home-also-clear-xdg-and-uv/p1-b, runs p1-b-1..3, task/...-drop-per-test-xdg-clearing-
+        #   in-install-cli-tests/build: ok 0, {"error": "node 'build' patch_empty: the scratch tree has no changes to
+        #   show for it"}
+        # - re-grounded-quarantine-sticks-the-chair-reopens/stick, runs stick-1..3, task/...-worker-reopen-force/build:
+        #   the same patch_empty row
+        # - approved-phase-that-adds-nothing-merges-as-a-no/unstick, run unstick-1, task/...-noop-phase-merge/handoff:
+        #   ok 0, incomplete, {"missing": ["No passing run of smoke/test_lander_noop_phase.py. ..."]}; runs unstick-2
+        #   and -3 end on a passing build row ("files_touched": []) and write no failing row at all
+        # - failed-phase-smoke-names-its-failing-tests-re/p1-named, runs p1-named-1..5, task/...-smoke-row-names-
+        #   failures/checks: ok 0, "FAILED tests/test_check_levels.py::test_this_repositorys_file_names_the_three_levels"
+        # None wrote an attempt row. The common cause of p1-b and stick is a build that needed no change; main settles
+        # it since #1372, not here. Only a line `harness_faulted` reads refunds, and a task without one only when it
+        # was waiting on such a task.
+        failed = {t for t in missing if t not in waiting or (failures or {}).get(t, "").strip()}
+        faulted = failed & set(harness_faulted(failures or {}))
+        if faulted and refunds < LOST_REFUNDS and failed <= faulted:
             return refusal(with_refunds(why, refunds + 1), attempts)
     if attempts >= max_attempts:
         return Verdict("quarantine", "failed", f"{attempts} attempt(s), the last: {why}")

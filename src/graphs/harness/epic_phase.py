@@ -20,7 +20,7 @@ from harness import rescue_select
 from harness.base_check import stale_base_stop
 from harness.base_sync import fetch_origin, merge_in
 from harness.cause_rule import is_auth_failure
-from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_fault
+from harness.checks import check_feedback, is_harness_fault
 from harness.digest import build_digest
 from harness.epic_batch import (
     build_batch,
@@ -143,6 +143,7 @@ from harness.epic_triage import (
 )
 from harness.epic_types import BuildRecord, EpicItem, PhaseRecord, Quarantine, as_list, as_mapping
 from harness.escalate import escalate_self_modification
+from harness.fault_text import HARNESS_FAULT_PREFIX
 from harness.gate import apply_arm_for, gate
 from harness.handoff import plan_context
 from harness.invoke import Invocation, invoke_graphs
