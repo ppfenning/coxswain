@@ -151,7 +151,8 @@ def _install(tmp_path_factory: pytest.TempPathFactory, name: str, extras: str) -
     python = venv / "bin" / "python"
     # --reinstall-package: uv caches a local build by its pyproject's mtime, so without it an edited .py file would
     # install the previous build. The drift check below proves the install is this tree either way.
-    _must([uv, "pip", "install", "--quiet", "--python", str(python), "--reinstall-package", "coxswain", f"{ROOT}[{extras}]"])
+    # pytest too: the lane runs a smoke file a review names as `python -m pytest <file>` under this install's python.
+    _must([uv, "pip", "install", "--quiet", "--python", str(python), "--reinstall-package", "coxswain", f"{ROOT}[{extras}]", "pytest"])
     env = _clean_env(root / "home", [str(venv / "bin")])
     # #1184/#1185: child interpreters imported a venv's editable checkout of another tree. The packages the install's
     # python imports under the install's environment must be the installed ones, the files the drift check compares.

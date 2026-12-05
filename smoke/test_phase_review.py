@@ -204,7 +204,7 @@ def test_a_smoke_file_a_review_names_is_run_at_the_revisions_tip_and_its_check_i
     answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=None)
     _with_file(answers, "t1", "lib/helper.py", HELPER)
     _with_file(answers, "t2", "lib/copy.py", HELPER)
-    _with_file(answers, "t3", "smoke/test_named.py", "def test_named():\n    assert True\n")
+    _with_file(answers, "t3", "smoke/test_named.py", "def test_named(): assert True")
     answers[f"build@{PHASE}-rev-1"] = _build(DELETE_COPY, ["lib/copy.py"])
     answers[f"review_phase@{PHASE}-review-1"] = {**REVISE, "rationale": "run smoke/test_named.py at the tip"}
     answers[f"review_phase@{PHASE}-review-2"] = APPROVE

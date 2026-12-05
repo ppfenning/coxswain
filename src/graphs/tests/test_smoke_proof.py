@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from harness.smoke_proof import is_smoke_command, smoke_command, smoke_files
+from harness.smoke_proof import smoke_command, smoke_files
 
 
 def test_text_naming_no_smoke_file_gives_nothing() -> None:
@@ -29,5 +29,3 @@ def test_an_empty_list_gives_no_command_and_files_give_one_line() -> None:
     assert smoke_command([]) is None
     line = smoke_command(["smoke/test_host_a.py", "smoke/test_host_b.py"])
     assert line == "python -m pytest smoke/test_host_a.py smoke/test_host_b.py"
-    assert line is not None and is_smoke_command(line)
-    assert not is_smoke_command("echo smoke/test_host_a.py")
