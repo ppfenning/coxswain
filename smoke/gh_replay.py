@@ -172,7 +172,7 @@ def real_tool(name: str, found: str | None = None) -> str | None:
     if found is None:
         return None
     launcher = os.path.realpath(found)
-    kind = shim_kind(launcher, asdf_data_dir())
+    kind = shim_kind(launcher, os.path.realpath(asdf_data_dir(os.environ, os.path.expanduser("~"))))
     if kind is None:
         return found
     manager = "mise" if kind == "mise" else "asdf"

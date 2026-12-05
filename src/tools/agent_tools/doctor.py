@@ -499,16 +499,16 @@ def extras_row(interpreter: str, missing: Sequence[str]) -> dict:
 UV_SHIM = "uv shim"
 
 
-def asdf_data_dir() -> str:
-    """Edge. The asdf data dir with symlinks resolved: `$ASDF_DATA_DIR`, else `~/.asdf`."""
-    return os.path.realpath(os.environ.get("ASDF_DATA_DIR") or os.path.expanduser("~/.asdf"))
+def asdf_data_dir(environ: Mapping[str, str], home: str) -> str:
+    """`$ASDF_DATA_DIR`, else `<home>/.asdf` when it is unset or empty. Not symlink-resolved."""
+    return environ.get("ASDF_DATA_DIR") or posixpath.join(home, ".asdf")
 
 
 def shim_kind(resolved: str, asdf_dir: str) -> str | None:
     """"mise" for a path that resolves to the `mise` launcher (mise links every shim to itself, and keeps them in a
     `shims` folder, so this is tested first), "shims" for a file in the `shims` folder of `asdf_dir` (the asdf data
     dir), else None: a `shims` folder of pyenv, rbenv or any other manager is not classified.
-    Both paths must be symlink-free, as `os.path.realpath` and `asdf_data_dir` return them.
+    Both paths must be symlink-free: the edges pass `os.path.realpath` results.
     The smoke suite's `real_tool` uses the same rule."""
     if posixpath.basename(resolved) == "mise":
         return "mise"

@@ -1269,5 +1269,11 @@ def test_shim_kind_names_the_asdf_shims_folder_the_mise_launcher_or_neither(tmp_
     assert doctor.shim_kind(str(tmp_path / ".pyenv" / "shims" / "uv"), asdf) is None
 
 
+def test_asdf_data_dir_is_the_env_value_else_the_home_default():
+    assert doctor.asdf_data_dir({"ASDF_DATA_DIR": "/x/asdf"}, "/h") == "/x/asdf"
+    assert doctor.asdf_data_dir({}, "/h") == "/h/.asdf"
+    assert doctor.asdf_data_dir({"ASDF_DATA_DIR": ""}, "/h") == "/h/.asdf"
+
+
 def test_no_uv_on_path_is_ok():
     assert doctor.uv_shim_row(None, None, "/opt/x") == {"check": "uv shim", "ok": True, "detail": "uv not on PATH"}
