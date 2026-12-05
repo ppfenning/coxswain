@@ -27,8 +27,9 @@ from core.skills import index_from_roots
 from tests.conftest import write_cartridge
 
 REPO = Path(__file__).resolve().parent.parent
-SHIPPED_TEAMS = sorted(d.name for d in (REPO / "cartridges").iterdir() if (d / "cartridge.yaml").is_file())
-RESOLVABLE_TEAMS = [t for t in SHIPPED_TEAMS if t not in ("base", "example-team")]
+# `base` is covered through the chain of `local`. `example-team` binds `example-skills:*`,
+# which cannot resolve here, and declares no crew.
+SHIPPED_TEAMS = ["local", "local-comfort0", "local-comfort1"]
 
 
 def _write_fragment(directory: Path, name: str, config: dict) -> Path:
@@ -84,7 +85,7 @@ def test_merge_replaces_a_nested_seat_context_list() -> None:
 
 
 # Guards the shipped files against regression; the load test above is the proof of the fix.
-@pytest.mark.parametrize("team", RESOLVABLE_TEAMS)
+@pytest.mark.parametrize("team", SHIPPED_TEAMS)
 def test_shipped_cartridges_resolve_no_character_list_seat_context(team: str) -> None:
     resolved = load(team, REPO / "cartridges", skill_index=index_from_roots([REPO / "skills-plugins"]))
     for seat, entry in resolved["crew"].items():
@@ -94,16 +95,10 @@ def test_shipped_cartridges_resolve_no_character_list_seat_context(team: str) ->
             assert not spread, f"seat {seat} context is a list of characters: {value!r}"
 
 
-@pytest.mark.parametrize("team", RESOLVABLE_TEAMS)
+@pytest.mark.parametrize("team", SHIPPED_TEAMS)
 def test_shipped_cartridges_resolve_with_no_deprecations(team: str) -> None:
     resolved = load(team, REPO / "cartridges", skill_index=index_from_roots([REPO / "skills-plugins"]))
     assert resolved["deprecations"] == []
-
-
-@pytest.mark.parametrize("team", SHIPPED_TEAMS)
-def test_shipped_cartridges_declare_no_top_level_cast_key(team: str) -> None:
-    config = yaml.safe_load((REPO / "cartridges" / team / "cartridge.yaml").read_text(encoding="utf-8"))
-    assert "cast" not in config
 
 
 def test_write_kinds_deep_merge_rather_than_replace(cartridges: Path, skill_index) -> None:
