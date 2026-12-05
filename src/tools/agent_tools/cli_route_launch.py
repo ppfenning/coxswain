@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from agent_tools import phase_all_dropped
 from agent_tools.cli_board import _launch_rows_then_export, _merge_initiative_tickets, _merging_into
 from agent_tools.cli_board import initiative_tickets as _initiative_tickets
 from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none, _stored_work_items, workspace_git_on
@@ -276,6 +277,10 @@ def _route_launch(a: argparse.Namespace) -> int:
         from harness import initiative_review
 
         reviewing = lane_worker is not None and phase == initiative_review.QUEUE_PHASE
+        # `merged` leaves dropped tasks out, so a phase of only dropped ones reads as unknown below: ask the store's rows.
+        if phase is not None and not reviewing and mode == "store" and phase_all_dropped.phase_all_dropped(
+                run_store.work_items(runs_dir, initiative_id), phase):
+            return _settle_all_dropped(runs_dir, initiative_id, phase, lane_worker, claim_epoch)
         if phase is not None and phase not in known_phases and not reviewing:
             print(f"routing: {initiative_id} has no phase {phase}; phases: {', '.join(known_phases) or 'none'}")
             return 2
@@ -860,6 +865,26 @@ def _place_or_refuse(
         print(f"routing: unknown lane host: {placed.host}")
         return None, 2
     return host, None
+
+
+def _settle_all_dropped(runs_dir: Path, initiative_id: str, phase: str, lane_worker: str | None, claim_epoch: int | None) -> int:
+    """Edge. Say that every task of the phase was dropped and, for a worker's launch, finish its claimed queue row
+    approved (the ack `phase_pick.verdict` gives the same phase), not failed. No lease, host or harness is taken."""
+    print(f"routing: every task of {initiative_id}/{phase} was dropped; nothing to build, the phase finishes approved")
+    if lane_worker is None or claim_epoch is None:
+        return 0
+    from agent_tools import worker_ports
+    from harness import store_phases
+
+    claim = store_phases.Claim(initiative_id, phase, int(claim_epoch), "", {})
+    store = worker_ports.Store(runs_dir, migrate=False)
+    try:
+        done = store.call(lambda c: store_phases.finish(c, claim, lane_worker, "approved", phase_all_dropped.REASON))
+    finally:
+        store.close()
+    if not done:
+        print(f"routing: the claim of {initiative_id}/{phase} is no longer held by {lane_worker}; nothing written")
+    return 0
 
 
 def _lane_host_or_refuse(a: argparse.Namespace, profile: Mapping) -> tuple[lane_hosts.LaneHost | None, int | None]:
