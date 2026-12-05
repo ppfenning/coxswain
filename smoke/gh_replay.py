@@ -162,8 +162,8 @@ def real_tool(name: str, found: str | None = None) -> str | None:
     A shim cannot be run under the sandbox's HOME: there mise reads the operator's global config as untrusted from any
     cwd below it, prints "Config files in ... are not trusted" and exits 1 before the tool starts, and from elsewhere it
     falls back to the system tool, or tries to install one, rather than the operator's. A shim the manager cannot
-    resolve raises with the manager's own stderr. A `shims` folder is taken to be asdf's, so another manager's shims,
-    or an asdf that is only a shell function, raise naming the shim and the missing `asdf`."""
+    resolve raises with the manager's own stderr. A `shims` folder with no `asdf` on PATH is not an asdf shim (it may be
+    pyenv's or rbenv's, or asdf may be only a shell function), so the tool is returned unchanged."""
     from agent_tools.doctor import shim_kind  # the tree's agent_tools: loaded after the conftest's path fix
 
     found = shutil.which(name) if found is None else found
@@ -176,7 +176,7 @@ def real_tool(name: str, found: str | None = None) -> str | None:
     manager = "mise" if kind == "mise" else "asdf"
     executable = launcher if kind == "mise" else shutil.which("asdf")
     if executable is None:
-        raise RuntimeError(f"{found} is in a `shims` folder and no `asdf` is on PATH to run `asdf which {name}`")
+        return found
     command = [executable, "which", name]
     done = subprocess.run(command, capture_output=True, text=True, env=dict(os.environ), timeout=MISE_WHICH_TIMEOUT_S)
     resolved = done.stdout.strip()

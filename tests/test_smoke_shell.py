@@ -63,13 +63,12 @@ def test_an_asdf_shim_asdf_cannot_resolve_fails_with_asdfs_stderr(tmp_path, monk
         gh_replay.real_tool("uv", str(shim))
 
 
-def test_a_shims_folder_with_no_asdf_on_path_fails_naming_the_shim(tmp_path, monkeypatch):
+def test_a_shims_folder_with_no_asdf_on_path_is_returned_unchanged(tmp_path, monkeypatch):
     (tmp_path / "shims").mkdir()
     (tmp_path / "empty").mkdir()
     shim = _executable(tmp_path / "shims" / "uv", "#!/bin/sh\nexit 0\n")
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    with pytest.raises(RuntimeError, match=f"{shim}.*no `asdf` is on PATH"):
-        gh_replay.real_tool("uv", str(shim))
+    assert gh_replay.real_tool("uv", str(shim)) == str(shim)
 
 
 def test_a_plain_gh_binary_is_its_own_answer(tmp_path):
