@@ -58,7 +58,8 @@ from collections.abc import Collection, Mapping, Sequence
 from itertools import count
 from typing import cast
 
-from agent_tools import chair_initiative_review
+from agent_tools import chair_initiative_review, phase_all_dropped
+from agent_tools.chair_facts_read import settled_phases
 from agent_tools.chair_phase_quarantine import MARK_KEY
 from agent_tools.chair_types import Action, ActionKind, Facts, InitiativeFacts
 from agent_tools.lane_prereqs import DOCKER_CAPABILITY
@@ -268,6 +269,7 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
       one nobody wants this pass whose place in `placed` moved (its own requirements and repository kept);
     - `reopen` for a finished (approved or quarantined) or withdrawn row whose phase is wanted again;
     - `withdraw` for a waiting or ready row whose phase is withheld (`withheld`);
+    (`settles` adds `settle` for a row whose phase had every task dropped; `plan` keeps such a row out of this pass);
     - `exhaust` for a row whose claims ran out while nobody holds it (`phase_pick.exhausted`).
     The store re-checks each against the state it moves from, so a row a worker claimed meanwhile is left alone."""
     by_key = {_key(r): r for r in stored}
@@ -302,6 +304,17 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
             out.append({"op": "update", "initiative": key[0], "phase": key[1], "kind": str(row.get("kind") or "build"),
                         "repo": str(row.get("repo") or ""), "requires": _requires_of(row), "band": at[0], "seq": at[1]})
     return out
+
+
+def settles(stored: Sequence[Row], tasks: Sequence[Row]) -> list[dict[str, object]]:
+    """The `settle` changes for each stored row of a phase whose every task was dropped (`settled_phases`) that has not
+    finished approved: queued, failed, withdrawn or finished revised. A phase with nothing to build is approved, as
+    the worker's launch settles it (`phase_all_dropped.REASON`), so nothing waits on it for ever."""
+    initiatives = dict.fromkeys(str(t.get("initiative")) for t in tasks)
+    dropped = {(i, p) for i in initiatives for p in settled_phases([t for t in tasks if str(t.get("initiative")) == i])}
+    return [{"op": "settle", "initiative": key[0], "phase": key[1], "reason": phase_all_dropped.REASON}
+            for row in stored if (key := _key(row)) in dropped
+            and not (row.get("state") == "finished" and row.get("outcome") == "approved")]
 
 
 def lost_runs(stored: Sequence[Row], now: str) -> list[Action]:
@@ -423,7 +436,10 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     placed = placements(wanted, queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
                         queue.get("priorities") or {}, leaving)
     wanted = ordered(wanted, placed)
-    found = [*changes(wanted, queue["rows"], now, held, held_phases, closed, stopped, placed), *quarantine, *reviews]
+    settle = settles(queue["rows"], queue.get("tasks") or [])
+    settling = {_key(s) for s in settle}
+    open_rows = [r for r in queue["rows"] if _key(r) not in settling]  # a settled row is not also withdrawn or exhausted
+    found = [*changes(wanted, open_rows, now, held, held_phases, closed, stopped, placed), *settle, *quarantine, *reviews]
     out: list[Action] = []
     if approve:
         names = ", ".join(f"{a['initiative']}/{a['task_id']}@{a['commit'][:12]}" for a in approve)

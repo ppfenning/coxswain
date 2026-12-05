@@ -140,11 +140,14 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     merged: the same episode, so no round is closed and the rounds already held count towards its cap. `withdraw`
     takes a waiting or ready row out of the queue (state `cancelled`: its phase is held, closed or over budget), never
     a claimed one. `exhaust` finishes as failed a row whose claims ran out while nobody holds it
-    (`phase_pick.exhausted`, in SQL). `mark_lost` writes the chair's "run lost" mark (`phase_pick.lost_reason`) as the
-    reason of a claim whose lease lapsed with nobody taking it over: only the reason, only of the epoch the chair saw,
-    only while it is still lapsed, so a worker that claims meanwhile is never touched. `tell_gave_up` marks told the
-    lost-lane refund tag of a ready row whose episode spent its refunds (`phase_pick.gave_up_alarm`): only while the
-    row's reason is still the one the chair saw (`seen`), so a worker's claim or release meanwhile is never touched.
+    (`phase_pick.exhausted`, in SQL). `settle` finishes approved the row of a phase whose every task was dropped
+    (`phase_all_dropped`): a waiting, ready or withdrawn row, one finished failed or revised, or a claimed one whose
+    lease lapsed; never a live claim, whose worker settles it. `mark_lost` writes the chair's "run lost" mark
+    (`phase_pick.lost_reason`) as the reason of a claim whose lease lapsed with nobody taking it over: only the
+    reason, only of the epoch the chair saw, only while it is still lapsed, so a worker that claims meanwhile is never
+    touched. `tell_gave_up` marks told the lost-lane refund tag of a ready row whose episode spent its refunds
+    (`phase_pick.gave_up_alarm`): only while the row's reason is still the one the chair saw (`seen`), so a worker's
+    claim or release meanwhile is never touched.
     Each is conditional on the state it moves from, so a repeat changes nothing."""
     p = conn.dialect.placeholder
     op, initiative, phase = change["op"], change["initiative"], change["phase"]
@@ -213,6 +216,14 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} AND attempts >= {p} "
             f"AND (state = 'ready' OR (state = 'claimed' AND lease_until < {p}))",
             (reason, now, by, initiative, phase, phase_pick.MAX_ATTEMPTS, now),
+        ) == 1
+    if op == "settle":
+        return conn.execute(
+            f"UPDATE phase_queue SET state = 'finished', outcome = 'approved', reason = {p}, lease_until = '', "
+            f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} AND "
+            f"(state IN ('waiting', 'ready', 'cancelled') OR (state = 'finished' AND outcome IN ('failed', 'revised')) "
+            f"OR (state = 'claimed' AND lease_until < {p}))",
+            (reason, now, by, initiative, phase, now),
         ) == 1
     raise ValueError(f"unknown phase queue change {op!r}")
 

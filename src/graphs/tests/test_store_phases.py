@@ -742,3 +742,16 @@ def test_reopen_refuses_a_claimed_an_approved_and_an_unqueued_phase_and_a_dry_ru
     assert store_phases.reopen_phase(conn, "ship", "p9", "pat", "x").verdict == "absent"
     assert store_phases.reopen_phase(conn, "ship", "p2", "pat", "x", dry_run=True).verdict == "reopen"
     assert {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")} == before
+
+
+def test_a_settle_finishes_approved_every_row_but_a_live_claim_or_an_approved_one(conn):
+    reason = "every task of the phase was dropped"
+    store_phases.apply_changes(conn, [_change("p1"), _change("p2"), _change("p3")], "chair-loop")
+    store_phases.claim_next(conn, "w1", [], 1)  # p1 is held by a live claim
+    _set(conn, "p2", state="finished", outcome="failed")
+    settle = [_change(p, op="settle", reason=reason) for p in ("p1", "p2", "p3")]
+    assert store_phases.apply_changes(conn, settle, "chair-loop") == 2
+    assert store_phases.apply_changes(conn, settle, "chair-loop") == 0
+    rows = {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")}
+    assert rows["p1"]["state"] == "claimed"
+    assert [(rows[p]["state"], rows[p]["outcome"], rows[p]["reason"]) for p in ("p2", "p3")] == [("finished", "approved", reason)] * 2

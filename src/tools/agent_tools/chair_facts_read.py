@@ -710,12 +710,12 @@ def ticket_surfaces(items: Sequence[Row], ready_ids: Mapping[str, Collection[str
     }
 
 
-def settled_phases(rows: Sequence[Row]) -> dict[str, str]:
-    """Phase to the reason it is settled approved, for each phase of `rows` whose every task was dropped.
+def settled_phases(rows: Sequence[Row]) -> list[str]:
+    """The phases of `rows` whose every task was dropped, in order of first appearance: each settles approved.
 
     A phase with no row is not listed: it is unknown, not dropped."""
     phases = dict.fromkeys(str(r["phase"]) for r in rows if r.get("phase"))
-    return {phase: phase_all_dropped.REASON for phase in phases if phase_all_dropped.phase_all_dropped(rows, phase)}
+    return [phase for phase in phases if phase_all_dropped.phase_all_dropped(rows, phase)]
 
 
 def phase_facts(rows: Sequence[Row], land_at: str, claimed: Collection[str] = frozenset()) -> list[PhaseFacts]:
@@ -724,12 +724,7 @@ def phase_facts(rows: Sequence[Row], land_at: str, claimed: Collection[str] = fr
     A task id in `claimed` (a live lease holds it) is not ready, so a phase left with none is not listed.
     `requires` is read as the docket reads it: a scalar `requires: gpu` is `["gpu"]`."""
     by_id = {str(r["id"]): r for r in rows}
-    settled = settled_phases(rows)  # never ready or waiting: settled approved
-    free = {
-        phase: [i for i in ids if i not in claimed]
-        for phase, ids in launchable_phases(rows, land_at).items()
-        if phase not in settled
-    }
+    free = {phase: [i for i in ids if i not in claimed] for phase, ids in launchable_phases(rows, land_at).items()}
     return [
         {
             "phase": phase,

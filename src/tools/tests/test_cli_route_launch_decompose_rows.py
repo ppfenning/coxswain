@@ -294,3 +294,21 @@ def test_a_hosted_run_stamps_the_lane_model_the_chairs_stub_carries_over_the_hos
     head = next(r for r in upserts if r["kind"] == "initiative")
     assert head["extra"].get("lane_model") == stamped
     assert all("lane_model" not in r["extra"] for r in upserts if r["kind"] != "initiative")
+
+
+def test_a_claimed_row_of_an_all_dropped_phase_finishes_approved_with_the_all_dropped_reason(tmp_path, capsys):
+    from agent_tools import cli_route_launch, phase_all_dropped, worker_ports
+    from harness import store_phases
+
+    change = {"op": "insert", "initiative": "ship", "phase": "revise-1", "kind": "build", "repo": "", "requires": [],
+              "band": 1, "seq": 0}
+    store = worker_ports.Store(tmp_path)
+    try:
+        store.call(lambda c: store_phases.apply_changes(c, [change], "chair-loop"))
+        claim = store.call(lambda c: store_phases.claim_next(c, "w1", [], 1))
+        assert cli_route_launch._settle_all_dropped(tmp_path, "ship", "revise-1", "w1", claim.epoch) == 0
+        row = store.call(lambda c: store_phases.get_row(c, "ship", "revise-1"))
+    finally:
+        store.close()
+    assert (row["state"], row["outcome"], row["reason"]) == ("finished", "approved", phase_all_dropped.REASON)
+    assert "was dropped" in capsys.readouterr().out
