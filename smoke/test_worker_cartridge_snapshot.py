@@ -73,6 +73,38 @@ def _queue_a_phase_after_a_cartridge_change(launchable):
     return before, after, folder
 
 
+PUBLISH = """import contextlib, io, json
+from pathlib import Path
+from agent_tools import cartridge_snapshot as cs
+from agent_tools import cli_route_launch as crl
+
+out = []
+for runs in {runs!r}:
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        got = crl.published_cartridges(Path(runs))
+    out.append([got, said.getvalue(), cs.latest_sha(Path(runs))])
+print(json.dumps(out))
+"""
+
+
+def test_published_cartridges_on_the_shared_store_publishes_a_workspace_s_directory_and_nothing_else(sandbox):
+    folder = sandbox.workspace / "cartridges"
+    (folder / "team").mkdir(parents=True)
+    (folder / "team" / "cartridge.yaml").write_text("k: v\n", encoding="utf-8")
+    bare = sandbox.home / "bare" / "runs"  # a workspace with no cartridges directory
+    bare.mkdir(parents=True)
+    empty = sandbox.home / "empty" / "runs"  # a cartridges directory with no file: the publish raises on it
+    empty.mkdir(parents=True)
+    (empty.parent / "cartridges").mkdir()
+    runs = [str(sandbox.workspace / "runs"), str(bare), str(empty)]
+    (sha, said, latest), nothing, refused = sandbox.python_json(PUBLISH.format(runs=runs))
+    assert sha == latest == _held(sandbox, folder)[1] and said == "", "the workspace's directory is published, silently"
+    assert nothing == [None, "", sha], "no directory publishes nothing and says nothing"
+    assert refused[0] is None and refused[2] == sha
+    assert "cartridges: could not publish to the store, copying them instead: ValueError" in refused[1]
+
+
 def _snapshot_folder(sandbox, sha):
     """The directory a worker's launch writes snapshot `sha` to."""
     return sandbox.workspace / "runs" / "cartridge-snapshots" / sha[:12]
@@ -86,29 +118,15 @@ def _a_stale_worker_runs_the_phase(sandbox, folder, latest):
     assert stale != latest
     _worker_once(sandbox)
     assert _held(sandbox, folder)[1] == stale, "the worker builds from its snapshot directory and does not write the workspace copy"
-    handed = _launch_cartridges_dir(sandbox, latest)
-    assert handed == str(_snapshot_folder(sandbox, latest)), "the harness is handed the snapshot directory, not the workspace copy"
+    handed = _launched_cartridges_dir(sandbox)
+    assert handed == str(_snapshot_folder(sandbox, latest)), "the harness was handed the snapshot directory, not the workspace copy"
 
 
-def _cartridges_dir_of(output):
-    """The directory after `--cartridges-dir` on the harness argv a dry-run launch prints; None when it prints none."""
-    words = next((line.split() for line in output.splitlines() if line.startswith("dry-run: ") and " --cartridges-dir " in line), [])
-    return words[words.index("--cartridges-dir") + 1] if words else None
-
-
-def _launch_cartridges_dir(sandbox, sha):
-    """The `cartridges_dir` the harness argv carries for the launch `cox worker` runs for ship/p1 pinned to `sha`: the same
-    `cox route launch epic --lane-worker ... --cartridge-sha` command (`worker.launch_argv`), with --dry-run, which prints
-    the argv built from `launch_profile` and starts nothing."""
-    dry = sandbox.cox(
-        "route", "launch", "epic", "--local", "--initiative", "work/ship", "--phase", "p1", "--run-id", "dry-probe",
-        "--label", "dry-probe", "--no-claim", "--lane-worker", "w1", "--claim-epoch", "1", "--cartridge-sha", sha, "--dry-run",
-        cwd=sandbox.workspace,
-    )
-    assert dry.returncode == 0, dry.stdout + dry.stderr
-    found = _cartridges_dir_of(dry.stdout)
-    assert found is not None, dry.stdout + dry.stderr
-    return found
+def _launched_cartridges_dir(sandbox):
+    """The `cartridges_dir` the worker's own launch of ship/p1 handed the harness, as its `<run>.launched.json` recorded it."""
+    records = sorted((sandbox.workspace / "runs").glob("ship.p1-*.launched.json"))
+    assert len(records) == 1, records
+    return json.loads(records[0].read_text(encoding="utf-8"))["cartridges_dir"]
 
 
 def _worker_once(sandbox, name="w1", must_exit_clean=True):
