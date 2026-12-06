@@ -744,16 +744,24 @@ def test_reopen_refuses_a_claimed_an_approved_and_an_unqueued_phase_and_a_dry_ru
     assert {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")} == before
 
 
-def test_a_settle_finishes_approved_every_row_but_a_live_claim_or_an_approved_one(conn):
+# Every state a row can be in, and whether a settle moves it: the six it finishes approved, the four it leaves alone.
+_SETTLE_ROWS = [
+    ({"state": "waiting"}, True), ({"state": "ready"}, True), ({"state": "cancelled"}, True),
+    ({"state": "finished", "outcome": "failed"}, True), ({"state": "finished", "outcome": "revised"}, True),
+    ({"state": "claimed", "lease_until": PAST}, True),
+    ({"state": "claimed"}, False), ({"state": "built"}, False),
+    ({"state": "finished", "outcome": "quarantined"}, False), ({"state": "finished", "outcome": "approved"}, False)]
+
+
+@pytest.mark.parametrize(("columns", "moves"), _SETTLE_ROWS)
+def test_a_settle_finishes_approved_every_row_but_a_live_claim_or_an_approved_one(conn, columns, moves):
     reason = "every task of the phase was dropped"
-    store_phases.apply_changes(conn, [_change("p1"), _change("p2"), _change("p3"), _change("p4")], "chair-loop")
-    store_phases.claim_next(conn, "w1", [], 1)  # p1 is held by a live claim
-    _set(conn, "p2", state="finished", outcome="failed")
-    _set(conn, "p4", state="finished", outcome="approved", reason="the phase review approved it")
-    settle = [_change(p, op="settle", reason=reason) for p in ("p1", "p2", "p3", "p4")]
-    assert store_phases.apply_changes(conn, settle, "chair-loop") == 2
+    store_phases.apply_changes(conn, [_change("p1")], "chair-loop")
+    assert store_phases.claim_next(conn, "w1", [], 1) is not None  # a live claim, on the store's own lease
+    _set(conn, "p1", **{"outcome": "", "reason": "before", **columns})
+    settle = [_change(op="settle", reason=reason)]
+    assert store_phases.apply_changes(conn, settle, "chair-loop") == int(moves)
     assert store_phases.apply_changes(conn, settle, "chair-loop") == 0
-    rows = {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3", "p4")}
-    assert rows["p4"]["reason"] == "the phase review approved it"
-    assert rows["p1"]["state"] == "claimed"
-    assert [(rows[p]["state"], rows[p]["outcome"], rows[p]["reason"]) for p in ("p2", "p3")] == [("finished", "approved", reason)] * 2
+    row = store_phases.get_row(conn, "ship", "p1")
+    left = (columns["state"], columns.get("outcome", ""), "before")
+    assert (row["state"], row["outcome"], row["reason"]) == (("finished", "approved", reason) if moves else left)
