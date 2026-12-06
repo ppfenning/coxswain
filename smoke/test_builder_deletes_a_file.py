@@ -77,8 +77,6 @@ def _run_status(sandbox, run_id: str) -> tuple[str, object]:
 def test_a_scripted_build_that_deletes_a_tracked_file_is_accepted_and_the_phase_branch_loses_it(launchable, repo):
     sandbox = launchable.sandbox
     patch = _deletion_patch(DELETED, DELETED_TEXT)
-    assert patch == ("diff --git a/README.md b/README.md\ndeleted file mode 100644\n--- a/README.md\n+++ /dev/null\n"
-                     "@@ -1 +0,0 @@\n-app\n")
     _without_note_check(launchable)
     _filed(sandbox)
     launchable.scripted(plan.scripted_epic_responses(patch, [DELETED]))

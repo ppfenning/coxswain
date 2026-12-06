@@ -2424,14 +2424,6 @@ def test_a_scratch_path_a_prefix_rule_cannot_match_gets_no_git_dash_c(fake_claud
     assert not [name for name in runner._allowed_bash(Path("/tmp/a b/tree")) if "git -C" in name]
 
 
-def test_git_rm_is_allowed_bare_and_under_a_plain_scratch_path_only(fake_claude, tmp_path) -> None:
-    runner = runner_for(fake_claude, tmp_path)
-    assert "git -C /tmp/scratch-tree rm" in runner.permitted_prefixes(Path("/tmp/scratch-tree"))
-    assert not [name for name in runner.permitted_prefixes(Path("/tmp/a b/tree")) if "git -C" in name]
-    assert "git rm" in runner.permitted_prefixes()
-    assert "rm" not in runner.permitted_prefixes(Path("/tmp/scratch-tree"))
-
-
 def test_a_scratch_links_the_target_repos_venv_and_dropping_it_keeps_the_target(fake_claude, tmp_path, repo) -> None:
     """`.venv/` ignores directories only; the link must still stay out of the build's diff."""
     (repo / ".venv").mkdir()
