@@ -80,19 +80,16 @@ def _work_files(sandbox, name: str, initiative: str, state: str, commit: str = "
     assert imported.returncode == 0, imported.stdout + imported.stderr
 
 
-def _commit_files(sandbox, repo: Path, message: str, files: dict[str, str | None]) -> None:
-    """One commit on the checked-out branch: each path written with its text, or removed when the text is None."""
+def _commit_files(sandbox, repo: Path, message: str, files: dict[str, str]) -> None:
+    """One commit on the checked-out branch: each path written with its text."""
     for path, text in files.items():
-        if text is None:
-            (repo / path).unlink()
-            continue
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         (repo / path).write_text(text, encoding="utf-8")
     _git(sandbox, repo, "add", "--all")
     _git(sandbox, repo, "commit", "--quiet", "-m", message)
 
 
-def _in_flight(sandbox, repo: Path, name: str, initiative: str, commits: dict[str, dict[str, str | None]] | None = None) -> str:
+def _in_flight(sandbox, repo: Path, name: str, initiative: str, commits: dict[str, dict[str, str]] | None = None) -> str:
     """One initiative with one approved task on its phase branch, imported and adopted. Its phase tip.
     `commits` maps a message to the files that commit writes; the default is one commit with `<initiative>.txt`."""
     phase = f"epic/{initiative}/p1"
