@@ -10,6 +10,7 @@ Run it from the repository root: `pytest -q -rs smoke`.
 from __future__ import annotations
 
 import contextlib
+import getpass
 import hashlib
 import json
 import os
@@ -20,6 +21,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.error
@@ -669,19 +671,51 @@ def _session_basetemp(config: pytest.Config) -> Path:
     return config._tmp_path_factory.getbasetemp()
 
 
+def lane_layout() -> tuple[str, str]:
+    """(run folder prefix, scratch folder) of a lane's TMPDIR, `<temp_root>/lane-<digest>/pytest-tmp/<digest>`, read off
+    harness.lane_pytest_tmp rather than spelled again. Imported here, after `use_this_tree`, so it is this tree's."""
+    from harness.lane_pytest_tmp import DIGEST_CHARS, lane_scratch_dir, run_scratch_root
+
+    return run_scratch_root(Path("/"), Path("/")).name[:-DIGEST_CHARS], lane_scratch_dir(Path("/"), "", "").parent.name
+
+
+def lane_temp_root(tmp: Path) -> Path:
+    """The shared temp root every lane's scratch sits under: `tmp` itself for a hand run, or the folder above
+    `lane-<digest>/pytest-tmp/<digest>` (`lane_layout`) when `tmp` is a lane's TMPDIR."""
+    prefix, scratch = lane_layout()
+    if tmp.parent.name == scratch and tmp.parent.parent.name.startswith(prefix):
+        return tmp.parents[2]
+    return tmp
+
+
+def reap_orphan_workers(temp_root: Path, user: str) -> list[int]:
+    """SIGCONT and SIGTERM, a bounded wait, then SIGKILL, to each `cox worker run` no live pytest owns under any of
+    `user`'s pytest roots below `temp_root` (`plan.orphan_worker_pids`); returns their pids. Another user's process is
+    left alone: its path is not `pytest-of-<user>`, and the kill would be refused anyway."""
+    def orphans() -> list[int]:
+        return plan.orphan_worker_pids(_process_table(), str(temp_root), user, *lane_layout())
+
+    reaped = orphans()
+    left = reaped
+    for sigs in ((signal.SIGCONT, signal.SIGTERM), (signal.SIGKILL,)):  # a stopped process holds SIGTERM pending
+        for pid in left:
+            for sig in sigs:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, sig)
+        end = time.monotonic() + STOP_GRACE_S
+        while (left := sorted(set(left) & set(orphans()))) and time.monotonic() < end:
+            time.sleep(0.2)
+    return reaped
+
+
 def pytest_sessionstart(session: pytest.Session) -> None:
-    """Kill the `cox worker run` orphans (ppid 1) that earlier runs left under this user's pytest tmp root, such as a run
-    whose process group `.agent-checks` SIGKILLed at its timeout, when no finaliser ran. Only the xdist controller reaps."""
+    """Kill the `cox worker run` orphans earlier runs left under any lane's pytest root on this machine, such as a run
+    whose process group `.agent-checks` SIGKILLed at its timeout, when no finaliser ran. Each lane run, phase and task
+    has a root of its own, so the session's own root would almost never hold them. Only the xdist controller reaps."""
     if hasattr(session.config, "workerinput"):
         return
-    root = _session_basetemp(session.config).parent  # the `pytest-of-<user>` folder, which holds earlier runs' roots
-    reaped = plan.orphan_worker_pids(_process_table(), str(root))
-    for pid in reaped:
-        for sig in (signal.SIGCONT, signal.SIGKILL):  # a stopped process holds SIGTERM pending; CONT first
-            try:
-                os.kill(pid, sig)
-            except ProcessLookupError:
-                break
+    root = lane_temp_root(Path(tempfile.gettempdir()).resolve())  # resolved, as pytest resolves its own temp root
+    reaped = reap_orphan_workers(root, getpass.getuser())  # pytest names `pytest-of-<user>` from getpass too
     if reaped:
         sys.stderr.write(f"\nsmoke reaped orphaned cox workers under {root}: {', '.join(f'pid {pid}' for pid in reaped)}\n")
 

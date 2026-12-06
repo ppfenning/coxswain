@@ -736,19 +736,55 @@ def test_an_empty_listing_and_blank_lines_return_nothing():
     assert plan.leaked_worker_pids(["", "   "], TEMP_ROOT) == []
 
 
-def test_only_a_worker_run_with_parent_one_under_the_root_is_an_orphan():
-    command = f"{INSTALL_PY} {TEMP_ROOT}/install0/.venv/bin/cox worker run"
+LANES = "/opt/x/T"
+LANE_A = f"{LANES}/lane-2a2e0afcec10/pytest-tmp/d140c6af6434/pytest-of-u/pytest-5"
+LANE_B = f"{LANES}/lane-77aa01bc93de/pytest-tmp/0b5e3c1f2a47/pytest-of-u/pytest-0"
+
+
+def _worker(root: str) -> str:
+    return f"{root}/install0/.venv/bin/python {root}/install0/.venv/bin/cox worker run --name w"
+
+
+def _orphans(lines: list[str], user: str = "u") -> list[int]:
+    return plan.orphan_worker_pids(lines, LANES, user, "lane-", "pytest-tmp")
+
+
+def test_orphaned_workers_under_any_lane_root_are_returned_and_a_live_sessions_worker_is_not():
     lines = [
-        f"412 1 S {command}",
-        f"413 4321 S {command}",  # a live run, in a parallel lane
-        "414 1 S /opt/x/other/bin/python /opt/x/other/bin/cox worker run",
+        "    1     0 Ss   /sbin/launchd",
+        f"  412     1 Ts   {_worker(LANE_A)}",  # left by one lane run, stopped
+        f"  413     1 S    {_worker(LANE_B)}",  # left by another run's phase and task
+        f" 4321   900 S    {LANE_B}/install0/.venv/bin/python -m pytest smoke",  # a live smoke session
+        f"  414  4321 S    {_worker(LANE_B)}",  # its own worker: not an orphan
+        "  415     1 S    /opt/x/tools/coxswain/bin/python /opt/x/bin/cox worker run --lanes 1",  # the launchd worker
     ]
-    assert plan.orphan_worker_pids(lines, TEMP_ROOT) == [412]
+    assert _orphans(lines) == [412, 413]
+
+
+def test_a_worker_whose_parent_is_a_subreaper_is_an_orphan_and_one_under_a_python_parent_is_not():
+    lines = [
+        " 1803     1 Ss   /usr/lib/systemd/systemd --user",
+        f"  512  1803 S    {_worker(LANE_A)}",
+        "  600     1 S    /opt/x/py/bin/python3.12 -c exec(sys.stdin.readline())",  # an xdist worker
+        f"  513   600 S    {_worker(LANE_A)}",
+    ]
+    assert _orphans(lines) == [512]
+
+
+def test_a_hand_runs_pytest_root_counts_and_another_users_or_a_look_alike_root_does_not():
+    hand = f"{LANES}/pytest-of-u/pytest-3"
+    lines = [
+        f"612 1 S {_worker(hand)}",
+        f"613 1 S {_worker(LANE_A.replace('pytest-of-u', 'pytest-of-v'))}",  # another user's root
+        f"614 1 S {_worker(LANES + '/lane-x/pytest-tmp/d140c6af6434/pytest-of-u/pytest-1')}",  # not a digest
+        f"615 1 S {_worker('/opt/y/T/pytest-of-u/pytest-2')}",  # another temp root
+    ]
+    assert _orphans(lines) == [612]
+    assert _orphans(lines, user="v") == [613]
 
 
 def test_a_worker_run_after_a_macos_length_path_still_matches():
-    root = "/private/var/folders/xx/yyyy/T/lane-2a2e0afcec10/pytest-tmp/d140c6af6434/pytest-of-u"
-    line = f"812 1 Ts {root}/pytest-5/install0/.venv/bin/python {root}/pytest-5/install0/.venv/bin/cox worker run --name leak"
-    assert len(line) > 190
-    assert plan.orphan_worker_pids([line], root) == [812]
+    lines = [f"812 1 Ts {_worker('/private/var/folders/xx/yyyy/T' + LANE_A.removeprefix(LANES))}"]
+    assert len(lines[0]) > 190
+    assert plan.orphan_worker_pids(lines, "/private/var/folders/xx/yyyy/T", "u", "lane-", "pytest-tmp") == [812]
 

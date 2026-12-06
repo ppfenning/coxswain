@@ -1072,17 +1072,26 @@ def _ps_rows(lines: Sequence[str]) -> list[tuple[int, int, list[str]]]:
 def leaked_worker_pids(lines: Sequence[str], root: str) -> list[int]:
     """Pids in `ps -wwo pid=,ppid=,stat=,command= -e` lines whose command is a `worker run` with an executable path
     under `root`. The state column is not read, so a stopped worker (`Ts`) counts."""
-    prefix = root.rstrip("/") + "/"
-    return [pid for pid, _, words in _ps_rows(lines) if _runs_worker_under(words, prefix)]
+    under = re.compile(re.escape(root.rstrip("/") + "/"))
+    return [pid for pid, _, words in _ps_rows(lines) if _runs_worker_matching(words, under)]
 
 
-def orphan_worker_pids(lines: Sequence[str], root: str) -> list[int]:
-    """The leaked workers under `root` whose parent is pid 1. A live run has a real parent, so it is never returned."""
-    prefix = root.rstrip("/") + "/"
-    return [pid for pid, ppid, words in _ps_rows(lines) if ppid == 1 and _runs_worker_under(words, prefix)]
+def orphan_worker_pids(lines: Sequence[str], temp_root: str, user: str, lane_prefix: str, scratch: str) -> list[int]:
+    """Pids of the `worker run` rows no live pytest owns, whose executable sits under a pytest root of `user` below
+    `temp_root`: a hand run's `<temp_root>/pytest-of-<user>/pytest-N/`, or any lane's
+    `<temp_root>/<lane_prefix><digest>/<scratch>/<digest>/pytest-of-<user>/pytest-N/`, whatever run or task left it.
+    Owned means the parent row is a Python process, the pytest that started it; an orphan's parent is pid 1 (launchd,
+    init) or a subreaper, and a live run in a parallel lane always has its pytest parent, so it is never returned."""
+    under = re.compile(
+        rf"{re.escape(temp_root.rstrip('/'))}/(?:{re.escape(lane_prefix)}[0-9a-f]+/{re.escape(scratch)}/[0-9a-f]+/)?"
+        rf"pytest-of-{re.escape(user)}/pytest-\d+/"
+    )
+    rows = _ps_rows(lines)
+    pythons = {pid for pid, _, words in rows if words and words[0].rsplit("/", 1)[-1].lower().startswith("python")}
+    return [pid for pid, ppid, words in rows if ppid not in pythons and _runs_worker_matching(words, under)]
 
 
-def _runs_worker_under(words: Sequence[str], prefix: str) -> bool:
-    """True when `words` hold `worker run` and a word before it, the interpreter or script, starts with `prefix`."""
+def _runs_worker_matching(words: Sequence[str], pattern: re.Pattern[str]) -> bool:
+    """True when `words` hold `worker run` and a word before it, the interpreter or script, starts with a `pattern` match."""
     at = next((i for i, pair in enumerate(itertools.pairwise(words)) if pair == ("worker", "run")), None)
-    return at is not None and any(word.startswith(prefix) for word in words[:at])
+    return at is not None and any(pattern.match(word) for word in words[:at])
