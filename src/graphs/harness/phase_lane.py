@@ -237,7 +237,7 @@ def smoke_due(failed: Mapping[str, str], stopping: bool) -> bool:
 
 def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: LaneClaim, number: int, goal: str,
                 tasks: Sequence[str], patch: str, smoke: Mapping[str, object],
-                held: Sequence[review_loop.Round]) -> dict[str, Any]:
+                held: Sequence[review_loop.Round], context: Mapping[str, object] | None = None) -> dict[str, Any]:
     """Pure. The `phase-review` graph's arguments for review round `number`: its graph run (`<run>:<phase>-review-N`,
     the task its model calls are recorded under), the phase's goal and tasks, the branch's diff against its base, the
     smoke at the tip, and what the episode's earlier rounds said. The initiative review's claim
@@ -245,7 +245,7 @@ def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: L
     return {
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
         "initiative": claim.initiative, "phase": claim.phase, "round": number, "goal": goal, "tasks": list(tasks),
-        "patch": patch, "smoke": dict(smoke),
+        "patch": patch, "smoke": dict(smoke), **dict(context or {}),
         "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
     }
@@ -447,7 +447,9 @@ class Lane:
     # holds the phase's local lock, still one file for every lane of the phase on this machine, and the tasks build in
     # it as before, so the warm pool and its synced venvs keep serving them.
     shared: Ctx | None = None
-    goal: str = ""  # the phase's goal, which its review judges against (`epic_context.phase_goal`)
+    # `initiative_goal` and `planned_elsewhere`, which the review prompt carries beside the goal
+    context: Mapping[str, object] = field(default_factory=dict)
+    goal: str = ""  # the phase's goal, which its review judges against (`epic_context.phase_scope`)
     budget: float = 0.0  # the phase row's `budget_usd`: what its revisions may spend in an episode, 0 for no limit
     # The phase its phase-level rows and review rounds are written under: the claim's, except the initiative review's,
     # which are the initiative's own (`initiative_review.rounds_phase`: phase '').
@@ -945,7 +947,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
-                       _smoke_at(lane, tip, number), held)
+                       _smoke_at(lane, tip, number), held, lane.context)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)
@@ -1326,6 +1328,7 @@ class LostWatch:
 def run_lane(ctx: Ctx, claim: LaneClaim, conn: Connection, open_conn: Callable[[], Connection],
              items: Sequence[Mapping[str, Any]], base: str, log: Callable[[str], None],
              stop_children: Callable[[], None], goal: str = "",
+             context: Mapping[str, object] | None = None,
              stop_new_children: Callable[[], None] | None = None,
              kill_children: Callable[[], None] | None = None,
              exit_now: Callable[[int], None] = os._exit, lost_exit_s: float = LOST_EXIT_S) -> int:
@@ -1396,7 +1399,7 @@ def run_lane(ctx: Ctx, claim: LaneClaim, conn: Connection, open_conn: Callable[[
             log(f"lane: removed the clones of dead runs {', '.join(dead)}")
         lane_ctx = _own_clone(ctx, log)
         return _run(lane_ctx, claim, conn, fence, items, base, log, phase_worktree, open_tracked,
-                    ctx if lane_ctx is not ctx else None, goal)
+                    ctx if lane_ctx is not ctx else None, goal, context)
     finally:
         watch.disarm()  # first: the cleanup below, in the shared checkout too, is never killed
         fence.stop()
@@ -1413,7 +1416,7 @@ def run_lane(ctx: Ctx, claim: LaneClaim, conn: Connection, open_conn: Callable[[
 
 def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequence[Mapping[str, Any]], base: str,
          log: Callable[[str], None], phase_worktree: Path, open_conn: Callable[[], Connection],
-         shared: Ctx | None = None, goal: str = "") -> int:
+         shared: Ctx | None = None, goal: str = "", context: Mapping[str, object] | None = None) -> int:
     tasks = phase_tasks(items, claim.phase)
     row = store_phases.get_row(conn, claim.initiative, claim.phase) or {}
     if row.get("kind") == initiative_review.KIND:
@@ -1442,7 +1445,8 @@ def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequ
         log(f"lane: {sha[:12]} on {branch} is not a task commit of {claim.initiative}/{claim.phase}; ignored")
     budget = row.get("budget_usd")
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, base_sha, {str(t["id"]): t for t in tasks}, log,
-                open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0)
+                open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
+                context=dict(context or {}))
     try:
         _origin_progress(lane, tip)
         order = [str(t["id"]) for t in tasks]

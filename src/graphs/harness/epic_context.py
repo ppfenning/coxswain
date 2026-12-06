@@ -339,21 +339,11 @@ def read_evidence_file(worktree: str, rel: str) -> str | None:
     return "\n".join(text.splitlines()[:_EVIDENCE_LINE_CAP])
 
 
-def phase_goal(initiative: Mapping[str, object], phase: str) -> str:
-    """The phase's ORIGINAL goal — the thing `validate_phase` judges against.
-
-    A work store's phases are bare names (`workstore.phases` returns the set of
-    directory names), so where a goal was never recorded the honest substitute
-    is the phase's name plus the initiative's own prose. Not a restatement of
-    the task list: that is exactly what the phase verdict must never be allowed
-    to reduce to. Where a decompose-produced initiative carries `{id, goal}`
-    phase entries, they win.
-    """
-    for entry in _phase_entries(initiative):
-        if str(entry.get("id")) == phase and entry.get("goal"):
-            return str(entry["goal"])
-    body = str(initiative.get("body") or "").strip()
-    return f"phase '{phase}' of initiative '{initiative.get('id')}'" + (f"\n\n{body}" if body else "")
+def done_when(body: object) -> str:
+    """The one line of a task body that says when it is done: its `Done when` line, else its first line."""
+    lines = [ln.strip() for ln in str(body or "").splitlines() if ln.strip()]
+    marked = next((ln.split(":", 1)[-1].strip() for ln in lines if ln.lower().startswith("done when")), "")
+    return marked or (lines[0] if lines else "")
 
 
 def phase_scope(
@@ -361,18 +351,18 @@ def phase_scope(
 ) -> tuple[dict[str, object], list[dict[str, str]]]:
     """What a phase review judges: the phase mapping and the tasks planned in later phases.
 
-    The goal is the phase's recorded goal, if any, then one line per task of
-    this phase; never the initiative body, which `initiative_goal` carries as
-    context. Done-when is the task's body, the work store's own prose.
+    The goal is the phase's recorded goal (else its name and initiative), then
+    one line per task of this phase; never the initiative body, which
+    `initiative_goal` carries as context. The one owner of the phase's goal.
     """
     task_lines = [
-        f"- {item['id']}: {item.get('title') or item['id']}. Done when: {str(item.get('body') or '').strip()}"
+        f"- {item['id']}: {item.get('title') or item['id']}. Done when: {done_when(item.get('body'))}"
         for item in items
         if str(item.get("phase")) == phase
     ]
     recorded = next(
         (str(e["goal"]) for e in _phase_entries(initiative) if str(e.get("id")) == phase and e.get("goal")),
-        "",
+        f"phase '{phase}' of initiative '{initiative.get('id')}'",
     )
     goal = "\n\n".join(part for part in (recorded, "\n".join(task_lines)) if part)
     declared = declared_phases(initiative, items)
@@ -382,7 +372,7 @@ def phase_scope(
             "id": str(item["id"]),
             "phase": str(item["phase"]),
             "title": str(item.get("title") or item["id"]),
-            "done_when": str(item.get("body") or "").strip(),
+            "done_when": done_when(item.get("body")),
         }
         for later_phase in later
         for item in items

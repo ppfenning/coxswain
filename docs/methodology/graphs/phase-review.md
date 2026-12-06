@@ -16,6 +16,11 @@ phase with the reviewer's reason. The loop's rules are `harness/review_loop.py`:
 at most three rounds an episode, and a revise the budget cannot buy finishes the
 phase quarantined, "revision budget spent".
 
+The phase's goal is its own tasks and their done-when lines
+(`epic_context.phase_scope`). The initiative's goal reaches the reviewer as
+context only, and the tasks of later phases are listed as planned elsewhere: a
+missing item owned by one of them is not a finding and not grounds for reject.
+
 The same graph reviews a whole new-model initiative once every phase has merged
 (`scope: initiative`): the initiative branch's diff against its parent, judged
 against the initiative's own goal. Its `revise` asks for a revision phase of its

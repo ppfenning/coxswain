@@ -52,6 +52,9 @@ QUESTIONS = (
     "2. Does it carry fat? Code the goal does not need: a helper written twice, a function or module nothing the "
     "phase reaches calls, a layer or parameter that only passes a value through, a test of nothing the phase "
     "changed. Each is a finding with its file.\n"
+    "The goal is the phase's own tasks and their done-when lines. The initiative goal is context only and is not a "
+    "checklist. A task listed as planned elsewhere belongs to a later phase: a missing item owned by one of them is "
+    "not a finding and not grounds for reject.\n"
     "approve: the goal is met and there is no fat. revise: one revision of the branch fixes every finding; say "
     "exactly what to change, file by file, since the findings are the revision task. reject: the goal is missed in a "
     "way one revision cannot fix; the rationale is the reason the phase is quarantined."
@@ -93,6 +96,11 @@ def _ticket(args: Mapping[str, Any]) -> str:
         (f"Initiative {args.get('initiative') or ''} as a whole, review round {args.get('round') or 1}." if whole else
          f"Phase {args['phase']} of initiative {args.get('initiative') or ''}, review round {args.get('round') or 1}."),
         f"THE {subject.upper()}'S GOAL, which is what you are judging against:\n{args.get('goal') or ''}",
+        *([f"THE INITIATIVE'S GOAL, context only and not a checklist:\n{args['initiative_goal']}"]
+          if args.get("initiative_goal") and not whole else []),
+        *(["PLANNED ELSEWHERE, later phases' work and not this phase's:\n" + "\n".join(
+            f"- {t.get('id')} ({t.get('phase')}): {t.get('title')}. Done when: {t.get('done_when')}"
+            for t in args["planned_elsewhere"])] if args.get("planned_elsewhere") and not whole else []),
         *([f"Its tasks: {', '.join(str(t) for t in args.get('tasks') or [])}"] if args.get("tasks") else []),
         *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}"] if asked else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,

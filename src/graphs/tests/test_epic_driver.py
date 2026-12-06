@@ -2847,8 +2847,8 @@ def test_a_task_sent_back_with_rebuild_is_built_from_the_build_node(repo, cart, 
     assert is_ancestor(repo, "main", BRANCH)
     roles = [c["role"] for c in runner.calls if "t2-bench" in c["prompt"]]
     assert roles[0] == "plan" and "build" in roles, "a fresh ready task plans, then builds"
-    # The validator's goal now lists the phase's own tasks, so only the build prompts must not name the sibling.
-    assert not any(c["role"] == "build" and "t1-probe" in c["prompt"] for c in runner.calls)
+    # Only the phase validator's goal lists the phase's own tasks; the plan and build prompts must not name the sibling.
+    assert not any(c["role"] in ("plan", "build") and "t1-probe" in c["prompt"] for c in runner.calls)
 
 
 @pytest.mark.usefixtures("at_task")

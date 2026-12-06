@@ -399,6 +399,10 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
         key=lambda t: str(t.get("id")),
     )
     quarantined = [dict(q) for q in phase_state.get("quarantined") or []]
+    planned_elsewhere = "\n".join(
+        f"- {t.get('id')} ({t.get('phase')}): {t.get('title')}. Done when: {t.get('done_when')}"
+        for t in phase_state.get("planned_elsewhere") or []
+    ) or "(none)"
 
     # Per task, and only where the role is bound. An unbound `validate_chunk`
     # leaves this list empty rather than fabricating an opinion per task.
@@ -541,6 +545,10 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
         prompt=(
             "THE PHASE'S GOAL, which is what you are judging against:\n"
             f"{phase.get('goal')}\n\n"
+            "THE INITIATIVE'S GOAL, context only and not a checklist:\n"
+            f"{phase.get('initiative_goal') or ''}\n\n"
+            "PLANNED ELSEWHERE, later phases' work and not this phase's: a missing item owned by one of these is "
+            f"not a gap of this phase.\n{planned_elsewhere}\n\n"
             f"Phase: {phase.get('id')}\nDate: {date}\n\n"
             f"What now exists, per task: {[_task_view(t) for t in tasks]}\n"
             f"Per-task verdicts from an independent chunk validator: {chunk_verdicts}\n"
