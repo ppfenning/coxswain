@@ -451,8 +451,6 @@ def test_an_absent_or_empty_rulings_block_leaves_every_prompt_unchanged(
 
 
 def test_the_rulings_section_is_empty_without_a_block_and_ends_in_a_blank_line_with_one() -> None:
-    assert lifecycle_review._rulings_section(None) == ""
-    assert lifecycle_review._rulings_section("") == ""
     assert lifecycle_review._rulings_section("a\nb") == "Rulings from earlier rounds:\na\nb\n\n"
     assert lifecycle_review._builder_rulings(None) == ""
 

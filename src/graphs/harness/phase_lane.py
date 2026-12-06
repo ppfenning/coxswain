@@ -100,6 +100,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from graphs._contract import ContractViolation
+from graphs.delivery.prior_rulings import Ruling, operator_rulings, prior_rulings_block
 from harness import (
     initiative_review,
     lane_feedback,
@@ -237,7 +238,7 @@ def smoke_due(failed: Mapping[str, str], stopping: bool) -> bool:
 
 def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: LaneClaim, number: int, goal: str,
                 tasks: Sequence[str], patch: str, smoke: Mapping[str, object],
-                held: Sequence[review_loop.Round]) -> dict[str, Any]:
+                held: Sequence[review_loop.Round], rulings_block: str | None = None) -> dict[str, Any]:
     """Pure. The `phase-review` graph's arguments for review round `number`: its graph run (`<run>:<phase>-review-N`,
     the task its model calls are recorded under), the phase's goal and tasks, the branch's diff against its base, the
     smoke at the tip, and what the episode's earlier rounds said. The initiative review's claim
@@ -249,6 +250,7 @@ def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: L
         "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason,
                       "ordered": review_loop.ordered_of(r.revision)} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
+        **({"rulings_block": rulings_block} if rulings_block else {}),
     }
 
 
@@ -572,6 +574,28 @@ def close_builder_threads(runner: object, task: str) -> None:
             close(name)
 
 
+def is_revision(claim: LaneClaim, item: Mapping[str, object]) -> bool:
+    """Pure. Whether the task revises what a review ordered: a revision task (`review_loop.revision_task`), or any task
+    of an initiative review's `revise-N` or `fix-N` phase."""
+    kind, _, number = claim.phase.partition("-")
+    return item.get("kind") == "revision" or (kind in ("revise", "fix") and number.isdigit())
+
+
+def rulings_block_for(lane: Lane, items: Sequence[Mapping[str, object]]) -> str | None:
+    """Edge. The rulings block of a revision's prompts, a build's or the phase review's: what each of the initiative's
+    own review rounds ordered (`review_rounds` under `initiative_review.ROUNDS_PHASE`) and the operator's "Operator ...
+    ruling" lines of the `items`' bodies, or their `operator_ruling` fields. None when none of the `items` is a
+    revision, whose prompts then stay as they were."""
+    if not any(is_revision(lane.claim, item) for item in items):
+        return None
+    with lane.store_lock:
+        rows = store_phases.review_rounds(lane.conn, lane.claim.initiative, initiative_review.ROUNDS_PHASE)
+    rulings = tuple(Ruling(r.number, tuple(review_loop.ordered_of(r.revision))) for r in review_loop.rounds_of(rows))
+    noted = [line for item in items
+             for line in (*operator_rulings(str(item.get("body") or "")), str(item.get("operator_ruling") or ""))]
+    return prior_rulings_block(rulings, noted) or None
+
+
 def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
                runner: object, tree: Path) -> tuple[Mapping[str, object] | None, str, str, TaskCtx]:
     """Edge. The task's build-only lifecycle run on `runner`, with its plan and build rows written (`_build`). `tree` is
@@ -585,7 +609,9 @@ def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
     markers = rectify_note(task, tree)
     body = lane_feedback.with_feedback(lane_feedback.with_feedback(plan_context(item, lane.handoffs), markers), feedback)
     invocation = lifecycle_invocation(tctx, item, body=body, fix_attempts=0)
-    args = {**invocation.args, "run_id": f"{lane.ctx.run_id}:{ident or task}", "build_only": True}
+    block = rulings_block_for(lane, [item])
+    args = {**invocation.args, "run_id": f"{lane.ctx.run_id}:{ident or task}", "build_only": True,
+            **({"rulings_block": block} if block else {})}
     try:
         result = json.loads(json.dumps(lane.ctx.specs[LIFECYCLE].run(args, runner), default=str))
     except LimitStop as exc:
@@ -946,7 +972,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
-                       _smoke_at(lane, tip, number), held)
+                       _smoke_at(lane, tip, number), held, rulings_block_for(lane, list(lane.items.values())))
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)

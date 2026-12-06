@@ -95,6 +95,7 @@ from graphs.delivery.lifecycle_review import (
     _NodeFailure,
     _patch_truncated_review,
     _review_round,
+    _rulings_section,
     review_is_placeholder,
     round_summary,
 )
@@ -300,7 +301,7 @@ def _run(
         schema=PLAN_SCHEMA,
         context=context,
         prompt=(
-            f"Decompose this ticket into an ordered plan.\n\nTicket: {ticket_text}\n"
+            f"Decompose this ticket into an ordered plan.\n\nTicket: {ticket_text}\n{_rulings_section(rulings)}"
             f"Date: {date}\n\nName the files you expect to touch, and state what is "
             "explicitly out of scope."
         ),
@@ -345,7 +346,8 @@ def _run(
             budget_usd=build_budget_usd,
             prompt=(
                 f"Carry out this plan and return the change as a unified diff.\n\n"
-                f"Ticket: {ticket_text}\nPlan: {plan}\n\nReturn the patch only — it is applied "
+                f"Ticket: {ticket_text}\nPlan: {plan}\n\n{_rulings_section(rulings)}"
+                "Return the patch only — it is applied "
                 "by the shell into a worktree, never by you. No tags, no fences, no trailing "
                 "markup of any kind — the text is fed to `git apply` verbatim and a stray "
                 "`</patch>` fails the checks. Include the deterministic "
