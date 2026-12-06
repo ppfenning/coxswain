@@ -20,6 +20,10 @@ than cautious.
 - **The patch is the deliverable.** Well-formed unified diff, minimal context
   drift, no unrelated hunks. A patch that mixes the fix with reformatting
   buries the fix.
+- **Delete with `git rm <path>`.** A deletion is a `deleted file mode` hunk
+  ending in `+++ /dev/null`, never an emptied file or a placeholder. A deleted
+  smoke file also has its key removed from `smoke/timings.json` in the same
+  patch.
 - **`commands_run` is evidence, not decoration.** Record what you ran and what
   it actually printed. If you could not run something, record that as its
   output — an honest "not run: no test runner in context" beats a remembered

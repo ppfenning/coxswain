@@ -1390,6 +1390,7 @@ def test_permitted_prefixes_drop_the_bash_wrapping(fake_claude, tmp_path, repo) 
         "git status",
         "git diff",
         "git add",
+        "git rm",
     ]
 
 
@@ -1448,9 +1449,11 @@ def test_bash_is_pre_approved_for_the_checks_and_git_and_nothing_else(fake_claud
         "Bash(git status:*)",
         "Bash(git diff:*)",
         "Bash(git add:*)",
+        "Bash(git rm:*)",
         f"Bash(git -C {scratch} status:*)",
         f"Bash(git -C {scratch} diff:*)",
         f"Bash(git -C {scratch} add:*)",
+        f"Bash(git -C {scratch} rm:*)",
     ]
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits", "edits are still accepted up front"
 
@@ -2379,9 +2382,11 @@ def test_the_permitted_list_is_the_list_that_is_enforced(fake_claude, tmp_path, 
         "Bash(git status:*)",
         "Bash(git diff:*)",
         "Bash(git add:*)",
+        "Bash(git rm:*)",
         f"Bash(git -C {scratch} status:*)",
         f"Bash(git -C {scratch} diff:*)",
         f"Bash(git -C {scratch} add:*)",
+        f"Bash(git -C {scratch} rm:*)",
     ]
     for name in enforced:
         assert f"`{name[len('Bash('):-len(':*)')]}`" in system
