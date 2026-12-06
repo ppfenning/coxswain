@@ -705,3 +705,33 @@ def test_the_git_only_lists_cover_the_four_behaviours_once_each():
     assert {"push after merge", "re-merge", "roll-up", "resume from task commits"} <= set(named)
     assert all(plan.split_node_id(node)[0].startswith("smoke/") for nodes in named.values() for node in nodes)
 
+
+TEMP_ROOT = "/opt/x/pytest-of-u/pytest-0"
+INSTALL_PY = f"{TEMP_ROOT}/install0/.venv/bin/python"
+
+
+def test_a_worker_run_under_the_temp_root_is_returned_by_pid():
+    lines = [f"  412 S    {INSTALL_PY} {TEMP_ROOT}/install0/.venv/bin/cox worker run --name w1", "    1 Ss   /sbin/init"]
+    assert plan.leaked_worker_pids(lines, TEMP_ROOT) == [412]
+
+
+def test_a_worker_run_outside_the_temp_root_is_not_returned():
+    elsewhere = "412 S /opt/x/other/bin/python /opt/x/other/bin/cox worker run"
+    sibling = f"413 S {TEMP_ROOT}2/bin/python {TEMP_ROOT}2/bin/cox worker run"  # shares the root's prefix, not its folder
+    assert plan.leaked_worker_pids([elsewhere, sibling], TEMP_ROOT) == []
+
+
+def test_an_unrelated_process_under_the_temp_root_is_not_returned():
+    lines = [f"500 S {INSTALL_PY} -m pytest smoke", f"501 S sleep 600 {TEMP_ROOT}/x", f"502 S {INSTALL_PY} -c print('worker')"]
+    assert plan.leaked_worker_pids(lines, TEMP_ROOT) == []
+
+
+def test_a_stopped_worker_run_is_returned():
+    line = f"731 Ts   {INSTALL_PY} {TEMP_ROOT}/install0/.venv/bin/cox worker run"
+    assert plan.leaked_worker_pids([line], TEMP_ROOT) == [731]
+
+
+def test_an_empty_listing_and_blank_lines_return_nothing():
+    assert plan.leaked_worker_pids([], TEMP_ROOT) == []
+    assert plan.leaked_worker_pids(["", "   "], TEMP_ROOT) == []
+

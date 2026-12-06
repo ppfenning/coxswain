@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import itertools
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -1060,3 +1061,17 @@ def forge_users(fixtures_by_test: Mapping[str, Iterable[str]], marked: Iterable[
     would start the sandbox forge in a run that deselects the forge tests."""
     skip = set(marked)
     return sorted(node for node, names in fixtures_by_test.items() if node not in skip and fixture in set(names))
+
+
+def leaked_worker_pids(lines: Sequence[str], root: str) -> list[int]:
+    """Pids in `ps -eo pid=,stat=,command=` lines whose command is a `worker run` with an executable path under `root`.
+    The state column is not read, so a stopped worker (`Ts`) counts."""
+    prefix = root.rstrip("/") + "/"
+    rows = [line.split() for line in lines]
+    return [int(row[0]) for row in rows if row and row[0].isdigit() and _runs_worker_under(row[2:], prefix)]
+
+
+def _runs_worker_under(words: Sequence[str], prefix: str) -> bool:
+    """True when `words` hold `worker run` and a word before it, the interpreter or script, starts with `prefix`."""
+    at = next((i for i, pair in enumerate(itertools.pairwise(words)) if pair == ("worker", "run")), None)
+    return at is not None and any(word.startswith(prefix) for word in words[:at])

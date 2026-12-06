@@ -9,12 +9,14 @@ Run it from the repository root: `pytest -q -rs smoke`.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -23,7 +25,7 @@ import tomllib
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -369,6 +371,60 @@ def store_url(postgres: str, session_databases: SessionDatabases, store_template
         session_databases.drop(name)
 
 
+# --- spawned children ----------------------------------------------------------------------------------------------
+
+# Seconds a spawned group gets between SIGTERM and SIGKILL, and for the final wait on its leader.
+STOP_GRACE_S = 5.0
+
+
+class Spawned:
+    """A child started in a session of its own, so its pid is its process group's id and `stop` reaches every
+    descendant that stayed in the group. Whoever starts one must stop it; the `spawn` fixture does."""
+
+    def __init__(self, proc: subprocess.Popen[str]) -> None:
+        self.proc = proc
+        self.pgid = os.getpgid(proc.pid)  # taken at once: a reaped leader has no group to ask about
+
+    def stop(self) -> None:
+        """SIGCONT (a stopped group, state `T`, holds SIGTERM pending), SIGTERM, a bounded wait, then SIGKILL to the
+        group. Safe to call twice and on a group that is already gone."""
+        self._signal(signal.SIGCONT)
+        self._signal(signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.proc.wait(timeout=STOP_GRACE_S)
+        self._signal(signal.SIGKILL)  # always: the leader may be gone while a child ignored SIGTERM
+        self.proc.wait(timeout=STOP_GRACE_S)
+        for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            if pipe is not None:
+                pipe.close()
+
+    def _signal(self, sig: signal.Signals) -> None:
+        with contextlib.suppress(ProcessLookupError):  # the group is already gone
+            os.killpg(self.pgid, sig)
+
+
+@pytest.fixture
+def spawn() -> Iterator[Callable[..., Spawned]]:
+    """`spawn(argv, env=..., cwd=...)` starts a long-lived child in its own session, with piped text output, and
+    returns its `Spawned`. Each is stopped at teardown, which pytest runs after a failed assertion or a timeout too."""
+    started: list[Spawned] = []
+
+    def start(argv: Sequence[str], **kwargs: object) -> Spawned:
+        proc = subprocess.Popen(
+            list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            start_new_session=True, **kwargs,
+        )
+        child = Spawned(proc)
+        started.append(child)
+        return child
+
+    try:
+        yield start
+    finally:
+        for child in started:
+            child.stop()
+
+
 # --- the sandbox ---------------------------------------------------------------------------------------------------
 
 
@@ -593,6 +649,28 @@ SELECTED = pytest.StashKey[tuple[pytest.Item, ...]]()
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", f"{plan.FORGE_MARK}: needs the sandbox forge, a Forgejo container (docs/smoke.md)")
+
+
+def _process_table() -> list[str]:
+    """The edge: `ps -eo pid=,stat=,command=` lines for every process, or none when `ps` cannot be read."""
+    try:
+        done = subprocess.run(["ps", "-eo", "pid=,stat=,command="], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return done.stdout.splitlines() if done.returncode == 0 else []
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """A `cox worker run` of this session's installs still alive at the end is a leak: fail the run and name each pid."""
+    factory = getattr(session.config, "_tmp_path_factory", None)  # pytest's own, set up before any test runs
+    if factory is None:
+        return
+    root = factory.getbasetemp()
+    leaked = plan.leaked_worker_pids(_process_table(), str(root))
+    if leaked:
+        pids = ", ".join(f"pid {pid}" for pid in leaked)
+        sys.stderr.write(f"\nsmoke left a cox worker running under {root}: {pids}\n")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.hookimpl(trylast=True)  # after `-m` has deselected
