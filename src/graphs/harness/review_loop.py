@@ -235,10 +235,12 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
     return {
         "id": revision_id(phase, number), "title": f"Revise {phase} after review round {number}", "phase": phase,
         "state": "ready", "kind": "revision", "round": number, "needs": [], "surfaces": [],
-        "body": body,
+        "body": body, "ordered": asks,
     }
 
 
 def ordered_of(revision: Mapping[str, object]) -> list[str]:
-    """The asks a stored round's revision task lists, one per `- ` line of its body; empty when it has none."""
-    return [line[2:] for line in str(revision.get("body") or "").splitlines() if line.startswith("- ")]
+    """The ordered edits a stored round's revision task carries as `ordered`, the asks its body was written from;
+    empty when it has none (a row stored before the key existed)."""
+    ordered = revision.get("ordered")
+    return [str(ask) for ask in cast("list[object]", ordered)] if isinstance(ordered, list) else []
