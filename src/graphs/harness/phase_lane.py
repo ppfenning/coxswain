@@ -845,8 +845,8 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
 
     A smoke file the goal or an earlier round's reason or revision names, and the phase worktree holds, runs as one more
     check (`named_smoke_checks`), so a revise phase with no level gate still has a row for it. A named file missing at
-    the tip (a typo, a file the revision deleted) adds nothing. Only the level checks gate the lane (`gated`): a failed
-    named check is a failed check in the row, which the next review reads.
+    the tip (a typo, a file the revision deleted) adds nothing. Only the level checks gate the lane
+    (`gated`): a failed named check is a failed check in the row, which the next review reads.
 
     The lane runs it once every task has rolled up; L6 runs it again after each revision, with that round's number."""
     c, ctx = lane.claim, lane.ctx

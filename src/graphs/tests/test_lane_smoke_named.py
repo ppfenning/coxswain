@@ -3,7 +3,17 @@ level checks alone decide the smoke, a failed named check is only recorded."""
 
 from __future__ import annotations
 
-from harness.lane_smoke import NAMED_CHECK, NAMED_SMOKE_TIMEOUT_S, Smoke, gated, named_failed, named_smoke_checks
+from harness.lane_smoke import (
+    NAMED_CHECK,
+    NAMED_SMOKE_TIMEOUT_S,
+    Smoke,
+    gated,
+    named_failed,
+    named_smoke_checks,
+    result_json,
+    reusable,
+)
+from harness.store_steps import check_tail
 
 LEVEL = [{"name": "suite", "cmd": "pytest -q smoke", "timeout": 1800}]
 LINE = "python -m pytest smoke/test_host_a.py smoke/test_host_b.py"
@@ -59,3 +69,24 @@ def test_the_level_checks_alone_decide_the_gate() -> None:
     assert gated([LEVEL_PASS, NAMED_PASS]) == Smoke(True, "passed", reusable=True)
     failed = gated([LEVEL_FAIL, NAMED_PASS])
     assert not failed.ok and failed.verdict == "failed" and "suite" in failed.reason
+
+
+def test_a_failed_checks_tail_and_counts_are_stored_and_a_passed_checks_tail_is_not() -> None:
+    failed = {**NAMED_FAIL, "output_tail": "a\nE   assert False\n1 failed"}
+    passed = {**NAMED_PASS, "output_tail": "noise", "counts": {"passed": 13}}
+    stored = result_json("tip", ["c"], "host-a", gated([failed]), [failed, passed])["checks"]
+    assert stored[0]["output_tail"] == "a\nE   assert False\n1 failed"
+    assert stored[1]["counts"] == {"passed": 13} and "output_tail" not in stored[1]
+
+
+def test_check_tail_prefers_the_excerpt_and_keeps_the_last_lines() -> None:
+    assert check_tail({"excerpt": "x\ny", "output_tail": "z"}) == "x\ny"
+    assert check_tail({"output_tail": "\n".join(str(i) for i in range(30))}).splitlines()[-1] == "29"
+    assert check_tail({}) == ""
+
+
+def test_a_stored_row_of_a_failed_named_check_is_never_reused_though_its_ok_is_true() -> None:
+    smoke = gated([NAMED_FAIL])
+    row = {"ok": 1, "subject_sha": "tip", "result_json": result_json("tip", ["c"], "host-a", smoke, [NAMED_FAIL])}
+    assert smoke.ok and smoke.verdict == "failed"
+    assert reusable([row], "tip", ["c"], "host-a") is None
