@@ -784,7 +784,7 @@ class ClaudeCodeRunner:
         if role in _REVIEW_ROLES and self.check_commands:
             lines.append(
                 f"The builder's session could run only these shell commands: {self._permitted_commands()}, "
-                "and `git -C <its own scratch>` with `status`, `diff` or `add`. "
+                "and `git -C <its own scratch>` with `status`, `diff`, `add` or `rm`. "
                 "Output from any of them is valid evidence for a check: `pytest -q` and "
                 "`python -m pytest -q` are the same check. Never ask the builder for a command outside "
                 "this list (for example a `make ...` form), because it cannot run one. "
