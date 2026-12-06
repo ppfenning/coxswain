@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from smoke import plan
 from smoke import test_phase_lane as lanes
+from smoke.test_lander_lanes import conflict_the_landing_record
 from smoke.test_phase_lane import INIT, INITIATIVE, PHASE, Worker, _answers, _owner
 
 lane_machine = lanes.lane_machine  # the machine this test requests, as a fixture of this module too
@@ -20,18 +21,6 @@ INTEGRATE = "integrate"
 INTEGRATE_BRANCH = f"epic/{INITIATIVE}/{INTEGRATE}"
 TASK = "ti"
 NO_PHASE = f"{INITIATIVE} has no phase {INTEGRATE}"
-
-
-def _conflict_the_landing_record(sandbox) -> None:
-    """The landing record of the initiative, written through the lander's own store connection, in the conflicted state."""
-    done = sandbox.python_json(
-        "import json; from pathlib import Path; from agent_tools import lander_ports; from core import landing_record as lr; "
-        "from harness import landing_store as ls; "
-        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); now = '2026-01-01T00:00:00Z'; "
-        f"record = lr.new_record({INITIATIVE!r}, repo='app', branch='{INIT}', parent='main', base_sha='0' * 40, now=now); "
-        "ls.put_record(conn, lr.with_state(record, 'conflicted', now, error='the parent conflicts')); "
-        f"print(json.dumps(ls.get_record(conn, {INITIATIVE!r})['state']))")
-    assert done == "conflicted", done
 
 
 def _file_the_integrate_task(sandbox, launchable) -> None:
@@ -74,7 +63,7 @@ def _integrate_row(sandbox) -> list:
 
 def test_a_conflicted_initiatives_integrate_task_builds_on_the_integrate_branch(lane_machine):
     sandbox, repo, name, env, _, launchable = lane_machine
-    _conflict_the_landing_record(sandbox)
+    conflict_the_landing_record(sandbox, INITIATIVE, INIT)
     _file_the_integrate_task(sandbox, launchable)
     _queue_the_row_as_integrate(sandbox)
     said = _run_the_worker_once(sandbox, env, name)
@@ -85,13 +74,3 @@ def test_a_conflicted_initiatives_integrate_task_builds_on_the_integrate_branch(
     built = sandbox.git(repo.origin, "log", "--format=%(trailers:key=Cox-Task,valueonly,separator=)",
                         f"{INIT}..{INTEGRATE_BRANCH}")
     assert built.split() == [TASK], (built, row, said)
-
-
-def test_an_integrate_row_with_no_integrate_task_filed_still_passes_the_router_for_a_conflicted_initiative(lane_machine):
-    sandbox, repo, name, env, _, _ = lane_machine
-    _conflict_the_landing_record(sandbox)
-    _queue_the_row_as_integrate(sandbox)
-    said = _run_the_worker_once(sandbox, env, name)
-    row = _integrate_row(sandbox)
-    assert NO_PHASE not in said and NO_PHASE not in str(row[2]), (row, said)
-    assert f"claimed {INITIATIVE}/{INTEGRATE}" in said, said

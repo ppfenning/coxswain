@@ -149,14 +149,13 @@ def test_launch_argv_phase_is_still_the_last_pair():
 
 
 @pytest.mark.parametrize(
-    ("phase", "known", "state", "launchable"),
+    ("phase", "state", "launchable"),
     [
-        ("integrate", ["p1", "p2"], "conflicted", True),
-        ("integrate", ["p1", "p2"], "building", False),
-        ("integrate", ["p1", "p2"], None, False),
-        ("nope", ["p1", "p2"], "conflicted", False),
-        ("p1", ["p1", "p2"], None, True),
+        ("integrate", "conflicted", True),
+        ("integrate", "building", False),
+        ("integrate", None, False),
+        ("nope", "conflicted", False),
     ],
 )
-def test_phase_launchable_accepts_integrate_only_for_a_conflicted_initiative(phase, known, state, launchable):
-    assert phase_launchable(phase, known, state) is launchable
+def test_phase_launchable_accepts_integrate_only_for_a_conflicted_initiative(phase, state, launchable):
+    assert phase_launchable(phase, state) is launchable

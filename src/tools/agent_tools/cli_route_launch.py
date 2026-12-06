@@ -79,10 +79,8 @@ def _recorded_chair_model(runs_dir: Path) -> str:
     return model if isinstance(model, str) else ""
 
 
-def phase_launchable(phase: str | None, known_phases: Sequence[str], landing_state: str | None) -> bool:
-    """Whether `--phase` may launch: a decomposed phase, or `integrate`, which the lander files and no ticket names, for a conflicted initiative."""
-    if phase in known_phases:
-        return True
+def phase_launchable(phase: str | None, landing_state: str | None) -> bool:
+    """Whether a phase outside the decomposed ones may launch: `integrate`, which the lander files, for a conflicted initiative."""
     return phase == INTEGRATE_PHASE and landing_state == "conflicted"
 
 
@@ -296,7 +294,7 @@ def _route_launch(a: argparse.Namespace) -> int:
         reviewing = lane_worker is not None and phase == initiative_review.QUEUE_PHASE
         unknown = phase is not None and phase not in known_phases and not reviewing
         landing_state = _initiative_landing_state(runs_dir, initiative_id) if unknown else None
-        if unknown and not phase_launchable(phase, known_phases, landing_state):
+        if unknown and not phase_launchable(phase, landing_state):
             print(f"routing: {initiative_id} has no phase {phase}; phases: {', '.join(known_phases) or 'none'}")
             return 2
         # Only --include-blocked lifts this guard; --force never does.

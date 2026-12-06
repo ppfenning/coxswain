@@ -10,20 +10,9 @@ moves the record out of `conflicted`. A branch whose merge still conflicts stays
 from __future__ import annotations
 
 from smoke import plan
-from smoke.test_lander_lanes import _git, _profile_with_cartridge, _record, _repository
+from smoke.test_lander_lanes import _git, _profile_with_cartridge, _record, _repository, conflict_the_landing_record
 
 CLEARED = "now merges cleanly into init/ship; the conflict is cleared"
-
-
-def _conflicted_record(sandbox, tmp_path) -> None:
-    done = sandbox.python_json(
-        "import json; from pathlib import Path; from agent_tools import lander_ports; from core import landing_record as lr; "
-        "from harness import landing_store as ls; "
-        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); now = '2026-01-01T00:00:00Z'; "
-        "record = lr.new_record('ship', repo='app', branch='init/ship', parent='main', base_sha='0' * 40, now=now); "
-        "ls.put_record(conn, lr.with_state(record, 'conflicted', now, error='the parent conflicts')); "
-        "print(json.dumps(ls.get_record(conn, 'ship')['state']))")
-    assert done == "conflicted", done
 
 
 def _queue_the_integrate_row(sandbox) -> None:
@@ -68,7 +57,7 @@ def _pass(sandbox, tmp_path, *, main_file: str) -> str:
     imported = sandbox.cox("route", "import")
     assert imported.returncode == 0, imported.stdout + imported.stderr
     _queue_the_integrate_row(sandbox)
-    _conflicted_record(sandbox, tmp_path)
+    conflict_the_landing_record(sandbox, "ship", "init/ship")
     done = sandbox.cox("lander", "once")
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout
