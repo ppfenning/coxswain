@@ -19,7 +19,8 @@ from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
 )
 
 TASK = "t1-probe"
-BODY = "An earlier phase added `load_rows` to `src/lib.py`. Call it from the probe."
+# The fixture's only phase is p1, whose own tag is not earlier wording, so the earlier phase here is p0.
+BODY = 'p0 added a "removed" state and a finish-as-removed function to `lib.py`. Call it from the probe.'
 
 
 class CountingRunner(Runner):
@@ -53,15 +54,16 @@ def test_a_missing_dependency_is_quarantined_before_any_build(repo, cart, tmp_pa
     entry = next(q for q in result["quarantined"] if q["id"] == TASK)
     assert entry["kind"] == "no_work"
     assert entry["reason"].startswith("missing dependency:")
-    assert "load_rows" in entry["reason"]
-    assert "src/lib.py" in entry["reason"]
+    assert "`removed`" in entry["reason"]
+    assert "`finish_as_removed` or `finish_removed`" in entry["reason"]
+    assert "`lib.py`" in entry["reason"]
     assert task_cause(read.task_record(store.conn, "epic-1", "p1-foundations", TASK))[0] == "ticket"
     assert store.conn.query_all(f"SELECT 1 FROM attempts WHERE task_id = '{TASK}'", ()) == []
     assert runner.builds() == 0
 
 
 def test_a_present_dependency_builds_normally(repo, cart, tmp_path) -> None:
-    _commit_lib(repo, "def load_rows():\n    return []\n")
+    _commit_lib(repo, 'STATES = ("removed",)\n\n\ndef finish_removed():\n    return []\n')
     result, runner = drive(repo, cart, tmp_path, work=_one_task())
 
     assert not any(q["id"] == TASK for q in result["quarantined"])

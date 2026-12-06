@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from harness.ticket_needs import missing_dependencies
+from harness.ticket_needs import missing_dependencies, quoted_in
 
 PATHS = frozenset({"src/lib.py", "src/other.py", "README.md"})
 DEFINED = {"load_rows": ("src/lib.py",), "elsewhere_only": ("src/other.py",)}
@@ -68,25 +68,79 @@ def test_a_backticked_phase_tag_is_not_earlier_wording_nor_an_identifier() -> No
     assert missing_dependencies(task(body), PATHS, defined, no_mentions, "") == []
 
 
-def mentioned(name: str) -> Sequence[str]:
-    return {"removed": ("src/lib.py",)}.get(name, ())
+def quoted_on_line(text: str, path: str = "src/lib.py"):
+    return lambda name: quoted_in(name, [(path, 3, text)])
 
 
-def test_a_name_that_is_only_mentioned_in_the_named_file_is_present() -> None:
+STATES_LINE = 'STATES = ("removed", "done")'
+
+
+def test_a_name_that_is_only_quoted_in_the_named_file_is_present() -> None:
     body = "An earlier phase added a `removed` state to `src/lib.py`."
-    assert missing_dependencies(task(body), PATHS, defined, mentioned, "") == []
+    assert missing_dependencies(task(body), PATHS, defined, quoted_on_line(STATES_LINE), "") == []
+
+
+def test_a_bare_unquoted_mention_does_not_satisfy_the_check() -> None:
+    body = "An earlier phase added a `removed` state to `src/lib.py`."
+    bare = quoted_on_line("# removed rows are skipped")
+    findings = missing_dependencies(task(body), PATHS, defined, bare, "")
+    assert len(findings) == 1
+    assert "`removed`" in findings[0]
+
+
+def test_the_evidence_wording_is_refused_when_the_file_has_neither_name() -> None:
+    body = 'p1 added a "removed" state and a finish-as-removed function to `landing_store.py`.'
+    paths = frozenset({"harness/landing_store.py", "harness/store_phases.py"})
+    findings = missing_dependencies(task(body), paths, defined, no_mentions, "p2")
+    assert len(findings) == 2
+    assert "`removed` is named as already on the phase base" in findings[0]
+    assert "`finish_as_removed` or `finish_removed`" in findings[1]
+    assert all("`landing_store.py`" in f for f in findings)
+
+
+def test_a_hyphenated_function_phrase_is_present_when_defined_in_the_named_file() -> None:
+    body = "p1 added the finish-as-removed function to `lib.py`."
+    found = {"finish_removed": ("src/lib.py",)}
+    assert missing_dependencies(task(body), PATHS, lambda n: found.get(n, ()), no_mentions, "p2") == []
+
+
+def test_the_evidence_wording_names_the_other_file_that_defines_the_names() -> None:
+    body = 'p1 added a "removed" state and a finish-as-removed function to `landing_store.py`.'
+    paths = frozenset({"harness/landing_store.py", "harness/store_phases.py"})
+    elsewhere = "harness/store_phases.py"
+    findings = missing_dependencies(
+        task(body),
+        paths,
+        lambda n: (elsewhere,) if n == "finish_removed" else (),
+        quoted_on_line('STATES = ("removed",)', elsewhere),
+        "p2",
+    )
+    assert len(findings) == 2
+    assert all(f.endswith("; it is defined in `harness/store_phases.py`") for f in findings)
+    assert "`removed` is named as already on the phase base" in findings[0]
+    assert "`finish_as_removed` or `finish_removed`" in findings[1]
+
+
+def test_ordinary_prose_after_earlier_wording_is_not_read_as_a_name() -> None:
+    bodies = [
+        "An earlier phase did the groundwork in a plain function, so the new state is simple.",
+        "p1 added a read-only function.",
+        "An earlier phase left the built-in function alone.",
+        'p1 wrote "TODO" in the header.',
+    ]
+    assert [missing_dependencies(task(b), PATHS, defined, no_mentions, "p2") for b in bodies] == [[]] * 4
 
 
 def test_a_name_neither_defined_nor_mentioned_is_reported() -> None:
     body = "An earlier phase added a `gone` state to `src/lib.py`."
-    findings = missing_dependencies(task(body), PATHS, defined, mentioned, "")
+    findings = missing_dependencies(task(body), PATHS, defined, quoted_on_line(STATES_LINE), "")
     assert len(findings) == 1
     assert "`gone`" in findings[0]
 
 
 def test_a_mention_in_another_file_does_not_satisfy_a_named_file() -> None:
     body = "An earlier phase added a `removed` state to `src/other.py`."
-    assert len(missing_dependencies(task(body), PATHS, defined, mentioned, "")) == 1
+    assert len(missing_dependencies(task(body), PATHS, defined, quoted_on_line(STATES_LINE), "")) == 1
 
 
 def test_a_new_identifier_after_a_semicolon_is_not_held_to_the_earlier_phase() -> None:

@@ -151,7 +151,7 @@ from harness.stale_base import is_patch_empty, stale_base_reason, wrong_reposito
 from harness.store_steps import with_checks
 from harness.surface_heal import malformed_surfaces, notes_out_of_surfaces
 from harness.ticket_check import LookupUnavailable, check_ticket, ticket_lookups
-from harness.ticket_needs import missing_dependencies
+from harness.ticket_needs import missing_dependencies, quoted_in
 from harness.worktree import registry_lock
 
 
@@ -193,7 +193,7 @@ def missing_by_task(
     own = phase.partition("-")[0]
 
     def mentioned(name: str) -> tuple[str, ...]:
-        return tuple(sorted({hit[0] for hit in search(name)}))
+        return quoted_in(name, search(name))
 
     try:
         found = {str(t["id"]): missing_dependencies(t, paths, defined, mentioned, own) for t in tasks}
