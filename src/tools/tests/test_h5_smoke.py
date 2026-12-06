@@ -49,8 +49,11 @@ def machine(tmp_path: Path) -> dict:
     return {"home": home, "bin": bin_dir, "profile": profile, "env": env, "tmp": tmp_path}
 
 
-def _cox(machine: dict, *args: str, extra_env: dict | None = None, timeout: float = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(["cox", *args], env={**machine["env"], **(extra_env or {})}, cwd=machine["tmp"],
+def _cox(machine: dict, *args: str, extra_env: dict | None = None, timeout: float = 120,
+         umask: str | None = None) -> subprocess.CompletedProcess:
+    """`umask`, when given, is set in a shell that execs cox, so the child alone runs under it."""
+    argv = ["cox", *args] if umask is None else ["sh", "-c", f'umask {umask}; exec cox "$@"', "sh", *args]
+    return subprocess.run(argv, env={**machine["env"], **(extra_env or {})}, cwd=machine["tmp"],
                           capture_output=True, text=True, timeout=timeout)
 
 
@@ -80,21 +83,23 @@ def test_a_hung_gh_is_killed_and_reported_by_the_scheduled_edge_upgrade(machine:
         os.kill(hung, 0)  # killed with its process group, not left sleeping
 
 
-def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machine: dict) -> None:
+@pytest.mark.parametrize("umask", ["002", "022"])
+def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machine: dict, umask: str) -> None:
     """Done when: all three units read one env file. `cox setup unit-env` writes it with the stored token; the chair,
-    lander and upgrade installs then each load that same file; nothing printed carries the token."""
+    lander and upgrade installs then each load that same file; nothing printed carries the token. Every command runs
+    in a child under `umask`, and each unit lands at exactly 0644 and the env file at exactly 0600."""
     home = machine["home"]
     (home / ".config" / "agent-tools" / "claude-token").write_text("tok-smoke-1\n", encoding="utf-8")
     env_file = home / ".config" / "agent-tools" / "garage.env"
     env_file.write_text("STORE_HOST=db.example\n", encoding="utf-8")
-    wrote = _cox(machine, "setup", "unit-env")
+    wrote = _cox(machine, "setup", "unit-env", umask=umask)
     assert wrote.returncode == 0, wrote.stdout + wrote.stderr
     assert wrote.stdout.splitlines() == [str(env_file), "names: CLAUDE_CODE_OAUTH_TOKEN, STORE_HOST"]
     assert env_file.read_text() == "CLAUDE_CODE_OAUTH_TOKEN=tok-smoke-1\nSTORE_HOST=db.example\n"
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
     for args in (("chair", "service", "--install"), ("lander", "service", "--install"), ("upgrade", "--install-timer")):
         # The suites' store stand-in: installing a unit file reads no store, but the chair and lander groups are gated.
-        done = _cox(machine, *args, extra_env={"COXSWAIN_STORE_DOUBLE": "sqlite"})
+        done = _cox(machine, *args, extra_env={"COXSWAIN_STORE_DOUBLE": "sqlite"}, umask=umask)
         assert done.returncode == 0, (args, done.stdout + done.stderr)
         assert "tok-smoke-1" not in done.stdout + done.stderr
     # The chair and lander installs write systemd user units on every platform; the upgrade install writes a launchd
@@ -106,7 +111,7 @@ def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machin
         units.append("coxswain-upgrade.service")
     for name in units:
         assert (unit_dir / name).read_text().splitlines().count(line) == 1, name
-        assert stat.S_IMODE((unit_dir / name).stat().st_mode) in (0o600, 0o644), name
+        assert stat.S_IMODE((unit_dir / name).stat().st_mode) == 0o644, name
     if sys.platform == "darwin":
         assert not (unit_dir / "coxswain-upgrade.service").exists()
         plist = home / "Library" / "LaunchAgents" / "coxswain-upgrade.plist"
@@ -115,7 +120,7 @@ def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machin
         arguments = plistlib.loads(text.encode())["ProgramArguments"]
         assert arguments[:2] == ["/bin/sh", "-c"] and arguments[4] == str(env_file), arguments
         assert arguments[6:8] == ["upgrade", "--scheduled"], arguments  # then the same command the systemd unit runs
-        assert stat.S_IMODE(plist.stat().st_mode) in (0o600, 0o644)
+        assert stat.S_IMODE(plist.stat().st_mode) == 0o644
 
 
 def test_the_launchd_agents_carry_no_secret_and_read_the_env_file_at_launch(machine: dict) -> None:
@@ -154,3 +159,104 @@ def test_setup_unit_env_refuses_an_export_style_file_and_leaves_it_as_it_was(mac
     assert done.returncode == 2
     assert done.stdout.startswith(f"refusing: {env_file}: export lines (1)")
     assert env_file.read_text() == "export STORE_HOST=db.example\n"
+
+
+FAKE_UV = '#!/bin/sh\ncase "$*" in "tool dir"*) exit 1;; esac\nexit 0\n'
+FAKE_SYSTEMCTL = "#!/bin/sh\ncase \"$*\" in *is-active*) echo inactive;; esac\nexit 0\n"
+
+
+def _migrate_machine(machine: dict) -> dict:
+    """A monorepo checkout already at its final place and venv, so the one thing left to migrate is the chair unit.
+    `uv` and `systemctl` are stubs, and nothing else of the machine is read."""
+    home = machine["home"]
+    installs = home / ".local" / "share" / "coxswain" / "installs"
+    checkout = installs / "coxswain"
+    checkout.mkdir(parents=True)
+    (checkout / "pyproject.toml").write_text('[project]\nname = "coxswain"\n', encoding="utf-8")
+    dist = checkout / ".venv" / "lib" / "python3.14" / "site-packages" / "coxswain-0.dist-info"
+    dist.mkdir(parents=True)
+    (dist / "direct_url.json").write_text('{"url": "file://' + str(checkout) + '"}', encoding="utf-8")
+    (checkout / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "add", "-A")
+    _git(checkout, "commit", "-q", "-m", "seed")
+    cartridges = home / "ws" / "cartridges"
+    cartridges.mkdir()
+    machine["profile"].write_text(
+        f"workspace_dir: {home / 'ws'}\nupgrade_channel: edge\ncartridges_dir: {cartridges}\numbrella_dir: {checkout}\n",
+        encoding="utf-8")
+    _script(machine["bin"] / "uv", FAKE_UV)
+    _script(machine["bin"] / "systemctl", FAKE_SYSTEMCTL)
+    _script(machine["bin"] / "claude", "#!/bin/sh\nexit 0\n")  # never register a marketplace in the real claude
+    unit_dir = home / ".config" / "systemd" / "user"
+    unit_dir.mkdir(parents=True)
+    return {"installs": installs, "unit": unit_dir / "coxswain-chair.service", "drop_ins": unit_dir / "coxswain-chair.service.d"}
+
+
+def _migrate_unit_text(machine: dict, path: str) -> str:
+    return chair_service.unit_text(str(machine["bin"] / "cox"), str(machine["home"] / "ws"), "chair", 60, None,
+                                   str(machine["profile"]), path)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="cox setup migrate rewrites systemd units only on Linux (cli_migrate: linux = sys.platform.startswith)")
+@pytest.mark.parametrize("umask", ["002", "022"])
+def test_setup_migrate_apply_leaves_the_rewritten_unit_at_0644(machine: dict, umask: str) -> None:
+    """Done when: `cox setup migrate --apply`, run as a real child under `umask`, rewrites a chair unit whose PATH names
+    a component checkout, and the unit ends at exactly 0644 whatever the umask."""
+    laid = _migrate_machine(machine)
+    old = f"{laid['installs']}/coxswain-tools/.venv/bin:/usr/bin"
+    laid["unit"].write_text(_migrate_unit_text(machine, old), encoding="utf-8")
+    laid["unit"].chmod(0o664)
+    done = _cox(machine, "setup", "migrate", "--apply", umask=umask)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"chair unit -> {laid['unit']}\n" in done.stdout
+    assert f"{laid['installs']}/coxswain-tools" not in laid["unit"].read_text()
+    assert stat.S_IMODE(laid["unit"].stat().st_mode) == 0o644
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="cox setup migrate rewrites systemd units only on Linux (cli_migrate: linux = sys.platform.startswith)")
+@pytest.mark.parametrize("umask", ["002", "022"])
+def test_setup_migrate_apply_leaves_the_rewritten_drop_in_at_0644(machine: dict, umask: str) -> None:
+    """Done when: the same real child rewrites the chair unit's PATH drop-in, and it ends at exactly 0644."""
+    laid = _migrate_machine(machine)
+    laid["unit"].write_text(_migrate_unit_text(machine, "/usr/bin"), encoding="utf-8")
+    laid["drop_ins"].mkdir()
+    conf = laid["drop_ins"] / "10-path.conf"
+    conf.write_text(f"[Service]\nEnvironment=PATH={laid['installs']}/coxswain-tools/bin:/usr/bin\n", encoding="utf-8")
+    conf.chmod(0o664)
+    done = _cox(machine, "setup", "migrate", "--apply", umask=umask)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"chair unit drop-in -> {conf}\n" in done.stdout
+    assert f"{laid['installs']}/coxswain-tools" not in conf.read_text()
+    assert stat.S_IMODE(conf.stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize("umask", ["002", "022"])
+def test_an_edge_upgrade_that_moves_nothing_leaves_the_unit_it_refreshes_at_0644(machine: dict, umask: str) -> None:
+    """Done when: `cox upgrade --scheduled` as a real child, already at the newest green commit, adds `KillMode=process`
+    to an owner-only chair unit that lacks it and leaves that unit at exactly 0644 whatever the umask."""
+    tmp = machine["tmp"]
+    origin, installs = tmp / "origin.git", tmp / "installs"
+    _git(tmp, "init", "--bare", "-b", "main", str(origin))
+    _git(tmp, "clone", str(origin), str(installs / "coxswain"))
+    checkout = installs / "coxswain"
+    (checkout / "manifest.toml").write_text(MANIFEST, encoding="utf-8")
+    _git(checkout, "checkout", "-b", "main")
+    _git(checkout, "add", "manifest.toml")
+    _git(checkout, "commit", "-m", "seed")
+    _git(checkout, "push", "origin", "main")
+    head = _git(checkout, "rev-parse", "HEAD")
+    runs = f'[{{"headSha":"{head}","status":"completed","conclusion":"success"}}]'
+    _script(machine["bin"] / "gh", f"#!/bin/sh\necho '{runs}'\n")
+    _script(machine["bin"] / "uv", "#!/bin/sh\nexit 0\n")
+    _script(machine["bin"] / "systemctl", FAKE_SYSTEMCTL)
+    unit = machine["home"] / ".config" / "systemd" / "user" / "coxswain-chair.service"
+    unit.parent.mkdir(parents=True)
+    unit.write_text("[Service]\nExecStart=/c chair run\nRestart=on-failure\n", encoding="utf-8")
+    unit.chmod(0o600)  # as an earlier install left it
+    done = _cox(machine, "upgrade", "--scheduled", "--root", str(installs), "--profile", str(machine["profile"]),
+                "--provider", "claude-code", umask=umask)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "edge: set KillMode=process in coxswain-chair.service" in done.stdout
+    assert "KillMode=process" in unit.read_text(encoding="utf-8")
+    assert stat.S_IMODE(unit.stat().st_mode) == 0o644
