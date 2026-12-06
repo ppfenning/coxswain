@@ -1,4 +1,5 @@
 """The phase merge over a real repo and a real store: the record, the queue item and the branch move together."""
+
 import pytest
 
 from core import landing_record as lr
