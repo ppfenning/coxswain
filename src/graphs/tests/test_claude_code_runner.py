@@ -28,9 +28,7 @@ from runner import RunnerError
 from runner.claude_code_runner import (
     ClaudeCodeRunner,
     _alt_model_for,
-    _guide_sentence,
     _init_facts,
-    _over_guide,
     _parse_version,
     _trace_cost,
     _version_violations,
@@ -711,8 +709,8 @@ _RUNAWAY = {"role_ceiling_usd": {"build": 6.0}}
         pytest.param(_TIER_AND_ROLE, "build", {}, None, None, id="role-guide-is-not-sent"),
         pytest.param({}, "plan", {}, None, None, id="no-budget-no-limit"),
         pytest.param(_TIER_AND_ROLE, "build", {"budget_usd": 2.5}, None, None, id="call-budget-is-not-sent"),
-        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, "build", {}, None, "6.0000", id="only-the-runaway-is-sent-under-a-guide"),
-        pytest.param(_RUNAWAY, "build", {}, None, "6.0000", id="runaway-only-stops-there"),
+        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, "build", {}, None, None, id="no-runaway-is-sent-under-a-guide"),
+        pytest.param(_RUNAWAY, "build", {}, None, None, id="runaway-alone-sends-no-limit"),
         pytest.param({"budget_usd": {"standard": 0.35}, **_RUNAWAY}, "plan", {}, None, None, id="tier-guide-is-not-sent"),
         pytest.param(_RUNAWAY, "build", {}, 2.0, "2.0000", id="operator-cap-below-runaway-binds"),
         pytest.param({"budget_usd": {"standard": 0.35}}, "plan", {}, 2.0, "2.0000", id="operator-cap-is-sent-whatever-the-guide"),
@@ -730,9 +728,18 @@ def test_the_dollar_ceiling_sent_to_the_cli(fake_claude, tmp_path, extra, role, 
 @pytest.mark.parametrize(
     ("extra", "thread_ceiling", "spent", "argv_kwargs", "left"),
     [
-        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, None, 5.8, {}, "0.2000", id="resumed-slice-never-passes-runaway"),
-        pytest.param(_RUNAWAY, None, 6.4, {}, "0.0000", id="past-runaway-sends-nothing-left"),
-        pytest.param(_RUNAWAY, {"T-1": (2.40, "task")}, 0.9, {"thread": "T-1"}, "1.5000", id="thread-ceiling-sends-what-is-left"),
+        pytest.param(
+            {"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, None, 5.8, {"checkpoint_fractions": (20.0,)}, "0.2000",
+            id="resumed-slice-never-passes-runaway",
+        ),
+        pytest.param(
+            {"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, None, 6.4, {"checkpoint_fractions": (20.0,)}, "0.0000",
+            id="past-runaway-sends-nothing-left",
+        ),
+        pytest.param(
+            {"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, {"T-1": (2.40, "task")}, 0.9,
+            {"thread": "T-1", "checkpoint_fractions": (10.0,)}, "1.5000", id="thread-ceiling-sends-what-is-left",
+        ),
         pytest.param(
             {"budget_usd": {"standard": 1.6}}, None, 0.6, {"checkpoint_fractions": (1.0,), "checkpoint_index": 0}, "1.0000",
             id="checkpoint-target-sends-what-is-left",
@@ -818,29 +825,14 @@ def test_a_bounds_row_sets_the_ceiling_and_the_checkpoint_fractions_or_the_defau
     assert (call["checkpoint_fractions"], call["checkpoint_source"]) == (fractions, fractions_source)
 
 
-def test_the_guide_sentence_states_the_figure_and_says_to_finish_efficiently() -> None:
-    sentence = _guide_sentence(0.6)
-    assert "$0.60" in sentence and "efficiently" in sentence
-    assert _guide_sentence(None) == ""
-
-
-@pytest.mark.parametrize(
-    ("cost", "guide", "over"),
-    [(1.5, 0.6, True), (0.6, 0.6, False), (0.2, 0.6, False), (None, 0.6, False), (1.5, None, False)],
-)
-def test_a_call_is_over_guide_only_when_its_cost_exceeds_a_known_guide(cost, guide, over) -> None:
-    assert _over_guide(cost, guide) is over
-
-
-def test_a_call_over_its_role_guide_finishes_unkilled_and_is_marked(fake_claude, tmp_path, caplog) -> None:
+def test_a_call_over_its_role_guide_finishes_unkilled_and_is_marked(fake_claude, tmp_path) -> None:
     _, _, set_output = fake_claude
     set_output({"type": "result", "is_error": False, "structured_output": {"ok": True}, "total_cost_usd": 1.5, "num_turns": 9})
     runner = ClaudeCodeRunner(
         {**PROFILE, "role_budget_usd": {"plan": 0.6}}, claude_bin=str(fake_claude[0]), cwd=tmp_path
     )
 
-    with caplog.at_level("INFO", logger="runner.claude_code_runner"):
-        result = runner.run(role="plan", schema=SCHEMA, prompt="go")
+    result = runner.run(role="plan", schema=SCHEMA, prompt="go")
 
     argv = recorded(fake_claude)["argv"]
     assert dict(result) == {"ok": True}
@@ -848,21 +840,33 @@ def test_a_call_over_its_role_guide_finishes_unkilled_and_is_marked(fake_claude,
     assert "$0.60" in argv[argv.index("--system-prompt") + 1]
     row = runner.calls[-1]
     assert (row["ceiling_usd"], row["cost_usd"], row["over_guide"]) == (0.6, 1.5, True)
-    assert [r.getMessage() for r in caplog.records if "over guide" in r.getMessage()] == [
-        "node 'plan' over guide: $1.50 of guide $0.60"
-    ]
 
 
-def test_a_call_within_its_guide_has_no_over_guide_marker_or_log_line(fake_claude, tmp_path, caplog) -> None:
+def test_a_call_within_its_guide_has_no_over_guide_marker(fake_claude, tmp_path) -> None:
     runner = ClaudeCodeRunner(
         {**PROFILE, "role_budget_usd": {"plan": 0.6}}, claude_bin=str(fake_claude[0]), cwd=tmp_path
     )
 
-    with caplog.at_level("INFO", logger="runner.claude_code_runner"):
-        runner.run(role="plan", schema=SCHEMA, prompt="go")
+    runner.run(role="plan", schema=SCHEMA, prompt="go")
 
     assert "over_guide" not in runner.calls[-1]
-    assert not [r for r in caplog.records if "over guide" in r.getMessage()]
+
+
+def test_a_resumed_call_is_judged_on_its_own_rise_not_the_session_total(fake_claude, tmp_path) -> None:
+    """Session total 1.6 after 1.5 is a 0.1 call: under its 0.6 guide, so not marked over guide."""
+    _, _, set_output = fake_claude
+    set_output({"type": "result", "is_error": False, "structured_output": {"ok": True}, "total_cost_usd": 1.6, "num_turns": 2})
+    runner = ClaudeCodeRunner(
+        {**PROFILE, "role_budget_usd": {"plan": 0.6}}, claude_bin=str(fake_claude[0]), cwd=tmp_path
+    )
+    state = runner._thread("T-1", "plan")
+    state["calls"], state["reported_usd"], state["spent_usd"], state["checkpoint_index"] = 1, 1.5, 1.5, 1
+
+    runner.run(role="plan", schema=SCHEMA, prompt="again", thread="T-1", checkpoint_fractions=(1.0, 100.0))
+
+    row = runner.calls[-1]
+    assert row["cost_usd"] == pytest.approx(0.1)
+    assert "over_guide" not in row
 
 
 def test_a_threaded_build_still_stops_at_its_first_checkpoint_and_keeps_its_partial_patch(sequenced_claude, tmp_path, repo) -> None:

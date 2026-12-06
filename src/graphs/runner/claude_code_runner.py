@@ -880,9 +880,10 @@ class ClaudeCodeRunner:
         else:
             limit = None if self.node_cap_usd is None else spent_usd + self.node_cap_usd
         hard, _ = self._hard_ceiling(role, thread)
-        if hard is not None:
-            # --max-budget-usd bounds one invocation, not the session, so the runaway ceiling sends what is left of
-            # it: on 2026-09-28 a resumed build spent $16.39 over four calls that were each sent $6.
+        if hard is not None and target is not None:
+            # The runaway ceiling is a checkpoint position on a threaded build, where the stop keeps the partial patch
+            # and the session for resume. A call with no live checkpoint target is never sent it: no call is killed at
+            # a dollar figure the operator did not set as the node cap.
             remaining = max(hard - spent_usd, 0.0)
             limit = remaining if limit is None else min(limit, remaining)
         if limit is not None:
@@ -1434,10 +1435,9 @@ class ClaudeCodeRunner:
             self._append_call_ledger(call, ok=False, error=message)
             raise RunnerError(message)
 
-        cost = payload.get("total_cost_usd")
-        if _over_guide(None if cost is None else float(cost), ceiling_usd):
+        # The call's own cost, not the session total: a resumed thread's total includes earlier calls.
+        if _over_guide(call.get("cost_usd"), ceiling_usd):
             call = {**call, "over_guide": True}
-            _log.warning("node '%s' over guide: $%.2f of guide $%.2f", role, float(cost), ceiling_usd)
         # Appended now, not after reconciliation below: a same-role retry's
         # trace file is numbered from this count (`_payload`), and a call that
         # fails the patch_empty gate must still hold its slot or the retry

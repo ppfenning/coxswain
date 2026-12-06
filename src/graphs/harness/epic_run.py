@@ -347,6 +347,34 @@ class _Tally:
     lane: dict[str, object] = field(default_factory=dict[str, object])
 
 
+OVER_GUIDE_TO = "operator"  # a person, not `chair` or `chair-*`, so the dash counts it under needs_you
+
+
+def over_guide_notes(calls: Sequence[Mapping[str, Any]], told: Collection[str]) -> list[tuple[str, str, str]]:
+    """Pure. (call id, task ref, note) for each call row marked `over_guide` whose id is not in `told`, once per id."""
+    seen: set[str] = set(told)
+    notes: list[tuple[str, str, str]] = []
+    for call in calls:
+        call_id = str(call.get("id") or "")
+        if not call.get("over_guide") or call_id in seen:
+            continue
+        seen.add(call_id)
+        ref = f"coxswain://task/{call['task_id']}" if call.get("task_id") else "coxswain://run"
+        notes.append((
+            call_id, ref,
+            f"over guide: node '{call.get('role')}' cost ${float(call.get('cost_usd') or 0.0):.2f} "
+            f"of guide ${float(call.get('ceiling_usd') or 0.0):.2f}; it finished and nothing was quarantined for cost",
+        ))
+    return notes
+
+
+def tell_over_guide(runner: Any, told: set[str], send: Callable[[str, str, str], bool] = send_to_courier) -> None:
+    """Edge. Courier one needs-you note per call that finished past its guide; best effort, never raises."""
+    for call_id, ref, note in over_guide_notes(list(getattr(runner, "calls", None) or ()), told):
+        told.add(call_id)
+        send(ref, OVER_GUIDE_TO, note)
+
+
 def _open_view(
     items: Sequence[Mapping[str, object]],
     parents: Mapping[str, set[str]],
@@ -421,6 +449,7 @@ def _run_lanes(
     phase_of = {str(i["id"]): str(i.get("phase") or "") for i in items}
     running: dict[Future[PhaseRecord], tuple[str, frozenset[str], int]] = {}
     lane_of: dict[str, int] = {}
+    told_over_guide: set[str] = set()
     acc: dict[str, PhaseRecord] = {}
     launched: set[str] = set()
     complete: set[str] = set(seed_complete)
@@ -507,6 +536,7 @@ def _run_lanes(
         tasks.extend(phase_tasks)
         for t, command in unlanded_tasks(phase_tasks, ctx.run_id, ctx.repo):
             send_to_courier(f"coxswain://task/{t['id']}", "chair", command)
+        tell_over_guide(ctx.runner, told_over_guide)
         quarantined.extend(record.pop("quarantined"))
         proposals.extend(record.pop("batch"))
         tally.stacks_rebased += 1 if record.get("rebased") else 0
