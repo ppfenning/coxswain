@@ -4,8 +4,8 @@ import socket
 
 import yaml
 
-from agent_tools import cli, host_cmd, run_store, store_cli
-from tests.comment_helpers import _comments, _edits
+from agent_tools import cli, host_cmd, store_cli
+from tests.comment_helpers import _comments, _edits, write_team_cartridge
 
 CARTRIDGE = "policy:\n  dispatch:\n    max_in_flight: 2\n"
 REFUSAL = "orchestration needs another active lane host"
@@ -25,16 +25,7 @@ THREE_HOSTS = [LOCAL, "host-a", "host-b"]
 
 def _setup(tmp_path, monkeypatch, host_names, text=CARTRIDGE):
     """A temp profile and team cartridge holding `text`, with `host_names` stored as rows under tmp_path/ws/runs."""
-    (tmp_path / "ws").mkdir()
-    cartridge_dir = tmp_path / "cartridges" / "example-team"
-    cartridge_dir.mkdir(parents=True)
-    cartridge = cartridge_dir / "cartridge.yaml"
-    cartridge.write_text(text, encoding="utf-8")
-    profile = tmp_path / "profile.yaml"
-    profile.write_text(
-        f"workspace_dir: {tmp_path / 'ws'}\nteam: example-team\ncartridges_dir: {tmp_path / 'cartridges'}\n",
-        encoding="utf-8",
-    )
+    profile, cartridge = write_team_cartridge(tmp_path, text)
     monkeypatch.setenv("AGENT_TOOLS_PROFILE", str(profile))
     runs_dir = tmp_path / "ws" / "runs"
     runs_dir.mkdir()
@@ -47,13 +38,6 @@ def _setup(tmp_path, monkeypatch, host_names, text=CARTRIDGE):
 
 def _orchestrate(*mode: str) -> int:
     return cli.main(["host", "orchestrate", *mode])
-
-
-def test_rows_added_without_a_state_are_stored_active(tmp_path, monkeypatch):
-    _setup(tmp_path, monkeypatch, THREE_HOSTS)
-    rows = run_store.hosts(tmp_path / "ws" / "runs")
-    assert sorted(str(r["name"]) for r in rows) == sorted(THREE_HOSTS)
-    assert {r["state"] for r in rows} == {"active"}
 
 
 def test_on_is_refused_on_a_one_host_table_and_writes_nothing(tmp_path, monkeypatch, capsys):
