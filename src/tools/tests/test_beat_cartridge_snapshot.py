@@ -3,29 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agent_tools import cli_host, host_cmd
+from agent_tools import cli_host
 from agent_tools.cartridge_snapshot import (
     _FETCHED,
-    entry,
     read_snapshot_record,
     read_tree,
     sha_of,
     snapshot_dir,
-    snapshot_record,
 )
-
-HELD = {"a.md": entry(b"one", False)}
-EDITED = {"a.md": entry(b"two", False)}
-
-
-def _no_answer(argv: list[str]) -> tuple[int, str]:
-    return 1, ""
-
-
-def test_the_snapshot_record_follows_the_directory():
-    assert snapshot_record(HELD) == {"on_disk": sha_of(HELD)}
-    assert snapshot_record(None) == {"on_disk": None}
-    assert snapshot_record(EDITED) == {"on_disk": sha_of(EDITED)}
 
 
 def _snapshot(runs: Path, files: dict[str, bytes]) -> str:
@@ -78,16 +63,6 @@ def test_an_edited_snapshot_directory_differs_from_the_sha_its_marker_names(tmp_
     (snapshot_dir(runs, built) / "a.md").write_text("edited")
     record = read_snapshot_record(runs)
     assert record["on_disk"] != built
-
-
-def test_the_beat_versions_report_the_snapshot_last_built_with(tmp_path):
-    runs = tmp_path / "runs"
-    runs.mkdir()
-    built = _snapshot(runs, {"a.md": b"new"})
-    (runs / _FETCHED).write_text(built + "\n")
-    versions = host_cmd.beat_versions(_no_answer, None, None, None, None, [], str(runs))
-    assert versions["cartridge_snapshot"] == {"on_disk": built, "local": None}
-    assert {"checkouts", "repos", "host_facts"} <= set(versions)
 
 
 def test_the_beat_entry_point_reports_the_snapshot_the_launch_built_with_not_the_workspace_copy(tmp_path):
