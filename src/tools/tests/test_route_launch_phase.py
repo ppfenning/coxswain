@@ -13,6 +13,7 @@ from test_cli_launch_on import (  # noqa: F401  (the two underscore fixtures are
 
 from agent_tools import cli, epic, route
 from agent_tools.cli import main
+from agent_tools.cli_route_launch import phase_launchable
 from agent_tools.remote_argv import launch_argv
 
 pytestmark = pytest.mark.usefixtures("board_store")  # the store is the board; these launches read its rows
@@ -145,3 +146,18 @@ def test_a_remote_phase_runs_files_reserve_its_dotted_id(tmp_path):
 
 def test_launch_argv_phase_is_still_the_last_pair():
     assert launch_argv("i", "r", "l", "p1")[-2:] == ["--phase", "p1"]
+
+
+@pytest.mark.parametrize(
+    ("phase", "known", "state", "launchable"),
+    [
+        ("integrate", ["p1", "p2"], "conflicted", True),
+        ("integrate", ["p1", "p2"], "building", False),
+        ("integrate", ["p1", "p2"], None, False),
+        ("nope", ["p1", "p2"], "conflicted", False),
+        ("p1", ["p1", "p2"], None, True),
+        (None, ["p1"], None, True),
+    ],
+)
+def test_phase_launchable_accepts_integrate_only_for_a_conflicted_initiative(phase, known, state, launchable):
+    assert phase_launchable(phase, known, state) is launchable
