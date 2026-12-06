@@ -239,12 +239,6 @@ def _rulings_section(rulings: str | None) -> str:
     return f"Rulings from earlier rounds:\n{text}\n\n" if text else ""
 
 
-def _builder_rulings(rulings: str | None) -> str:
-    """The same section for a retry builder, with the rule that a removed edit stays removed."""
-    section = _rulings_section(rulings)
-    return f"{section}Do not re-add an edit that a ruling above removed or overruled.\n\n" if section else ""
-
-
 def _handoff(
     runner: NodeRunner,
     *,
@@ -610,7 +604,6 @@ def _review_round(
     attempt: int,
     task_id: Any = None,
     charter_role: str = "review_charter",
-    rulings: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | str | None, str, bool, bool]:
     """One full round of review, and the verdict it reaches.
 
@@ -639,7 +632,6 @@ def _review_round(
         f"Change facts: {facts}\n"
         + (f"Handoff brief: {handoff.get('brief')}\n" if handoff else "")
         + harness_verify_block(build)
-        + _rulings_section(rulings)
         + f"Patch:\n{build.get('patch')}\n\n"
         "Cite the charter principle behind every finding."
     )
@@ -673,7 +665,6 @@ def _review_round(
                     f"Task: {ticket}\nChange facts: {facts}\n"
                     f"First reviewer said: {review.get('verdict')} — {review.get('rationale')}\n"
                     f"{harness_verify_block(build)}"
-                    f"{_rulings_section(rulings)}"
                     f"Patch:\n{build.get('patch')}\n\n"
                     "State your strongest objection plainly, even if you end up approving."
                 ),

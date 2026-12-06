@@ -85,7 +85,6 @@ from graphs.delivery.lifecycle_patch import _build_output_valid, _change_facts, 
 from graphs.delivery.lifecycle_plan import _Author, _plan_attack, _plan_competition, _plan_gate
 from graphs.delivery.lifecycle_review import (
     _arbiter_scope,
-    _builder_rulings,
     _claims,
     _clean_critique,
     _clean_gate_row,
@@ -525,7 +524,6 @@ def _run(
                 tier=tier,
                 attempt=1,
                 task_id=ticket,
-                rulings=rulings,
             )
             rounds.append(round_summary(1, "review", review, adversary, arbitration, verdict))
     except _NodeFailure as exc:
@@ -596,7 +594,6 @@ def _run(
                     f"Previous patch (apply this first; do not redo the work it already did):\n"
                     f"{build.get('patch')}\n\n"
                     f"Standing critique:\n{critique}\n\n"
-                    f"{_builder_rulings(rulings)}"
                     "Every objection above must actually fall — a patch that leaves one "
                     "of them standing is not a fix, and saying it is addressed is not the "
                     "same as addressing it. Return the patch only — it is applied by the "
@@ -696,7 +693,6 @@ def _run(
                 tier=tier,
                 attempt=int(attempts),
                 task_id=ticket,
-                rulings=rulings,
             )
             rounds.append(round_summary(int(attempts), "review", review, adversary, arbitration, verdict))
         except _NodeFailure as exc:
