@@ -29,6 +29,13 @@ def test_the_kept_files_become_one_named_check_after_the_level_checks() -> None:
     assert got == [*LEVEL, {"name": NAMED_CHECK, "cmd": LINE, "timeout": NAMED_SMOKE_TIMEOUT_S}]
 
 
+def test_the_two_evidence_files_become_one_check_with_room_over_the_measured_run() -> None:
+    got = named_smoke_checks([], ["smoke/test_phase_lane.py", "smoke/test_harness_launch.py"])
+    assert [c["cmd"] for c in got] == ["python -m pytest smoke/test_phase_lane.py smoke/test_harness_launch.py"]
+    assert got[0]["name"] == NAMED_CHECK
+    assert NAMED_SMOKE_TIMEOUT_S >= 3 * 274  # the operator ran both files in 274 s
+
+
 def test_a_phase_with_no_level_checks_still_gets_the_named_check() -> None:
     got = named_smoke_checks([], ["smoke/test_host_a.py"])
     assert [c["cmd"] for c in got] == ["python -m pytest smoke/test_host_a.py"]
@@ -42,6 +49,7 @@ def test_a_level_check_already_running_that_line_is_not_given_it_twice() -> None
 def test_a_failed_named_check_passes_the_gate_but_is_never_reused() -> None:
     assert gated([LEVEL_PASS, NAMED_FAIL]) == Smoke(True, "passed", reusable=False)
     assert gated([NAMED_FAIL]) == Smoke(True, "failed", reusable=False)
+    assert gated([NAMED_FAIL]).ok  # the verdict word reads failed; only ok gates
 
 
 def test_a_named_result_with_no_level_check_sets_a_verdict_that_is_not_none() -> None:

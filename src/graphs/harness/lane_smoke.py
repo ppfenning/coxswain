@@ -17,7 +17,8 @@ How a failed smoke ends is the worker's (`phase_pick.lane_verdict`): no review, 
 A real failure finishes the phase `failed` at once, since a retry would run the same commands on the same tip. A
 harness fault (a check that could not run, `checks.is_harness_fault`) goes back to the queue once; a second one at
 the same tip finishes it `failed`. A smoke file a review names is not the level gate (`gated`): its failed check is
-in the row the next review reads, and the lane goes on to that review.
+in the row the next review reads, and the lane goes on to that review. Such a row has `ok=True` and may still read
+`failed`: only `ok` gates the lane, and the verdict word records the named run.
 """
 
 from __future__ import annotations
@@ -74,7 +75,8 @@ def named_smoke_checks(level_checks: Sequence[Mapping[str, object]], files: Sequ
 
 def gated(results: Sequence[Mapping[str, object]]) -> Smoke:
     """The smoke the lane gates on: the level checks decide `ok`. A failed `named-smoke` check never fails it and makes
-    a pass not reusable; it sets the verdict (`passed` or `failed`, never `none`) only when no level check ran."""
+    a pass not reusable; it sets the verdict (`passed` or `failed`, never `none`) only when no level check ran. That
+    verdict is a record: a failed named file gives `ok=True` with verdict `failed`, and only `ok` gates."""
     smoke = outcome([r for r in results if r.get("name") != NAMED_CHECK])
     failed = named_failed(results)
     if smoke.verdict == "none" and any(r.get("name") == NAMED_CHECK for r in results):
