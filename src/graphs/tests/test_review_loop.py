@@ -208,6 +208,30 @@ def test_the_revision_task_leaves_out_the_adversary_the_arbiter_overruled_and_fa
     assert review_loop.revision_task(2, output)["id"] == review_loop.revision_id("p2", 2) == "p2-rev-2"
 
 
+def test_a_revision_task_stores_the_asks_it_was_written_from_as_ordered_edits():
+    output = {"phase": "p1", "goal": "Ship.", "review": {"findings": [
+        {"charter_principle": "no fat", "detail": "drop the copy\n- and its test", "file": "lib/copy.py"},
+        {"charter_principle": "", "detail": "- add a test", "file": ""}]},
+        "adversary": {"verdict": "revise", "objections": [{"claim": "it is used", "why_wrong": "nothing imports it"}]}}
+    task = review_loop.revision_task(1, output)
+    assert task["ordered"] == ["lib/copy.py: drop the copy - and its test [no fat]", "(no file): - add a test",
+                               "it is used: nothing imports it"]
+    assert review_loop.ordered_of(task) == task["ordered"]
+
+
+def test_a_revision_task_with_no_asks_orders_its_fallback_reason():
+    assert review_loop.revision_task(1, {"phase": "p1", "reason": "trim it"})["ordered"] == ["trim it"]
+
+
+def test_the_ordered_edits_of_a_stored_row_are_read_from_its_revision_json_and_none_from_an_old_one():
+    row = {"round": 1, "verdict": "revise", "reason": "dup",
+           "revision_json": {"id": "p1-rev-1", "body": "Change exactly this:\n- lib/a.py: drop it",
+                             "ordered": ["lib/a.py: drop it"]}}
+    assert review_loop.ordered_of(review_loop.rounds_of([row])[0].revision) == ["lib/a.py: drop it"]
+    assert review_loop.ordered_of({"body": "Change exactly this:\n- lib/a.py: drop it"}) == []
+    assert review_loop.ordered_of({}) == []
+
+
 def test_a_revision_declares_no_surfaces_so_its_checkpoint_never_stops_it_for_another_file():
     from graphs.delivery.lifecycle_patch import _files_outside_surfaces
 

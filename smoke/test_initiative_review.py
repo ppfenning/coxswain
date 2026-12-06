@@ -358,6 +358,11 @@ def test_a_revise_round_s_revision_phase_is_built_merged_and_reviewed_again_and_
     assert f"finished approved: the initiative review approved it in round 2 and the suite passed at {second[:12]}" in out, out
     assert _rounds(sandbox) == [(1, "revise", first), (2, "approve", second)]
     assert _suites(sandbox) == [("phase/suite/2", 1, second)]
+    # The stored round-1 row carries what it ordered, the list round 2's prompt is shown as "round 1 ordered: ...".
+    (stored,) = _owner(sandbox, "SELECT revision_json FROM review_rounds WHERE initiative = %s AND phase = '' AND round = 1",
+                       args=(INITIATIVE,))[0]
+    revision = json.loads(stored[0]) if isinstance(stored[0], str) else stored[0]
+    assert revision["ordered"] == ["notes/fix.txt: add notes/fix.txt [goal]"], revision
 
     # main moves before the land: no pull request at a tip the suite never ran at; the refreshed branch is pushed.
     sandbox.git(clone, "checkout", "--quiet", "main")

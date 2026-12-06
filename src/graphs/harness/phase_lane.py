@@ -249,7 +249,8 @@ def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: L
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
         "initiative": claim.initiative, "phase": claim.phase, "round": number, "goal": goal, "tasks": list(tasks),
         "patch": patch, "smoke": dict(smoke),
-        "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason} for r in held],
+        "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason,
+                      "ordered": review_loop.ordered_of(r.revision)} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
         **({"fat_left": list(fat_left)} if fat_left else {}),
     }
