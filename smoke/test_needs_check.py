@@ -59,6 +59,28 @@ def test_a_task_naming_a_function_the_phase_base_lacks_is_refused_before_any_bui
     assert _scalar(sandbox, "SELECT count(*) FROM attempts WHERE run_id = %s AND task_id = %s", "ship-1", TASK) == 0
 
 
+def test_a_task_whose_names_live_in_another_file_is_refused_naming_that_file(launchable, repo):
+    sandbox = launchable.sandbox
+    # The names exist on the base, but in store.py, not in the lib.py the ticket names.
+    (repo.path / "lib.py").write_text("def other():\n    return 1\n", encoding="utf-8")
+    (repo.path / "store.py").write_text('STATES = ("removed",)\n\n\ndef finish_removed():\n    return 1\n', encoding="utf-8")
+    sandbox.git(repo.path, "add", "lib.py", "store.py")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "lib and store")
+    sandbox.git(repo.path, "push", "--quiet", "origin", "main")
+    _filed(sandbox, MISSING)
+    _responses(launchable)
+    log = _launched(sandbox, "ship-1")
+
+    refusal = next((line for line in log.splitlines() if f"needs: {TASK} refused (missing dependency:" in line), "")
+    assert "not defined in `lib.py`; it is defined in `store.py`" in refusal, log[-3000:]
+    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "quarantined"
+    cause = _scalar(sandbox, "SELECT record_json->>'cause' FROM task_records WHERE run_id = %s AND task_id = %s",
+                    "ship-1", TASK)
+    assert cause == "ticket", cause
+    assert [s for s in _steps(sandbox, "ship-1") if s["task_id"] == TASK] == []
+    assert _scalar(sandbox, "SELECT count(*) FROM attempts WHERE run_id = %s AND task_id = %s", "ship-1", TASK) == 0
+
+
 def test_a_task_naming_a_file_the_phase_base_holds_is_built(launchable, repo):
     sandbox = launchable.sandbox
     _filed(sandbox, PRESENT)

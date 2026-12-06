@@ -5,8 +5,10 @@ commit, empty when none does, and raises LookupUnavailable when the tree cannot 
 paths where `name` stands as a quoted string literal (see `quoted_in`), which is how a state is present.
 
 The rule: a sentence that names an earlier phase holds every name in it to the base, except a name the task creates.
-A name is a backticked identifier, a quoted word (`"removed"`), or a hyphenated or snake_case phrase before `function`
-or `method` (`finish-as-removed function`, read as `finish_as_removed` or `finish_removed`). A named file, backticked
+A name is a backticked identifier, a quoted word next to `state`, `states` or `status` (`a "removed" state`), or a
+snake_case phrase or one with two hyphens or more before `function` or `method` (`finish-as-removed function`, read as
+`finish_as_removed` or `finish_removed`). A quoted word alone (`"TODO"`) and a phrase with one hyphen
+(`read-only function`, `built-in function`) are prose, not names. A named file, backticked
 or a bare path with a directory, must be on the base, and the names must then be defined in it. A state is present
 only where `defined` finds it or where it stands as a quoted literal; a bare mention proves nothing. A name is created
 when `add`, `adds` or `new` stands between it and the previous name or file (or the start of the sentence), or when
@@ -37,9 +39,13 @@ _PLAIN_PATH = re.compile(rf"(?<![\w/.-])((?:[\w.-]+/)+[\w-]+\.(?:{_EXTENSIONS}))
 _PHASE_TAG = re.compile(r"p\d+", re.IGNORECASE)
 # Wording that says the task itself creates the next name; `added` is deliberately not matched.
 _NEW_MARKER = re.compile(r"\b(?:adds?|new)\b", re.IGNORECASE)
-# A state name in quotes. The single-quote form needs a non-word before it, so p1's is never a quote.
+# A word in quotes. The single-quote form needs a non-word before it, so p1's is never a quote. It is a state name only
+# when `state`, `states` or `status` stands next to it (see `_beside_state_word`); `p1 wrote "TODO"` names nothing.
 _QUOTED = re.compile(r"\"([A-Za-z_]\w*)\"|(?<!\w)'([A-Za-z_]\w*)'(?!\w)")
-# A function written as a phrase: a hyphenated or snake_case token before `function` or `method`.
+_STATE_BEFORE = re.compile(r"\b(?:states?|status)\s*$", re.IGNORECASE)
+_STATE_AFTER = re.compile(r"\s*(?:states?|status)\b", re.IGNORECASE)
+# A token before `function` or `method`. It is a function name only when snake_case or with two hyphens or more
+# (`finish-as-removed`), so `read-only function` and `built-in function` name nothing.
 _FUNCTION_PHRASE = re.compile(r"(?<![\w-])([A-Za-z]\w*(?:[-_]\w+)+)\s+(?:function|method)\b", re.IGNORECASE)
 _FILLER = frozenset({"a", "an", "as", "of", "the", "to"})
 
@@ -67,6 +73,14 @@ def _spellings(phrase: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(["_".join(words), "_".join(kept)]))
 
 
+def _is_compound_name(phrase: str) -> bool:
+    return "_" in phrase or phrase.count("-") >= 2
+
+
+def _beside_state_word(text: str, start: int, end: int) -> bool:
+    return _STATE_BEFORE.search(text[:start]) is not None or _STATE_AFTER.match(text, end) is not None
+
+
 def _tick_path(token: str) -> str | None:
     return token.removesuffix(" (new)") if _is_path(token) else None
 
@@ -86,9 +100,14 @@ def _mentions(sentence: str) -> list[_Mention]:
     quoted = [
         _Mention(m.start(), m.end(), () if _PHASE_TAG.fullmatch(word) else (word,), None)
         for m in _QUOTED.finditer(masked)
+        if _beside_state_word(masked, m.start(), m.end())
         for word in [m.group(1) or m.group(2)]
     ]
-    phrases = [_Mention(m.start(), m.end(), _spellings(m.group(1)), None) for m in _FUNCTION_PHRASE.finditer(masked)]
+    phrases = [
+        _Mention(m.start(), m.end(), _spellings(m.group(1)), None)
+        for m in _FUNCTION_PHRASE.finditer(masked)
+        if _is_compound_name(m.group(1))
+    ]
     return sorted(ticked + quoted + phrases, key=lambda m: m.start)
 
 
@@ -175,11 +194,12 @@ def missing_dependencies(
 ) -> list[str]:
     """One sentence per dependency an earlier phase is said to have left that the phase base does not hold.
 
-    Only a sentence that names an earlier phase is read. Its names (backticked identifiers, quoted words, hyphenated
-    function phrases) must be defined in the file it names, or anywhere on the base when it names none, or stand there
-    as a quoted literal; its paths must be in `base_paths`. A name the task creates is not checked: one after `add`,
-    `adds` or `new` since the previous name, or followed by ` (new)`; `added` does not count. `own_phase` is the task's
-    own tag (`p2`): naming it is not naming an earlier phase. May raise LookupUnavailable from `defined`.
+    Only a sentence that names an earlier phase is read. Its names (backticked identifiers, quoted state words,
+    snake_case or two-hyphen function phrases) must be defined in the file it names, or anywhere on the base when it
+    names none, or stand there as a quoted literal; its paths must be in `base_paths`. A name the task creates is not
+    checked: one after `add`, `adds` or `new` since the previous name, or followed by ` (new)`; `added` does not
+    count. `own_phase` is the task's own tag (`p2`): naming it is not naming an earlier phase. May raise
+    LookupUnavailable from `defined`.
     """
     earlier = (s for s in _sentences(task) if _names_earlier(s, own_phase))
     return list(dict.fromkeys(f for s in earlier for f in _sentence_findings(s, base_paths, defined, mentioned)))
