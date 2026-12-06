@@ -17,8 +17,7 @@ How a failed smoke ends is the worker's (`phase_pick.lane_verdict`): no review, 
 A real failure finishes the phase `failed` at once, since a retry would run the same commands on the same tip. A
 harness fault (a check that could not run, `checks.is_harness_fault`) goes back to the queue once; a second one at
 the same tip finishes it `failed`. A smoke file a review names is not the level gate (`gated`): its failed check is
-in the row the next review reads, and the lane goes on to that review. Such a row has `ok=True` and may still read
-`failed`: only `ok` gates the lane, and the verdict word records the named run.
+in the row the next review reads, and the lane goes on to that review.
 """
 
 from __future__ import annotations
