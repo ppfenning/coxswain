@@ -64,7 +64,8 @@ def test_a_failed_conflict_land_is_requeued_once_its_branch_moves_and_then_lands
     _git(sandbox, repo, "merge", "--quiet", "--no-edit", "-s", "ours", "main")
     _git(sandbox, repo, "push", "--quiet", "origin", "init/ship")
     _git(sandbox, repo, "checkout", "--quiet", "main")
-    assert _git(sandbox, repo, "rev-parse", "init/ship") != tip
+    pushed = _git(sandbox, repo, "rev-parse", "init/ship")
+    assert pushed != tip
 
     moved = sandbox.cox("lander", "once")
 
@@ -72,11 +73,43 @@ def test_a_failed_conflict_land_is_requeued_once_its_branch_moves_and_then_lands
     assert "sweep: requeued ship to land" in moved.stdout + moved.stderr, moved.stdout + moved.stderr
     row = _item(sandbox, ident)
     assert (row["state"], row["attempts"]) == ("queued", 0), row
-    assert _record(sandbox, "ship")["state"] == "building", "the trial merge is clean: the record left conflicted"
+    assert _git(sandbox, repo, "rev-parse", "init/ship") == pushed, "the trial wrote no merge commit"
+    assert "state: dropped" in (sandbox.workspace / "work/ship/integrate/ship-t2.md").read_text(encoding="utf-8")
+    assert _record(sandbox, "ship")["state"] in ("assembled", "pr_open"), "nobody builds the integrate task: the pass drops it"
 
-    _integrate_task(sandbox, "done")  # the integrate phase is settled, so only the land was in the way
     landed = sandbox.cox("lander", "once")
 
     assert landed.returncode == 0, landed.stdout + landed.stderr
-    assert "opened the pull request for ship" in landed.stdout, landed.stdout + landed.stderr
-    assert _record(sandbox, "ship")["state"] != "conflicted"
+    assert "the pull request is open" in landed.stdout, landed.stdout + landed.stderr  # the pass before opened it
+    assert _record(sandbox, "ship")["state"] == "pr_open"
+
+
+def test_a_push_that_still_conflicts_costs_no_second_land_and_keeps_the_integrate_task(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, _origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    _in_flight(sandbox, repo, "app", "ship")
+    (repo / "README.md").write_text("main moved on\n", encoding="utf-8")
+    _git(sandbox, repo, "commit", "--quiet", "-am", "main: edit the readme")
+    _git(sandbox, repo, "push", "--quiet", "origin", "main")
+    _git(sandbox, repo, "checkout", "--quiet", "init/ship")
+    (repo / "README.md").write_text("ship went its own way\n", encoding="utf-8")
+    _git(sandbox, repo, "commit", "--quiet", "-am", "ship: edit the readme")
+    tip = _git(sandbox, repo, "rev-parse", "init/ship")
+    _integrate_task(sandbox, "ready")
+    sandbox.python_json(SEED.format(runs=str(sandbox.workspace / "runs"), tip=tip, error=CONFLICT))
+    # A push that does not take main in: README.md still differs on both sides.
+    (repo / "README.md").write_text("ship went its own way, again\n", encoding="utf-8")
+    _git(sandbox, repo, "commit", "--quiet", "-am", "ship: edit the readme again")
+    _git(sandbox, repo, "push", "--quiet", "origin", "init/ship")
+    pushed = _git(sandbox, repo, "rev-parse", "init/ship")
+    _git(sandbox, repo, "checkout", "--quiet", "main")
+
+    after = sandbox.cox("lander", "once")
+
+    assert after.returncode == 0, after.stdout + after.stderr
+    assert "requeued" not in after.stdout + after.stderr, after.stdout + after.stderr
+    row = _item(sandbox, "initiative_land:ship")
+    assert (row["state"], row["attempts"]) == ("failed", 1), row
+    record = _record(sandbox, "ship")
+    assert (record["state"], record["conflict_tip"]) == ("conflicted", pushed)
+    assert "state: ready" in (sandbox.workspace / "work/ship/integrate/ship-t2.md").read_text(encoding="utf-8")

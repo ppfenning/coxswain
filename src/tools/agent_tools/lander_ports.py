@@ -626,6 +626,22 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
         with WORKSPACE_WRITES:
             return cli._close_approved_item(str(item), runs_dir=runs_dir, by=name, merged=True, mode=mode)
 
+    def drop_task(initiative: str, task: str) -> str | None:
+        """The store row first, then the work file: a task the conflict made moot, returned as dropped."""
+        from harness import store_work_state
+
+        paths = sorted((work / initiative).glob(f"*/{task}.md"))
+        with WORKSPACE_WRITES:
+            try:
+                done = store_work_state.set_state(store, initiative, task, "dropped", name, None, now_stamp())
+                if not isinstance(done, dict) and mode == "store":
+                    return f"the store did not move it to dropped ({done})"
+                if paths and workstore.read_item(paths[0])["state"] != "dropped":
+                    workstore.set_state(paths[0], "dropped")
+            except Exception as exc:
+                return f"{type(exc).__name__}: {exc}"
+        return None
+
     def file_rectify(initiative: str, phase: str, title: str, body: str) -> str | None:
         with WORKSPACE_WRITES:
             return _file_rectify(initiative, phase, title, body)
@@ -680,7 +696,7 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
     ports_ref.append(lander.Ports(
         conn=store, worker=name, now=now_stamp, tasks=tasks, meta=meta, forge=Forge(module), checks=checks,
         mark_merged=lambda initiative, task, tip: None,  # the landing record is the one place that says a phase merged
-        mark_done=mark_done, file_rectify=file_rectify, split_blocked=split_blocked, notify=notify, repo=repo_of,
+        mark_done=mark_done, file_rectify=file_rectify, drop_task=drop_task, split_blocked=split_blocked, notify=notify, repo=repo_of,
         fetch=fetch_branch, log=log, resolve_conflict=conflict_resolver(profile, ws),
         worker_alive=lambda worker: worker_alive(worker, socket.gethostname(), pid_exists),
     ))

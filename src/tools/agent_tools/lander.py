@@ -1318,8 +1318,9 @@ def sweep(ports: Ports, initiatives: Collection[str] | None = None) -> list[str]
             parent=str(current.get("parent") or ""), now=ports.now(), reason="sweep",
         ):
             events.append(f"sweep: queued {initiative} to land")
-        events += _requeue_conflict_land(ports, ls.get_record(ports.conn, initiative) or current)
+        # Re-derive first: a push that still conflicts stores its tip, so the requeue below does not retry it.
         events += _rederive_conflict(ports, ls.get_record(ports.conn, initiative) or current, tasks)
+        events += _requeue_conflict_land(ports, ls.get_record(ports.conn, initiative) or current)
     return events
 
 
@@ -1342,11 +1343,17 @@ def _requeue_conflict_land(ports: Ports, record: lr.LandingRecord) -> list[str]:
     return [f"sweep: requeued {initiative} to land: {branch} moved since its conflict"] if queued else []
 
 
-def _rederive_conflict(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row]) -> list[str]:
-    """Edge. Re-derive a `conflicted` record from a fresh trial merge of its parent, the merge `_open_pr` makes.
+def open_integrate_tasks(tasks: Sequence[Row]) -> list[str]:
+    """Pure. The ids of the `integrate` phase's tasks that are not yet approved, done or dropped: the send-back's work."""
+    return [str(t["id"]) for t in lr.phase_tasks(tasks, lr.INTEGRATE_PHASE) if str(t.get("state")) not in lr.SETTLED_TASK_STATES]
 
-    Clean, the record leaves `conflicted` (`rederived_state`); still conflicting, it stays and keeps the tip it saw now
-    (`conflict_tip`), so the sweep's requeue rule compares against the latest. Whatever else the merge answers is left."""
+
+def _rederive_conflict(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row]) -> list[str]:
+    """Edge. Re-derive a `conflicted` record from a trial merge of its parent. The trial writes no branch.
+
+    Clean, the integrate task the send-back filed has nothing left to resolve, so it is dropped and the record leaves
+    `conflicted` (`rederived_state`). Still conflicting, it stays and keeps the tip it saw now (`conflict_tip`), so the
+    sweep's requeue rule compares against the latest. Whatever else the merge answers is left."""
     if record.get("state") != "conflicted":
         return []
     initiative, branch, parent = record_text(record, "initiative"), record_text(record, "branch"), record_text(record, "parent")
@@ -1354,12 +1361,16 @@ def _rederive_conflict(ports: Ports, record: lr.LandingRecord, tasks: Sequence[R
         repo = ports_repo(ports, record)
     except LookupError:
         return []
-    trial = ops.take_parent_forward(ports.conn, repo, initiative=initiative, parent_ref=parent_ref_of(repo, parent),
-                                    worker=ports.worker, now=ports.now(), fetch=lambda b: ports.fetch(repo, b))
-    state = rederived_state(trial.status, all(s == "merged" for s in lr.phase_states(record, tasks).values()))
-    if state is not None and lr.initiative_move_allowed("conflicted", state):
-        ls.put_record(ports.conn, lr.with_state(record, state, ports.now()))
-        return [f"sweep: {initiative} no longer conflicts with {parent}: {state}"]
+    if ports.fetch(repo, branch):  # origin's copy diverged from the local branch: nothing to read here
+        return []
+    trial = lg.trial_merge(repo, branch=branch, source=parent_ref_of(repo, parent))
+    if trial.status in ("merged", "up_to_date"):
+        if refused := [why for task in open_integrate_tasks(tasks) if (why := ports.drop_task(initiative, task))]:
+            return [f"{initiative}: its integrate task could not be dropped: {refused[0]}"]
+        state = rederived_state(trial.status, all(s == "merged" for s in lr.phase_states(record, ports.tasks(initiative)).values()))
+        if state is not None and lr.initiative_move_allowed("conflicted", state):
+            ls.put_record(ports.conn, lr.with_state(record, state, ports.now()))
+            return [f"sweep: {initiative} no longer conflicts with {parent}: {state}"]
     tip = _branch_tip(repo, branch)
     if trial.status == "conflict" and tip and tip != record.get("conflict_tip"):
         ls.put_record(ports.conn, {**record, "conflict_tip": tip})

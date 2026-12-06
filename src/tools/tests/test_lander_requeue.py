@@ -1,7 +1,7 @@
 """A failed conflict land is queued again once its initiative branch moves."""
 import pytest
 
-from agent_tools.lander import conflict_requeue, ended_in_conflict, rederived_state
+from agent_tools.lander import conflict_requeue, ended_in_conflict, open_integrate_tasks, rederived_state
 from harness import landing_store as ls
 from harness.store_dialect import connect
 from harness.store_migrate import default_modules, migrate
@@ -65,6 +65,13 @@ def test_only_a_failed_initiative_land_that_a_conflict_ended_is_recognised(item)
 ])
 def test_a_conflicted_record_leaves_conflicted_only_once_the_trial_merge_is_clean(status, all_merged, state):
     assert rederived_state(status, all_merged) == state
+
+
+def test_only_the_unsettled_tasks_of_the_integrate_phase_are_open_integrate_tasks():
+    rows = [{"id": "t1", "phase": "p1", "state": "ready"}, {"id": "t2", "phase": "integrate", "state": "ready"},
+            {"id": "t3", "phase": "integrate", "state": "in_progress"}, {"id": "t4", "phase": "integrate", "state": "done"},
+            {"id": "t5", "phase": "integrate", "state": "dropped"}]
+    assert open_integrate_tasks(rows) == ["t2", "t3"]
 
 
 @pytest.fixture
