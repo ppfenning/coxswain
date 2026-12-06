@@ -247,6 +247,30 @@ def test_a_conflict_while_its_integrate_task_is_still_open_files_no_second_one(r
     assert f"integrate task {RECTIFY} resolves it first" in next(p for p in result["phases"] if p["phase"] == "p1-foundations")["reason"]
 
 
+def test_a_conflict_while_its_integrate_task_is_open_adds_the_paths_that_conflict_now_to_its_row(repo, cart, tmp_path) -> None:  # noqa: F811
+    store = _store()
+    first, second = _first_then()
+    drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
+    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+    drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second)  # files the task; its builder is not scripted
+    row = next(r for r in store_queue.read(store.conn, INITIATIVE) if r["task_id"] == RECTIFY)
+    assert landing_ops.conflict_paths([row]) == ["t1-probe.txt"]
+    # The row as a lander filed it before it named any path.
+    store_queue.upsert(store.conn, {
+        "initiative": INITIATIVE, "task_id": RECTIFY, "extra": {"id": RECTIFY, "phase": "integrate"}, "updated_by": "lander",
+    })
+    assert landing_ops.conflict_paths([r for r in store_queue.read(store.conn, INITIATIVE) if r["task_id"] == RECTIFY]) == []
+
+    again = {**second, "items": [*second["items"], {
+        "id": RECTIFY, "phase": "integrate", "state": row["state"], "needs": [], "surfaces": [], "title": row["title"], "body": row["body"],
+    }]}
+    drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-3", work=again)
+
+    rows = store_queue.read(store.conn, INITIATIVE)
+    assert [r["task_id"] for r in rows if r["phase"] == "integrate"] == [RECTIFY], "no second task was filed"
+    assert landing_ops.conflict_paths([r for r in rows if r["task_id"] == RECTIFY]) == ["t1-probe.txt"]
+
+
 def test_behind_parent_names_the_conflict_and_the_task_that_resolves_it() -> None:
     assert epic.behind_parent("up_to_date", "", (), parent="main", branch="init/x", integrate=None) is None
     assert epic.behind_parent("merged", "", (), parent="main", branch="init/x", integrate=None) is None

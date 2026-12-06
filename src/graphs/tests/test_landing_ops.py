@@ -381,3 +381,10 @@ def test_integrate_base_names_every_path_the_merge_marked_even_when_the_caller_k
         paths=["other.txt"],
     )
     assert found == (["other.txt", "shared.txt"], "")
+
+
+def test_bring_integrate_up_cuts_from_the_tip_and_says_why_it_could_not(repo):  # noqa: F811
+    cut(repo, "init/i", "main")
+    assert ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/integrate", branch="init/i") is None
+    held = ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/other", branch="init/missing")
+    assert held is not None and held.startswith("could not cut epic/i/other: "), held
