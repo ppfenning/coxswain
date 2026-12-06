@@ -33,9 +33,11 @@ class Store:
     def __init__(self) -> None:
         self.renews: list[float] = []
         self.lapsed = False
+        self.renewed = threading.Event()
 
     def renew(self, epoch: int) -> bool:
         self.renews.append(time.monotonic())
+        self.renewed.set()
         return True
 
 
@@ -74,7 +76,7 @@ def test_a_pass_within_its_deadline_renews_throughout_and_is_never_abandoned():
     abandoned: list[bool] = []
 
     def perform_one(action, current):
-        time.sleep(0.05)
+        store.renewed.wait(3)  # the pass lasts until the beat thread has renewed, however loaded the machine is
         return [{"action": action, "status": "recorded", "reason": ""}]
 
     facts = _facts(frozenset(KINDS), listed=("housekeeping",))
