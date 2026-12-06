@@ -94,7 +94,7 @@ def test_the_phase_review_reads_the_lanes_smoke_row_and_never_asks_the_builder_f
     text = " ".join(path.read_text(encoding="utf-8").split())
     assert "Never ask the builder to quote a smoke run" in text
     assert "that is a finding on the code or test, quoting the row's tail" in text
-    assert "ask for a lane rerun" not in text
+    assert "When it has no row, the lane has nothing to read, and the finding asks for a lane rerun of that file and names it." in text
     assert "`missing`" not in text  # the phase review writes no `missing` field: the rerun request is prose in its verdict
 
 

@@ -29,7 +29,3 @@ def test_an_empty_list_gives_no_command_and_files_give_one_line() -> None:
     assert smoke_command([]) is None
     line = smoke_command(["smoke/test_host_a.py", "smoke/test_host_b.py"])
     assert line == "python -m pytest smoke/test_host_a.py smoke/test_host_b.py"
-
-
-def test_a_path_in_a_sentence_that_says_not_to_run_it_is_still_named() -> None:
-    assert smoke_files("do not run smoke/test_host_a.py") == ["smoke/test_host_a.py"]

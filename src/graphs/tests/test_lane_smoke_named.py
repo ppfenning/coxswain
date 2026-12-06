@@ -7,13 +7,13 @@ from harness.lane_smoke import (
     NAMED_CHECK,
     NAMED_SMOKE_TIMEOUT_S,
     Smoke,
-    check_tail,
     gated,
     named_failed,
     named_smoke_checks,
     result_json,
     reusable,
 )
+from harness.store_steps import check_tail
 
 LEVEL = [{"name": "suite", "cmd": "pytest -q smoke", "timeout": 1800}]
 LINE = "python -m pytest smoke/test_host_a.py smoke/test_host_b.py"

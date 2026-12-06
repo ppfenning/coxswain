@@ -39,6 +39,7 @@ from harness.checks import (
     quarantine_reason,
 )
 from harness.smoke_proof import smoke_command
+from harness.store_steps import check_tail
 
 __all__ = ["NAMED_CHECK", "SCALE_VAR", "Smoke", "gated", "named_failed", "named_smoke_checks", "outcome", "result_json",
            "reusable", "runs_whole_smoke", "scale_of", "scale_timeouts", "skips_only", "suite_timeout_grants",
@@ -84,7 +85,7 @@ def gated(results: Sequence[Mapping[str, object]]) -> Smoke:
     """The smoke the lane gates on: the level checks decide `ok`. A failed `named-smoke` check never fails it and makes
     a pass not reusable; it sets the verdict (`passed` or `failed`, never `none`) only when no level check ran.
     The row then holds `ok=True` with `verdict="failed"`; `reusable` is False, and the review reads each check's
-    `passed`, so nothing reads that pair as a pass."""
+    `passed`."""
     smoke = outcome([r for r in results if r.get("name") != NAMED_CHECK])
     failed = named_failed(results)
     if smoke.verdict == "none" and any(r.get("name") == NAMED_CHECK for r in results):
@@ -115,16 +116,6 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
         return Smoke(True, "passed", reusable=not any(skips_only(r) for r in results))
     return Smoke(False, "failed", prefix + reason, harness_fault=is_harness_fault(reason),
                  network_fault=failed_on_network(results))
-
-
-_TAIL_LINES = 12
-_TAIL_CHARS = 600
-
-
-def check_tail(result: Mapping[str, object]) -> str:
-    """The last lines of a check's `excerpt`, else its `output_tail`, at most `_TAIL_CHARS` characters."""
-    text = str(result.get("excerpt") or "").strip() or str(result.get("output_tail") or "").strip()
-    return "\n".join(text.splitlines()[-_TAIL_LINES:])[-_TAIL_CHARS:]
 
 
 def _check_row(result: Mapping[str, object]) -> dict[str, object]:

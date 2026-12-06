@@ -84,8 +84,3 @@ def test_a_named_smoke_check_reaches_the_review_with_its_counts_and_a_failed_one
     rows = phase_review._smoke_rows({"verdict": "failed", "checks": [passed, failed]})
     assert rows[0]["output"] == "passed (exit 0): passed: 13 passed"
     assert rows[1]["output"] == "failed (exit 1): failed\nE   assert False\n1 failed in 0.1s"
-
-
-def test_the_phase_questions_never_ask_for_a_lane_rerun() -> None:
-    assert "ask for a lane rerun" not in phase_review.QUESTIONS
-    assert "ask for a lane rerun" not in phase_review.INITIATIVE_QUESTIONS
