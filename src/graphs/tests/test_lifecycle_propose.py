@@ -403,6 +403,60 @@ def test_a_change_sent_back_is_rebuilt_with_the_critique_and_can_pass_on_the_ret
     assert result["build"]["patch"] == PATCH_ANSWERED, "the final round's build is the one that went out"
 
 
+RULINGS_BLOCK = (
+    "round 1 ordered: a.py: drop the cache; b.py: keep the guard\n"
+    "round 2 ordered: c.py: remove the shim\n"
+    "An edit an earlier round ordered is not fat unless this round overrules it.\n"
+    "Operator ruling: the shim stays removed."
+)
+
+
+def rulings_run(cartridge, plan_response, build_response, review_response, **overrides):
+    scripted = runner(
+        plan_response,
+        [build_response, rebuilt(build_response, PATCH_ANSWERED)],
+        [REVISE, review_response],
+        review_adversary=[ADV_OBJECTS, ADV_APPROVES],
+    )
+    lifecycle_propose.run(args(adversarial(cartridge), **overrides), scripted)
+    return scripted
+
+
+def test_every_review_round_and_the_retry_builder_see_the_rulings_block(
+    cartridge, plan_response, build_response, review_response
+) -> None:
+    """Catches a fix-loop round that judges the diff afresh and undoes what an earlier round ordered."""
+    scripted = rulings_run(cartridge, plan_response, build_response, review_response, rulings_block=RULINGS_BLOCK)
+    charters, adversaries, builds = roles(scripted, "review_charter"), roles(scripted, "review_adversary"), roles(scripted, "build")
+    assert len(charters) == len(adversaries) == 2 and len(builds) == 2
+    for prompt in [c["prompt"] for c in charters] + [a["prompt"] for a in adversaries] + [builds[1]["prompt"]]:
+        for line in RULINGS_BLOCK.splitlines():
+            assert line in prompt
+    assert "Do not re-add an edit" in builds[1]["prompt"]
+    assert "Do not re-add an edit" not in builds[0]["prompt"]
+
+
+def test_an_absent_or_empty_rulings_block_leaves_every_prompt_unchanged(
+    cartridge, plan_response, build_response, review_response
+) -> None:
+    """Catches a rulings label or stray blank lines leaking into the prompts of a run with no rulings."""
+    def prompts(**overrides):
+        scripted = rulings_run(dict(cartridge), plan_response, build_response, review_response, **overrides)
+        return [call["prompt"] for role in ("review_charter", "review_adversary", "build") for call in roles(scripted, role)]
+
+    baseline = prompts()
+    assert prompts(rulings_block="") == baseline
+    assert prompts(rulings_block="  \n ") == baseline
+    assert not any("Rulings from earlier rounds" in p or "Do not re-add" in p for p in baseline)
+
+
+def test_the_rulings_section_is_empty_without_a_block_and_ends_in_a_blank_line_with_one() -> None:
+    assert lifecycle_review._rulings_section(None) == ""
+    assert lifecycle_review._rulings_section("") == ""
+    assert lifecycle_review._rulings_section("a\nb") == "Rulings from earlier rounds:\na\nb\n\n"
+    assert lifecycle_review._builder_rulings(None) == ""
+
+
 def test_a_retry_that_changes_nothing_stops_instead_of_buying_a_second_opinion(
     cartridge, plan_response, build_response
 ) -> None:
