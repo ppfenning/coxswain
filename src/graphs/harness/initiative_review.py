@@ -51,7 +51,7 @@ __all__ = [
 ]
 
 KIND = "initiative_review"  # the phase queue row's kind
-QUEUE_PHASE = "initiative"  # the row's phase in the phase queue: reserved, as the old model's `integrate` is
+QUEUE_PHASE = phase_pick.REVIEW_PHASE  # the row's phase in the phase queue: reserved, as the old model's `integrate` is
 ROUNDS_PHASE = ""  # the phase an initiative's review rounds and step rows are written under
 SUITE_FAILED = "the suite failed: "  # the prefix of a failed suite row's reason
 # The chair's `queue_phases` changes for the review (`chair_initiative_review`): a revision phase's task row and its

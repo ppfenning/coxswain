@@ -2,7 +2,8 @@
 
 Each function takes an open `Connection`. Times are UTC strings (`%Y-%m-%dT%H:%M:%SZ`), which compare in order as
 text. A queue item moves `queued -> claimed -> done | failed`, and back to `queued` when it is enqueued again or
-its failed attempt is to be retried; a `claimed` item whose `lease_until` has passed may be claimed again.
+its failed attempt is to be retried; a `claimed` item whose `lease_until` has passed may be claimed again. An item
+nobody holds may instead be finished `removed` (`finish_removed`): its work is gone, so nothing claims it.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from harness.store_dialect import Connection, insert_ignore, json_text, upsert
 PHASE_MERGE = "phase_merge"
 INITIATIVE_LAND = "initiative_land"
 ITEM_KINDS = (PHASE_MERGE, INITIATIVE_LAND)
-ITEM_STATES = ("queued", "claimed", "done", "failed")
+ITEM_STATES = ("queued", "claimed", "done", "failed", "removed")
 
 _RECORD_COLUMNS = ("initiative", "repo", "state", "record_json", "created_at", "updated_at")
 _ITEM_COLUMNS = (
@@ -147,7 +148,7 @@ def requeued_at(state: str, queued_at: str, now: str) -> str:
 
 def enqueue(conn: Connection, kind: str, initiative: str, *, repo: str, now: str, phase: str = "", parent: str = "",
             reason: str = "") -> bool:
-    """Queue one item. True when this call queued it: a new item, or one that was `done` or `failed`.
+    """Queue one item. True when this call queued it: a new item, or one that was `done`, `failed` or `removed`.
 
     An item already `queued` or `claimed` is left alone, so an event and the sweep may both name it. Queueing again
     keeps `attempts` and `last_error`, so a retried item still shows its history, and a `failed` item keeps its
@@ -214,6 +215,18 @@ def finish(conn: Connection, ident: str, worker: str, *, now: str) -> bool:
 def fail(conn: Connection, ident: str, worker: str, *, now: str, error: str) -> bool:
     """Close a claimed item as `failed`, keeping why. It stays failed until something enqueues it again."""
     return _close(conn, ident, worker, "failed", error, now)
+
+
+def finish_removed(conn: Connection, ident: str, *, now: str, reason: str) -> bool:
+    """Finish an item nobody holds as `removed`, keeping why: a `queued` one, or a `claimed` one whose lease has lapsed.
+    False when there was none: a live claim is its worker's to close, and a closed item stays as it is."""
+    p = conn.dialect.placeholder
+    changed = conn.execute(
+        f"UPDATE land_queue SET state = 'removed', reason = {p}, lease_until = '', updated_at = {p} "
+        f"WHERE id = {p} AND (state = 'queued' OR (state = 'claimed' AND lease_until < {p}))",
+        (reason, now, ident, now),
+    )
+    return changed == 1
 
 
 def release(conn: Connection, ident: str, worker: str, *, now: str, error: str = "") -> bool:
