@@ -295,6 +295,7 @@ def test_a_smoke_file_a_review_names_that_fails_reaches_the_next_review_as_a_fai
     assert verdict == "failed", verdict
     assert ok and result["cmds"] == ["python -m pytest smoke/test_named.py"] and result["reusable"] is False, result
     assert [(c["name"], c["passed"]) for c in result["checks"]] == [("named-smoke", False)], result
+    assert "assert False" in result["checks"][0]["output_tail"], result  # the tail the next review quotes
 
 
 def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_budget_spent(lane_machine):

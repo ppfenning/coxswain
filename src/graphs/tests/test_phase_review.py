@@ -74,3 +74,18 @@ def test_a_reviewer_that_fails_or_abstains_decides_nothing(cartridge) -> None:
     placeholder = {"verdict": "revise", "findings": [], "rationale": ""}
     abstained = phase_review.run(args(cartridge, "review_phase"), ScriptedRunner({"review_phase": placeholder}))
     assert abstained["verdict"] == "" and "placeholder" in abstained["harness_fault"]
+
+
+def test_a_named_smoke_check_reaches_the_review_with_its_counts_and_a_failed_ones_tail() -> None:
+    passed = {"name": "named-smoke", "cmd": "python -m pytest smoke/test_host_a.py", "passed": True, "exit_code": 0,
+              "outcome": "passed", "counts": {"passed": 13, "skipped": 0}}
+    failed = {"name": "named-smoke", "cmd": "python -m pytest smoke/test_host_b.py", "passed": False, "exit_code": 1,
+              "outcome": "failed", "output_tail": "E   assert False\n1 failed in 0.1s"}
+    rows = phase_review._smoke_rows({"verdict": "failed", "checks": [passed, failed]})
+    assert rows[0]["output"] == "passed (exit 0): passed: 13 passed"
+    assert rows[1]["output"] == "failed (exit 1): failed\nE   assert False\n1 failed in 0.1s"
+
+
+def test_the_phase_questions_never_ask_for_a_lane_rerun() -> None:
+    assert "ask for a lane rerun" not in phase_review.QUESTIONS
+    assert "ask for a lane rerun" not in phase_review.INITIATIVE_QUESTIONS

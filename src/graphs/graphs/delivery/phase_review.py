@@ -48,8 +48,8 @@ QUESTIONS = (
     "Review the whole phase, not one task: the diff below is its branch against its base, every task and revision "
     "together. The lane has run the smoke files the goal or an earlier round names at this tip, and its result is the "
     "phase smoke evidence; never ask the builder to quote a smoke run, since its sandbox cannot run one. When a named "
-    "file's row is missing or failed, ask for a lane rerun. Answer two questions, and name the file that proves each "
-    "answer.\n"
+    "file's row failed, that is a finding on the code or test, quoting the row's tail; when it has no row, the file is "
+    "not at this tip, and the finding names it. Answer two questions, and name the file that proves each answer.\n"
     "1. Does the phase meet its goal? Judge against the goal, not the task list: tasks that each passed their own "
     "checks can still not add up, and 'every task finished' is not the goal being met.\n"
     "2. Does it carry fat? Code the goal does not need: a helper written twice, a function or module nothing the "
@@ -61,15 +61,25 @@ QUESTIONS = (
 )
 
 
+def _counts(check: Mapping[str, Any]) -> str:
+    """`13 passed, 1 skipped`: a check's non-zero counts, empty when it has none."""
+    counts = check.get("counts")
+    return ", ".join(f"{n} {k}" for k, n in counts.items() if n) if isinstance(counts, Mapping) else ""
+
+
+def _smoke_output(check: Mapping[str, Any]) -> str:
+    """How a check came out: pass or fail and exit, its outcome, its counts, and the tail of one that failed."""
+    tail = str(check.get("output_tail") or "").strip() if check.get("passed") is not True else ""
+    head = f"{'passed' if check.get('passed') is True else 'failed'} (exit {check.get('exit_code')})"
+    outcome = " ".join(str(check.get("outcome") or "").split())[:300]
+    return ": ".join([head, *(part for part in (outcome, _counts(check)) if part)]) + (f"\n{tail}" if tail else "")
+
+
 def _smoke_rows(smoke: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The smoke's checks as harness_verify evidence rows: the command and how it came out."""
     checks = [c for c in smoke.get("checks") or [] if isinstance(c, Mapping)]
-    rows = [
-        {"source": "harness_verify", "command": str(c.get("cmd") or c.get("name") or ""),
-         "output": f"{'passed' if c.get('passed') is True else 'failed'} (exit {c.get('exit_code')})"
-                   + (f": {' '.join(str(c.get('outcome')).split())[:300]}" if c.get("outcome") else "")}
-        for c in checks
-    ]
+    rows = [{"source": "harness_verify", "command": str(c.get("cmd") or c.get("name") or ""),
+             "output": _smoke_output(c)} for c in checks]
     verdict = str(smoke.get("verdict") or "")
     return rows or ([{"source": "harness_verify", "command": "phase smoke", "output": verdict}] if verdict else [])
 
