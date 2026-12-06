@@ -9,7 +9,9 @@ A name is a backticked identifier, a quoted word next to `state`, `states` or `s
 snake_case phrase or one with two hyphens or more before `function` or `method` (`finish-as-removed function`, read as
 `finish_as_removed` or `finish_removed`). A quoted word alone (`"TODO"`) and a phrase with one hyphen
 (`read-only function`, `built-in function`) are prose, not names. A named file, backticked
-or a bare path with a directory, must be on the base, and the names must then be defined in it. A state is present
+or a bare path with a directory, must be on the base. A name is held to a file only when the sentence ties it there
+(`X` in, to or from `path`, or `path`'s `X`) and no use, call or import comes before it since the previous mention;
+otherwise it need only be defined anywhere on the base. A state is present
 only where `defined` finds it or where it stands as a quoted literal; a bare mention proves nothing. A name is created
 when `add`, `adds` or `new` stands between it and the previous name or file (or the start of the sentence), or when
 ` (new)` follows it. `added` is not `add`: "p1 added `x`" still holds `x` to the base. Ordinary prose words are never
@@ -50,6 +52,11 @@ _STATE_AFTER = re.compile(r"\s*(?:states?|status)\b", re.IGNORECASE)
 # (`finish-as-removed`), so `read-only function` and `built-in function` name nothing.
 _FUNCTION_PHRASE = re.compile(r"(?<![\w-])([A-Za-z]\w*(?:[-_]\w+)+)\s+(?:function|method)\b", re.IGNORECASE)
 _FILLER = frozenset({"a", "an", "as", "of", "the", "to"})
+# A path ties the names before it when in, to or from stands right in front of it; `f`'s `x` ties `x` to `f`.
+_TIES_BEFORE = re.compile(r"\b(?:in|to|from)\s+$", re.IGNORECASE)
+_POSSESSIVE = re.compile(r"'s\s+")
+# A verb that says the task uses the name, so a path after it is where the task works, not where the name lives.
+_CONSUMER = re.compile(r"\b(?:use|uses|using|call|calls|calling|import|imports)\b", re.IGNORECASE)
 
 
 class _Mention(NamedTuple):
@@ -57,6 +64,12 @@ class _Mention(NamedTuple):
     end: int
     names: tuple[str, ...]  # spellings that would satisfy the mention; empty when it is not a name
     path: str | None
+
+
+class _PathAt(NamedTuple):
+    start: int
+    end: int
+    path: str
 
 
 def _sentences(task: Mapping[str, object]) -> list[str]:
@@ -131,20 +144,38 @@ def _created(sentence: str, mentions: Sequence[_Mention]) -> list[bool]:
     ]
 
 
-def _named(sentence: str) -> tuple[list[tuple[str, ...]], list[str]]:
-    """The names (each a tuple of acceptable spellings) and the file paths a sentence names, each once, in order.
+def _path_spans(sentence: str, mentions: Sequence[_Mention]) -> list[_PathAt]:
+    ticked = [_PathAt(m.start, m.end, m.path) for m in mentions if m.path]
+    masked = _TICKS.sub(lambda m: " " * len(m.group()), sentence)
+    plain = [_PathAt(m.start(1), m.end(1), m.group(1)) for m in _PLAIN_PATH.finditer(masked)]
+    return ticked + plain
 
-    A name the task creates is left out; a path is always kept.
+
+def _pinned(sentence: str, mention: _Mention, since: int, spans: Sequence[_PathAt]) -> tuple[str, ...]:
+    """The paths the sentence ties `mention` to; none when a consuming verb stands before it since `since`."""
+    if _CONSUMER.search(sentence[since : mention.start]):
+        return ()
+    after = min((s for s in spans if s.start >= mention.end), key=lambda s: s.start, default=None)
+    before = max((s for s in spans if s.end <= mention.start), key=lambda s: s.end, default=None)
+    tied_after = [after.path] if after and _TIES_BEFORE.search(sentence[: after.start]) else []
+    tied_before = [before.path] if before and _POSSESSIVE.fullmatch(sentence[before.end : mention.start]) else []
+    return tuple(dict.fromkeys(tied_after + tied_before))
+
+
+def _named(sentence: str) -> tuple[list[tuple[tuple[str, ...], tuple[str, ...]]], list[str]]:
+    """The names with the paths each is tied to, and the file paths a sentence names, each once, in order.
+
+    A name is a tuple of acceptable spellings. A name the task creates is left out; a path is always kept.
     """
     mentions = _mentions(sentence)
-    paths = [m.path for m in mentions if m.path]
-    paths += [m.group(1).rstrip(".,;:") for m in _PLAIN_PATH.finditer(_TICKS.sub(" ", sentence))]
+    spans = _path_spans(sentence, mentions)
+    since = [0] + [m.end for m in mentions[:-1]]
     names = [
-        m.names
-        for m, created in zip(mentions, _created(sentence, mentions))
-        if m.names and not created and not (_is_plain_word(m, sentence) and not paths)
+        (m.names, _pinned(sentence, m, start, spans))
+        for m, created, start in zip(mentions, _created(sentence, mentions), since)
+        if m.names and not created and not (_is_plain_word(m, sentence) and not spans)
     ]
-    return list(dict.fromkeys(names)), list(dict.fromkeys(paths))
+    return list(dict.fromkeys(names)), list(dict.fromkeys(s.path for s in spans))
 
 
 def quoted_in(name: str, hits: Iterable[tuple[str, int, str]]) -> tuple[str, ...]:
@@ -169,9 +200,9 @@ def _sentence_findings(
 ) -> list[str]:
     names, paths = _named(sentence)
     absent = [f"`{p}` is named as present on the phase base but is not there" for p in paths if not _on_base(p, base_paths)]
-    found = [(n, _where(n, defined, mentioned)) for n in names]
-    wrong = [(n, where) for n, where in found if not _defined_as_named(where, paths)]
-    return absent + [_not_defined(n, where, paths) for n, where in wrong]
+    found = [(n, tied, _where(n, defined, mentioned)) for n, tied in names]
+    wrong = [(n, tied, where) for n, tied, where in found if not _defined_as_named(where, tied)]
+    return absent + [_not_defined(n, where, tied) for n, tied, where in wrong]
 
 
 def _where(
@@ -182,13 +213,13 @@ def _where(
     return found if found else tuple(p for s in spellings for p in mentioned(s))
 
 
-def _defined_as_named(where: Sequence[str], paths: Sequence[str]) -> bool:
-    return bool(where) if not paths else any(_is_file(w, p) for w in where for p in paths)
+def _defined_as_named(where: Sequence[str], tied: Sequence[str]) -> bool:
+    return bool(where) if not tied else any(_is_file(w, p) for w in where for p in tied)
 
 
-def _not_defined(spellings: Sequence[str], where: Sequence[str], paths: Sequence[str]) -> str:
+def _not_defined(spellings: Sequence[str], where: Sequence[str], tied: Sequence[str]) -> str:
     name = "` or `".join(spellings)
-    named = f" in {', '.join(f'`{p}`' for p in paths)}" if paths else " anywhere"
+    named = f" in {', '.join(f'`{p}`' for p in tied)}" if tied else " anywhere"
     elsewhere = f"; it is defined in {', '.join(f'`{w}`' for w in where)}" if where else ""
     return f"`{name}` is named as already on the phase base but is not defined{named}{elsewhere}"
 
@@ -210,8 +241,9 @@ def missing_dependencies(
     """One sentence per dependency an earlier phase is said to have left that the phase base does not hold.
 
     Only a sentence that names an earlier phase is read. Its names (backticked identifiers, quoted state words,
-    snake_case or two-hyphen function phrases) must be defined in the file it names, or anywhere on the base when it
-    names none, or stand there as a quoted literal; its paths must be in `base_paths`. A name the task creates is not
+    snake_case or two-hyphen function phrases) must be defined anywhere on the base or stand there as a quoted literal,
+    and in the file the sentence ties it to (`X` in, to or from `path`; `path`'s `X`) when it does; its paths must be
+    in `base_paths`. A name the task creates is not
     checked: one after `add`, `adds` or `new` since the previous name, or followed by ` (new)`; `added` does not
     count. `own_phase` is the task's own tag (`p2`): naming it is not naming an earlier phase. May raise
     LookupUnavailable from `defined`.
