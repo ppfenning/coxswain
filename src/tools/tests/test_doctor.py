@@ -1141,9 +1141,9 @@ def test_lane_host_cartridges_warns_on_every_host_that_built_another_and_notes_o
     latest = "a" * 40
     row = doctor.cartridge_snapshot_row(
         {
-            "h1": {"fetched": latest, "on_disk": latest},
-            "h2": {"fetched": latest, "on_disk": "b" * 40},
-            "h3": {"fetched": None, "on_disk": None},
+            "h1": {"on_disk": latest},
+            "h2": {"on_disk": "b" * 40},
+            "h3": {"on_disk": None},
         },
         latest,
     )
@@ -1152,7 +1152,7 @@ def test_lane_host_cartridges_warns_on_every_host_that_built_another_and_notes_o
         "h2 holds cartridges bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa; "
         "h3 has not built with a snapshot yet"
     )
-    fresh = doctor.cartridge_snapshot_row({"h3": {"fetched": None, "on_disk": None}}, latest)
+    fresh = doctor.cartridge_snapshot_row({"h3": {"on_disk": None}}, latest)
     assert "warn" not in fresh and fresh["detail"].endswith("; h3 has not built with a snapshot yet"), fresh
 
 
@@ -1176,13 +1176,13 @@ def test_lane_host_cartridges_tells_a_stale_copy_from_the_chair_s_edit_not_yet_q
 
 def test_lane_host_cartridges_warns_on_a_stale_workspace_copy_even_when_the_host_built_the_latest():
     latest = "a" * 40
-    row = doctor.cartridge_snapshot_row({"h1": {"fetched": latest, "on_disk": latest, "local": "b" * 40}}, latest)
+    row = doctor.cartridge_snapshot_row({"h1": {"on_disk": latest, "local": "b" * 40}}, latest)
     assert (row["ok"], row["warn"]) == (True, True)
     assert row["detail"] == "h1's own workspace cartridges are bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa"
 
 
 def test_lane_host_cartridges_is_quiet_when_every_host_holds_the_latest_sha_or_nothing_was_published():
-    held = {"h1": {"fetched": None, "on_disk": "c" * 40}, "h2": {"fetched": "c" * 40, "on_disk": "c" * 40, "local": "c" * 40}}
+    held = {"h1": {"on_disk": "c" * 40}, "h2": {"on_disk": "c" * 40, "local": "c" * 40}}
     assert doctor.cartridge_snapshot_row(held, "c" * 40) == {
         "check": "lane host cartridges", "ok": True, "detail": "2 hosts hold the chair's latest published cartridges",
     }

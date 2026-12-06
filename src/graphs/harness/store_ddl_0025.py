@@ -14,8 +14,8 @@ OF list also names `cartridge_sha` (`WATCHED`), so the new column wakes listener
 
 from __future__ import annotations
 
-from harness.store_ddl_0021 import notified_columns
 from harness.store_ddl_0023 import WATCHED as WATCHED_0023
+from harness.store_ddl_0023 import notify_trigger
 from harness.store_dialect import Dialect
 
 VERSION = 25
@@ -37,15 +37,9 @@ ADDED: tuple[tuple[str, str], ...] = (("workers", "cartridge_sha"),)
 WATCHED: tuple[tuple[str, tuple[str, ...]], ...] = (("workers", (*dict(WATCHED_0023)["workers"], "cartridge_sha")),)
 
 
-def _trigger(table: str, columns: tuple[str, ...]) -> str:
-    return (f"CREATE OR REPLACE TRIGGER cox_notify AFTER INSERT OR DELETE OR TRUNCATE OR "
-            f"UPDATE OF {', '.join(notified_columns(table, columns))} ON {table} "
-            "FOR EACH STATEMENT EXECUTE FUNCTION cox_notify()")
-
-
 def statements(dialect: Dialect) -> tuple[str, ...]:
     """The one ALTER on both dialects; on Postgres, then, the workers trigger with cartridge_sha in its UPDATE OF list."""
     alters = ("ALTER TABLE workers ADD COLUMN cartridge_sha TEXT NOT NULL DEFAULT ''",)
     if dialect.name != "postgres":
         return alters
-    return (*alters, *(_trigger(t, cs) for t, cs in WATCHED))
+    return (*alters, *(notify_trigger(t, cs) for t, cs in WATCHED))

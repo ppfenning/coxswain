@@ -150,7 +150,7 @@ def test_a_gather_that_cannot_run_is_null_and_never_raises():
     assert result == {
         "cox": "0.20.0", "graphs": None, "cartridges": None, "claude": None, "login_ok": None,
         "workspace_dir": None, "repos": [], "checkouts": {}, CHECKOUT_ENV_KEY: {},
-        "ref_faults": {}, "cartridge_snapshot": {"fetched": None, "on_disk": None, "local": None},
+        "ref_faults": {}, "cartridge_snapshot": {"on_disk": None, "local": None},
     }
     assert set(host_load) == {"cpu_pct", "load_avg_1m", "load_avg_5m", "load_avg_15m", "mem_used_gb"}
     assert all(isinstance(v, float) for v in host_load.values())
@@ -284,7 +284,7 @@ def test_the_beat_reads_login_from_claude_auth_status_json():
             "t": {"branch": "", "behind_main": 0},
         },
         CHECKOUT_ENV_KEY: {name: {"lock_hash": "v9", "synced_hash": "v9"} for name in ("h", "c", "t")},
-        "ref_faults": {}, "cartridge_snapshot": {"fetched": None, "on_disk": None, "local": None},
+        "ref_faults": {}, "cartridge_snapshot": {"on_disk": None, "local": None},
     }
 
 

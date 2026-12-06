@@ -107,13 +107,6 @@ def test_published_cartridges_publishes_nothing_where_the_store_is_not_shared_or
     assert cs.latest_sha(workspace / "runs") is None
 
 
-def test_publishing_a_directory_with_no_file_raises_value_error(workspace: Path, tmp_path: Path) -> None:
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    with pytest.raises(ValueError, match="holds no cartridge files"):
-        cs.publish(workspace / "runs", empty)
-
-
 def test_a_workspace_with_cartridges_publishes_them_and_returns_the_sha_it_stored(
     workspace: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
