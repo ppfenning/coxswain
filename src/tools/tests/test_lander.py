@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -824,6 +825,80 @@ def test_with_the_default_batch_size_lands_stay_one_at_a_time(world: World) -> N
     _assembled(world, "b", "b.txt")
     lander.run_once(world.ports)
     assert world.forge.merges == [("init/a", "main", "squash")] and world.record("b")["state"] == "assembled"
+
+
+NOW = "2026-12-04T08:00:00Z"
+
+
+def _claimed(initiative: str, claimed_at: str, by: str = "lander:host-a:11") -> dict[str, str]:
+    return {"id": f"initiative_land:{initiative}", "kind": ls.INITIATIVE_LAND, "initiative": initiative, "repo": "app",
+            "parent": "main", "claimed_at": claimed_at, "claimed_by": by, "lease_until": "2026-12-04T09:00:00Z"}
+
+
+def LIVE(by: str) -> bool:
+    return by == "lander:host-a:11"
+
+
+def test_a_held_claim_never_goes_first_so_the_live_unheld_one_does() -> None:
+    held, live, mine = _claimed("held", "2026-12-04T05:00:00Z"), _claimed("live", "2026-12-04T06:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
+    assert lander.first_land_on_parent([held, live, mine], {"held"}, LIVE, mine, NOW) == "live"
+
+
+def test_a_claim_whose_claimant_is_not_live_never_goes_first_and_is_listed_for_release() -> None:
+    dead, live, mine = _claimed("dead", "2026-12-04T05:00:00Z", "lander:host-a:12"), _claimed("live", "2026-12-04T06:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
+    assert lander.first_land_on_parent([dead, live, mine], set(), LIVE, mine, NOW) == "live"
+    assert lander.first_land_on_parent([dead, mine], set(), LIVE, mine, NOW) is None
+    assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:99") == [dead]
+    assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:12") == []  # the caller's own claim is left alone
+
+
+def test_the_lane_pass_returns_a_dead_claimed_land_to_queued_and_a_live_one_stays_claimed(world: World) -> None:
+    lease = "2026-11-12T23:00:00Z"
+    for name in ("dead", "alive"):
+        ls.enqueue(world.conn, ls.INITIATIVE_LAND, name, repo=str(world.repo), parent="main", now="2026-11-12T08:00:00Z")
+    assert ls.claim(world.conn, "initiative_land:dead", "lander:host-a:12", now=world.now(), lease_until=lease)
+    assert ls.claim(world.conn, "initiative_land:alive", "lander:host-a:11", now=world.now(), lease_until=lease)
+    ports = replace(world.ports, worker_alive=lambda by: by != "lander:host-a:12")
+
+    lines = lander.release_dead_claims(ports, {"dead", "alive"})
+
+    assert lines == ["initiative_land:dead: released its claim: lander:host-a:12 is no longer running"]
+    dead, alive = ls.get_item(world.conn, "initiative_land:dead"), ls.get_item(world.conn, "initiative_land:alive")
+    assert (dead["state"], dead["claimed_by"]) == ("queued", "")
+    assert (alive["state"], alive["claimed_by"]) == ("claimed", "lander:host-a:11")
+
+
+def test_an_operator_hold_reads_its_reason_from_the_initiative_frontmatter() -> None:
+    assert lander._operator_hold({"initiative": {"held": "true", "hold_reason": "by pat"}}) == "by pat"
+    assert lander._operator_hold({"initiative": {"held": True}}) == "held by the operator"
+    assert lander._operator_hold({"initiative": {}}) is None
+
+
+def test_an_operator_held_land_stops_at_waiting_and_opens_no_pull_request(world: World) -> None:
+    _assembled(world, "a", "a.txt")
+    world.meta_of["a"] = {"held": "true", "hold_reason": "look at the failure"}
+    world.forge.calls.clear()  # the phase merge's own push: what follows is the land's
+
+    lander.run_once(world.ports)
+
+    assert world.forge.calls == []
+    assert world.record("a")["state"] == "assembled"
+    item = ls.get_item(world.conn, "initiative_land:a")
+    assert (item["state"], item["claimed_by"]) == ("queued", "")
+    assert item["last_error"] == "a is held: look at the failure"
+
+
+def test_an_operator_held_claim_does_not_send_a_live_earlier_one_to_wait_behind_it(world: World) -> None:
+    for name in ("held", "live", "mine"):
+        ls.enqueue(world.conn, ls.INITIATIVE_LAND, name, repo=str(world.repo), parent="main", now="2026-11-12T08:00:00Z")
+    lease = "2026-11-12T23:00:00Z"
+    for name, when in (("held", "2026-11-12T09:00:00Z"), ("live", "2026-11-12T09:30:00Z"), ("mine", "2026-11-12T09:45:00Z")):
+        assert ls.claim(world.conn, f"initiative_land:{name}", "lander-2", now=when, lease_until=lease)
+    world.meta_of["held"] = {"held": True}
+    mine = ls.get_item(world.conn, "initiative_land:mine")
+
+    assert lander._other_land_on_parent(world.ports, mine) == "live"
+    assert lander._other_land_on_parent(world.ports, ls.get_item(world.conn, "initiative_land:live")) is None
 
 
 MERGE_P2 = {"id": "phase_merge:ship:p2", "kind": "phase_merge", "initiative": "ship", "phase": "p2"}

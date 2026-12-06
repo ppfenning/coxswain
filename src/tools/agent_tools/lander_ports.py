@@ -40,6 +40,32 @@ def worker_name() -> str:
     return f"lander:{socket.gethostname()}:{os.getpid()}"
 
 
+def parse_worker(name: str) -> tuple[str, int] | None:
+    """Pure. The (host, pid) of a `lander:<host>:<pid>` worker name, else None."""
+    parts = name.split(":")
+    return (parts[1], int(parts[2])) if len(parts) == 3 and parts[0] == "lander" and parts[1] and parts[2].isdigit() else None
+
+
+def worker_alive(name: str, host: str, pid_exists: Callable[[int], bool]) -> bool:
+    """Pure. A worker on `host` is alive only while its pid exists. One on another host, or whose name does not parse,
+    cannot be probed from here and is taken as alive: only its lease frees it. A pid that exists is not proof the lander
+    lives: a pid recycled after a reboot reads as alive too, and its claim also waits for the lease. No lease row or
+    beat is consulted."""
+    parsed = parse_worker(name)
+    return parsed is None or parsed[0] != host or pid_exists(parsed[1])
+
+
+def pid_exists(pid: int) -> bool:
+    """Edge. Whether a process with this pid exists on this machine (signal 0 sends nothing)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def now_stamp() -> str:
     from harness import landing_ops
 
@@ -657,5 +683,6 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
         mark_merged=lambda initiative, task, tip: None,  # the landing record is the one place that says a phase merged
         mark_done=mark_done, file_rectify=file_rectify, split_blocked=split_blocked, notify=notify, repo=repo_of,
         fetch=fetch_branch, log=log, resolve_conflict=conflict_resolver(profile, ws),
+        worker_alive=lambda worker: worker_alive(worker, socket.gethostname(), pid_exists),
     ))
     return ports_ref[0]

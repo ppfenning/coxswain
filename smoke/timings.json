@@ -58,6 +58,7 @@
 "smoke/test_phase_lane.py": 214.8,
 "smoke/test_phase_reopen.py": 22.6,
 "smoke/test_phase_review.py": 37.6,
+"smoke/test_phase_settle_empty.py": 20.0,
 "smoke/test_rectify_markers.py": 20.0,
 "smoke/test_release_check_no_drift.py": 10.0,
 "smoke/test_release_deploy.py": 0.4,
@@ -83,6 +84,7 @@
 "smoke/test_worker_caches.py": 4.2,
 "smoke/test_worker_claims.py": 243.7,
 "smoke/test_worker_empty_workspace.py": 37.4,
+"smoke/test_worker_forge_outage.py": 135.2,
 "smoke/test_worker_robustness.py": 110.3,
 "smoke/test_worker_role.py": 29.6,
 "smoke/test_worker_standing.py": 7.1
