@@ -174,7 +174,7 @@ def _attempts(task: Mapping[str, object]) -> list[Mapping[str, object]]:
 
 
 def missing_by_task(
-    ctx: Ctx, worktree: Path, tasks: Sequence[Mapping[str, object]], phase: str = ""
+    ctx: Ctx, worktree: Path, tasks: Sequence[Mapping[str, object]], phase: str
 ) -> dict[str, list[str]]:
     """Edge. Task id to the earlier-phase dependencies its ticket names that the phase worktree's head lacks.
 
