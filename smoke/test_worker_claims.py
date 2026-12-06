@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import os
 import signal
-import subprocess
 import threading
 import time
 from dataclasses import replace
@@ -98,15 +97,13 @@ def _row(sandbox, phase: str = "p1") -> dict | None:
 
 
 class Worker:
-    """A `cox worker` process writing to a log file of its own, so a test reads what it said while it runs."""
+    """A `cox worker` process writing to a log file of its own, so a test reads what it said while it runs. Started
+    through `sandbox.spawn`, so the `sandbox` fixture stops its group on every exit path."""
 
     def __init__(self, sandbox, *args: str) -> None:
         self.log = sandbox.home / f"worker-{len(list(sandbox.home.glob('worker-*.log')))}.log"
         with open(self.log, "w", encoding="utf-8") as out:
-            self.proc = subprocess.Popen(
-                [str(sandbox.install.cox), "worker", *args], env=sandbox.env, cwd=sandbox.workspace, text=True,
-                stdout=out, stderr=subprocess.STDOUT, start_new_session=True,
-            )
+            self.proc = sandbox.spawn([str(sandbox.install.cox), "worker", *args], cwd=sandbox.workspace, stdout=out).proc
 
     def said(self) -> str:
         return self.log.read_text(encoding="utf-8")

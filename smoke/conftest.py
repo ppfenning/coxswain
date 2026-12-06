@@ -25,10 +25,11 @@ import tomllib
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 from urllib.parse import quote
 
 import pytest
@@ -379,7 +380,7 @@ STOP_GRACE_S = 5.0
 
 class Spawned:
     """A child started in a session of its own, so its pid is its process group's id and `stop` reaches every
-    descendant that stayed in the group. Whoever starts one must stop it; the `spawn` fixture does."""
+    descendant that stayed in the group. `Sandbox.spawn` starts one and the `sandbox` fixture stops it."""
 
     def __init__(self, proc: subprocess.Popen[str]) -> None:
         self.proc = proc
@@ -403,28 +404,6 @@ class Spawned:
             os.killpg(self.pgid, sig)
 
 
-@pytest.fixture
-def spawn() -> Iterator[Callable[..., Spawned]]:
-    """`spawn(argv, env=..., cwd=...)` starts a long-lived child in its own session, with piped text output, and
-    returns its `Spawned`. Each is stopped at teardown, which pytest runs after a failed assertion or a timeout too."""
-    started: list[Spawned] = []
-
-    def start(argv: Sequence[str], **kwargs: object) -> Spawned:
-        proc = subprocess.Popen(
-            list(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            start_new_session=True, **kwargs,
-        )
-        child = Spawned(proc)
-        started.append(child)
-        return child
-
-    try:
-        yield start
-    finally:
-        for child in started:
-            child.stop()
-
-
 # --- the sandbox ---------------------------------------------------------------------------------------------------
 
 
@@ -437,6 +416,25 @@ class Sandbox:
     env: dict[str, str]
     install: Install
     store_url: str
+    # shared by every `replace` of this sandbox, so the fixture's teardown reaches what any copy started
+    children: list[Spawned] = field(default_factory=list, compare=False, repr=False)
+
+    def spawn(self, argv: Sequence[str], *, env: dict[str, str] | None = None, cwd: Path | None = None,
+              stdout: IO[str] | int = subprocess.PIPE) -> Spawned:
+        """Start a long-lived child in a session of its own, output to `stdout` (default a text pipe), and keep it:
+        the `sandbox` fixture's teardown stops it, which pytest runs after a failed assertion or a timeout too."""
+        proc = subprocess.Popen(
+            list(argv), env=env or self.env, cwd=cwd or self.home, stdin=subprocess.DEVNULL, stdout=stdout,
+            stderr=subprocess.STDOUT, text=True, start_new_session=True,
+        )
+        child = Spawned(proc)
+        self.children.append(child)
+        return child
+
+    def stop_children(self) -> None:
+        """Stop every child `spawn` started, the `sandbox` fixture's teardown."""
+        while self.children:
+            self.children.pop().stop()
 
     def cox(self, *args: str, cwd: Path | None = None, timeout: float = 120) -> subprocess.CompletedProcess[str]:
         """Run the installed `cox` the way a person would, from `cwd` (default the sandbox home)."""
@@ -488,7 +486,7 @@ def register_worker(
 
 
 @pytest.fixture
-def sandbox(tmp_path: Path, install: Install, store_url: str) -> Sandbox:
+def sandbox(tmp_path: Path, install: Install, store_url: str) -> Iterator[Sandbox]:
     home, workspace = tmp_path / "home", tmp_path / "workspace"
     config = home / ".config" / "agent-tools"
     config.mkdir(parents=True)
@@ -507,7 +505,11 @@ def sandbox(tmp_path: Path, install: Install, store_url: str) -> Sandbox:
     # git's own folder too, for a host whose git is not under SYSTEM_PATH (a Homebrew prefix, say)
     bins = list(dict.fromkeys([str(install.bin), str(Path(git).parent)]))
     env = plan.sandbox_env(os.environ, home=str(home), bin_dirs=bins, system_path=SYSTEM_PATH)
-    return Sandbox(home=home, workspace=workspace, env=env, install=install, store_url=store_url)
+    sandbox = Sandbox(home=home, workspace=workspace, env=env, install=install, store_url=store_url)
+    try:
+        yield sandbox
+    finally:
+        sandbox.stop_children()
 
 
 @dataclass(frozen=True)
