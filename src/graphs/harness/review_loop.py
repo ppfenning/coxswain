@@ -237,3 +237,8 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
         "state": "ready", "kind": "revision", "round": number, "needs": [], "surfaces": [],
         "body": body,
     }
+
+
+def ordered_of(revision: Mapping[str, object]) -> list[str]:
+    """The asks a stored round's revision task lists, one per `- ` line of its body; empty when it has none."""
+    return [line[2:] for line in str(revision.get("body") or "").splitlines() if line.startswith("- ")]
