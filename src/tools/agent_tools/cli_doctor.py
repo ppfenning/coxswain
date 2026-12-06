@@ -27,7 +27,6 @@ from agent_tools.cli_chair_service import (
     _chair_default_environment_file,
     _profile_tmpdir,
     _unit_tmpdir,
-    _write_private,
 )
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_host import _run_ssh
@@ -64,6 +63,7 @@ from agent_tools.cli_lazy import (
 from agent_tools.cli_runs_fetch import _lane_host_candidates, _profile_lane_hosts
 from agent_tools.cli_setup_store import _doctor_profile, _probe_store, _unit_env_loaded
 from agent_tools.cli_views import _dash_dirs
+from agent_tools.file_modes import write_unit_text
 
 
 def _core_freshness(provider_profile: str | None) -> list[str] | None:
@@ -997,9 +997,10 @@ def _execute_step(step: dict) -> str | None:
         return _install_run(step)
     if op == "write":
         path = Path(step["path"])
-        if path.suffix in (".plist", ".service", ".timer"):
-            _write_private(path, step["text"])
+        if step.get("unit"):
+            write_unit_text(path, step["text"])
         else:
+            # Not a unit: seat, profile and record files stay governed by the umask.
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(step["text"], encoding="utf-8")
         print(f"write {path}")

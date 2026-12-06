@@ -22,13 +22,24 @@ the same tip finishes it `failed`.
 from __future__ import annotations
 
 import math
+import posixpath
+import re
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import dropwhile, pairwise
 from typing import Literal
 
-from harness.checks import DEFAULT_CHECK_TIMEOUT_S, check_timeout, is_harness_fault, quarantine_reason
+from harness.checks import (
+    DEFAULT_CHECK_TIMEOUT_S,
+    check_timeout,
+    failed_on_network,
+    is_harness_fault,
+    quarantine_reason,
+)
 
-__all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "scale_of", "scale_timeouts", "skips_only"]
+__all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "runs_whole_smoke", "scale_of",
+           "scale_timeouts", "skips_only", "suite_timeout_grants", "with_suite_timeout"]
 
 SCALE_VAR = "COX_SMOKE_TIMEOUT_SCALE"  # a worker's own factor on every phase smoke check's timeout
 _SCALE_LOW, _SCALE_HIGH = 1.0, 10.0
@@ -40,13 +51,15 @@ _PREFIX = "the phase smoke failed: "
 @dataclass(frozen=True)
 class Smoke:
     """One smoke: whether it passed, its verdict, why it failed ('' when it passed), whether that failure is a harness
-    fault rather than the phase's, and whether a pass is evidence a later lane at the same tip may reuse."""
+    fault rather than the phase's, whether a pass is evidence a later lane at the same tip may reuse, and whether the
+    failing checks' tails report an outage (`checks.failed_on_network`), which the worker refunds within a cap."""
 
     ok: bool
     verdict: Verdict
     reason: str = ""
     harness_fault: bool = False
     reusable: bool = False
+    network_fault: bool = False
 
 
 def skips_only(result: Mapping[str, object]) -> bool:
@@ -65,19 +78,22 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
     reason = quarantine_reason(results)
     if reason is None:
         return Smoke(True, "passed", reusable=not any(skips_only(r) for r in results))
-    return Smoke(False, "failed", prefix + reason, harness_fault=is_harness_fault(reason))
+    return Smoke(False, "failed", prefix + reason, harness_fault=is_harness_fault(reason),
+                 network_fault=failed_on_network(results))
 
 
 def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results: Sequence[Mapping[str, object]],
                 reused_from: str = "") -> dict[str, object]:
     """The `smoke` row's result: the tip, commands and host it ran on (what `reusable` matches on), the reason,
-    whether it is a harness fault and whether it may be reused, and each check as `{name, passed, outcome, exit_code}`."""
+    whether it is a harness fault, whether its tails report an outage, whether it may be reused, and each check as
+    `{name, passed, outcome, exit_code}`."""
     return {
         "tip": tip,
         "cmds": list(cmds),
         "host": host,
         "reason": smoke.reason,
         "harness_fault": smoke.harness_fault,
+        "network_fault": smoke.network_fault,
         "reusable": smoke.reusable,
         "checks": [{"name": str(r.get("name") or ""), "passed": r.get("passed") is True,
                     "outcome": str(r.get("outcome") or ""), "exit_code": r.get("exit_code")} for r in results],
@@ -113,6 +129,67 @@ def scale_of(raw: str | None) -> tuple[float, str]:
     if _SCALE_LOW <= factor <= _SCALE_HIGH:  # false for nan
         return factor, ""
     return 1.0, f"{SCALE_VAR}={text!r} is not a number from {_SCALE_LOW:g} to {_SCALE_HIGH:g}, so no timeout is scaled"
+
+
+_VALUE_OPTIONS = frozenset({"-m", "-k", "-p", "-c", "-o", "-n", "--deselect", "--ignore", "--junitxml", "--maxfail",
+                            "--durations", "--rootdir", "--confcutdir"})  # pytest options that take the next word
+
+
+_PYTHON = re.compile(r"python[\d.]*")
+
+
+def _pytest_words(words: Sequence[str]) -> list[str] | None:
+    """`words` from `pytest` on when the command is `pytest`, `python -m pytest` (any `python3.N`) or
+    `uv run [--option ...] pytest`, else None."""
+    head = posixpath.basename(words[0]) if words else ""
+    if head == "pytest":
+        return ["pytest", *words[1:]]
+    if _PYTHON.fullmatch(head) and words[1:3] == ["-m", "pytest"]:
+        return ["pytest", *words[3:]]
+    if head == "uv" and words[1:2] == ["run"]:
+        after_options = list(dropwhile(lambda w: w.startswith("-"), words[2:]))
+        return ["pytest", *after_options[1:]] if after_options[:1] == ["pytest"] else None
+    return None
+
+
+def runs_whole_smoke(cmd: str) -> bool:
+    """Whether `cmd` is one `pytest` run of the whole `smoke` directory: a path argument `smoke` or `smoke/` and none
+    to a file or node under it. `python -m pytest` and `uv run [--option ...] pytest` are `pytest`. A marker
+    expression or a report flag does not narrow it; a `&&` chain is not one run."""
+    try:
+        words = _pytest_words(shlex.split(cmd))
+    except ValueError:
+        return False
+    if words is None or "&&" in words:
+        return False
+    paths = [w for prev, w in pairwise(words) if prev not in _VALUE_OPTIONS and not w.startswith("-")]
+    narrowed = any(w.startswith("smoke/") and w != "smoke/" for w in paths)
+    return not narrowed and any(w in ("smoke", "smoke/") for w in paths)
+
+
+def with_suite_timeout(checks: Sequence[Mapping[str, object]],
+                       level_checks: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    """New check entries in which a whole-smoke check takes the larger of its own `timeout` (else
+    `DEFAULT_CHECK_TIMEOUT_S`) and the timeout of the first whole-smoke check of `level_checks` (the phase smoke).
+    Without such a level check, or when the check's own is not smaller, an entry is unchanged."""
+    suite = next((check_timeout(c, DEFAULT_CHECK_TIMEOUT_S) for c in level_checks
+                  if runs_whole_smoke(str(c.get("cmd", "")))), None)
+
+    def entry(check: Mapping[str, object]) -> dict[str, object]:
+        if suite is None or not runs_whole_smoke(str(check.get("cmd", ""))):
+            return dict(check)
+        return {**check, "timeout": suite} if suite > check_timeout(check, DEFAULT_CHECK_TIMEOUT_S) else dict(check)
+
+    return [entry(check) for check in checks]
+
+
+def suite_timeout_grants(before: Sequence[Mapping[str, object]], granted: Sequence[Mapping[str, object]],
+                         final: Sequence[Mapping[str, object]]) -> list[tuple[str, int]]:
+    """The (name, seconds) of each check whose timeout `with_suite_timeout` raised: `before` and `granted` are the
+    checks and its result, `final` the same entries after the factor, so the seconds are what the check got."""
+    return [(str(old.get("name", old.get("cmd", ""))), check_timeout(last, DEFAULT_CHECK_TIMEOUT_S))
+            for old, new, last in zip(before, granted, final, strict=True)
+            if check_timeout(new, DEFAULT_CHECK_TIMEOUT_S) > check_timeout(old, DEFAULT_CHECK_TIMEOUT_S)]
 
 
 def scale_timeouts(checks: Sequence[Mapping[str, object]], factor: float) -> list[dict[str, object]]:
