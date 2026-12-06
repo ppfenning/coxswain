@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import NamedTuple
 
 from core.jsontypes import is_list, is_mapping
@@ -57,6 +57,33 @@ def is_patch_empty(failure: str) -> bool:
 def stale_base_reason(task: str, missing: Iterable[str]) -> str:
     """The quarantine reason: every missing path, sorted, and why the build produced nothing."""
     return f"{task}: the build base predates files the ticket needs: {', '.join(sorted(set(missing)))}"
+
+
+def settle_verdict(rows: Sequence[Mapping[str, object]]) -> bool:
+    """True when at least one check ran and every row passed."""
+    return bool(rows) and all(r.get("passed") for r in rows)
+
+
+def settled_reason(task: str, rows: Sequence[Mapping[str, object]]) -> str:
+    """The reason a task is dropped as already satisfied: no change was built and these checks pass."""
+    return f"{task}: the build produced no change and its checks pass: {', '.join(str(r.get('name')) for r in rows)}"
+
+
+# Must equal `harness.cause_rule._EMPTY_BUILD_PREFIX`: the check's own output follows, and must not be read as a harness fault.
+EMPTY_BUILD_PREFIX = "empty build:"
+
+
+def failing_check_reason(task: str, feedback: str) -> str:
+    """The quarantine reason for an empty build whose own checks fail; `feedback` is the failing check's scrubbed output, empty when no check produced a row."""
+    return (
+        f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the check fails on the branch as it stands:\n"
+        f"{feedback or 'no check produced a result'}"
+    )
+
+
+def no_verify_reason(task: str, failure: str) -> str:
+    """The quarantine reason for an empty build whose task has no verify command to show the branch satisfies it."""
+    return f"{EMPTY_BUILD_PREFIX} {task}: the build produced no change and the task has no verify command ({failure})"
 
 
 # Must equal `harness.cause_rule._WRONG_REPOSITORY_PREFIX`, which imports nothing from here.

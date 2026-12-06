@@ -30,7 +30,13 @@ from dataclasses import dataclass
 from itertools import dropwhile, pairwise
 from typing import Literal
 
-from harness.checks import DEFAULT_CHECK_TIMEOUT_S, check_timeout, is_harness_fault, quarantine_reason
+from harness.checks import (
+    DEFAULT_CHECK_TIMEOUT_S,
+    check_timeout,
+    failed_on_network,
+    is_harness_fault,
+    quarantine_reason,
+)
 
 __all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "runs_whole_smoke", "scale_of",
            "scale_timeouts", "skips_only", "suite_timeout_grants", "with_suite_timeout"]
@@ -45,13 +51,15 @@ _PREFIX = "the phase smoke failed: "
 @dataclass(frozen=True)
 class Smoke:
     """One smoke: whether it passed, its verdict, why it failed ('' when it passed), whether that failure is a harness
-    fault rather than the phase's, and whether a pass is evidence a later lane at the same tip may reuse."""
+    fault rather than the phase's, whether a pass is evidence a later lane at the same tip may reuse, and whether the
+    failing checks' tails report an outage (`checks.failed_on_network`), which the worker refunds within a cap."""
 
     ok: bool
     verdict: Verdict
     reason: str = ""
     harness_fault: bool = False
     reusable: bool = False
+    network_fault: bool = False
 
 
 def skips_only(result: Mapping[str, object]) -> bool:
@@ -70,19 +78,22 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
     reason = quarantine_reason(results)
     if reason is None:
         return Smoke(True, "passed", reusable=not any(skips_only(r) for r in results))
-    return Smoke(False, "failed", prefix + reason, harness_fault=is_harness_fault(reason))
+    return Smoke(False, "failed", prefix + reason, harness_fault=is_harness_fault(reason),
+                 network_fault=failed_on_network(results))
 
 
 def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results: Sequence[Mapping[str, object]],
                 reused_from: str = "") -> dict[str, object]:
     """The `smoke` row's result: the tip, commands and host it ran on (what `reusable` matches on), the reason,
-    whether it is a harness fault and whether it may be reused, and each check as `{name, passed, outcome, exit_code}`."""
+    whether it is a harness fault, whether its tails report an outage, whether it may be reused, and each check as
+    `{name, passed, outcome, exit_code}`."""
     return {
         "tip": tip,
         "cmds": list(cmds),
         "host": host,
         "reason": smoke.reason,
         "harness_fault": smoke.harness_fault,
+        "network_fault": smoke.network_fault,
         "reusable": smoke.reusable,
         "checks": [{"name": str(r.get("name") or ""), "passed": r.get("passed") is True,
                     "outcome": str(r.get("outcome") or ""), "exit_code": r.get("exit_code")} for r in results],

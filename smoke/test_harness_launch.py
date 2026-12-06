@@ -163,6 +163,23 @@ def test_cox_route_launch_runs_an_epic_offline_and_its_phase_lands_on_main(launc
     assert sandbox.store_row(INITIATIVE, TASK)["state"] == "done"
 
 
+def test_cox_route_launch_holds_a_task_whose_run_record_is_unreadable_and_writes_the_hold_reason(launchable):
+    sandbox = launchable.sandbox
+    _filed(sandbox)
+    _responses(launchable)
+    # An earlier run left a task record that is not JSON: the driver cannot count or resume from it, so it holds the
+    # task for a person through `hold_task` (the attempts path of `epic_phase`) instead of building it.
+    record = sandbox.workspace / "runs" / f"{INITIATIVE}-0" / "tasks" / "p1" / f"{TASK}.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("not json", encoding="utf-8")
+    log = _launched(sandbox, f"{INITIATIVE}-1")
+    assert f"attempts: {TASK} held for a person: needs you:" in log, log[-3000:]
+    assert "the hold was not written" not in log, log[-3000:]
+    row = sandbox.store_row(INITIATIVE, TASK)
+    assert row["state"] == "blocked", row
+    assert row["extra"]["hold_reason"].startswith("needs you:"), row
+
+
 LEVEL_WORKERS_VAR, CAPACITY, PARALLEL, CORES = "COX_LANE_CAPACITY", 1, 3, 12
 
 

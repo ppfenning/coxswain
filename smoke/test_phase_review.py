@@ -8,13 +8,16 @@ The machine is `test_phase_lane.py`'s (`lane_machine`): three tasks t1, t2 and t
 adding `notes/<task>.txt`. The cases share it two to a test, since each run of the machine costs about a minute:
 - a duplicated helper revised away in round 1, approved in round 2; then a task added to the approved phase, which the
   chair reopens, and whose new episode is reviewed afresh and quarantined in its first round for missing the goal;
-- reviewers that always revise, stopped after round 3 with the revision budget spent.
+- reviewers that always revise, stopped after round 3 with the revision budget spent;
+- the initiative review's row reopened by the chair beside a ready fix phase row, which it leaves `waiting` and
+  releases to `ready` once the fix row is finished (on `test_initiative_review.py`'s machine).
 """
 
 from __future__ import annotations
 
 from runner.scripted import TREE
 from smoke import plan
+from smoke import test_initiative_review as review
 from smoke import test_phase_lane as lanes
 from smoke.test_phase_lane import (
     APPROVE,
@@ -160,6 +163,52 @@ def test_a_duplicated_helper_is_revised_away_and_a_reopened_phase_is_reviewed_af
     assert tasks["t4"][2] == {"cause": "review", "reason": reason, "run": row["run_id"]}, tasks
     assert _row(sandbox)["state"] == "finished"  # not reopened while its task waited for the quarantine
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
+
+
+review_machine = review.review_machine  # the initiative review's machine, as a fixture of this module too
+
+FIX_FAILED = ("UPDATE phase_queue SET state = 'finished', outcome = 'failed', attempts = 3, lease_until = '', "
+              "reason = 'ran out' WHERE initiative = %s AND phase = 'fix'")
+FIX_FINISHED = ("UPDATE phase_queue SET state = 'finished', outcome = 'approved', lease_until = '' "
+                "WHERE initiative = %s AND phase = 'fix'")
+RELEASED = "the rows it waited behind are finished: it is ready to review"
+
+
+def test_the_chair_reopens_the_initiative_review_waiting_beside_a_ready_fix_and_releases_it_when_the_fix_finishes(
+        review_machine):
+    """The reopen rule on the real path: the review finished failed at the tip, the fix merged and moved the tip, then
+    the operator re-grounded the fix (`cox worker reopen`) before the chair's next pass. That pass reopens the review
+    through `review_changes` and the store's `reopen`: `waiting`, not `ready`, so no worker claims it beside the fix.
+    Once the fix row is finished the next pass releases it."""
+    sandbox, name, env, launchable, clone = review_machine
+    launchable.scripted({**review._plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=APPROVE,
+                                                fix_review_1=APPROVE),
+                         "build@fix": review._build("fix", "notes/fix.txt")})
+    review._phases_built_and_merged(sandbox, env, name, clone)
+    review._queued_review(sandbox)
+    out = review._claim_once(sandbox, env, name)
+    assert review._phase_row(sandbox, "initiative")["outcome"] == "failed", out
+    review._lander(sandbox)
+    fixed = review._fixed(sandbox, env, name, clone)
+
+    assert _owner(sandbox, FIX_FAILED, args=(review.INITIATIVE,))[0] == 1
+    reopened = sandbox.cox("worker", "reopen", f"{review.INITIATIVE}/fix", "--reason", "re-grounded", "--by", "smoke-op",
+                           cwd=sandbox.workspace)
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    assert review._phase_row(sandbox, "fix")["state"] == "ready"
+
+    out = review._tick(sandbox)
+    row = review._phase_row(sandbox, "initiative")
+    assert (row["state"], row["outcome"]) == ("waiting", ""), (out, row)
+    assert review._record(sandbox, review.INITIATIVE)["review_tip"]["tip"] == fixed
+
+    out = review._tick(sandbox)  # the fix is still ready: the review stays waiting
+    assert review._phase_row(sandbox, "initiative")["state"] == "waiting", out
+
+    assert _owner(sandbox, FIX_FINISHED, args=(review.INITIATIVE,))[0] == 1
+    out = review._tick(sandbox)
+    row = review._phase_row(sandbox, "initiative")
+    assert (row["state"], row["reason"]) == ("ready", RELEASED), (out, row)
 
 
 def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_with_the_lanes_own_clone(lane_machine):
