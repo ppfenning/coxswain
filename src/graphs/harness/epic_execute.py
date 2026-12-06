@@ -17,7 +17,14 @@ from graphs._contract import proposal
 from graphs.delivery import rescue_review
 from harness import rescue_checks, rescue_select
 from harness.autonomy import split_by_policy
-from harness.epic_batch import draft_note, item_path, quarantine_task, state_move_apply, unkept_work
+from harness.epic_batch import (
+    draft_note,
+    item_path,
+    quarantine_task,
+    state_move_apply,
+    surviving_branch_reason,
+    unkept_work,
+)
 from harness.epic_branches import (
     IDENTITY,
     checks_env,
@@ -60,7 +67,7 @@ from harness.epic_types import (
     task_record,
 )
 from harness.epic_types import attempt as as_attempt
-from harness.fault_text import HARNESS_FAULT_PREFIX
+from harness.fault_text import HARNESS_FAULT_PREFIX, SURVIVING_BRANCH_CAUSE
 from harness.gate import apply_arm_for, auto_apply, gate
 from harness.handoff import build_handoff
 from harness.phase_remote import Kind, missing_branch_cause
@@ -225,9 +232,9 @@ def execute_cleared(
                         by_id,
                         phase=phase,
                         task=subject,
-                        reason=f"work not on a surviving branch: {why}",
+                        reason=surviving_branch_reason(why),
                         kind="infra",
-                        cause=("harness", "work not on a surviving branch"),
+                        cause=SURVIVING_BRANCH_CAUSE,
                     )
                 )
             return False, why

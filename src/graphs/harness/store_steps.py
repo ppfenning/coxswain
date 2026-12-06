@@ -236,8 +236,8 @@ def _build(result: Mapping[str, object]) -> tuple[bool, str, JsonObject] | None:
     if not build or build.get("reused") is True:
         return None
     facts = _mapping(result.get("change_facts"))
-    stopped = "" if result.get("handoff") is not None else str(result.get("build_stopped") or "")
-    stopped = "" if stopped.startswith("handoff") else stopped
+    raw = str(result.get("build_stopped") or "")
+    stopped = "" if result.get("handoff") is not None or raw.startswith("handoff") else raw
     ok = bool(str(build.get("patch") or "").strip()) and not build.get("quarantine") and result.get("failed_node") != "build"
     return ok and not stopped, "stopped" if stopped else "", {
         "patch_ok": _json(facts.get("patch_ok")),
