@@ -248,7 +248,7 @@ def run_level_checks(ctx: Ctx, phase: str, record: PhaseRecord) -> None:
         return
     log = _ChecksLog(log_dir=ctx.runs_dir / ctx.run_id / "checks" / phase / "level", log_prefix=f"checks/{phase}/level/")
     with repo_gate_lock(ctx.repo):
-        results = run_checks(ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level"), **log)
+        results = run_checks(ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level", gate=True), **log)
     record["level_checks"] = results
     if reason := level_failure_reason(phase, results):
         record["status"], record["reason"] = "partial", reason
@@ -288,7 +288,7 @@ def run_level_integration(ctx: Ctx, phase: str, base: str, record: PhaseRecord) 
             log_prefix=f"checks/{phase}/level-integration/",
         )
         with repo_gate_lock(ctx.repo):
-            results = run_checks(worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration"), **log)
+            results = run_checks(worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration", gate=True), **log)
     record["level_integration"], record["level_integration_scope"] = results, scoped.selection
     if reason := _level_integration_reason(phase, creation, results):
         record["status"], record["reason"] = "partial", reason

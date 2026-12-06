@@ -88,6 +88,7 @@ def ctx(tmp_path: Path, store, runner) -> Ctx:
         fix_attempts=None,
         initiative_id="i",
         default_ref="main",
+        environ={},
         store=store,
     )
 

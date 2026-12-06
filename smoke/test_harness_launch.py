@@ -20,6 +20,7 @@ import time
 import pytest
 
 from smoke import plan
+from smoke.conftest import TEAM
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -71,7 +72,7 @@ url, runs, run_id, initiative, phase, task = sys.argv[1:7]
 conn = open_store(url, "2026-11-20T00:00:00Z")
 ctx = Ctx(repo=Path(runs), cartridge={}, runner=None, specs={}, run_id=run_id, date="2026-11-20", max_parallel=1,
           ledger_path=Path(runs) / "ledger", provider_profile="p", runs_dir=Path(runs), worktree_root=Path(runs),
-          assume=None, fix_attempts=None, initiative_id=initiative, default_ref="main", store=Store(conn))
+          assume=None, fix_attempts=None, initiative_id=initiative, default_ref="main", environ={}, store=Store(conn))
 save_task_result(ctx, load_result(Path(runs), run_id, phase, task), phase=phase, task=task)
 conn.close()
 print(json.dumps(True))
@@ -160,6 +161,31 @@ def test_cox_route_launch_runs_an_epic_offline_and_its_phase_lands_on_main(launc
     assert land.returncode == 0, land.stdout + land.stderr
     assert sandbox.git(repo.origin, "show", f"main:{NOTE}") == "ok"
     assert sandbox.store_row(INITIATIVE, TASK)["state"] == "done"
+
+
+LEVEL_WORKERS_VAR, CAPACITY, PARALLEL, CORES = "COX_LANE_CAPACITY", 1, 3, 12
+
+
+@pytest.mark.parametrize(("stated", "printed_workers"), [(True, 12), (False, 4)], ids=["capacity-stated", "no-capacity"])
+def test_an_epic_level_check_prints_the_gate_share_or_the_task_share_without_a_capacity(launchable, repo, stated, printed_workers):
+    """On a machine pinned to 12 cores (PYTHON_CPU_COUNT, which `os.cpu_count()` reads), the level check runs alone,
+    so a capacity of 1 gives it all 12, where a task check gets 4 (3 parallel tasks); with none stated it gets 4."""
+    sandbox = launchable.sandbox
+    sandbox.env["PYTHON_CPU_COUNT"] = str(CORES)
+    path = launchable.cartridges / TEAM / "cartridge.yaml"  # only this test needs the level check
+    cartridge = json.loads(path.read_text(encoding="utf-8"))
+    cartridge["landing_areas"]["level_checks"] = list(plan.level_checks(str(sandbox.home / "level-workers.txt")))
+    path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
+    provider = sandbox.home / ".config" / "agent-tools" / "provider.yaml"
+    provider.write_text(provider.read_text(encoding="utf-8") + f"max_parallel: {PARALLEL}\n", encoding="utf-8")
+    # `cox route launch epic` states its own capacity unless the variable is set, even empty.
+    sandbox.env[LEVEL_WORKERS_VAR] = str(CAPACITY) if stated else ""
+    sandbox.env.pop("PYTEST_XDIST_AUTO_NUM_WORKERS", None)
+    _filed(sandbox)
+    _responses(launchable)
+    assert SUMMARY.format(run="ship-1") in _launched(sandbox, "ship-1")
+    printed = (sandbox.home / "level-workers.txt").read_text(encoding="utf-8").strip()
+    assert printed == f"workers=[{printed_workers}]", printed
 
 
 def test_a_run_whose_runner_cannot_be_built_ends_in_error_and_frees_its_lease(launchable, repo):

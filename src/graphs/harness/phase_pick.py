@@ -454,6 +454,7 @@ class SmokeSeen:
     reason: str
     faults: int = 0
     host_timeouts: int = 0  # the phase's smokes, any run or tip, on this host with a `timed_out` check; 0 if not one
+    network: bool = False  # the failed smoke's check tails report an outage; the worker refunds it within a cap
 
 
 def smoke_host_fault(smoke: SmokeSeen | None) -> str:
