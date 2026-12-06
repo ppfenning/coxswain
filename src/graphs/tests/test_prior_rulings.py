@@ -14,28 +14,28 @@ APPROVE = {"verdict": "approve", "findings": [], "rationale": "matches the chart
 
 
 def test_an_approve_orders_no_edits() -> None:
-    assert ordered_edits(APPROVE, None, None, "approve") == []
+    assert ordered_edits(APPROVE, None, "approve") == []
 
 
 def test_a_revise_orders_one_file_and_detail_per_finding() -> None:
-    assert ordered_edits(REVISE_A, None, None, "revise") == ["tests/test_a.py: add a refused-write test"]
+    assert ordered_edits(REVISE_A, None, "revise") == ["tests/test_a.py: add a refused-write test"]
 
 
 def test_a_finding_without_a_file_orders_its_detail_alone() -> None:
     review = {"verdict": "revise", "findings": [{"charter_principle": "clean check", "detail": "drop the literal", "file": ""}]}
-    assert ordered_edits(review, None, None, "revise") == ["drop the literal"]
+    assert ordered_edits(review, None, "revise") == ["drop the literal"]
 
 
 def test_an_arbitration_decision_adds_its_reasoning_after_the_findings() -> None:
     arbitration = {"verdict": "revise", "sided_with": "adversary", "reasoning": "the objection holds"}
-    assert ordered_edits(REVISE_A, None, arbitration, "revise") == [
+    assert ordered_edits(REVISE_A, arbitration, "revise") == [
         "tests/test_a.py: add a refused-write test",
         "the objection holds",
     ]
 
 
 def test_a_skipped_arbitration_adds_nothing() -> None:
-    assert ordered_edits(REVISE_A, None, "skipped", "revise") == ["tests/test_a.py: add a refused-write test"]
+    assert ordered_edits(REVISE_A, "skipped", "revise") == ["tests/test_a.py: add a refused-write test"]
 
 
 def test_no_rulings_make_an_empty_block() -> None:
@@ -43,25 +43,25 @@ def test_no_rulings_make_an_empty_block() -> None:
 
 
 def test_two_rulings_make_two_lines_then_the_rule() -> None:
-    rulings = (Ruling(1, "revise", ("a.py: one", "two")), Ruling(2, "revise", ("b.py: three",)))
+    rulings = (Ruling(1, ("a.py: one", "two")), Ruling(2, ("b.py: three",)))
     assert prior_rulings_block(rulings) == (
-        "round 1 (revise) ordered: a.py: one; two\n"
-        "round 2 (revise) ordered: b.py: three\n"
+        "round 1 ordered: a.py: one; two\n"
+        "round 2 ordered: b.py: three\n"
         "An edit an earlier round ordered is not fat, scope creep or unneeded unless this round "
         "explicitly overrules it, naming the round and why."
     )
 
 
 def test_adding_a_ruling_builds_a_new_tuple_and_leaves_the_old_one() -> None:
-    before = (Ruling(1, "revise", ("x",)),)
-    after = with_ruling(before, 2, REVISE_B, None, None, "revise")
-    assert before == (Ruling(1, "revise", ("x",)),)
-    assert after == (Ruling(1, "revise", ("x",)), Ruling(2, "revise", ("src/a.py: move the parse into the pure core",)))
+    before = (Ruling(1, ("x",)),)
+    after = with_ruling(before, 2, REVISE_B, None, "revise")
+    assert before == (Ruling(1, ("x",)),)
+    assert after == (Ruling(1, ("x",)), Ruling(2, ("src/a.py: move the parse into the pure core",)))
 
 
 def test_an_approve_adds_no_ruling() -> None:
-    before = (Ruling(1, "revise", ("x",)),)
-    assert with_ruling(before, 2, APPROVE, None, None, "approve") == before
+    before = (Ruling(1, ("x",)),)
+    assert with_ruling(before, 2, APPROVE, None, "approve") == before
 
 
 def _patch(change: str) -> str:
@@ -92,8 +92,8 @@ def test_a_third_review_round_is_shown_the_first_two_rulings_and_the_first_is_no
     assert len(prompts) == 3
     assert "ordered:" not in prompts[0]
     assert OVERRULE_RULE not in prompts[0]
-    assert "round 1 (revise) ordered: tests/test_a.py: add a refused-write test" in prompts[1]
+    assert "round 1 ordered: tests/test_a.py: add a refused-write test" in prompts[1]
     assert "round 2" not in prompts[1]
-    assert "round 1 (revise) ordered: tests/test_a.py: add a refused-write test" in prompts[2]
-    assert "round 2 (revise) ordered: src/a.py: move the parse into the pure core" in prompts[2]
+    assert "round 1 ordered: tests/test_a.py: add a refused-write test" in prompts[2]
+    assert "round 2 ordered: src/a.py: move the parse into the pure core" in prompts[2]
     assert OVERRULE_RULE in prompts[2]

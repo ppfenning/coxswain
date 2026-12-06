@@ -525,7 +525,7 @@ def _run(
                 task_id=ticket,
             )
             rounds.append(round_summary(1, "review", review, adversary, arbitration, verdict))
-            rulings = with_ruling(rulings, 1, review, adversary, arbitration, verdict)
+            rulings = with_ruling(rulings, 1, review, arbitration, verdict)
     except _NodeFailure as exc:
         return _infra_result(run_id=run_id, date=date, ticket=ticket, scope=scope, build=build, handoff=handoff, exc=exc)
     # Carried across every round: an abstention two rounds ago is still an
@@ -696,7 +696,7 @@ def _run(
                 prior_rulings=prior_rulings_block(rulings),
             )
             rounds.append(round_summary(int(attempts), "review", review, adversary, arbitration, verdict))
-            rulings = with_ruling(rulings, int(attempts), review, adversary, arbitration, verdict)
+            rulings = with_ruling(rulings, int(attempts), review, arbitration, verdict)
         except _NodeFailure as exc:
             return _infra_result(run_id=run_id, date=date, ticket=ticket, scope=scope, build=build, handoff=handoff, exc=exc)
         any_review_placeholder = any_review_placeholder or review_placeholder

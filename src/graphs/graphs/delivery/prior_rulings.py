@@ -19,20 +19,17 @@ OVERRULE_RULE = (
 
 class Ruling(NamedTuple):
     attempt: int
-    verdict: str
     edits: tuple[str, ...]
 
 
 def ordered_edits(
     review: Mapping[str, Any],
-    adversary: Mapping[str, Any] | None,
     arbitration: Mapping[str, Any] | str | None,
     verdict: str,
 ) -> list[str]:
     """The edits a round ordered: one `file: detail` per charter finding, then the arbiter's reasoning.
 
-    An approve orders nothing. The adversary's objections reach the builder through the
-    arbitration, so `adversary` is accepted for the round's shape and not read here.
+    An approve orders nothing.
     """
     if verdict != "revise":
         return []
@@ -48,19 +45,18 @@ def with_ruling(
     rulings: tuple[Ruling, ...],
     attempt: int,
     review: Mapping[str, Any],
-    adversary: Mapping[str, Any] | None,
     arbitration: Mapping[str, Any] | str | None,
     verdict: str,
 ) -> tuple[Ruling, ...]:
     """`rulings` plus this round's, as a new tuple; an approve leaves them as they were."""
     if verdict != "revise":
         return rulings
-    return (*rulings, Ruling(attempt, verdict, tuple(ordered_edits(review, adversary, arbitration, verdict))))
+    return (*rulings, Ruling(attempt, tuple(ordered_edits(review, arbitration, verdict))))
 
 
 def prior_rulings_block(rulings: Sequence[Ruling]) -> str:
     """One line per earlier round, then the rule that keeps its orders standing; empty for none."""
     if not rulings:
         return ""
-    lines = [f"round {r.attempt} ({r.verdict}) ordered: {'; '.join(r.edits)}" for r in rulings]
+    lines = [f"round {r.attempt} ordered: {'; '.join(r.edits)}" for r in rulings]
     return "\n".join([*lines, OVERRULE_RULE])

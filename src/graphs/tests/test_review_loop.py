@@ -149,6 +149,15 @@ def test_the_revision_task_leaves_out_the_adversary_the_arbiter_overruled_and_fa
     assert review_loop.revision_task(2, output)["id"] == review_loop.revision_id("p2", 2) == "p2-rev-2"
 
 
+def test_the_asks_of_a_stored_revision_are_the_lines_it_was_written_from():
+    output = {"phase": "p1", "goal": "Ship.", "review": {"findings": [
+        {"charter_principle": "no fat", "detail": "drop the copy", "file": "lib/copy.py"},
+        {"charter_principle": "", "detail": "add a test", "file": "tests/test_a.py"}]}}
+    assert review_loop.ordered_of(review_loop.revision_task(1, output)) == [
+        "lib/copy.py: drop the copy [no fat]", "tests/test_a.py: add a test"]
+    assert review_loop.ordered_of({}) == []
+
+
 def test_a_revision_declares_no_surfaces_so_its_checkpoint_never_stops_it_for_another_file():
     from graphs.delivery.lifecycle_patch import _files_outside_surfaces
 
