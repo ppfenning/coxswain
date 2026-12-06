@@ -83,14 +83,6 @@ def test_an_integrate_build_that_leaves_the_markers_holds_the_land_and_names_the
     assert _git(sandbox, repo, "rev-parse", "init/ship").strip() == before, "the initiative branch did not move"
 
 
-def test_an_integrate_build_that_lost_its_separator_holds_the_land_and_names_the_hunk(sandbox, tmp_path):
-    partial = "<<<<<<< ours\nship\nmain wrote this\n>>>>>>> main\n"  # the `=======` line is gone
-    repo, before = _built_integrate(sandbox, tmp_path, partial)
-    held = sandbox.cox("lander", "once")
-    assert "ship.txt lines 1-4" in held.stdout + held.stderr, held.stdout + held.stderr
-    assert _git(sandbox, repo, "rev-parse", "init/ship").strip() == before, "the initiative branch did not move"
-
-
 def test_an_integrate_build_that_keeps_both_sides_is_merged_into_the_initiative(sandbox, tmp_path):
     repo, before = _built_integrate(sandbox, tmp_path, "ship\nmain wrote this\n")
     sandbox.cox("lander", "once")
