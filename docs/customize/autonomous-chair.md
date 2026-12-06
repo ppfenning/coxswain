@@ -442,9 +442,11 @@ line with `cartridges` and the first 12 characters of the sha of the
 cartridges the host built with. A phase worker's epic launch, local or
 remote, builds from `runs/cartridge-snapshots/<sha12>` when the chair has
 published a snapshot, and never touches its workspace `cartridges/`. A
-decompose launch, or a launch with nothing published, uses no snapshot. It
-builds with the cartridges its launch profile names, and a remote one first
-has the chair's workspace `cartridges/` copied to the host. The `lane host
+remote launch that published, decompose or epic, builds from that snapshot
+too. A decompose launch run locally on a worker, or a launch with nothing
+published, uses no snapshot: it builds with the cartridges its launch profile
+names, and a remote one first has the chair's workspace `cartridges/` copied
+to the host. The `lane host
 cartridges` row of `cox setup doctor` compares two shas with the latest
 published sha: the one the host built with, and the one of the host's own
 workspace `cartridges`. It warns and names the host when either differs. A
