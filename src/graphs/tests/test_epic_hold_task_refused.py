@@ -11,7 +11,7 @@ from pathlib import Path
 
 from core import workstore
 from harness import epic, store_queue, store_work_state
-from harness.epic_triage import _HOLD_REASON_MAX, hold_task
+from harness.epic_triage import hold_task
 from harness.store_migrate import open_store
 from harness.store_write import Store
 
@@ -74,12 +74,20 @@ def test_a_hold_under_store_blocks_the_row_and_writes_the_reason(tmp_path) -> No
     assert item["state"] == "blocked"
 
 
-def test_a_long_reason_is_cut_to_the_cap_with_an_ellipsis(tmp_path) -> None:
+def test_a_reason_write_that_fails_after_the_move_returns_the_failure(tmp_path) -> None:
     store = _store()
-    text, why = hold_task(_ctx(tmp_path, store, "store"), _item(), "x" * 2000)
-    assert why is None
-    assert len(text) == _HOLD_REASON_MAX and text.endswith("…")
-    assert _row(store)["extra"][workstore.HOLD_REASON] == text
+    store.conn.execute(
+        "CREATE TRIGGER refuse_hold_reason BEFORE UPDATE ON work_items "
+        f"WHEN NEW.extra_json LIKE '%{workstore.HOLD_REASON}%' BEGIN SELECT RAISE(ABORT, 'reason refused'); END"
+    )
+    item = _item()
+    text, why = hold_task(_ctx(tmp_path, store, "store"), item, "needs a person")
+    assert text == workstore.hold_text("needs a person")
+    assert why is not None and "reason refused" in why
+    row = _row(store)
+    assert row["state"] == "blocked"
+    assert workstore.HOLD_REASON not in (row["extra"] or {})
+    assert not workstore.is_held(row)
 
 
 def test_a_hold_under_files_moves_the_task_and_returns_no_reason_failure(tmp_path) -> None:

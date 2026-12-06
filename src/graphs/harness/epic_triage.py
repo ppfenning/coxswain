@@ -241,8 +241,9 @@ def hold_task(ctx: Ctx, item: EpicItem, reason: str) -> tuple[str, str | None]:
     """Hold a task for a person: `(the mark's text, None)` when held, else `(text, why not)`.
 
     The move runs first, so a hold the store refuses leaves the row as the concurrent change set it. Under work_state
-    store the hold reason is written after the move; a write that fails is logged and the task stays held. Under files
-    only the state line is written."""
+    store the hold reason is written after the move; a write that fails is logged and returned as the second element,
+    since the task is then blocked without a hold reason and does not read as held. Under files only the state line is
+    written."""
     text = workstore.hold_text(reason)
     text = text if len(text) <= _HOLD_REASON_MAX else text[: _HOLD_REASON_MAX - 1] + "…"
     why = _move_task(ctx, item, "blocked")
@@ -251,7 +252,8 @@ def hold_task(ctx: Ctx, item: EpicItem, reason: str) -> tuple[str, str | None]:
     if store_authoritative(ctx):
         failed = _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), workstore.HOLD_REASON: text}})
         if failed is not None:
-            epic_log.warning("hold reason of %s not written to its row, the task is held: %s", item.get("id"), failed)
+            epic_log.warning("hold reason of %s not written to its row, the task is blocked but not held: %s", item.get("id"), failed)
+            return text, failed
     return text, None
 
 
