@@ -1,66 +1,63 @@
-"""The pre-build needs check runs against a real git worktree: a missing dependency is reported, a present one is not."""
+"""The pre-build needs check, end to end: `cox route launch epic` starts the real harness, and the driver refuses a task
+whose ticket says an earlier phase added a function the phase base does not hold. The task is quarantined with cause
+`ticket` before any build, so it has no step and no attempt. A task naming a file the base does hold is built as usual.
+
+The machine is `test_harness_launch.py`'s: the scripted runner stands in for the model, the rest is real. The scripted
+build would succeed, so a task refused here shows the refusal, not a failed build.
+"""
 
 from __future__ import annotations
 
-import subprocess
-from pathlib import Path
-from types import SimpleNamespace
+import pytest
 
-from harness.epic_phase import missing_by_task
+from smoke import plan
+from smoke.test_harness_launch import INITIATIVE, NOTE, TASK, _launched, _responses, _steps
 
-LIB = 'ITEM_STATES = ("queued", "removed")\n\n\ndef load_rows():\n    return []\n'
+psycopg = pytest.importorskip("psycopg")
 
-
-def repo_with(root: Path, files: dict[str, str]) -> Path:
-    def git(*args: str) -> None:
-        subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
-
-    git("init", "-q")
-    for name, text in files.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-    git("add", "-A")
-    git("-c", "user.name=probe", "-c", "user.email=probe@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "base")
-    return root
+PHASE = "p2-later"
+MISSING = "An earlier phase added `finish_removed` to `src/lib.py`. Add the note holding ok."
+PRESENT = "An earlier phase added `README.md`. Add the note holding ok."
 
 
-def check(root: Path, body: str, phase: str = "p2-later") -> dict[str, list[str]]:
-    tasks = [{"id": "t1-probe", "title": "probe", "body": body}]
-    return missing_by_task(SimpleNamespace(repo=root), root, tasks, phase)
+def _filed(sandbox, body: str) -> None:
+    sandbox.write(f"work/{INITIATIVE}/initiative.md",
+                  plan.work_item_text({"id": INITIATIVE, "title": "Ship", "repo": "~/src/app"}, "Ship the note."))
+    sandbox.write(f"work/{INITIATIVE}/{PHASE}/{TASK}.md", plan.work_item_text(
+        {"id": TASK, "title": "Add the note", "state": "ready", "phase": PHASE, "repo": "app"}, body))
+    imported = sandbox.cox("route", "import")
+    assert imported.returncode == 0, imported.stdout + imported.stderr
 
 
-def test_a_dependency_defined_on_the_base_is_not_reported(tmp_path: Path) -> None:
-    root = repo_with(tmp_path, {"src/lib.py": LIB})
-    assert check(root, "An earlier phase added `load_rows` to `src/lib.py`.") == {}
+def _scalar(sandbox, sql: str, *args: str) -> object:
+    with psycopg.connect(sandbox.store_url, connect_timeout=10) as conn:
+        row = conn.execute(sql, args).fetchone()
+    return None if row is None else row[0]
 
 
-def test_a_function_absent_from_the_base_is_reported_by_name(tmp_path: Path) -> None:
-    root = repo_with(tmp_path, {"src/lib.py": LIB})
-    found = check(root, "An earlier phase added `finish_removed` to `src/lib.py`.")
-    assert list(found) == ["t1-probe"]
-    assert "`finish_removed`" in found["t1-probe"][0]
+def test_a_task_naming_a_function_the_phase_base_lacks_is_refused_before_any_build(launchable, repo):
+    sandbox = launchable.sandbox
+    _filed(sandbox, MISSING)
+    _responses(launchable)
+    log = _launched(sandbox, "ship-1")
+
+    refusal = next((line for line in log.splitlines() if f"needs: {TASK} refused (missing dependency:" in line), "")
+    assert "`finish_removed`" in refusal, log[-3000:]
+    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "quarantined"
+    cause = _scalar(sandbox, "SELECT record_json->>'cause' FROM task_records WHERE run_id = %s AND task_id = %s",
+                    "ship-1", TASK)
+    assert cause == "ticket", cause
+    # Refused before any build: no step and no attempt for the task.
+    assert [s for s in _steps(sandbox, "ship-1") if s["task_id"] == TASK] == []
+    assert _scalar(sandbox, "SELECT count(*) FROM attempts WHERE run_id = %s AND task_id = %s", "ship-1", TASK) == 0
 
 
-def test_a_state_present_only_as_a_string_is_not_reported(tmp_path: Path) -> None:
-    root = repo_with(tmp_path, {"src/lib.py": LIB})
-    assert check(root, "An earlier phase added a `removed` state to `src/lib.py`.") == {}
+def test_a_task_naming_a_file_the_phase_base_holds_is_built(launchable, repo):
+    sandbox = launchable.sandbox
+    _filed(sandbox, PRESENT)
+    _responses(launchable)
+    log = _launched(sandbox, "ship-1")
 
-
-def test_a_new_identifier_beside_an_earlier_phase_one_is_not_reported(tmp_path: Path) -> None:
-    root = repo_with(tmp_path, {"src/lib.py": LIB})
-    assert check(root, "p1 added `load_rows`; add `finish_dead` beside it.") == {}
-
-
-def test_a_file_missing_from_the_base_is_reported(tmp_path: Path) -> None:
-    root = repo_with(tmp_path, {"src/lib.py": LIB})
-    found = check(root, "An earlier phase added `src/store.py`.")
-    assert "`src/store.py`" in found["t1-probe"][0]
-
-
-def test_a_worktree_that_is_not_a_repository_skips_the_check(tmp_path: Path) -> None:
-    assert check(tmp_path, "An earlier phase added `finish_removed`.") == {}
-
-
-def test_a_repository_with_no_commit_skips_the_check(tmp_path: Path) -> None:
-    subprocess.run(["git", "-C", str(tmp_path), "init", "-q"], check=True, capture_output=True)
-    assert check(tmp_path, "An earlier phase added `finish_removed`.") == {}
+    assert "refused (missing dependency" not in log, log[-3000:]
+    assert sandbox.git(repo.path, "show", f"epic/{INITIATIVE}/{PHASE}:{NOTE}") == "ok"
+    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "approved"
