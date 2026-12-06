@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from harness.epic_context import done_when_of, phase_goal, planned_elsewhere
-from tests.test_epic_driver import cart, drive, initiative, repo  # noqa: F401
+from graphs.delivery.phase_review import _ticket
+from harness import initiative_review, phase_lane
+from harness.epic_context import done_when_of, initiative_context, phase_goal, planned_elsewhere
 
 TWO_PHASES = {
     "id": "ship",
@@ -40,12 +41,22 @@ def test_planned_elsewhere_is_the_later_phases_tasks_only() -> None:
     assert planned_elsewhere(TWO_PHASES, "p2-cutover") == []
 
 
-def test_a_real_run_hands_the_validator_its_own_goal_and_the_later_task_as_planned_elsewhere(repo, cart, tmp_path) -> None:  # noqa: F811
-    _, runner = drive(repo, cart, tmp_path)
-    prompt = next(c["prompt"] for c in runner.calls if c["role"] == "validate_phase")
-    elsewhere = prompt.index("PLANNED ELSEWHERE")
-    assert "Phase: p1-foundations" in prompt
-    assert "t3-cutover" not in prompt[:elsewhere] and "t3-cutover" in prompt[elsewhere:]
-    assert "Done when: move traffic" in prompt[elsewhere:]
-    assert "Done when: time the join" in prompt[:elsewhere]
-    assert "make the vendor join measurable end to end" in prompt[:elsewhere].split("THE INITIATIVE'S GOAL")[1]
+def test_the_phase_review_reads_its_own_goal_and_the_later_task_as_planned_elsewhere() -> None:
+    claim = phase_lane.LaneClaim("ship", "p1-measure", "w1", 1)
+    args = phase_lane.review_args("ship.p1-2", "2026-12-06", {}, claim, 1, phase_goal(TWO_PHASES, "p1-measure"),
+                                  ["t1-probe: probe"], "diff", {}, (), initiative_context(TWO_PHASES),
+                                  planned_elsewhere(TWO_PHASES, "p1-measure"))
+    ticket = _ticket(args)
+    elsewhere = ticket.index("PLANNED ELSEWHERE")
+    assert "t9-cut" not in ticket[:elsewhere] and "t9-cut (phase p2-cutover): cut over" in ticket[elsewhere:]
+    assert "Done when: Traffic reads the new table." in ticket[elsewhere:]
+    assert "Done when: The probe prints every column." in ticket[: ticket.index("THE INITIATIVE'S GOAL")]
+    assert "is not a finding" in ticket[elsewhere:]
+
+
+def test_the_initiative_review_gets_neither_the_initiative_goal_nor_a_planned_elsewhere_list() -> None:
+    claim = phase_lane.LaneClaim("ship", initiative_review.QUEUE_PHASE, "w1", 1)
+    args = phase_lane.review_args("ship.r-2", "2026-12-06", {}, claim, 1, "the whole goal", [], "diff", {}, (),
+                                  "prose", planned_elsewhere(TWO_PHASES, "p1-measure"))
+    assert "initiative_goal" not in args and "planned_elsewhere" not in args
+    assert "PLANNED ELSEWHERE" not in _ticket(args) and "context only" not in _ticket(args)

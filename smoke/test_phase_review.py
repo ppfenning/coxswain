@@ -8,10 +8,13 @@ The machine is `test_phase_lane.py`'s (`lane_machine`): three tasks t1, t2 and t
 adding `notes/<task>.txt`. The cases share it two to a test, since each run of the machine costs about a minute:
 - a duplicated helper revised away in round 1, approved in round 2; then a task added to the approved phase, which the
   chair reopens, and whose new episode is reviewed afresh and quarantined in its first round for missing the goal;
-- reviewers that always revise, stopped after round 3 with the revision budget spent.
+- reviewers that always revise, stopped after round 3 with the revision budget spent;
+- a later phase's task, which the phase reviewer's prompt names as planned elsewhere, never as the phase's goal.
 """
 
 from __future__ import annotations
+
+import json
 
 from runner.scripted import TREE
 from smoke import plan
@@ -221,3 +224,28 @@ def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_b
     assert {t: v[0] for t, v in tasks.items()} == {"t1": "quarantined", "t2": "quarantined", "t3": "quarantined"}, tasks
     assert {v[2]["reason"] for v in tasks.values()} == {reason}
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
+
+
+def test_the_phase_reviewer_reads_a_later_phase_s_task_as_planned_elsewhere_and_not_as_its_goal(lane_machine):
+    """The reviewer that rejected p1 for work p2 owns: the prompt `cox` sends it, recorded by the scripted runner
+    (`record:` in the provider profile), lists p2's task under PLANNED ELSEWHERE, and the goal it judges is p1's own."""
+    sandbox, _, name, env, _, launchable = lane_machine
+    sandbox.write(f"work/{INITIATIVE}/p2/t9.md", plan.work_item_text(
+        {"id": "t9", "title": "Read the notes", "state": "ready", "phase": "p2", "repo": "app"}, "Every note is read."))
+    filled = sandbox.cox("route", "store-fill")  # the lane reads the initiative from the store's rows
+    assert filled.returncode == 0, filled.stdout + filled.stderr
+    calls = sandbox.home / "calls.jsonl"
+    provider = sandbox.home / ".config" / "agent-tools" / "provider.yaml"
+    provider.write_text(provider.read_text(encoding="utf-8") + f"record: {calls}\n", encoding="utf-8")
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    assert "finished approved: the phase review approved it in round 1" in out, out
+    prompts = [c["prompt"] for c in map(json.loads, calls.read_text(encoding="utf-8").splitlines())
+               if c["role"] == "review_phase"]
+    assert len(prompts) == 1, prompts
+    goal, _, elsewhere = prompts[0].partition("PLANNED ELSEWHERE, not this phase's work:")
+    assert "- t9 (phase p2): Read the notes. Done when: Every note is read." in elsewhere, prompts[0]
+    assert "is not a finding" in elsewhere
+    assert "t9" not in goal and "Every note is read" not in goal, goal
+    assert "- t1: Add note t1. Done when: Add notes/t1.txt." in goal, goal

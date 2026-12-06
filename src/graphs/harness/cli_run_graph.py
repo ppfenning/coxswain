@@ -746,7 +746,7 @@ def _run_phase_lane(
     from harness.checks import repo_checks
     from harness.cli_launch import _child_pids, _pgrep_children, lane_store_url, profile_storage_url
     from harness.epic import Ctx, resolve_default_ref
-    from harness.epic_context import phase_goal
+    from harness.epic_context import initiative_context, phase_goal, planned_elsewhere
     from harness.store_scoped import open_scoped
 
     phase = (getattr(args, "phase", None) or [None])[0]
@@ -798,6 +798,8 @@ def _run_phase_lane(
         lambda: phase_lane.terminate_groups(_child_pids(pgrep=_pgrep_children)),
         goal=(initiative_review.initiative_goal(initiative) if phase == initiative_review.QUEUE_PHASE
               else phase_goal(initiative, phase)),
+        # Neither on the initiative review's row: it judges the whole initiative (`phase_lane.review_args`).
+        initiative_goal=initiative_context(initiative), planned_elsewhere=planned_elsewhere(initiative, phase),
         stop_new_children=lambda: phase_lane.terminate_groups(_child_pids(pgrep=_pgrep_children), groups_only=True),
         # A lane still at its work `LOST_EXIT_S` after it lost its claim kills the children that lead groups of their
         # own (checks, agents, pushes; never its own git in the shared checkout) and exits (`run_lane`).

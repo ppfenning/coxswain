@@ -36,6 +36,7 @@ from graphs._contract import require, require_cartridge, review_tier
 from graphs._spec import GraphSpec, Need
 from graphs.delivery.lifecycle_patch import _change_facts, _file_chunks, patch_parses
 from graphs.delivery.lifecycle_review import _NodeFailure, _review_round
+from graphs.delivery.phase_validate import scope_context
 from runner.protocol import NodeRunner
 
 __all__ = ["GRAPH_NAME", "SPEC", "run"]
@@ -89,10 +90,13 @@ def _ticket(args: Mapping[str, Any]) -> str:
     asked = "".join(f"\nRound {p.get('round')} said {p.get('verdict')}: {p.get('reason')}" for p in previous)
     whole = args.get("scope") == "initiative"
     subject = "initiative" if whole else "phase"
+    elsewhere = [p for p in args.get("planned_elsewhere") or [] if isinstance(p, Mapping)]
+    scope = "" if whole else scope_context(args.get("initiative_goal"), elsewhere).rstrip("\n")
     return "\n".join([
         (f"Initiative {args.get('initiative') or ''} as a whole, review round {args.get('round') or 1}." if whole else
          f"Phase {args['phase']} of initiative {args.get('initiative') or ''}, review round {args.get('round') or 1}."),
         f"THE {subject.upper()}'S GOAL, which is what you are judging against:\n{args.get('goal') or ''}",
+        *([scope] if scope else []),
         *([f"Its tasks: {', '.join(str(t) for t in args.get('tasks') or [])}"] if args.get("tasks") else []),
         *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}"] if asked else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,

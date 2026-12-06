@@ -196,11 +196,14 @@ def _scripted(
     repo: str | Path | None,
 ) -> Any:
     """The offline runner, chosen by the profile: `runner: scripted` replays the canned answers in the JSON file
-    `scripted:` names, as `--scripted` does. A launch that cannot pass a flag (`cox route launch`) runs offline so."""
+    `scripted:` names, as `--scripted` does. A launch that cannot pass a flag (`cox route launch`) runs offline so.
+    `record:`, when set, is the file each call's prompt is appended to (`ScriptedRunner`), which a smoke reads."""
     path = profile.get("scripted")
     if not isinstance(path, str) or not path:
         raise ValueError("runner 'scripted' needs `scripted:`, the path of a JSON file of canned answers by role")
-    return ScriptedRunner(json.loads(Path(path).expanduser().read_text(encoding="utf-8")), repo)
+    record = profile.get("record")
+    return ScriptedRunner(json.loads(Path(path).expanduser().read_text(encoding="utf-8")), repo,
+                          record=record if isinstance(record, str) and record else None)
 
 
 _RUNNERS: dict[str, _RunnerFactory] = {

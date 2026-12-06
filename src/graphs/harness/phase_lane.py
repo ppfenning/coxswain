@@ -237,17 +237,21 @@ def smoke_due(failed: Mapping[str, str], stopping: bool) -> bool:
 
 def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: LaneClaim, number: int, goal: str,
                 tasks: Sequence[str], patch: str, smoke: Mapping[str, object],
-                held: Sequence[review_loop.Round]) -> dict[str, Any]:
+                held: Sequence[review_loop.Round], initiative_goal: str = "",
+                planned_elsewhere: Sequence[Mapping[str, str]] = ()) -> dict[str, Any]:
     """Pure. The `phase-review` graph's arguments for review round `number`: its graph run (`<run>:<phase>-review-N`,
     the task its model calls are recorded under), the phase's goal and tasks, the branch's diff against its base, the
-    smoke at the tip, and what the episode's earlier rounds said. The initiative review's claim
-    (`initiative_review.QUEUE_PHASE`) reviews the whole initiative: its run is `<run>:initiative-review-N`."""
+    smoke at the tip, and what the episode's earlier rounds said; with the initiative's goal, as context, and the later
+    phases' tasks, as planned elsewhere (`epic_context.initiative_context`, `planned_elsewhere`). The initiative
+    review's claim (`initiative_review.QUEUE_PHASE`) reviews the whole initiative, with neither: its run is
+    `<run>:initiative-review-N`."""
     return {
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
         "initiative": claim.initiative, "phase": claim.phase, "round": number, "goal": goal, "tasks": list(tasks),
         "patch": patch, "smoke": dict(smoke),
         "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason} for r in held],
-        **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
+        **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else
+           {"initiative_goal": initiative_goal, "planned_elsewhere": [dict(p) for p in planned_elsewhere]}),
     }
 
 
@@ -448,6 +452,8 @@ class Lane:
     # it as before, so the warm pool and its synced venvs keep serving them.
     shared: Ctx | None = None
     goal: str = ""  # the phase's goal, which its review judges against (`epic_context.phase_goal`)
+    initiative_goal: str = ""  # the initiative's goal, which its review reads as context only
+    planned_elsewhere: Sequence[Mapping[str, str]] = ()  # the later phases' tasks, which its review is told are not its own
     budget: float = 0.0  # the phase row's `budget_usd`: what its revisions may spend in an episode, 0 for no limit
     # The phase its phase-level rows and review rounds are written under: the claim's, except the initiative review's,
     # which are the initiative's own (`initiative_review.rounds_phase`: phase '').
@@ -945,7 +951,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
-                       _smoke_at(lane, tip, number), held)
+                       _smoke_at(lane, tip, number), held, lane.initiative_goal, lane.planned_elsewhere)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)
@@ -1325,11 +1331,13 @@ class LostWatch:
 
 def run_lane(ctx: Ctx, claim: LaneClaim, conn: Connection, open_conn: Callable[[], Connection],
              items: Sequence[Mapping[str, Any]], base: str, log: Callable[[str], None],
-             stop_children: Callable[[], None], goal: str = "",
+             stop_children: Callable[[], None], goal: str = "", initiative_goal: str = "",
+             planned_elsewhere: Sequence[Mapping[str, str]] = (),
              stop_new_children: Callable[[], None] | None = None,
              kill_children: Callable[[], None] | None = None,
              exit_now: Callable[[int], None] = os._exit, lost_exit_s: float = LOST_EXIT_S) -> int:
-    """Edge. Run the claimed phase as the module docstring says, its review judging it against `goal`; the exit code
+    """Edge. Run the claimed phase as the module docstring says, its review judging it against `goal`, with
+    `initiative_goal` as context and `planned_elsewhere` named as not the phase's work; the exit code
     (`EXIT_*`). On every way out the run's worktrees, its own clone (under `<worktree_root>/<run>`, with the private
     refs it fetched), any private refs in the shared checkout, and its progress mark are removed. Once the claim is
     lost, `stop_children` stops every child the lane has, and `stop_new_children` (`Fence`'s `still_lost`) whatever
@@ -1396,7 +1404,7 @@ def run_lane(ctx: Ctx, claim: LaneClaim, conn: Connection, open_conn: Callable[[
             log(f"lane: removed the clones of dead runs {', '.join(dead)}")
         lane_ctx = _own_clone(ctx, log)
         return _run(lane_ctx, claim, conn, fence, items, base, log, phase_worktree, open_tracked,
-                    ctx if lane_ctx is not ctx else None, goal)
+                    ctx if lane_ctx is not ctx else None, goal, initiative_goal, planned_elsewhere)
     finally:
         watch.disarm()  # first: the cleanup below, in the shared checkout too, is never killed
         fence.stop()
@@ -1413,7 +1421,8 @@ def run_lane(ctx: Ctx, claim: LaneClaim, conn: Connection, open_conn: Callable[[
 
 def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequence[Mapping[str, Any]], base: str,
          log: Callable[[str], None], phase_worktree: Path, open_conn: Callable[[], Connection],
-         shared: Ctx | None = None, goal: str = "") -> int:
+         shared: Ctx | None = None, goal: str = "", initiative_goal: str = "",
+         planned_elsewhere: Sequence[Mapping[str, str]] = ()) -> int:
     tasks = phase_tasks(items, claim.phase)
     row = store_phases.get_row(conn, claim.initiative, claim.phase) or {}
     if row.get("kind") == initiative_review.KIND:
@@ -1442,7 +1451,8 @@ def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequ
         log(f"lane: {sha[:12]} on {branch} is not a task commit of {claim.initiative}/{claim.phase}; ignored")
     budget = row.get("budget_usd")
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, base_sha, {str(t["id"]): t for t in tasks}, log,
-                open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0)
+                open_conn, shared=shared, goal=goal, initiative_goal=initiative_goal,
+                planned_elsewhere=planned_elsewhere, budget=float(budget) if isinstance(budget, int | float) else 0.0)
     try:
         _origin_progress(lane, tip)
         order = [str(t["id"]) for t in tasks]

@@ -19,9 +19,11 @@ wrong tree fails offline the way it fails with a model.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -77,15 +79,21 @@ class ScriptedRunner:
     came back. With `TREE` set in the answers it has a `repo_dir`, `repo` or None
     until the harness points it, and its builds are applied there (`built_in_tree`);
     without, it has none, and a `repo_dir` a test assigns changes no answer.
+
+    With `record`, each call's role, task and prompt is also appended to that file as one JSON line, so a test of a
+    launched process, whose `.calls` it cannot read, can read the prompts it sent.
     """
 
-    def __init__(self, responses: Mapping[str, Any], repo: Path | str | None = None) -> None:
+    def __init__(self, responses: Mapping[str, Any], repo: Path | str | None = None,
+                 record: Path | str | None = None) -> None:
         self._responses = {
             role: list(value) if isinstance(value, list) else [value]
             for role, value in responses.items() if role != TREE
         }
         self.calls: list[dict[str, Any]] = []
         self._tree = responses.get(TREE) is True
+        self._record = Path(record) if record else None
+        self._record_lock = threading.Lock()
         if self._tree:
             self.repo_dir: Path | None = Path(repo) if repo else None
 
@@ -113,6 +121,9 @@ class ScriptedRunner:
         record["wait_if_paused_given"] = wait_if_paused is not None
         record["wait_if_paused_calls"] = 1 if wait_if_paused is not None else 0
         self.calls.append({**record, "hints": hints} if hints is not None else record)
+        if self._record is not None:
+            with self._record_lock, open(self._record, "a", encoding="utf-8") as out:
+                out.write(json.dumps({"role": role, "task": task, "prompt": prompt}) + "\n")
         # `<role>@<task>` answers that role for that task only, ahead of the role's own answers, so tasks built in
         # parallel each get their own answer whichever reaches the runner first.
         queued = (self._responses.get(f"{role}@{task}") if task else None) or self._responses.get(role)

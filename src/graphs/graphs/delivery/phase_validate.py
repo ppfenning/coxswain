@@ -42,7 +42,7 @@ from runner.decision_source import DecisionSource, NoDecisionSource, ask
 from runner.protocol import NodeRunner
 from runner.tier_resolution import Hints
 
-__all__ = ["GRAPH_NAME", "run"]
+__all__ = ["GRAPH_NAME", "run", "scope_context"]
 
 GRAPH_NAME = "phase-validate"
 
@@ -378,6 +378,27 @@ def _partition_evidence(worktree: str | None, paths: Sequence[str]) -> tuple[lis
     return accepted, [*outside, *overflow]
 
 
+def scope_context(initiative_goal: object, planned_elsewhere: Sequence[Mapping[str, Any]]) -> str:
+    """Pure. What a phase's reviewers read besides its own goal: the initiative's goal as context only, and the later
+    phases' tasks as planned elsewhere, with the rule that one of those missing here is not a finding. Empty for none."""
+    initiative_block = (
+        f"THE INITIATIVE'S GOAL, context only, not what this phase is judged against:\n{initiative_goal}\n\n"
+        if initiative_goal
+        else ""
+    )
+    if not planned_elsewhere:
+        return initiative_block
+    listed = "".join(
+        f"- {p.get('id')} (phase {p.get('phase')}): {p.get('title')}. Done when: {p.get('done_when')}\n"
+        for p in planned_elsewhere
+    )
+    return (
+        f"{initiative_block}PLANNED ELSEWHERE, not this phase's work:\n{listed}"
+        "An item owned by a later phase in this list is not a finding: it is not missing from this phase, and its "
+        "absence here does not mean this phase's goal is missed, even when the initiative's goal names it.\n\n"
+    )
+
+
 def _phase_prompt(
     phase: Mapping[str, Any],
     planned_elsewhere: Sequence[Mapping[str, Any]],
@@ -387,28 +408,10 @@ def _phase_prompt(
     date: str,
 ) -> str:
     """The phase verdict prompt; the phase's own goal leads, later work is named as not its own."""
-    initiative_goal = phase.get("initiative_goal")
-    initiative_block = (
-        "THE INITIATIVE'S GOAL, context only, not what this phase is judged against:\n"
-        f"{initiative_goal}\n\n"
-        if initiative_goal
-        else ""
-    )
-    elsewhere_block = (
-        "PLANNED ELSEWHERE, not this phase's work:\n"
-        + "".join(
-            f"- {p.get('id')} (phase {p.get('phase')}): {p.get('title')}. Done when: {p.get('done_when')}\n"
-            for p in planned_elsewhere
-        )
-        + "\n"
-        if planned_elsewhere
-        else ""
-    )
     return (
         "THE PHASE'S GOAL, which is what you are judging against:\n"
         f"{phase.get('goal')}\n\n"
-        f"{initiative_block}"
-        f"{elsewhere_block}"
+        f"{scope_context(phase.get('initiative_goal'), planned_elsewhere)}"
         f"Phase: {phase.get('id')}\nDate: {date}\n\n"
         f"What now exists, per task: {[_task_view(t) for t in tasks]}\n"
         f"Per-task verdicts from an independent chunk validator: {list(chunk_verdicts)}\n"
@@ -418,11 +421,7 @@ def _phase_prompt(
         "unfinished, and nothing below you can see that.\n\n"
         "A quarantined task is a fact, not an absence: say whether what it left "
         "undone blocks the work that depends on this phase. Say plainly what is "
-        "missing, and do not treat 'every task finished' as the goal being met. "
-        "An item missing from this phase that is owned by a task in the "
-        "planned-elsewhere list is not a finding: do not put it in missing, and "
-        "do not set goal_met to false for it. This holds even when the "
-        "initiative goal names that item."
+        "missing, and do not treat 'every task finished' as the goal being met."
     )
 
 

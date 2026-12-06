@@ -118,7 +118,8 @@ def test_a_review_round_s_arguments_name_its_graph_run_the_goal_the_diff_the_smo
     assert args == {
         "run_id": "ship.p1-4:p1-review-2", "date": "2026-11-20", "cartridge": {"team": "t"}, "initiative": "ship",
         "phase": "p1", "round": 2, "goal": "Ship notes.", "tasks": ["t1: Add t1"], "patch": "diff",
-        "smoke": {"verdict": "passed"}, "previous": [{"round": 1, "verdict": "revise", "reason": "dup"}]}
+        "smoke": {"verdict": "passed"}, "previous": [{"round": 1, "verdict": "revise", "reason": "dup"}],
+        "initiative_goal": "", "planned_elsewhere": []}
 
 
 def test_a_push_that_did_not_land_is_reconciled_and_only_a_lost_claim_stops_the_lane():
