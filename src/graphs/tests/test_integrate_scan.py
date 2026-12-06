@@ -58,6 +58,28 @@ def test_a_conflict_integrate_task_holds_on_its_own_path_and_names_the_lines(tmp
     assert not passed and "shared.md lines 1-5" in reason and "quoted.md" not in reason, reason
 
 
+def test_an_open_task_reused_for_a_conflict_is_held_on_the_paths_that_conflict_now(tmp_path: Path) -> None:
+    store, tree = _store(), _tree_quoting_a_block(tmp_path)
+    _file_integrate_row(store, [])  # filed for a gate failure, or before rows named any path
+    landing_ops.keep_conflict_paths(store.conn, INITIATIVE, "integrate-rectify", ["shared.md"], "t")
+    landing_ops.keep_conflict_paths(store.conn, INITIATIVE, "integrate-rectify", [], "t")
+    check = epic_branches._merge_checks(make_ctx(tmp_path, store), "integrate")
+    assert check is not None
+    passed, reason = check(tree)
+    assert not passed and "shared.md lines 1-5" in reason and "quoted.md" not in reason, reason
+
+
+def test_a_conflicted_file_that_is_not_utf8_is_still_scanned(tmp_path: Path) -> None:
+    store, tree = _store(), _tree_quoting_a_block(tmp_path)
+    (tree / "latin.txt").write_bytes("café\n".encode("latin-1") + BLOCK.encode())
+    subprocess.run(["git", "add", "latin.txt"], cwd=tree, check=True)
+    _file_integrate_row(store, ["latin.txt"])
+    check = epic_branches._merge_checks(make_ctx(tmp_path, store), "integrate")
+    assert check is not None
+    passed, reason = check(tree)
+    assert not passed and "latin.txt lines 2-6" in reason, reason
+
+
 def test_a_store_that_cannot_be_read_fails_the_scan_naming_the_error_and_scans_no_file(tmp_path: Path) -> None:
     tree = _tree_quoting_a_block(tmp_path)
     check = epic_branches._merge_checks(make_ctx(tmp_path, None), "integrate")

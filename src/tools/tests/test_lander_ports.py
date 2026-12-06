@@ -98,7 +98,9 @@ def test_notify_appends_one_courier_entry_for_the_chair(ws: Path, ports) -> None
     assert entry["fields"]["choices"] == '["split", "drop"]'
 
 
-def test_mark_done_closes_an_approved_work_file(ws: Path, ports) -> None:
+def test_mark_done_closes_an_approved_work_file(ws: Path, ports, capsys, monkeypatch) -> None:
+
+
     # The store moves first, approved to done; the file follows it.
     store_work_state.set_state(ports.conn, "demo", "a", "approved", "tester", "p1", NOW)
     assert ports.mark_done("demo", "a", "https://forge.example/pull/1") is None
@@ -212,6 +214,15 @@ def test_an_integrate_task_carries_its_conflicted_paths_in_its_store_extra(ports
     row = next(r for r in store_queue.read(ports.conn, "demo") if r["task_id"] == "integrate-rectify")
     assert row["extra"]["conflict_paths"] == ["a.txt", "d/b.toml"]
     assert landing_ops.conflict_paths(store_queue.read(ports.conn, "demo")) == ["a.txt", "d/b.toml"]
+
+
+def test_an_open_integrate_task_reused_for_a_conflict_carries_the_paths_that_conflict_now(ports) -> None:
+    from harness import store_queue
+
+    assert ports.file_rectify("demo", "integrate", "Integrate with main: the gate checks fail", "body", ()) == "integrate-rectify"
+    assert ports.file_rectify("demo", "integrate", "Integrate with main", "body", ["b.txt", "a.txt"]) == "integrate-rectify"
+    assert ports.file_rectify("demo", "integrate", "Integrate with main", "body", ["a.txt", "c.txt"]) == "integrate-rectify"
+    assert landing_ops.conflict_paths(store_queue.read(ports.conn, "demo")) == ["a.txt", "b.txt", "c.txt"]
 
 
 def test_reading_the_records_for_the_chair_leaves_no_trace_and_never_raises(tmp_path: Path, ws: Path, ports) -> None:

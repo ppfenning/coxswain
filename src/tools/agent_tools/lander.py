@@ -375,16 +375,16 @@ def _level_checks(ports: Ports, repo: Path, record: lr.LandingRecord, phase: str
     The `integrate` phase is cut from the initiative tip, so it always holds it. Its patch is a conflict's resolution, a
     tree no gate has seen, so it is scanned for the conflict markers its builder may have left and then always gated,
     as the epic run's own merge does (`epic_branches._merge_checks`)."""
-    integrate = phase == lr.INTEGRATE_PHASE
-    held = lg.is_ancestor(repo, record_text(record, "branch"), source or ops.phase_branch(record_text(record, "initiative"), phase))
     gate = level_gate(lr.record_lane_model(record))
 
     def run(tree: Path) -> tuple[bool, str]:
         return ports.checks(repo, tree, gate)
 
-    if integrate:
+    if phase == lr.INTEGRATE_PHASE:
         return ops.integrate_scan(ports.conn, record_text(record, "initiative"), run)
-    return None if held else run
+    if lg.is_ancestor(repo, record_text(record, "branch"), source or ops.phase_branch(record_text(record, "initiative"), phase)):
+        return None
+    return run
 
 
 # -- the lander's copy of the initiative branch -------------------------------------------------------------------
@@ -1160,7 +1160,12 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
         known = found
         title, body = f"Integrate with {parent}: resolve the conflicts", ops.rectify_body(parent, phase, known, "")
     else:
-        if why := ops.bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch):
+        tip, _, why = lg.ensure_branch(repo, integrate, branch, fetch=True)
+        if tip is None:
+            why = f"could not cut {integrate}: {why}"
+        elif not (brought := lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")).ok:
+            why = f"{integrate} could not be brought up to {branch}: {brought.detail or brought.status}"
+        if why:
             ports.notify("needs_chair", {"initiative": initiative, "reason": why})  # the task is still filed below
         title, body = f"Integrate with {parent}: the gate checks fail", ops.rectify_body(parent, phase, (), detail)
     task = ports.file_rectify(initiative, phase, title, body, known)

@@ -637,6 +637,11 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
 
         ident, exists = landing_ops.rectify_task(phase, tasks(initiative))
         if exists:
+            try:  # the open task is the one this conflict needs: its row names these paths too, or the scan reads none
+                landing_ops.keep_conflict_paths(store, initiative, ident, conflict_paths, name)
+            except Exception as exc:
+                log(f"lander: the conflicted paths of {initiative}/{ident} were not recorded: {type(exc).__name__}: {exc}")
+                return None
             return ident
         path = work / initiative / phase / f"{ident}.md"
         try:

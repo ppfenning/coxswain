@@ -375,6 +375,11 @@ def _file_integrate(
     with ctx.items_lock:
         rows = [{"id": i["id"], "phase": i.get("phase"), "state": i.get("state")} for i in items]
     ident, still_open = landing_ops.rectify_task(INTEGRATE_PHASE, rows)
+    if still_open and paths:
+        try:  # the open task is the one this conflict needs: its row names these paths too, or the scan reads none
+            landing_ops.keep_conflict_paths(ctx_store(ctx).conn, ctx.initiative_id, ident, paths, f"run:{ctx.run_id}")
+        except Exception as exc:
+            return None, f"the conflicted paths of {ident} were not recorded: {type(exc).__name__}: {exc}"
     if still_open:
         return ident, ""
     branch, integrate = str(ctx.initiative_branch), ctx.phase_branch(INTEGRATE_PHASE)

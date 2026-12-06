@@ -267,10 +267,10 @@ def test_marker_reason_names_each_file_and_every_range():
     )
 
 
-def test_marked_hunks_reads_the_named_paths_and_skips_a_fixture_quoting_a_block(repo):
+def test_marked_hunks_reads_the_named_paths_in_any_encoding_and_skips_a_fixture_quoting_a_block(repo):
     block = "\n".join([OPEN, "a", MID, "b", CLOSE]) + "\n"
     (repo / "bad.txt").write_text(block)
     (repo / "fixture.txt").write_text(block)
-    (repo / "blob.bin").write_bytes(b"\xff\xfe\x00" + OPEN.encode())
+    (repo / "blob.bin").write_bytes(b"\xff\xfe\x00\n" + block.encode())
     run(repo, "add", "bad.txt", "fixture.txt", "blob.bin")
-    assert lg.marked_hunks(repo, ["bad.txt", "blob.bin"]) == {"bad.txt": [(1, 5)]}
+    assert lg.marked_hunks(repo, ["bad.txt", "blob.bin"]) == {"bad.txt": [(1, 5)], "blob.bin": [(2, 6)]}

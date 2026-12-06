@@ -56,21 +56,23 @@ def _first_then(t2_state: str = "ready") -> tuple[dict, dict]:
 
 class Resolves(Runner):
     """Scripted as `Runner`, and the integrate task's builder resolves the conflict: it reads the conflicted file from
-    the integrate branch, as a builder reads its tree, and replaces it, markers and all, with `ok`. `rewrite` says what
-    the file's new lines are, given the conflicted ones."""
+    its own tree, the `repo_dir` the run's view of it reads (`PhaseRunner`), and replaces it, markers and all, with `ok`.
+    `rewrite` says what the file's new lines are, given the conflicted ones; `seen` keeps the lines it read."""
 
     def __init__(self, repo: Path, patches: dict[str, str], rewrite: Callable[[list[str]], list[str]] = lambda _: ["ok"]) -> None:  # noqa: F811
         super().__init__(patches)
-        self.repo = repo
+        self.repo_dir = repo
         self.rewrite = rewrite
         self.resolution = ""
+        self.seen: list[str] = []
 
     def run(self, *, role, tier=None, hints=None, schema, prompt, context=(), thread=None, budget_usd=None, task=None,
             wait_if_paused=None):
         if role == "build" and task == RECTIFY:
             with self.lock:
                 self.calls.append({"role": role, "prompt": prompt, "task": task})
-            lines = git("show", f"{INTEGRATE}:t1-probe.txt", cwd=self.repo).splitlines()
+            lines = (Path(self.repo_dir) / "t1-probe.txt").read_text(encoding="utf-8").splitlines()
+            self.seen = lines
             new = self.rewrite(lines)
             patch = (
                 "diff --git a/t1-probe.txt b/t1-probe.txt\n--- a/t1-probe.txt\n+++ b/t1-probe.txt\n"
@@ -163,9 +165,47 @@ def test_an_integrate_phase_that_keeps_both_sides_of_a_two_sided_conflict_merges
 
     by = {p["phase"]: p for p in result["phases"]}
     assert "+main wrote this too\n" in runner.resolution and "+ok\n" in runner.resolution, "the resolution patch keeps both sides"
+    assert runner.seen[0].startswith("<<<<<<< ") and {"ok", "main wrote this too"} <= set(runner.seen), "read from its own tree"
     assert by["integrate"]["status"] == "complete" and by["integrate"]["initiative_merge"]["status"] == "merged", repr(by["integrate"])
     assert is_ancestor(repo, "main", INIT)
     assert sorted(git("show", f"{INIT}:t1-probe.txt", cwd=repo).splitlines()) == ["main wrote this too", "ok"]
+
+
+def test_a_second_clone_builds_its_integrate_task_in_a_tree_holding_the_conflicted_merge_it_fetched(request, tmp_path) -> None:
+    lander, cartridge = request.getfixturevalue("repo"), request.getfixturevalue("cart")  # the driver's fixtures
+    store = _store()
+    first, second = _first_then()
+    _accept_any_text(lander)
+    drive(lander, cartridge, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
+    _commit_on_main(lander, "t1-probe.txt", "main wrote this too\n")
+    ours = git("show", f"{INIT}:t1-probe.txt", cwd=lander)
+    # The lander's host commits the conflicted merge on the integrate branch, files the task, and origin holds it all.
+    known, why = landing_ops.integrate_base(
+        lander, initiative=INITIATIVE, integrate=INTEGRATE, branch=INIT, parent="main", parent_ref="main", paths=[],
+    )
+    assert (known, why) == (["t1-probe.txt"], "")
+    task = {"id": RECTIFY, "phase": "integrate", "state": "ready", "needs": [], "surfaces": [],
+            "title": "Integrate with main: resolve the conflicts", "body": landing_ops.rectify_body("main", "integrate", known, "")}
+    store_queue.upsert(store.conn, {
+        "kind": "task", "initiative": INITIATIVE, "task_id": RECTIFY, "phase": "integrate", "state": "ready", "needs": [],
+        "surfaces": [], "title": task["title"], "body": task["body"],
+        "extra": {"id": RECTIFY, "phase": "integrate", "conflict_paths": known}, "updated_by": "lander",
+    })
+    origin, builder = tmp_path / "origin.git", tmp_path / "builder"
+    git("clone", "-q", "--bare", str(lander), str(origin), cwd=tmp_path)
+    git("clone", "-q", str(origin), str(builder), cwd=tmp_path)
+    assert INTEGRATE not in git("branch", "--list", INTEGRATE, cwd=builder), "the builder's clone has never seen the branch"
+
+    runner = Resolves(builder, {"t2-bench": new_file_patch("t2-bench.txt")}, rewrite=_keeps_both_sides)
+    result, _ = drive(builder, cartridge, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work={**second, "items": [*second["items"], task]},
+                      runner=runner)
+
+    seen = "\n".join(runner.seen)
+    assert seen.count("<<<<<<< ") == 1 and seen.count(">>>>>>> ") == 1, f"the builder's own tree holds the markers: {seen!r}"
+    assert ours in seen and "main wrote this too" in seen, f"and both sides: {seen!r}"
+    by = {p["phase"]: p for p in result["phases"]}
+    assert by["integrate"]["status"] == "complete" and by["integrate"]["initiative_merge"]["status"] == "merged", repr(by["integrate"])
+    assert sorted(git("show", f"{INIT}:t1-probe.txt", cwd=builder).splitlines()) == sorted([ours, "main wrote this too"])
 
 
 def test_an_integrate_phase_that_leaves_the_markers_in_place_is_not_merged_and_names_the_lines(repo, cart, tmp_path) -> None:  # noqa: F811
