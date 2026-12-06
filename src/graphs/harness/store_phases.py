@@ -295,7 +295,8 @@ def claim_next(conn: Connection, worker: str, capabilities: Sequence[str], free:
             )
             rows = [_decode(PHASE_COLUMNS, r) for r in page]
             reviews = sorted({str(r["initiative"]) for r in rows if r["phase"] == phase_pick.REVIEW_PHASE})
-            for chosen in phase_pick.choices(rows, capabilities, free, now, _siblings_of(conn, reviews)):
+            held_by = (_siblings_of(conn, reviews), task_commits(conn, reviews))
+            for chosen in phase_pick.choices(rows, capabilities, free, now, *held_by):
                 initiative, phase = str(chosen["initiative"]), str(chosen["phase"])
                 locked = conn.query_one(
                     f"SELECT initiative FROM phase_queue WHERE initiative = {p} AND phase = {p} AND {claimable_sql}"

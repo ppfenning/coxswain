@@ -375,9 +375,9 @@ def _order(row: Row) -> tuple[int, int, str, str]:
 
 
 def choices(rows: Sequence[Row], capabilities: Collection[str], free: int, now: str,
-            siblings: Sequence[Row] = ()) -> list[Row]:
+            siblings: Sequence[Row] = (), tasks: Sequence[Row] = ()) -> list[Row]:
     """The rows this worker may claim, in (band, seq) order: claimable, with every requirement met, and not an initiative
-    review held by a row of `siblings` (`review_held`); none without a free lane. The claimer tries them in order and
+    review held by a row of `siblings` or a task of `tasks` (`review_held`); none without a free lane. The claimer tries them in order and
     locks one at a time, so a row another worker holds is skipped, not waited on, and rows no one here can meet never
     stand in front of one it can."""
     if free <= 0:
@@ -385,7 +385,7 @@ def choices(rows: Sequence[Row], capabilities: Collection[str], free: int, now: 
     return [
         r for r in sorted(rows, key=_order)
         if claimable(r, now) and meets(_requires(r), capabilities)
-        and not review_held(r, siblings)
+        and not review_held(r, siblings, tasks)
     ]
 
 

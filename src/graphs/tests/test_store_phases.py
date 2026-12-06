@@ -784,3 +784,14 @@ def test_reopening_an_initiative_review_beside_a_fix_task_with_no_queue_row_leav
 
 def test_reopening_an_initiative_review_beside_an_approved_fix_task_makes_it_ready(conn):
     assert _reopen_beside_fix_task(conn, "approved") == "ready"
+
+
+def test_a_ready_initiative_review_is_not_claimed_beside_a_ready_fix_task_with_no_queue_row(conn):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5)], "chair-loop")
+    upsert_work_item(conn, "ship", "t-fix", "fix-1", "ready", [], AT, "chair-loop")
+    conn.execute(f"UPDATE work_items SET kind = 'task' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
+    assert store_phases.claim_next(conn, "w1", [], 1) is None
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "ready"
+    conn.execute(f"UPDATE work_items SET state = 'approved' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    assert claim is not None and claim.phase == "initiative"
