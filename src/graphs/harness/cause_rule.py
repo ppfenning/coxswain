@@ -50,13 +50,20 @@ _OUTSIDE_SURFACES_WHY = "tests outside surfaces"
 _WRONG_REPOSITORY_PREFIX = "wrong repository:"
 
 
+# Must equal `harness.stale_base.EMPTY_BUILD_PREFIX`: an empty build whose own check fails carries that check's output,
+# which may print any marker below; the check failing is the ticket's, whatever the output says.
+_EMPTY_BUILD_PREFIX = "empty build:"
+
+
 def is_auth_failure(reason: str) -> bool:
     """True when the reason carries an authentication marker; `classify_cause` asks the same."""
     return any(marker in reason.lower() for marker in _AUTH_MARKERS)
 
 
 def classify_cause(kind: str, reason: str) -> Cause | None:
-    """An authentication failure first, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository as ticket, any other stale base as harness, ticket; None when no rule matches."""
+    """An empty build whose own check fails as ticket before any marker is read, then an authentication failure, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository as ticket, any other stale base as harness, ticket; None when no rule matches."""
+    if reason.startswith(_EMPTY_BUILD_PREFIX):
+        return "ticket"
     if is_auth_failure(reason):
         return "harness"
     if any(marker in reason.lower() for marker in _LIMIT_MARKERS):
