@@ -107,14 +107,10 @@ def _not_defined(name: str, where: Sequence[str], paths: Sequence[str]) -> str:
     return f"`{name}` is named as already on the phase base but is not defined{named}{elsewhere}"
 
 
-def _no_mentions(_name: str) -> tuple[str, ...]:
-    return ()
-
-
 def _names_earlier(sentence: str, own_phase: str) -> bool:
     """True when the sentence, ignoring backticks and the task's own phase tag, says the thing came from before."""
     text = _TICKS.sub(" ", sentence)
-    text = re.sub(rf"\b{re.escape(own_phase)}\b", " ", text, flags=re.IGNORECASE) if own_phase else text
+    text = re.sub(rf"\b{re.escape(own_phase)}\b", " ", text, flags=re.IGNORECASE)
     return _EARLIER.search(text) is not None
 
 
@@ -122,8 +118,8 @@ def missing_dependencies(
     task: Mapping[str, object],
     base_paths: frozenset[str],
     defined: Callable[[str], Sequence[str]],
-    mentioned: Callable[[str], Sequence[str]] = _no_mentions,
-    own_phase: str = "",
+    mentioned: Callable[[str], Sequence[str]],
+    own_phase: str,
 ) -> list[str]:
     """One sentence per dependency an earlier phase is said to have left that the phase base does not hold.
 
