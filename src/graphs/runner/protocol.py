@@ -40,12 +40,12 @@ class RunnerError(Exception):
 class BudgetStop(RunnerError):
     """The CLI stopped a node on a budget limit, not a real failure.
 
-    A stop names a checkpoint or the operator's node cap, never a shape
-    ceiling: the per-role budget is guidance in the system prompt, not a
-    limit sent to the provider. `error_max_budget_usd` names a checkpoint on
-    a threaded build (a go or no-go point between turns) or the role's
-    runaway ceiling; `error_spend_cap` names the operator's `--node-cap-usd`,
-    per docs/design/cost-bounds.md §1. The session named here still exists on
+    A stop names a checkpoint or the operator's node cap, never a shape or
+    runaway ceiling: no guide, checkpoint or runaway ceiling is sent to the
+    provider. A checkpoint stop (`checkpoint_index` set) is raised between
+    calls, before a resumed call starts, once the session has spent past it;
+    `error_spend_cap` names the operator's `--node-cap-usd`, per
+    docs/design/cost-bounds.md §1. The session named here still exists on
     disk with its whole context; a later phase resumes it rather than
     starting the node over.
     """

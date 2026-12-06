@@ -217,15 +217,6 @@ def _load_bounds(path: Path) -> dict[tuple[str, str], Mapping[str, Any]] | None:
     return {(str(r.get("role")), str(r.get("model"))): r for r in rows if isinstance(r, Mapping)}
 
 
-def _effective_limit(shape_ceiling: float | None, node_cap: float | None) -> tuple[float | None, bool]:
-    """min(shape, cap) per cost-bounds.md §6 rule 2. True when the cap is the binding number."""
-    if node_cap is None:
-        return shape_ceiling, False
-    if shape_ceiling is None or node_cap < shape_ceiling:
-        return node_cap, True
-    return shape_ceiling, False
-
-
 def _checkpoint_target(fractions: tuple[float, ...] | None, index: int, guide: float | None) -> float | None:
     """fractions[index] times the guide, as an absolute session total; None with no fractions left or no guide."""
     return fractions[index] * guide if fractions and guide is not None and index < len(fractions) else None
