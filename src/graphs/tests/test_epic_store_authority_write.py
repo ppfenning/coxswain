@@ -12,7 +12,7 @@ import harness.store_read as read
 import harness.store_work_state as sws
 from harness import work_mirror
 from harness.epic_batch import surviving_branch_reason
-from harness.fault_text import MERGE_ADDED_NOTHING, SURVIVING_BRANCH_CAUSE
+from harness.fault_text import HARNESS_FAULT_PREFIX, MERGE_ADDED_NOTHING, MERGE_REFUSED, SURVIVING_BRANCH_CAUSE
 from harness.store_phases import run_attempt_rows as read_run_attempts
 from harness.store_write import Store
 
@@ -164,3 +164,10 @@ def test_a_merge_added_nothing_refusal_records_a_non_counting_fault_row_and_leav
     assert read_run_attempts(store_conn, RUN) == [{"task_id": "t1", "reason": reason}]
     assert _attempt_causes(ctx) == ["harness"]
     assert _row_state(ctx) == "ready"
+
+
+def test_a_refused_merge_reads_as_the_tasks_own_failure_and_a_merge_that_added_nothing_as_the_harness():
+    refused = surviving_branch_reason(MERGE_REFUSED)
+    assert refused.startswith("work not on a surviving branch:")
+    assert HARNESS_FAULT_PREFIX not in refused
+    assert surviving_branch_reason(MERGE_ADDED_NOTHING).startswith(HARNESS_FAULT_PREFIX)

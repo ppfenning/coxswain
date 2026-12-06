@@ -111,7 +111,7 @@ def quarantine_task(
 
     A failure seen while the run is terminating is the operator's kill, not the task's: nothing is recorded and the task stays ready.
 
-    A merge into the phase branch that was refused or added nothing (`MERGE_STAGE_REASON`) is the harness's fault, not the task's: no quarantine is recorded and the task stays ready. An `infra` attempt row is still written so the phase verdict can read the fault text.
+    A merge into the phase branch that was not attempted, or that added nothing (`MERGE_STAGE_REASON`), is the harness's fault, not the task's: no quarantine is recorded and the task stays ready. An `infra` attempt row is still written so the phase verdict can read the fault text. A refused or conflicted merge is not one of these: it is quarantined and spends its attempt.
 
     `cause`, a (cause, cause_why) the caller already knows, replaces that judgment.
     `rescue_task` passes it for `rescue_failed`, whose cause a rule fixed.

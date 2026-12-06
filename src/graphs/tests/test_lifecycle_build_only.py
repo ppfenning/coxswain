@@ -133,6 +133,17 @@ def test_a_phase_with_tasks_left_names_each_with_its_last_failure_or_alone_when_
     assert spent.reason == f"{phase_pick.MAX_ATTEMPTS} attempt(s), the last: tasks not rolled up: t1 (x failed: y)"
 
 
+def test_each_failure_line_of_the_four_failed_runs_reads_in_parentheses_after_its_task():
+    lines = {
+        "t-empty": "build failed: node 'build' patch_empty: the builder returned no patch",
+        "t-handoff": "handoff failed: handoff incomplete: [tests]",
+        "t-check": "checks failed: python .github/check_types.py — 2 errors",
+        "t-budget": "build failed: node 'build' spent $2.5012, over budget $2.5000",
+    }
+    reason = phase_pick._not_rolled_up(list(lines), lines)
+    assert reason == "tasks not rolled up: " + "; ".join(f"{task} ({line})" for task, line in lines.items())
+
+
 def test_an_attempt_failure_is_the_first_line_of_the_latest_reason():
     assert phase_pick.attempt_failure(["old", "work not on a surviving branch: x\nmore"]) == (
         "work not on a surviving branch: x")
