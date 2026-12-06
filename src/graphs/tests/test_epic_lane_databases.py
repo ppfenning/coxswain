@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import os
 from types import SimpleNamespace
 
-from test_epic_driver import cart, drive, initiative, repo  # noqa: F401 -- fixtures
+from test_epic_driver import CHECKS_ENVIRON, cart, drive, initiative, repo  # noqa: F401 -- fixtures
 
 import harness.epic as epic
 from harness import check_reuse
@@ -65,7 +64,7 @@ def test_two_lanes_check_against_different_databases_ending_in_the_template_suff
     assert first.endswith(SUFFIX) and second.endswith(SUFFIX)
 
 
-def test_the_checks_and_the_verify_call_of_one_task_share_one_database_and_the_process_environment(
+def test_the_checks_and_the_verify_call_of_one_task_share_one_database_and_the_environment_the_run_started_from(
     repo, cart, tmp_path, monkeypatch  # noqa: F811
 ) -> None:
     calls = _spy_checks(monkeypatch)
@@ -73,7 +72,7 @@ def test_the_checks_and_the_verify_call_of_one_task_share_one_database_and_the_p
     probe = [env for name, env in calls if name == "t1-probe"]
     assert len(probe) == 2  # the main checks, then the ticket verify
     assert probe[0][VAR] == probe[1][VAR]
-    assert all(env["PATH"] == os.environ["PATH"] for env in probe)
+    assert all(env["PATH"] == CHECKS_ENVIRON["PATH"] for env in probe)
 
 
 def test_the_task_record_names_the_lane_database(repo, cart, tmp_path) -> None:  # noqa: F811

@@ -335,7 +335,7 @@ def test_the_export_hook_does_not_commit_a_held_file(tmp_path: Path, monkeypatch
 
 # --- a quarantine in the store reaches the status line, whatever its file says ---
 
-_LIMITS = {"hard_stop": False, "weekly_fraction": 0.4, "hard_stop_fraction": 0.93, "launch_cap": 1, "go_degraded": False,
+_LIMITS = {"hard_stop": False, "weekly_fraction": 0.4, "hard_stop_fraction": 0.93, "launch_cap": 1,
            "five_hour_fraction": 0.2, "window_start_day": None, "window_source": "meter", "weekly_source": "meter"}
 
 

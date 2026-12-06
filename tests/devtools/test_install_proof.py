@@ -1,4 +1,7 @@
+import importlib.util
 import io
+import json
+from pathlib import Path
 
 from devtools.install_proof import check_doctor, check_version, main, previous_tag
 
@@ -104,3 +107,34 @@ def test_towpath_version_reads_the_dash_release_the_formula_downloads_from():
                'towpath-v0.38.0-aarch64-apple-darwin.tar.gz"\n  end\n')
     assert towpath_version(formula, "0.39.0") == "0.38.0"
     assert towpath_version('  resource "towpath" do\n    url "u"\n  end\n', "0.39.0") == "0.39.0"
+
+
+_SETUP_ROWS = [
+    {"check": "claude token", "ok": False, "detail": "no token file at ~/.config/agent-tools/claude-token; run cox setup token"},
+    {"check": "claude token", "ok": False, "detail": "token file at ~/.config/agent-tools/claude-token has mode 644; it must be 600"},
+    {"check": "chair unit PATH", "ok": False, "detail": "not found on the unit PATH: uv, pytest (from coxswain-chair.service)"},
+    {"check": "chair unit PATH", "ok": False, "detail": "not an absolute entry (systemd does not expand `~`): '~/bin'"},
+    {"check": "docker daemon", "ok": False, "detail": "no docker on the lane PATH: the smoke gate starts its fixtures with docker"},
+    {"check": "docker daemon", "ok": False, "detail": "docker did not answer within 10s; restart it"},
+    {"check": "smoke image postgres", "ok": False, "detail": "not checked: docker did not answer"},
+    {"check": "pg_dump", "ok": False, "detail": "not on the lane PATH: the smoke gate's store fixtures run pg_dump"},
+    {"check": "gh", "ok": False, "detail": "not on the lane PATH"},
+    {"check": "gh", "ok": False, "detail": "/usr/bin/gh did not answer `gh --version` within 5s"},
+    {"check": "profile", "ok": False, "detail": "missing: x"},
+    {"check": "store", "ok": False, "detail": "skipped: no profile"},
+    {"check": "git", "ok": False, "detail": "git not found"},
+]
+
+
+def test_install_proof_and_the_rehearsal_judge_every_setup_row_alike():
+    root = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("release_rehearsal", root / "scripts" / "release_rehearsal.py")
+    rehearsal = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rehearsal)
+    ok = {"check": "uv", "ok": True, "detail": "0.9"}
+    for row in _SETUP_ROWS:
+        text = json.dumps({"rows": [ok, row]})
+        assert (check_doctor(text) is None) == (rehearsal.doctor_problem(text) is None), row
+    # and a fresh machine's rows from the 2026.12.1 tap proof pass both
+    fresh = json.dumps({"rows": [ok, _SETUP_ROWS[0], _SETUP_ROWS[2], _SETUP_ROWS[4], _SETUP_ROWS[6], _SETUP_ROWS[7], _SETUP_ROWS[8]]})
+    assert check_doctor(fresh) is None

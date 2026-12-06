@@ -177,7 +177,7 @@ def facts_plan(umbrella: str, manifest: Mapping, component_dirs: Mapping[str, st
         "umbrella": umbrella,
         "cli_docs_dir": str(Path(umbrella) / "docs" / "reference" / "cli"),
         "component_dirs": dirs,
-        "component_docs": {name: str(Path(umbrella) / "docs" / "components" / f"{name}.md") for name in components},
+        "component_docs": {name: str(Path(umbrella) / "docs" / "components" / name / "index.md") for name in components},
         "release_notes": str(Path(umbrella) / "docs" / "releases" / f"{version}.md") if version else None,
         "readmes": {name: str(Path(d) / "README.md") for name, d in {**in_repo, **dirs}.items()},
         "pyprojects": {name: str(Path(d) / "pyproject.toml") for name, d in dirs.items()},

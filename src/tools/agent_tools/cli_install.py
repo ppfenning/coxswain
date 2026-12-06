@@ -14,12 +14,11 @@ import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from agent_tools.cli import _LAZY_MODULES, _dev_moved
+from agent_tools.cli import _LAZY_MODULES
 from agent_tools.cli_chair_service import (
     _chair_service_environment_file,
     _chair_unit_inputs,
     _ChairUnitRefusal,
-    _write_private,
 )
 from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none
 from agent_tools.cli_lazy import (
@@ -43,6 +42,7 @@ from agent_tools.cli_lazy import (
     upgrade_plan,
 )
 from agent_tools.cli_setup_store import _unit_env_loaded
+from agent_tools.file_modes import write_unit_text
 
 
 def _migrate_kind(path: Path) -> str:
@@ -571,7 +571,7 @@ def _edge_refresh_units() -> str | None:
         if refreshed == text:
             continue
         try:
-            path.write_text(refreshed, encoding="utf-8")
+            write_unit_text(path, refreshed)
         except OSError as exc:
             return f"could not refresh {path}: {exc}"
         killed += [path.name] * (with_kill != text)
@@ -770,7 +770,7 @@ def _upgrade_timer_install(a: argparse.Namespace) -> int:
     files = upgrade_edge.schedule_files(sys.platform, Path.home(), resolved.cox, resolved.profile, resolved.path,
                                         a.interval_minutes, resolved.env_file)
     for path, text in files:
-        _write_private(path, text)
+        write_unit_text(path, text)
         print(path)
     print("\n".join(upgrade_edge.activation_lines(sys.platform, files[0][0])))
     channel = _upgrade_channel(a)
@@ -931,28 +931,3 @@ def _versions(a: argparse.Namespace) -> int:
     if edge is not None:
         print(upgrade_edge.record_line(edge))
     return 0
-
-
-RELEASE_DEPLOY_UNAVAILABLE = (
-    "cox release deploy: not available. Its host-by-host edge (agent_tools.release_deploy_edge) was never built, so this"
-    " machine cannot upgrade the others yet; run `cox upgrade` on each host instead."
-)
-
-
-def _release_deploy(a: argparse.Namespace) -> int:
-    """`release deploy VERSION` refuses with exit 2 and says why. The command shipped (#900) wired to an edge module
-    that never landed, so it raised ImportError; the per-host core, release_deploy.py, waits for that edge."""
-    print(RELEASE_DEPLOY_UNAVAILABLE, file=sys.stderr)
-    return 2
-
-
-def _release(a: argparse.Namespace) -> int:
-    """`release deploy VERSION` deploys; every other `release ...` is an old maintainer command and gets the moved pointer.
-    `rest` is the unparsed remainder, so an old subcommand or flag never meets argparse's invalid-choice error."""
-    if a.rest[:1] != ["deploy"]:
-        return _dev_moved(a)
-    deploy_p = argparse.ArgumentParser(prog="cox release deploy", description="upgrade every host to VERSION and verify each")
-    deploy_p.add_argument("version", metavar="VERSION", help="the release tag, e.g. 2026.11.6")
-    deploy_p.add_argument("--profile", help="the profile whose run store holds the hosts")
-    parsed = deploy_p.parse_args(a.rest[1:])
-    return _release_deploy(argparse.Namespace(profile=parsed.profile or getattr(a, "launcher_profile", None), version=parsed.version))

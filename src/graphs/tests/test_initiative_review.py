@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from graphs.delivery import phase_review
+from graphs.delivery.prior_rulings import OVERRULE_RULE
 from harness import initiative_review as ir
 from harness import review_loop, store_api, store_phases
 from harness.check_gate import tree_gate_checks
@@ -100,7 +101,7 @@ def test_a_revise_round_s_revision_is_the_one_task_of_its_own_phase():
     body = str(task["body"])
     assert body.startswith("Initiative review round 1 of ship asked for one revision of the initiative branch.")
     assert "- lib/copy.py: delete lib/copy.py" in body and "ship it" in body
-    assert task["surfaces"] == ["lib/copy.py"]
+    assert task["surfaces"] == []  # a revision is not fenced to the files the reviewers named
 
 
 def test_the_initiative_s_goal_is_its_own_prose():
@@ -193,7 +194,7 @@ CHECKS = """\
 cd src/tools && pytest -q -n auto
 # level: initiative
 cd src/tools && pytest -q -n auto
-pytest -q -rs smoke
+pytest -q -rfEs smoke
 pytest -q -n auto  # new model only
 """
 
@@ -201,10 +202,10 @@ pytest -q -n auto  # new model only
 def test_a_new_model_only_line_runs_at_its_level_and_the_old_model_s_list_leaves_it_out():
     parsed = repo_checks(CHECKS)
     whole = for_level(parsed, "initiative")
-    assert [c["cmd"] for c in whole] == ["cd src/tools && pytest -q -n auto", "pytest -q -rs smoke", "pytest -q -n auto"]
+    assert [c["cmd"] for c in whole] == ["cd src/tools && pytest -q -n auto", "pytest -q -rfEs smoke", "pytest -q -n auto"]
     assert whole[-1][NEW_MODEL_ONLY] is True and whole[-1]["name"] == "pytest -q -n auto"
     assert NEW_MODEL_ONLY not in whole[0]
-    assert [c["cmd"] for c in old_model_checks(parsed)] == ["cd src/tools && pytest -q -n auto", "pytest -q -rs smoke"]
+    assert [c["cmd"] for c in old_model_checks(parsed)] == ["cd src/tools && pytest -q -n auto", "pytest -q -rfEs smoke"]
 
 
 def test_the_suite_reads_the_tree_s_own_file(tmp_path):
@@ -212,7 +213,7 @@ def test_the_suite_reads_the_tree_s_own_file(tmp_path):
     assert [c["cmd"] for c in tree_gate_checks(landing, "ticket", tmp_path)] == ["sh gate.sh"]  # no file: the list alone
     (tmp_path / ".agent-checks").write_text(CHECKS, encoding="utf-8")
     assert [c["cmd"] for c in tree_gate_checks(landing, "ticket", tmp_path)] == [
-        "sh gate.sh", "cd src/tools && pytest -q -n auto", "pytest -q -rs smoke", "pytest -q -n auto"]
+        "sh gate.sh", "cd src/tools && pytest -q -n auto", "pytest -q -rfEs smoke", "pytest -q -n auto"]
     (tmp_path / ".agent-checks").write_bytes(b"\xff\xfe\x00bad")
     assert [c["cmd"] for c in tree_gate_checks(landing, "ticket", tmp_path)] == ["sh gate.sh"]
 
@@ -229,3 +230,11 @@ def test_an_initiative_round_is_asked_of_the_whole_initiative_and_a_phase_round_
     assert "the reason the initiative is held" in text
     phase = phase_review._ticket({**args, "phase": "p1", "scope": None})
     assert phase.startswith("Phase p1 of initiative ship, review round 2.") and phase_review.QUESTIONS in phase
+
+
+def test_an_initiative_round_is_shown_what_an_earlier_round_ordered_and_the_rule_that_keeps_it():
+    args = {"phase": ir.QUEUE_PHASE, "initiative": "ship", "round": 2, "goal": "initiative 'ship': Ship",
+            "previous": [{"round": 1, "verdict": "revise", "reason": "dedupe", "ordered": ["lib/a.py: merge the copies"]}],
+            "scope": "initiative"}
+    text = phase_review._ticket(args)
+    assert "round 1 ordered: lib/a.py: merge the copies" in text and OVERRULE_RULE in text

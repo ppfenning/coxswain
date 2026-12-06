@@ -23,7 +23,7 @@ from harness import courier_adapter
 from harness.epic import run_epic
 from harness.store_migrate import open_store
 from harness.store_write import Store
-from runner.claude_code_runner import files_touched_from_patch
+from runner.claude_scratch import files_touched_from_patch
 from runner.protocol import RunnerError
 
 SHA = "sha-fixture"
@@ -186,6 +186,8 @@ def drive(repo, cart, tmp_path, *, runner, work):
         runs_dir=tmp_path / "runs",
         worktree_root=cart["landing_areas"]["worktree_root"],
         assume="a",
+        cores=1,
+        environ={"PATH": "/usr/local/bin:/usr/bin:/bin"},
     )
 
 

@@ -100,7 +100,7 @@ _DEAD_PID_SILENCE = timedelta(minutes=10)
 
 
 def _launch_cap(limits: LimitsFacts) -> int:
-    return 0 if limits["go_degraded"] or limits.get("smoke_hold") is not None else max(limits["launch_cap"], 0)
+    return 0 if limits.get("smoke_hold") is not None else max(limits["launch_cap"], 0)
 
 
 def initiative_homes(newest_run_host: Mapping[str, str], unfinished: Collection[str], local_host: str = "") -> dict[str, str]:
@@ -415,6 +415,14 @@ def _with_carry(action: Action, approved: Sequence[ApprovedTask]) -> Action:
         return action
     carry = sorted(chair_plan_prune.phases_to_carry(approved, action_text(action, "initiative")))
     return {**action, "carry": carry} if carry else action
+
+
+def _with_ceilings(action: Action, limits: LimitsFacts) -> Action:
+    """A launch gains the verdict's tier and effort ceilings when both keys are present; `limits_facts` sets them only under go_degraded."""
+    tier, effort = limits.get("tier_ceiling"), limits.get("effort_ceiling")
+    if action["kind"] not in _CAPPED or tier is None or effort is None:
+        return action
+    return {**action, "tier_ceiling": tier, "effort_ceiling": effort}
 
 
 def _dispatch_room(dispatch: DispatchFacts) -> int:
@@ -1431,7 +1439,7 @@ def plan_launch_kind(basis: TickBasis, gates: LaunchGates) -> LaunchPlan:
     )
     # Fill places epics on lane hosts past the local lanes; what the cap has no room left for is dropped here.
     filled = _within_cap(planned_fill, cap - _cap_count(capped))
-    launches = [*capped, *filled]
+    launches = [_with_ceilings(a, facts["limits"]) for a in [*capped, *filled]]
     skips = budget_skips(facts, facts["initiatives"], now)
     no_host = _no_host(free_lanes, host_free, consumed, filled, facts["dispatch"].get("local_lanes") == "decompose")
     stuck_heads = _stuck_steer_heads(

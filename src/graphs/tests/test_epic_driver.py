@@ -62,7 +62,7 @@ from harness.store_lease import acquire, release
 from harness.store_migrate import open_store
 from harness.store_pause import clear_paused, is_paused, set_paused
 from harness.store_write import Store, ledger_row
-from runner.claude_code_runner import files_touched_from_patch
+from runner.claude_scratch import files_touched_from_patch
 from runner.protocol import BudgetStop, LimitStop, RunnerError
 
 SHA = "sha-fixture"
@@ -368,6 +368,8 @@ class LimitStopBuild(Runner):
 
 
 STORE_OPENED_AT = "2026-09-01T00:00:00+00:00"
+# The environment a driven run starts its checks from: a literal, so no test reads the process environment by accident.
+CHECKS_ENVIRON = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
 
 SPECS = {
     "lifecycle": GraphSpec(name="lifecycle", graph_name="lifecycle-propose", run=lifecycle_propose.run),
@@ -377,11 +379,12 @@ SPECS = {
 
 def drive(
     repo, cart, tmp_path, *, runner=None, work=None, assume="a", run_id="epic-1", patches=None, fix_attempts=None,
-    keep_worktrees=False, specs=None, **extra,
+    keep_worktrees=False, specs=None, max_parallel=3, **extra,
 ):
     runner = runner or Runner(patches if patches is not None else {t: new_file_patch(f"{t}.txt") for t in TASK_IDS})
     if "store" not in extra:
         extra["store"] = Store(open_store("sqlite:///:memory:", STORE_OPENED_AT))
+    extra = {"cores": 1, "environ": CHECKS_ENVIRON, **extra}
     result = run_epic(
         initiative=work if work is not None else initiative(),
         repo=repo,
@@ -390,7 +393,7 @@ def drive(
         specs=specs if specs is not None else SPECS,
         run_id=run_id,
         date="2026-09-01",
-        max_parallel=3,
+        max_parallel=max_parallel,
         ledger_path=tmp_path / "ledger.jsonl",
         provider_profile=PROFILE,
         runs_dir=tmp_path / "runs",
@@ -800,6 +803,53 @@ def test_an_unapproved_task_with_a_failing_check_is_unchanged(repo, cart, tmp_pa
     task_entry = next(t for t in result["tasks"] if t["id"] == "t1-probe")
     assert "lint_fixed" not in task_entry
     assert "checks" not in task_entry
+
+
+def commit_smoke_timings(repo: Path, timings: str) -> None:
+    """Commit one smoke test file and the `smoke/timings.json` text `timings` onto the repo's main."""
+    (repo / "smoke").mkdir()
+    (repo / "smoke" / "test_old.py").write_text("def test_old(): pass\n", encoding="utf-8")
+    (repo / "smoke" / "timings.json").write_text(timings, encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "smoke", cwd=repo)
+
+
+def test_a_new_smoke_file_is_named_in_timings_json_by_the_build_path(repo, cart, tmp_path) -> None:
+    """The lane, not a model turn, names the new smoke file: this runs `_build_task_checked` end to end."""
+    commit_smoke_timings(repo, '{\n"smoke/test_old.py": 3.0\n}\n')
+    runner = Runner(
+        {"t1-probe": new_file_patch("smoke/test_new.py", "def test_new(): pass"), "t2-bench": new_file_patch("t2-bench.txt")}
+    )
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
+
+    assert not result["quarantined"]
+    phase = "epic/demo-initiative/p1-foundations"
+    assert json.loads(git("show", f"{phase}:smoke/timings.json", cwd=repo)) == {
+        "smoke/test_new.py": 3.0,
+        "smoke/test_old.py": 3.0,
+    }
+    task = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert task["smoke_timings_added"] is True
+    assert task["smoke_timings_note"] == ""
+    other = next(t for t in result["tasks"] if t["id"] == "t2-bench")
+    assert other["smoke_timings_added"] is False
+    own = git("log", "--no-merges", "--format=%s", f"main..{phase}", cwd=repo).splitlines()
+    assert own.count("epic epic-1: t1-probe") == 1
+
+
+def test_a_malformed_timings_file_is_left_alone_and_its_note_reaches_the_task_entry(repo, cart, tmp_path) -> None:
+    commit_smoke_timings(repo, "not json")
+    runner = Runner(
+        {"t1-probe": new_file_patch("smoke/test_new.py", "def test_new(): pass"), "t2-bench": new_file_patch("t2-bench.txt")}
+    )
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
+
+    assert not result["quarantined"]
+    phase = "epic/demo-initiative/p1-foundations"
+    assert git("show", f"{phase}:smoke/timings.json", cwd=repo) == "not json"
+    task = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert task["smoke_timings_added"] is False
+    assert task["smoke_timings_note"].startswith("smoke/timings.json is malformed")
 
 
 def test_trace_commands_land_in_order_and_a_self_reported_one_is_never_folded_in(repo, cart, tmp_path) -> None:
@@ -2344,7 +2394,7 @@ def _budget_ctx(repo, cart, store=None, *, date="2026-09-28"):
         repo=repo, cartridge=cart, runner=None, specs={}, run_id="r", date=date,
         max_parallel=1, ledger_path=Path("/tmp/ledger.jsonl"), provider_profile="p",
         runs_dir=Path("/tmp/runs"), worktree_root=Path("/tmp/worktrees"), assume=None,
-        fix_attempts=None, initiative_id="i", default_ref="HEAD", store=store,
+        fix_attempts=None, initiative_id="i", default_ref="HEAD", environ={}, store=store,
     )
 
 
@@ -2398,7 +2448,7 @@ def test_a_repo_without_the_file_gets_only_the_cartridges_checks(repo, cart) -> 
         repo=repo, cartridge=cart, runner=None, specs={}, run_id="r", date="d",
         max_parallel=1, ledger_path=Path("/tmp/ledger.jsonl"), provider_profile="p",
         runs_dir=Path("/tmp/runs"), worktree_root=Path("/tmp/worktrees"), assume=None,
-        fix_attempts=None, initiative_id="i", default_ref="HEAD",
+        fix_attempts=None, initiative_id="i", default_ref="HEAD", environ={},
     )
     assert ctx.checks == cart["landing_areas"]["checks"]
 
@@ -2482,7 +2532,7 @@ def test_open_phase_worktree_prunes_a_stale_registration_before_opening(repo, ca
         repo=repo, cartridge=cart, runner=None, specs={}, run_id="r", date="d",
         max_parallel=1, ledger_path=tmp_path / "ledger.jsonl", provider_profile="p",
         runs_dir=tmp_path / "runs", worktree_root=tmp_path / "worktrees", assume=None,
-        fix_attempts=None, initiative_id="demo-initiative", default_ref="main",
+        fix_attempts=None, initiative_id="demo-initiative", default_ref="main", environ={},
     )
     ok, detail, _ = open_phase_worktree(ctx, "p1-foundations", "main")
     assert ok, detail

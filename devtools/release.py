@@ -63,11 +63,17 @@ def _versions_drift_is_planned(d, plan_steps: Sequence[dict]) -> bool:
     m = _VERSIONS_LABEL_RE.match(d.correction)
     if not m:
         return False
-    label, file, _found, wants = m.groups()
+    label, file, found, wants = m.groups()
     if label == "umbrella":
         return any(s["kind"] == "bump_version" and s.get("to") == wants for s in plan_steps)
-    return any(s["kind"] == _BUMP_KIND_FOR_FILE[file] and s.get("component") == label and s.get("to") == wants
-               for s in plan_steps)
+    if any(s["kind"] == _BUMP_KIND_FOR_FILE[file] and s.get("component") == label and s.get("to") == wants
+           for s in plan_steps):
+        return True
+    # A resumed cut: the component's own bump already merged, so its file is ahead of the manifest. The umbrella's
+    # bump moves the manifest's version, and the tag of each component this release tags, to `found`.
+    return (any(s["kind"] == "bump_version" and s.get("to") == found for s in plan_steps)
+            and any(s["kind"] == "tag" and s.get("component") == label and s.get("tag") == f"v{found}"
+                    for s in plan_steps))
 
 
 def blank_names(notes_text: str) -> list[str]:

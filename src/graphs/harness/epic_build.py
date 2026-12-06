@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,7 @@ from core import workstore
 from core.jsontypes import is_dict, is_mapping
 from graphs.delivery.budget_estimate import estimate_budget
 from graphs.delivery.lifecycle_propose import DEFAULT_FIX_ATTEMPTS
-from harness import pool_edge, warm_pool
+from harness import lane_smoke, pool_edge, warm_pool
 from harness.check_deps import load_dep_map
 from harness.check_gate import repo_gate_lock
 from harness.check_reuse import run_checks_reusing
@@ -30,6 +31,14 @@ from harness.checks import (
     quarantine_reason,
     refix_route,
     run_checks,
+)
+from harness.conflict_markers import (
+    conflicted_paths,
+    is_rectify_task,
+    marked_files,
+    marker_lines,
+    refusal,
+    refusal_check,
 )
 from harness.epic_branches import (
     CHECK_FIX_PROMPT,
@@ -46,7 +55,7 @@ from harness.epic_branches import (
     resume_body,
     scratch_dir,
 )
-from harness.epic_context import Ctx, git_in
+from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_phase_branch import trace_evidence
 from harness.epic_records import epic_log, record_steps, save_task_result, wait_if_paused_here
 from harness.epic_types import BuildRecord, PhaseRecord, as_list, as_mapping
@@ -56,6 +65,7 @@ from harness.invoke import Invocation, invoke_graphs
 from harness.lane_database import database_name, lane_env
 from harness.lane_database_create import create_lane_database, creation_failure
 from harness.lane_database_drop import drop_lane_database
+from harness.smoke_timings import folded_timings, smoke_files
 from harness.store_steps import with_checks
 from harness.worktree import apply_patch, create_worktree, keep_worktree, link_venv, read_lock, remove_worktree
 
@@ -105,6 +115,44 @@ def _gate_checks(
             worktree, checks, ledger_dir=ledger, run=run_checks, env=env, log_dir=log_dir, log_prefix=log_prefix
         )
     )
+
+
+def timeout_scale_rows(
+    factor: float, problem: str, grants: Sequence[tuple[str, int]] = ()
+) -> list[dict[str, object]]:
+    """The one `checks:timeouts` evidence row a scaled or misstated factor, or a check given the smoke suite's
+    timeout (`grants`: its name and the seconds it got), earns; none for 1.0 with no problem and no grant."""
+    scaled = [] if factor == 1.0 and not problem else [
+        f"the task checks' timeouts are scaled by {factor:g}" + (f": {problem}" if problem else "")]
+    given = [f"check {name!r} took the smoke suite's timeout and got {seconds} seconds" for name, seconds in grants]
+    if not scaled and not given:
+        return []
+    return [{"check": "checks:timeouts", "output": "; ".join(scaled + given)}]
+
+
+def worker_timeout_scale() -> tuple[float, str]:
+    """Edge. The worker's `lane_smoke.SCALE_VAR` factor and the problem with it, read once per task-gate entry point."""
+    return lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
+
+
+def _scaled_gate_checks(
+    worktree: Path,
+    checks: Sequence[Mapping[str, object]],
+    *,
+    env: Mapping[str, str] | None,
+    level_checks: Sequence[Mapping[str, object]],
+    scale: tuple[float, str],
+    log_dir: Path,
+    log_prefix: str,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """`_gate_checks` with `scale` (the factor and its problem, `worker_timeout_scale`) on each timeout: (results,
+    `checks:timeouts` rows). A whole-smoke check first takes the phase smoke's timeout (`level_checks`) when its own is
+    smaller, then the factor multiplies it. Results keep the unscaled names and commands, and the reuse ledger keys on them."""
+    factor, problem = scale
+    granted = lane_smoke.with_suite_timeout(checks, level_checks)
+    timed = lane_smoke.scale_timeouts(granted, factor)
+    results = _gate_checks(worktree, timed, env=env, log_dir=log_dir, log_prefix=log_prefix)
+    return results, timeout_scale_rows(factor, problem, lane_smoke.suite_timeout_grants(checks, granted, timed))
 
 
 def _reused_names(results: Sequence[Mapping[str, object]]) -> list[str]:
@@ -200,7 +248,7 @@ def run_level_checks(ctx: Ctx, phase: str, record: PhaseRecord) -> None:
         return
     log = _ChecksLog(log_dir=ctx.runs_dir / ctx.run_id / "checks" / phase / "level", log_prefix=f"checks/{phase}/level/")
     with repo_gate_lock(ctx.repo):
-        results = run_checks(ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level"), **log)
+        results = run_checks(ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level", gate=True), **log)
     record["level_checks"] = results
     if reason := level_failure_reason(phase, results):
         record["status"], record["reason"] = "partial", reason
@@ -240,7 +288,7 @@ def run_level_integration(ctx: Ctx, phase: str, base: str, record: PhaseRecord) 
             log_prefix=f"checks/{phase}/level-integration/",
         )
         with repo_gate_lock(ctx.repo):
-            results = run_checks(worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration"), **log)
+            results = run_checks(worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration", gate=True), **log)
     record["level_integration"], record["level_integration_scope"] = results, scoped.selection
     if reason := _level_integration_reason(phase, creation, results):
         record["status"], record["reason"] = "partial", reason
@@ -337,6 +385,41 @@ def build_task(
         _remove_scratch(ctx, phase, task)
 
 
+def _fold_patch(ctx: Ctx, worktree: Path, phase: str, result: Mapping[str, object]) -> None:
+    """Replace `result`'s build patch with what the amended commit now changes against the phase branch."""
+    build_field = result.get("build")
+    _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
+    if is_dict(build_field) and folded:
+        build_field["patch"] = folded + "\n"
+
+
+def _fold_smoke_timings(worktree: Path, record: BuildRecord) -> bool:
+    """Name each new smoke file in the worktree's smoke/timings.json and amend that into the task's commit.
+
+    True when the commit was amended. A worktree with no timings file, or nothing new, is left alone; a malformed
+    timings file is left alone and noted on `record`. Never raises.
+    """
+    path = worktree / "smoke" / "timings.json"
+    if not path.is_file():
+        return False
+    try:
+        text, note = folded_timings(
+            path.read_text(encoding="utf-8"), smoke_files([p.name for p in path.parent.glob("test_*.py")])
+        )
+        if note:
+            record["smoke_timings_note"] = note
+        if text is None:
+            return False
+        path.write_text(text, encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        record["smoke_timings_note"] = f"smoke/timings.json could not be updated: {error}"
+        return False
+    ok, _ = git_in(*IDENTITY, "-C", str(worktree), "add", "smoke/timings.json")
+    if ok:
+        ok, _ = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
+    return ok
+
+
 def _build_task_checked(
     ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object], verify: Sequence[str] = ()
 ) -> BuildRecord:
@@ -396,6 +479,17 @@ def _build_task_checked(
         record["quarantine"] = f"the applied patch could not be committed: {detail}"
         return record
 
+    # A rectify task is built on a merge committed with its markers: a patch that leaves one fails every later check
+    # with a syntax error, so refuse it here, naming where. Other tasks are not scanned: a fixture may hold such a line.
+    if is_rectify_task(task):
+        conflicted = conflicted_paths(worktree, "HEAD~1")  # the task's base: the build's own commit sits on top of it
+        left = refusal(marker_lines(marked_files(worktree, conflicted), conflicted))
+        if left:
+            record["quarantine"] = left
+            record["checks"] = [refusal_check(left)]  # a failed `checks` row: the next build is shown it (`lane_feedback`)
+            record["evidence"].append({"check": "conflict_markers", "output": left})
+            return record
+
     # Mechanical, model-free: a lint fix is not a build attempt, so it runs
     # here rather than looping the fix back through review. Its changes are
     # amended into the task's own commit, so the branch stays one commit (the
@@ -413,16 +507,22 @@ def _build_task_checked(
             ok, detail = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
             if ok:
                 record["lint_fixed"] = True
-                build_field = result.get("build")
-                _, folded = git_in("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
-                if is_dict(build_field) and folded:
-                    build_field["patch"] = folded + "\n"
+                _fold_patch(ctx, worktree, phase, result)
+
+    # Model-free as well: a new smoke file needs a line in smoke/timings.json, and the next smoke run corrects it.
+    record["smoke_timings_added"] = _fold_smoke_timings(worktree, record)
+    if record["smoke_timings_added"]:
+        _fold_patch(ctx, worktree, phase, result)
 
     if ctx.checks:
         scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
-        results = _gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, task))
+        results, timeout_rows = _scaled_gate_checks(
+            worktree, scoped, env=env, level_checks=ctx.level_checks, scale=worker_timeout_scale(),
+            **_checks_log(ctx, phase, task)
+        )
         record["checks"] = results
         record["evidence"].extend(dict(row) for row in checks_evidence(results))
+        record["evidence"].extend(timeout_rows)
         scope, row = _scope_record(selection, results)
         scope["reused"] = _reused_names(results)
         record["check_scope"] = scope
@@ -455,7 +555,14 @@ def task_checks(
     try:
         env = _lane_checks_env(ctx, phase, label)
         scoped = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)[0] if ctx.checks else []
-        results = _gate_checks(worktree, scoped, env=env, **_checks_log(ctx, phase, label)) if scoped else []
+        results = (
+            _scaled_gate_checks(
+                worktree, scoped, env=env, level_checks=ctx.level_checks, scale=worker_timeout_scale(),
+                **_checks_log(ctx, phase, label)
+            )[0]
+            if scoped
+            else []
+        )
         commands = [{"name": f"verify-{i}", "cmd": cmd} for i, cmd in enumerate(verify, 1)]
         return results, list(run_checks(worktree, commands, env=env)) if commands else []
     finally:
@@ -576,13 +683,16 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
     staged, _ = git_in(*IDENTITY, "-C", str(worktree), "add", "-A", "--", *paths)
     if not staged or not git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "-m", "style pass")[0]:
         return False
-    _, folded = git_in("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
+    _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
     build_field = result.get("build")
     if is_dict(build_field) and folded:
         build_field["patch"] = folded + "\n"
     scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
     try:
-        results = _gate_checks(worktree, scoped, env=_lane_checks_env(ctx, phase, task), **_checks_log(ctx, phase, task))
+        results, timeout_rows = _scaled_gate_checks(
+            worktree, scoped, env=_lane_checks_env(ctx, phase, task), level_checks=ctx.level_checks,
+            scale=worker_timeout_scale(), **_checks_log(ctx, phase, task)
+        )
     finally:
         _remove_scratch(ctx, phase, task)
     build["checks"] = results
@@ -595,6 +705,7 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
         *(row for row in build["evidence"] if not str(row.get("check")).startswith("checks:")),
         {"check": "style_pass", "output": f"edit applied after approval, not reviewed: {', '.join(paths)}"},
         *(dict(row) for row in checks_evidence(results)),
+        *timeout_rows,
         {"check": "checks:scope", "output": f"style pass: {scope_row}"},
     ]
     build["quarantine"] = quarantine_reason(results)

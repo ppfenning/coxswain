@@ -23,8 +23,9 @@ import tomllib
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -32,6 +33,10 @@ import pytest
 
 from devtools import tree_imports
 from smoke import gh_replay, plan
+
+# Under COX_SMOKE_REQUIRED every skip fails the run, an import skip at collection too (smoke/required.py); a
+# conftest's hooks are found by name, so importing them here is what turns them on.
+from smoke.required import pytest_make_collect_report, pytest_runtest_makereport  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 # This tree's source roots go ahead of the venv, whose editable install may point at another checkout, and the suite
@@ -412,6 +417,20 @@ class Sandbox:
         return next(r for r in self.store_rows() if (r["initiative"], r["task_id"]) == (initiative, task_id))
 
 
+def register_worker(
+    sandbox: Sandbox, name: str, lanes: int, age_s: int, machine_id: str, capabilities: Sequence[str] = ()
+) -> None:
+    """Write the worker row `name` with `lanes` lanes and `capabilities`, last beaten `age_s` seconds before the store's own now."""
+    psycopg = pytest.importorskip("psycopg")
+    beat = "to_char(now() AT TIME ZONE 'UTC' - make_interval(secs => %s), 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')"
+    with psycopg.connect(sandbox.store_url, connect_timeout=10) as conn:
+        conn.execute(
+            "INSERT INTO workers (name, capabilities_json, lanes, threads, state, version, doctor_json, doctor_at, "
+            f"started_at, beat_at, machine_id) VALUES (%s, %s, %s, 0, 'up', '', '{{}}', '', '', {beat}, %s)",
+            (name, json.dumps(list(capabilities)), lanes, age_s, machine_id),
+        )
+
+
 @pytest.fixture
 def sandbox(tmp_path: Path, install: Install, store_url: str) -> Sandbox:
     home, workspace = tmp_path / "home", tmp_path / "workspace"
@@ -545,6 +564,24 @@ def make_launchable(sandbox: Sandbox, repo_path: Path, tmp_path: Path, extra: di
         encoding="utf-8",
     )
     return Launchable(sandbox=sandbox, cartridges=cartridges, skills=skills, worktrees=worktrees)
+
+
+@pytest.fixture
+def logged_in_launchable(launchable: Launchable) -> Launchable:
+    """The `launchable` sandbox with this machine's host row written, its login stated as ok, through the store CLI
+    the placement reads, so no login probe runs and none can read as lapsed. It is a separate fixture from
+    `launchable`: once the hosts table has a row, `cox runs move` stops reading the profile's `lane_hosts`
+    (`_lane_host_candidates`), which other launchable tests rely on."""
+    sandbox = launchable.sandbox
+    name = socket.gethostname()
+    store = ["harness.store_cli", "--store-url", sandbox.store_url, "host"]
+    added = sandbox.harness(*store, "upsert", name, "--ssh", name, "--capacity", "3", "--by", "smoke")
+    assert added.returncode == 0, added.stdout + added.stderr
+    # login_ok and login_failures are stated, as chair_login_check.py writes a passing check
+    login = {"login_ok": True, "login_failures": 0, "login_checked_at": datetime.now(UTC).isoformat()}
+    done = sandbox.harness(*store, "login", name, "--login-json", json.dumps(login, sort_keys=True))
+    assert done.returncode == 0, done.stdout + done.stderr
+    return launchable
 
 
 # --- the sandbox forge ---------------------------------------------------------------------------------------------

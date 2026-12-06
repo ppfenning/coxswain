@@ -240,15 +240,20 @@ def _move_task(ctx: Ctx, item: EpicItem, state: str) -> str | None:
 def hold_task(ctx: Ctx, item: EpicItem, reason: str) -> tuple[str, str | None]:
     """Hold a task for a person: `(the mark's text, None)` when held, else `(text, why not)`.
 
-    Under work_state store the row's hold reason is written FIRST, so a blocked row never lacks its mark; then state
-    blocked and the file's line. Under files only the state line is written."""
+    The move runs first, so a hold the store refuses leaves the row as the concurrent change set it. Under work_state
+    store the hold reason is written after the move; a write that fails is returned as the second element for the
+    caller to report, since the task is then blocked without a hold reason and does not read as held. Under files only
+    the state line is written."""
     text = workstore.hold_text(reason)
     text = text if len(text) <= _HOLD_REASON_MAX else text[: _HOLD_REASON_MAX - 1] + "…"
+    why = _move_task(ctx, item, "blocked")
+    if why is not None:
+        return text, why
     if store_authoritative(ctx):
-        why = _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), workstore.HOLD_REASON: text}})
-        if why is not None:
-            return text, why
-    return text, _move_task(ctx, item, "blocked")
+        failed = _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), workstore.HOLD_REASON: text}})
+        if failed is not None:
+            return text, failed
+    return text, None
 
 
 def _rewrite_file_body(path: Path, body: str) -> None:
@@ -368,11 +373,13 @@ def _restore_needs(ctx: Ctx, by_id: Mapping[str, EpicItem], before: Mapping[str,
             epic_log.warning("needs of %s not put back to %s: %s", task, list(needs), why)
 
 
-def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
-    """Drop a task triage found the initiative does not need; None when done, else why not, with nothing changed.
+def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem, reason: str | None = None) -> str | None:
+    """Drop a task; None when done, else why not, with nothing changed.
 
-    Every task that needed it stops needing it first, so the board stays a valid DAG; a drop that is then refused
-    puts those needs back."""
+    Every task that needed it stops needing it first (`validate_dag` refuses a not-done task that needs a dropped
+    one), so the board stays a valid DAG; a drop that is then refused puts those needs back. With a `reason`, it is kept
+    as `settled_reason` on the row, written only after the move succeeds in both work states, so a refused drop leaves
+    no reason behind. A reason that cannot be kept is logged."""
     task = str(item["id"])
     with ctx.items_lock:
         by_id = {str(i["id"]): i for i in items}
@@ -383,6 +390,12 @@ def drop_task(ctx: Ctx, items: list[EpicItem], item: EpicItem) -> str | None:
     if (why := _move_task(ctx, item, "dropped")) is not None:
         _restore_needs(ctx, by_id, before)
         return why
+
+    def settle(row: dict[str, object]) -> dict[str, object]:
+        return {"extra": {**row_extra(row), "settled_reason": reason}}
+
+    if reason is not None and (unkept := _update_row(ctx, task, settle)) is not None:
+        epic_log.warning("settled_reason of %s not stored: %s; reason: %s", task, unkept, reason)
     return None
 
 

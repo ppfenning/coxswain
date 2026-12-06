@@ -17,10 +17,11 @@ from core.phase_hold import phase_holds
 from graphs._contract import proposal
 from graphs.delivery.repo_layout import repo_key
 from harness import rescue_select
+from harness.artifacts import scrub, tail_secrets
 from harness.base_check import stale_base_stop
 from harness.base_sync import fetch_origin, merge_in
 from harness.cause_rule import is_auth_failure
-from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_fault
+from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_fault, quarantine_reason
 from harness.digest import build_digest
 from harness.epic_batch import (
     build_batch,
@@ -55,6 +56,7 @@ from harness.epic_build import (
     refix_task,
     run_level_checks,
     run_level_integration,
+    task_checks,
     task_outcome,
     unapproved,
     verify_of,
@@ -147,7 +149,16 @@ from harness.gate import apply_arm_for, gate
 from harness.handoff import plan_context
 from harness.invoke import Invocation, invoke_graphs
 from harness.resume import load_result, reusable
-from harness.stale_base import is_patch_empty, stale_base_reason, wrong_repository, wrong_repository_reason
+from harness.stale_base import (
+    failing_check_reason,
+    is_patch_empty,
+    no_verify_reason,
+    settle_verdict,
+    settled_reason,
+    stale_base_reason,
+    wrong_repository,
+    wrong_repository_reason,
+)
 from harness.store_steps import with_checks
 from harness.surface_heal import malformed_surfaces, notes_out_of_surfaces
 from harness.ticket_check import check_ticket, ticket_lookups
@@ -903,10 +914,35 @@ def run_phase_tasks(
             stale_reason = (
                 wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
             )
+            # A build with nothing to change whose own checks pass on the phase branch is settled, not quarantined.
+            # A check that timed out or could not run is the host's fault: it is quarantined as a harness fault.
+            # A task with no verify command is quarantined naming that, not as a bare `patch_empty`.
+            verify = verify_of(by_id, failed) if empty and not missing else []
+            check_reason: str | None = no_verify_reason(failed, failure) if empty and not missing and not verify else None
+            if verify:
+                _, rows = task_checks(
+                    ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
+                )
+                if settle_verdict(rows):
+                    settled = settled_reason(failed, rows)
+                    if (why := drop_task(ctx, items, by_id[failed], settled)) is None:
+                        epic_log.info("settled %s: %s", failed, settled)
+                        continue
+                    epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
+                else:
+                    # `quarantine_reason` is a harness-fault string exactly when no check really failed.
+                    fault = quarantine_reason(rows)
+                    if fault is not None and is_harness_fault(fault):
+                        # A check that timed out or could not run is the host's fault, not an attempt: like the
+                        # harness-fault path below, it skips `quarantine_task`, which records an attempt whatever the cause.
+                        quarantined.append({"id": failed, "phase": phase, "grain": "task", "reason": fault, "kind": "no_work"})
+                        quarantine_row(ctx, phase, failed)
+                        continue
+                    check_reason = failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
-                    reason=stale_reason if missing else failure,
+                    reason=check_reason or (stale_reason if missing else failure),
                     kind="stale_base" if missing else invoke_failure_kind(failure),
                 )
             )
@@ -1061,6 +1097,8 @@ def run_phase_tasks(
                 **test_database,
                 "lint_fixed": build.get("lint_fixed", False),
                 "lint_fix_checks": build.get("lint_fix_checks", []),
+                "smoke_timings_added": build.get("smoke_timings_added", False),
+                "smoke_timings_note": build.get("smoke_timings_note", ""),
                 "build_budget_source": budget_sources.get(task),
                 **refix,
             }

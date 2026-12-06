@@ -3,7 +3,7 @@ The loop itself is glue, proven against a real store by smoke/test_worker_claims
 
 import pytest
 
-from agent_tools import worker, worker_cli, worker_ports
+from agent_tools import machine_refusal, worker, worker_cli, worker_ports
 from harness import phase_pick
 
 NOW = "2026-11-20T10:00:00Z"
@@ -68,9 +68,28 @@ def test_status_says_who_holds_a_claim_and_when_one_has_lapsed():
         "claimable",
         "ship/p3: ready, epoch 0, 1 attempt(s), needs [os:macos]; claimable from 2026-11-20T10:01:00Z",
         "",
-        f"worker w1: up, 1 lane(s), [docker], beat {NOW}",
+        f"worker w1: up, 1 lane(s), [docker], beat {NOW} (0s ago)",
     ]
     assert worker_cli.status_lines([], [], NOW) == ["the phase queue is empty", "", "no worker has registered"]
+
+
+def test_status_reads_a_worker_s_standing_from_its_beat_age_not_its_stored_state():
+    stale = {"name": "host-b", "state": "up", "lanes": 1, "capabilities_json": ["docker"], "beat_at": "2026-11-20T09:58:00Z"}
+    gone = {"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": ["docker"], "beat_at": "2026-11-17T10:00:00Z",
+            "machine_id": "machine-a"}
+    unreadable = {"name": "host-c", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": ""}
+    assert worker_cli.status_lines([], [stale, gone, unreadable], NOW)[2:] == [
+        "worker host-b: stale, 1 lane(s), [docker], beat 2026-11-20T09:58:00Z (2m00s ago)",
+        "worker host-a: gone, 2 lane(s), [docker], beat 2026-11-17T10:00:00Z (3d00h ago), machine machine-a",
+        "worker host-c: gone, 1 lane(s), [], beat ",
+    ]
+
+
+def test_the_json_view_of_a_worker_carries_the_same_standing_as_its_text_line():
+    gone = {"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": [], "beat_at": "2026-11-17T10:00:00Z"}
+    up = {"name": "host-b", "state": "up", "lanes": 3, "capabilities_json": [], "beat_at": NOW}
+    assert [(v["state"], v["beat_age_s"], v["counted_lanes"]) for v in (worker_cli.worker_view(w, NOW) for w in (gone, up))] == [
+        ("gone", 259200, 0), ("up", 0, 3)]
 
 
 def test_status_shows_a_lapsed_claim_s_lost_run_and_whether_the_chair_marked_it():
@@ -105,6 +124,117 @@ def test_a_gate_s_refusal_is_told_apart_from_a_failed_launch():
     assert worker.refused(2, "routing: usage stop: weekly ceiling")
     assert not worker.refused(2, "routing: ship has no phase p9; phases: p1")
     assert not worker.refused(1, "routing: launch failed: is already running")
+
+
+NETWORK_EXIT = ("routing: git fetch origin in the coxswain checkout exited 128: "
+                "fatal: unable to access the forge: Could not resolve host\n")
+
+
+def test_a_launch_that_exits_on_a_network_error_is_a_refunded_retry_that_sets_no_repository_aside():
+    found, refusal = worker.launch_verdict(2, NETWORK_EXIT, 2)
+    gate, _ = worker.launch_verdict(2, "routing: usage stop: weekly ceiling", 2)
+    assert refusal is None
+    assert found.kind == "retry" and found.refund is True, found
+    assert found.reason == f"the launch hit a network error: {NETWORK_EXIT.strip()} [machine refusals refunded: 1]", found
+    assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
+
+
+QUIET = "the phase smoke failed: check 'smoke' failed: exit 1"  # no marker on its last line; its tails reported the outage
+
+
+def _smoke_facts(smoke: phase_pick.SmokeSeen) -> worker.LaneFacts:
+    return worker.LaneFacts(("t1",), ("t1",), None, smoke)
+
+
+def test_a_failed_smoke_that_hit_a_network_error_is_a_refunded_retry_and_any_other_is_still_failed():
+    down = "the phase smoke failed: fatal: unable to access the forge: Could not resolve host: forge.example"
+    named = "the phase smoke failed: FAILED t::x - AssertionError: connection refused"
+    found = worker.lane_verdict(_claim_attempts(phase_pick.MAX_ATTEMPTS),
+                                _smoke_facts(phase_pick.SmokeSeen(False, down, network=True)))
+    quiet = worker.lane_verdict(_claim(), _smoke_facts(phase_pick.SmokeSeen(False, QUIET, network=True)))
+    other = worker.lane_verdict(_claim(), _smoke_facts(phase_pick.SmokeSeen(False, "the phase smoke failed: wiring")))
+    unflagged = worker.lane_verdict(_claim(), _smoke_facts(phase_pick.SmokeSeen(False, QUIET, network=False)))
+    test_failure = worker.lane_verdict(_claim(), _smoke_facts(phase_pick.SmokeSeen(False, named, network=False)))
+    assert found.kind == "retry" and found.refund is True, found
+    assert found.reason == f"the check hit a network error: {down} [machine refusals refunded: 1]", found
+    assert (quiet.kind, quiet.refund) == ("retry", True), quiet
+    assert quiet.reason == f"the check hit a network error: {QUIET} [machine refusals refunded: 1]", quiet
+    for verdict in (other, unflagged, test_failure):
+        assert (verdict.kind, verdict.outcome, verdict.refund) == ("quarantine", "failed", False), verdict
+
+
+SMOKE_DOWN = "the phase smoke failed: fatal: unable to access the forge: Connection refused"
+
+
+def test_a_network_error_within_the_episodes_cap_is_refunded_and_the_next_counts_its_attempt():
+    within = machine_refusal.with_refunds("the launch hit a network error: earlier", machine_refusal.REFUNDS - 1)
+    spent = machine_refusal.with_refunds("the launch hit a network error: earlier", machine_refusal.REFUNDS)
+    refunded, _ = worker.launch_verdict(2, NETWORK_EXIT, 1, within)
+    counted, aside = worker.launch_verdict(2, NETWORK_EXIT, 1, spent)
+    assert (refunded.kind, refunded.refund) == ("retry", True), refunded
+    assert machine_refusal.refunds_of(refunded.reason) == machine_refusal.REFUNDS, refunded
+    assert aside is None
+    assert (counted.kind, counted.refund, counted.wait_s) == ("retry", False, phase_pick.backoff_s(1)), counted
+    assert "counted, after 3 refunded this episode" in counted.reason, counted
+    assert machine_refusal.refunds_of(counted.reason) == machine_refusal.REFUNDS, counted
+
+
+def test_a_failed_smoke_that_hit_a_network_error_past_the_episodes_cap_counts_its_attempt():
+    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, SMOKE_DOWN, network=True))
+    spent = machine_refusal.with_refunds("the check hit a network error: earlier", machine_refusal.REFUNDS)
+    from harness.store_phases import Claim
+
+    within = worker.lane_verdict(Claim("ship", "p1", 1, NOW, {"attempts": 1, "reason": ""}), facts)
+    counted = worker.lane_verdict(Claim("ship", "p1", 1, NOW, {"attempts": 1, "reason": spent}), facts)
+    assert (within.kind, within.refund) == ("retry", True), within
+    assert (counted.kind, counted.refund) == ("retry", False), counted
+    assert "counted, after 3 refunded this episode" in counted.reason, counted
+
+
+def _network_rounds(verdict_of) -> list[tuple[str, bool, int]]:
+    """Claims of a phase whose every launch or smoke reports a network error, each through the claim (one attempt up),
+    the verdict and the release (`store_phases.release`: a refund gives the attempt back): (kind, refund, attempts)."""
+    reason, attempts, seen = "", 0, []
+    for _ in range(12):
+        found = verdict_of(attempts + 1, reason)
+        attempts += 0 if found.refund else 1
+        seen.append((found.kind, found.refund, attempts))
+        if found.kind != "retry":
+            break
+        reason = found.reason
+    return seen
+
+
+def test_a_launch_that_always_hits_a_network_error_is_refunded_three_times_then_fails_at_max_attempts():
+    seen = _network_rounds(lambda attempts, prior: worker.launch_verdict(2, NETWORK_EXIT, attempts, prior)[0])
+    assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
+        ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
+
+
+def test_a_smoke_that_always_hits_a_network_error_is_refunded_three_times_then_fails_at_max_attempts():
+    from harness.store_phases import Claim
+
+    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, SMOKE_DOWN, network=True))
+    seen = _network_rounds(lambda attempts, prior: worker.lane_verdict(
+        Claim("ship", "p1", 1, NOW, {"attempts": attempts, "reason": prior}), facts))
+    assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
+        ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
+
+
+def test_smoke_of_reads_the_network_fault_key_and_an_older_row_without_it_reads_false():
+    why = "the phase smoke failed: check 'smoke' failed: exit 1"
+    network = {"run_id": "r1", "ok": 0, "result_json": {"reason": why, "network_fault": True}}
+    older = {"run_id": "r1", "ok": 0, "result_json": {"reason": why}}
+    assert worker._smoke_of(network, [network]).network is True
+    assert worker._smoke_of(older, [older]).network is False
+    assert worker._smoke_of({"run_id": "r1", "ok": 0, "result_json": None}, []).network is False
+
+
+def test_a_launch_that_exits_2_for_another_reason_is_still_a_counted_retry():
+    found, refusal = worker.launch_verdict(2, "routing: ship has no phase p9; phases: p1\n", 1)
+    assert refusal is None
+    assert found.kind == "retry" and found.refund is False, found
+    assert found.reason == "the launch exited 2: routing: ship has no phase p9; phases: p1", found
 
 
 # The heartbeat pass, driven by an injected clock: no sleep, no thread. A store that does not answer is a heartbeat
@@ -318,6 +448,51 @@ def test_a_harness_fault_counts_every_harness_fault_of_the_phase_at_that_tip():
             _smoke("r1", 0, "a1", "the phase smoke failed: wiring"), _smoke("r2", 0, "a1", why, fault=True)]
     assert worker.lane_facts([], [], "p1", None, rows, "r2").smoke == phase_pick.SmokeSeen(False, why, 2)
     assert worker.lane_facts([], [], "p1", None, rows[:1], "r1").smoke == phase_pick.SmokeSeen(False, why, 1)
+
+
+def _timed_out_smoke(run: str, host: str, sha: str = "a1") -> dict[str, object]:
+    return {"run_id": run, "ok": 0, "verdict": "failed", "subject_sha": sha,
+            "result_json": {"tip": sha, "host": host, "reason": "the phase smoke failed: slow timed out", "harness_fault": True,
+                            "checks": [{"name": "slow", "passed": False, "outcome": "timed_out", "exit_code": None}]}}
+
+
+def test_a_timed_out_smoke_counts_the_phases_timed_out_smokes_on_its_own_host_in_any_run_and_at_any_tip():
+    rows = [_timed_out_smoke("r1", "host-a", "a0"), _timed_out_smoke("r1", "host-b"), _timed_out_smoke("r2", "host-a")]
+    assert worker.lane_facts([], [], "p1", None, rows, "r2").smoke.host_timeouts == 2
+    assert worker.lane_facts([], [], "p1", None, rows[:2], "r1").smoke.host_timeouts == 1
+    plain = [*rows, _smoke("r3", 0, "a1", "the phase smoke failed: wiring")]
+    assert worker.lane_facts([], [], "p1", None, plain, "r3").smoke.host_timeouts == 0  # this row is no timeout
+
+
+def _timeout_facts(timeouts: int) -> worker.LaneFacts:
+    smoke = phase_pick.SmokeSeen(False, "the phase smoke failed: slow timed out", 1, timeouts)
+    return worker.LaneFacts(("t1",), ("t1",), None, smoke)
+
+
+def test_a_first_smoke_timeout_goes_back_with_its_attempt_counted_and_no_refusal():
+    found, refusal = worker.lane_outcome(_claim(), _timeout_facts(1))
+    assert (found.kind, found.refund, refusal) == ("retry", False, None)
+
+
+def test_a_second_smoke_timeout_on_this_worker_goes_back_at_once_unspent_with_a_machine_refusal():
+    found, refusal = worker.lane_outcome(_claim(), _timeout_facts(2))
+    assert (found.kind, found.refund, found.wait_s) == ("retry", True, 0)
+    assert refusal is not None and refusal.kind == "machine" and "timed out 2 times on this machine" in refusal.reason
+    assert machine_refusal.refunds_of(found.reason) == 1
+
+
+def test_a_second_smoke_timeout_past_the_refund_cap_counts_its_attempt_again():
+    claim = _claim()
+    claim.row["reason"] = machine_refusal.with_refunds("this machine cannot launch it (machine): x", machine_refusal.REFUNDS)
+    found, refusal = worker.lane_outcome(claim, _timeout_facts(2))
+    assert (found.kind, found.refund) == ("retry", False)
+    assert refusal is not None
+
+
+def test_a_smoke_that_failed_for_a_real_test_failure_is_still_failed():
+    facts = worker.LaneFacts(("t1",), ("t1",), None, phase_pick.SmokeSeen(False, "the phase smoke failed: wiring"))
+    found, refusal = worker.lane_outcome(_claim(), facts)
+    assert (found.kind, found.outcome, refusal) == ("quarantine", "failed", None)
 
 
 def test_every_other_live_lane_of_the_phase_is_an_older_claims_and_is_stopped_before_the_new_one_starts():

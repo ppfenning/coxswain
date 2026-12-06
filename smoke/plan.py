@@ -148,6 +148,26 @@ def is_required(value: str | None) -> bool:
     return bool(value) and value.strip().lower() not in {"0", "false", "no"}
 
 
+# The skips a required run still lets stand, by their exact reason, each with why it is a real platform limit and not
+# a missing prerequisite. Every other skip fails a required run (`skip_refusal`), including a module's
+# `pytest.importorskip` at collection, so a smoke job cannot pass with files that never ran.
+ALLOWED_SKIPS: dict[str, str] = {
+    "the queue units are systemd or launchd only": (
+        "the chair's queue units are systemd or launchd units, so on any other OS there is nothing to install or prove"
+    ),
+}
+
+
+def skip_refusal(message: str, *, required: bool) -> str | None:
+    """Why a skip whose pytest message is `message` (`Skipped: <reason>`, or an import skip's `could not import ...`)
+    fails the run, or None when it may stand: the run is not required, or the reason is in `ALLOWED_SKIPS`."""
+    reason = message.removeprefix("Skipped: ").strip()
+    if not required or reason in ALLOWED_SKIPS:
+        return None
+    return (f"skipped under {REQUIRED_ENV}, which turns every skip outside smoke/plan.py ALLOWED_SKIPS into a failure:"
+            f" {reason}")
+
+
 def unavailable(reason: str, *, required: bool) -> Skip | Fail:
     """A missing prerequisite: a failure when the run requires the suite, else a skip that names it."""
     return Fail(reason) if required else Skip(reason)
@@ -811,6 +831,12 @@ def lane_env_lines(text: str) -> tuple[str, str] | None:
     return (lines[0], lines[1]) if len(lines) == 2 else None
 
 
+def level_checks(out: str) -> tuple[dict[str, str], ...]:
+    """The epic level check that writes `workers=[<value>]` to `out`: the worker count its spawn environment holds,
+    empty when the harness set none."""
+    return ({"name": "level-workers", "cmd": f'echo "workers=[${{PYTEST_XDIST_AUTO_NUM_WORKERS-}}]" > {out}'},)
+
+
 def team_cartridge_text(team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = ()) -> str:
     """A team cartridge over `base`: the smoke skills bound, worktrees under `worktree_root`, and `checks` run on each
     built task. JSON is YAML, so the cartridge loader reads it as written."""
@@ -1017,30 +1043,6 @@ def split_node_id(node: str) -> tuple[str, str]:
     if not (sep and path and name) or "::" in name:
         raise ValueError(f"not a module-level test node id: {node!r}")
     return path, name
-
-
-def _mark_names(node: ast.expr) -> set[str]:
-    """The `pytest.mark.<name>` marks `node` carries: one mark, a call of one, or a list or tuple of them."""
-    if isinstance(node, ast.List | ast.Tuple):
-        return {name for element in node.elts for name in _mark_names(element)}
-    target = node.func if isinstance(node, ast.Call) else node
-    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Attribute) and target.value.attr == "mark":
-        return {target.attr}
-    return set()
-
-
-def unmarked_tests(source: str, mark: str) -> frozenset[str]:
-    """The module-level test functions of `source` that do not carry `mark`, neither from the module's `pytestmark` nor
-    from a decorator of their own."""
-    tree = ast.parse(source)
-    module = {name for statement in tree.body if isinstance(statement, ast.Assign)
-              and any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in statement.targets)
-              for name in _mark_names(statement.value)}
-    if mark in module:
-        return frozenset()
-    return frozenset(statement.name for statement in tree.body
-                     if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and statement.name.startswith("test_")
-                     and mark not in {name for decorator in statement.decorator_list for name in _mark_names(decorator)})
 
 
 def callers_of(source: str, function: str) -> frozenset[str]:

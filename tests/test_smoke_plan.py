@@ -19,6 +19,19 @@ def test_a_missing_prerequisite_skips_unless_the_run_requires_the_suite():
     assert plan.unavailable("no docker", required=True) == plan.Fail("no docker")
 
 
+def test_a_skip_fails_a_required_run_unless_its_reason_is_allowed():
+    allowed = next(iter(plan.ALLOWED_SKIPS))
+    imported = "could not import 'psycopg': No module named 'psycopg'"
+    assert plan.skip_refusal(imported, required=False) is None
+    assert imported in plan.skip_refusal(imported, required=True)
+    assert "no gh on PATH" in plan.skip_refusal("Skipped: no gh on PATH", required=True)
+    assert plan.skip_refusal(f"Skipped: {allowed}", required=True) is None
+
+
+def test_every_allowed_skip_says_why():
+    assert plan.ALLOWED_SKIPS and all(why.strip() for why in plan.ALLOWED_SKIPS.values())
+
+
 def test_an_environment_url_on_loopback_is_used_as_is():
     url = "postgresql://postgres:pw@127.0.0.1:5432/postgres"
     assert plan.postgres_source(url, None, False, required=True) == plan.UseUrl(url)
@@ -666,30 +679,6 @@ def test_the_shards_partition_every_file_heaviest_first():
     shards = plan.shard_files(weights, 3)
     assert shards == (("smoke/test_a.py",), ("smoke/test_b.py",), ("smoke/test_c.py", "smoke/test_d.py", "smoke/test_e.py"))
     assert plan.shard_files(dict(reversed(weights.items())), 3) == shards  # the order the files came in does not matter
-
-
-MARKED_SOURCE = '''
-import pytest
-
-@pytest.mark.forge
-def test_on_the_forge(): ...
-
-@pytest.mark.parametrize("x", [1])
-def test_on_git(x): ...
-
-@pytest.mark.forge(reason="api")
-async def test_also_on_the_forge(): ...
-
-def helper(): ...
-'''
-
-
-def test_unmarked_tests_reads_decorators_and_the_modules_pytestmark():
-    assert plan.unmarked_tests(MARKED_SOURCE, "forge") == {"test_on_git"}
-    assert plan.unmarked_tests("import pytest\npytestmark = pytest.mark.forge\ndef test_a(): ...\n", "forge") == set()
-    listed = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.forge]\ndef test_a(): ...\n"
-    assert plan.unmarked_tests(listed, "forge") == set()
-    assert plan.unmarked_tests(listed, "other") == {"test_a"}
 
 
 def test_a_node_id_splits_into_its_file_and_its_module_level_test():
