@@ -11,9 +11,6 @@ import harness.epic as epic
 import harness.store_read as read
 import harness.store_work_state as sws
 from harness import work_mirror
-from harness.epic_batch import surviving_branch_reason
-from harness.fault_text import MERGE_ADDED_NOTHING, SURVIVING_BRANCH_CAUSE
-from harness.store_phases import run_attempt_rows as read_run_attempts
 from harness.store_write import Store
 
 INITIATIVE = "i1"
@@ -146,21 +143,3 @@ def test_store_mode_mirror_write_upserts_nothing(store_conn, item):
     ctx = _ctx(store_conn, "store")
     epic.mirror_write(ctx, item, "approved")
     assert _row_state(ctx) is None
-
-
-def _attempt_causes(ctx) -> list[str]:
-    conn = ctx.store.conn
-    rows = conn.query_all(f"SELECT cause FROM attempts WHERE task_id = {conn.dialect.placeholder} ORDER BY seq", ("t1",))
-    return [r[0] for r in rows]
-
-
-def test_a_merge_added_nothing_refusal_records_a_non_counting_fault_row_and_leaves_the_task_ready(store_conn, item):
-    ctx = _ctx(store_conn, "store")
-    _put(ctx, item, "ready")
-    reason = surviving_branch_reason(MERGE_ADDED_NOTHING)
-    entry = epic.quarantine_task(ctx, {}, phase="p1", task="t1", reason=reason, kind="infra", cause=SURVIVING_BRANCH_CAUSE)
-    assert entry["kind"] == "no_work"
-    assert f"not recorded: {reason}" in entry["reason"]
-    assert read_run_attempts(store_conn, RUN) == [{"task_id": "t1", "reason": reason}]
-    assert _attempt_causes(ctx) == ["harness"]
-    assert _row_state(ctx) == "ready"

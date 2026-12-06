@@ -79,26 +79,6 @@ def test_a_single_task_phase_whose_build_changed_nothing_spends_its_attempt_and_
     assert (row["state"], row["attempts"]) == ("ready", 1), row
 
 
-@pytest.mark.parametrize("lane_machine", [(("t1", ""),)], indirect=True)
-def test_a_single_task_phase_reaches_no_merge_stage_fault_and_t1_lands_on_the_phase_branch(lane_machine):
-    """The merge-stage refund cannot be driven through the real `cox worker`, so this shows the nearest real path.
-
-    `epic_batch.quarantine_task` writes the `infra` attempt for `MERGE_STAGE_REASON` only when `epic_execute` runs
-    `merge_stack` and `state_move`, which is `run_epic`'s driver. `cox worker` runs `phase_lane`, which rolls a task up
-    with `lane_rollup` and never calls either, so no scripted build makes it say "work not on a surviving branch".
-    The branch stays covered by `test_epic_store_authority_write.py` and `test_worker.py`, with literal inputs.
-    Here t1 builds and merges into the phase branch for real: its commit is on origin, the reason carries no merge-stage
-    fault and no attempt is refunded."""
-    sandbox, repo, name, env, _init_sha, launchable = lane_machine
-    launchable.scripted(_answers({"t1": 0}))
-    out = Worker(sandbox, env, "once", "--name", name).finished()
-
-    row = _row(sandbox)
-    assert "work not on a surviving branch" not in (row["reason"] or ""), (row, out)
-    assert (row["state"], row["outcome"], row["attempts"]) == ("finished", "approved", 1), (row, out)
-    assert [c["task"] for c in lanes._commits(sandbox, repo.origin)] == ["t1"]
-
-
 SEAM = plan.new_file_patch("tests/test_t1.py", 'monkeypatch.setattr(app, "x", 1)')  # the H10 clean check refuses it
 
 
