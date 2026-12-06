@@ -1390,6 +1390,7 @@ def test_permitted_prefixes_drop_the_bash_wrapping(fake_claude, tmp_path, repo) 
         "git status",
         "git diff",
         "git add",
+        "git rm",
     ]
 
 
@@ -1448,9 +1449,11 @@ def test_bash_is_pre_approved_for_the_checks_and_git_and_nothing_else(fake_claud
         "Bash(git status:*)",
         "Bash(git diff:*)",
         "Bash(git add:*)",
+        "Bash(git rm:*)",
         f"Bash(git -C {scratch} status:*)",
         f"Bash(git -C {scratch} diff:*)",
         f"Bash(git -C {scratch} add:*)",
+        f"Bash(git -C {scratch} rm:*)",
     ]
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits", "edits are still accepted up front"
 
@@ -2379,9 +2382,11 @@ def test_the_permitted_list_is_the_list_that_is_enforced(fake_claude, tmp_path, 
         "Bash(git status:*)",
         "Bash(git diff:*)",
         "Bash(git add:*)",
+        "Bash(git rm:*)",
         f"Bash(git -C {scratch} status:*)",
         f"Bash(git -C {scratch} diff:*)",
         f"Bash(git -C {scratch} add:*)",
+        f"Bash(git -C {scratch} rm:*)",
     ]
     for name in enforced:
         assert f"`{name[len('Bash('):-len(':*)')]}`" in system
@@ -2417,6 +2422,14 @@ def test_a_build_may_run_git_dash_c_on_its_own_scratch_and_nowhere_else(fake_cla
 def test_a_scratch_path_a_prefix_rule_cannot_match_gets_no_git_dash_c(fake_claude, tmp_path) -> None:
     runner = runner_for(fake_claude, tmp_path)
     assert not [name for name in runner._allowed_bash(Path("/tmp/a b/tree")) if "git -C" in name]
+
+
+def test_git_rm_is_allowed_bare_and_under_a_plain_scratch_path_only(fake_claude, tmp_path) -> None:
+    runner = runner_for(fake_claude, tmp_path)
+    assert "git -C /tmp/scratch-tree rm" in runner.permitted_prefixes(Path("/tmp/scratch-tree"))
+    assert not [name for name in runner.permitted_prefixes(Path("/tmp/a b/tree")) if "git -C" in name]
+    assert "git rm" in runner.permitted_prefixes()
+    assert "rm" not in runner.permitted_prefixes(Path("/tmp/scratch-tree"))
 
 
 def test_a_scratch_links_the_target_repos_venv_and_dropping_it_keeps_the_target(fake_claude, tmp_path, repo) -> None:

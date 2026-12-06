@@ -689,9 +689,9 @@ class ClaudeCodeRunner:
         allowed = [f"Bash({w}:*)" for w in firsts]
         allowed += [f"Bash({py} -m {w}:*)" for w in firsts if w in _PY_TOOLS for py in ("python", "python3")]
         allowed += [f"Bash(uv run {flags}{w}:*)" for w in firsts if w in _PY_TOOLS for flags in ("", "--frozen ")]
-        allowed += ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)"]
+        allowed += ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)", "Bash(git rm:*)"]
         safe = scratch is not None and _PLAIN_PATH.fullmatch(str(scratch)) is not None
-        allowed += [f"Bash(git -C {scratch} {verb}:*)" for verb in ("status", "diff", "add")] if safe else []
+        allowed += [f"Bash(git -C {scratch} {verb}:*)" for verb in ("status", "diff", "add", "rm")] if safe else []
         return list(dict.fromkeys(allowed))
 
     def permitted_prefixes(self, scratch: Path | None = None) -> list[str]:
