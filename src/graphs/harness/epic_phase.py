@@ -59,7 +59,7 @@ from harness.epic_build import (
     unapproved,
     verify_of,
 )
-from harness.epic_context import Ctx, git_in, phase_goal, read_evidence_file
+from harness.epic_context import Ctx, git_in, initiative_context, phase_goal, planned_elsewhere, read_evidence_file
 from harness.epic_execute import (
     caused_records,
     execute_cleared,
@@ -1123,7 +1123,8 @@ def run_phase_tasks(
         }
     elif validated and results:
         phase_state = {
-            "phase": {"id": phase, "goal": phase_goal(initiative, phase)},
+            "phase": {"id": phase, "goal": phase_goal(initiative, phase), "initiative_goal": initiative_context(initiative)},
+            "planned_elsewhere": planned_elsewhere(initiative, phase),
             "tasks": [
                 {
                     "id": task,

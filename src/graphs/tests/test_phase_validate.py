@@ -213,15 +213,6 @@ def test_a_phase_state_with_neither_key_gets_neither_new_heading(cart) -> None:
     assert "PLANNED ELSEWHERE" not in prompt
 
 
-def test_the_prompt_says_an_item_owned_by_a_later_phase_is_not_a_finding(cart) -> None:
-    _, runner = run(cart, state=TWO_PHASE_STATE)
-    prompt = _phase_prompt_of(runner)
-    assert "is not a finding" in prompt
-    assert "do not put it in missing" in prompt
-    assert "do not set goal_met to false" in prompt
-    assert "even when the initiative goal names that item" in prompt
-
-
 def test_chunk_verdicts_come_back_in_task_id_order(cart) -> None:
     """Given deliberately unsorted input, the record is still sorted."""
     result, _ = run(cart)

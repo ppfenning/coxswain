@@ -339,18 +339,59 @@ def read_evidence_file(worktree: str, rel: str) -> str | None:
     return "\n".join(text.splitlines()[:_EVIDENCE_LINE_CAP])
 
 
-def phase_goal(initiative: Mapping[str, object], phase: str) -> str:
-    """The phase's ORIGINAL goal — the thing `validate_phase` judges against.
+def done_when_of(item: Mapping[str, object]) -> str:
+    """A task's done-when line: its `done_when` field, else the last paragraph of its body (the renderer writes it last)."""
+    field_text = str(item.get("done_when") or "").strip()
+    paragraphs = [p.strip() for p in str(item.get("body") or "").split("\n\n") if p.strip()]
+    return field_text or (paragraphs[-1] if paragraphs else "")
 
-    A work store's phases are bare names (`workstore.phases` returns the set of
-    directory names), so where a goal was never recorded the honest substitute
-    is the phase's name plus the initiative's own prose. Not a restatement of
-    the task list: that is exactly what the phase verdict must never be allowed
-    to reduce to. Where a decompose-produced initiative carries `{id, goal}`
-    phase entries, they win.
+
+def phase_scope(
+    initiative: Mapping[str, object], phase: str
+) -> tuple[list[Mapping[str, object]], list[Mapping[str, object]]]:
+    """This phase's own tasks, then the tasks of the phases declared after it. Earlier phases' tasks are in neither."""
+    raw = initiative.get("items")
+    items: list[Mapping[str, object]] = [i for i in raw if is_mapping(i)] if is_list(raw) else []
+    order: list[str] = declared_phases(initiative, items)
+    after: set[str] = set(order[order.index(phase) + 1 :]) if phase in order else set()
+    own: list[Mapping[str, object]] = [i for i in items if str(i.get("phase")) == phase]
+    later: list[Mapping[str, object]] = [i for i in items if str(i.get("phase")) in after]
+    return own, later
+
+
+def planned_elsewhere(initiative: Mapping[str, object], phase: str) -> list[dict[str, str]]:
+    """The later phases' tasks as `{id, phase, title, done_when}`, which the phase review is told are not this phase's work."""
+    _, later = phase_scope(initiative, phase)
+    return [
+        {
+            "id": str(i.get("id")),
+            "phase": str(i.get("phase")),
+            "title": str(i.get("title") or i.get("id")),
+            "done_when": done_when_of(i),
+        }
+        for i in later
+    ]
+
+
+def initiative_context(initiative: Mapping[str, object]) -> str:
+    """The initiative's own prose, which the phase review reads as context and never judges against."""
+    return str(initiative.get("body") or "").strip()
+
+
+def phase_goal(initiative: Mapping[str, object], phase: str) -> str:
+    """The phase's goal: its own tasks and their done-when lines, the thing `validate_phase` judges against.
+
+    The initiative's goal spans every phase, so a phase judged against it can never pass while a later phase
+    still owes part of it. Where a decompose-produced initiative carries `{id, goal}` phase entries, they win.
+    A phase with no tasks on the initiative falls back to its name plus the initiative's prose.
     """
     for entry in _phase_entries(initiative):
         if str(entry.get("id")) == phase and entry.get("goal"):
             return str(entry["goal"])
-    body = str(initiative.get("body") or "").strip()
-    return f"phase '{phase}' of initiative '{initiative.get('id')}'" + (f"\n\n{body}" if body else "")
+    own, _ = phase_scope(initiative, phase)
+    head = f"phase '{phase}' of initiative '{initiative.get('id')}'"
+    if not own:
+        body = initiative_context(initiative)
+        return head + (f"\n\n{body}" if body else "")
+    lines = "".join(f"- {i.get('id')}: {i.get('title') or i.get('id')}. Done when: {done_when_of(i)}\n" for i in own)
+    return f"{head}. Its own tasks, each with its done-when line:\n{lines}"

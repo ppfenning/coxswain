@@ -2847,7 +2847,7 @@ def test_a_task_sent_back_with_rebuild_is_built_from_the_build_node(repo, cart, 
     assert is_ancestor(repo, "main", BRANCH)
     roles = [c["role"] for c in runner.calls if "t2-bench" in c["prompt"]]
     assert roles[0] == "plan" and "build" in roles, "a fresh ready task plans, then builds"
-    assert not any("t1-probe" in c["prompt"] for c in runner.calls)
+    assert not any("t1-probe" in c["prompt"] for c in runner.calls if c["role"] in ("plan", "build"))
 
 
 @pytest.mark.usefixtures("at_task")
