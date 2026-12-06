@@ -1,10 +1,24 @@
-# The self-hosted runner runs the same suites as the required test job, so a land waits on CI
-# instead of running them again locally. Task checks (.agent-checks) run the same commands
-# narrowed to the tests a patch can affect; the full suite runs once, in CI, on the PR
-# (Pat, 2026-11-10: "only testing what is touched, then leave tests to CI for initiative level PRs").
-# The three check levels live in .agent-checks, not here: its task lines, its `# level: phase` smoke
-# (the phase lane's level gate, run once per phase) and its `# level: initiative` full suite. The old
-# model reads them as one flat list, as before levels. This overlay adds no `level_checks` or
-# `ticket_checks` of its own.
+# The ticket gate mirrors the CI `checks` job, so the unwired check sees the final diff against main before a PR
+# opens, not first in CI. The self-hosted runner still runs the same suites as the required test job, so a land waits
+# on CI (`land_checks: ci`). Task checks (.agent-checks) run narrowed to the tests a
+# patch can affect (Pat, 2026-11-10: "only testing what is touched, then leave tests to CI for initiative level PRs").
+# The three check levels live in .agent-checks, not here: its task lines, its `# level: phase` smoke (the phase lane's
+# level gate, run once per phase) and its `# level: initiative` full suite. The old model reads them as one flat list,
+# as before levels. This overlay adds no `level_checks`; `tests/test_repo_gates.py` keeps `ticket_checks` equal to CI.
 landing_areas:
   land_checks: ci
+  # Each cmd is a CI run step of the `checks` job written to run from the repository root: CI's base_ref expression
+  # becomes `main` (so the unwired line diffs against origin/main) and a step's env becomes a prefix.
+  ticket_checks:
+    - name: unwired
+      cmd: uv run python .github/check_unwired.py --base origin/main
+    - name: unwired main scan
+      cmd: uv run python .github/check_unwired.py --all
+    - name: ruff
+      cmd: uv run ruff check .
+    - name: types
+      cmd: COX_TYPES_REQUIRED=1 uv run --all-extras python .github/check_types.py
+    - name: clean
+      cmd: python .github/check_clean.py . --require-names
+    - name: docs build
+      cmd: uv run mkdocs build --strict
