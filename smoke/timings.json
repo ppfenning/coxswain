@@ -86,5 +86,6 @@
 "smoke/test_worker_forge_outage.py": 135.2,
 "smoke/test_worker_robustness.py": 110.3,
 "smoke/test_worker_role.py": 29.6,
+"smoke/test_worker_service.py": 5.0,
 "smoke/test_worker_standing.py": 7.1
 }
