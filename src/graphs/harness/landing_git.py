@@ -172,18 +172,19 @@ def conflict_hunks(text: str) -> list[tuple[int, int]]:
 
 
 def marked_hunks(tree: Path | str, only: Sequence[str]) -> dict[str, list[tuple[int, int]]]:
-    """Edge. Each of the tracked text files `only` names that still holds a marker block -> the line ranges of its hunks.
-    Only the named conflicted paths are read, so a tracked file that quotes a marker block elsewhere never holds the land."""
+    """Edge. Each of the tracked files `only` names that still holds a marker block -> the line ranges of its hunks.
+    Only the named conflicted paths are read, so a tracked file that quotes a marker block elsewhere never holds the land.
+    A named regular file that cannot be read raises `OSError`, so the caller holds rather than passes it."""
     ok, listing = git(tree, "ls-files", "-z")
     if not ok:
         return {}
     found = {}
     for name in sorted(p for p in listing.split("\0") if p and p in only):
-        try:
-            text = (Path(tree) / name).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue  # a binary file, a submodule or a path git lists that is not a regular file
-        if hunks := conflict_hunks(text):
+        path = Path(tree) / name
+        if path.is_symlink() or not path.is_file():
+            continue  # a submodule or a symlink: git writes no marker into either
+        # Any encoding: the markers are ASCII, so a file that is not UTF-8 is still read. A read that fails raises.
+        if hunks := conflict_hunks(path.read_bytes().decode("utf-8", errors="replace")):
             found[name] = hunks
     return found
 

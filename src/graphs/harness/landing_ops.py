@@ -327,6 +327,19 @@ def conflict_paths(rows: Sequence[Mapping[str, Any]]) -> list[str]:
     })
 
 
+def keep_conflict_paths(conn: Connection, initiative: str, task: str, paths: Sequence[str], by: str) -> None:
+    """Edge. Add `paths` to the `conflict_paths` the open task `task` already carries, so a task reused for a new conflict,
+    or filed before its row named any path, is scanned for this one too. Never narrows what the row names."""
+    from harness import store_queue  # not module level: see `epic_branches.mirror_read`
+
+    row = next((r for r in store_queue.read(conn, initiative) if r["task_id"] == task), None) if paths else None
+    if row is None:
+        return
+    extra = dict(row.get("extra") or {})
+    extra["conflict_paths"] = sorted({*map(str, extra.get("conflict_paths") or []), *paths})
+    store_queue.upsert(conn, {"initiative": initiative, "task_id": task, "extra": extra, "updated_by": by})
+
+
 def integrate_scan(conn: Connection, initiative: str, then: lg.Checks | None = None) -> lg.Checks:
     """Edge. The checks an `integrate` phase merges under, the epic run's and the lander's alike: the merged tree is
     scanned first for marker blocks in the conflicted paths the phase's tasks carry (`conflict_paths`), then `then` runs.
@@ -338,7 +351,11 @@ def integrate_scan(conn: Connection, initiative: str, then: lg.Checks | None = N
             conflicted = conflict_paths(store_queue.read(conn, initiative))
         except Exception as exc:
             return False, f"cannot read the integrate conflict paths: {type(exc).__name__}: {exc}"
-        if conflicted and (left := lg.marked_hunks(tree, conflicted)):
+        try:
+            left = lg.marked_hunks(tree, conflicted) if conflicted else {}
+        except OSError as exc:
+            return False, f"cannot read a conflicted path of the merged tree: {exc}"
+        if left:
             return False, lg.marker_reason(left)
         return then(tree) if then else (True, "")
 
@@ -367,8 +384,7 @@ def integrate_base(
     the parent already merged and `conflict_commit` names none, so `paths` are what is left to name. With `publish` the
     branch is pushed, so the host that builds the task fetches the conflicted base; a refused push holds the land and
     the next pass pushes again."""
-    held = bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch)
-    if held is not None:
+    if (held := bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch)) is not None:
         return None, held
     marked = lg.conflict_commit(
         repo, branch=integrate, source=parent_ref, message=f"{initiative}: merge {parent} into {integrate} (conflicted, to rectify)",
