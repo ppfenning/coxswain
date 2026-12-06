@@ -479,14 +479,11 @@ def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
 
 def task_failure(rows: Sequence[Mapping[str, object]]) -> str:
     """Pure. A task's last failure in one run, from that run's step rows of it (as `revision_failure` reads them):
-    `<kind> failed: <why>`, the why cut to `_TASK_FAILURE_CHARS` characters with an ellipsis. Rows with no failed one
-    and no roll-up mean the lane ended the task without writing why: the harness's fault, said as one
-    (`harness_faulted`). "" with no row or once a roll-up passed."""
-    if not rows or _rolled_up(rows):
-        return ""
-    found = _last_failure(rows)
+    `<kind> failed: <why>`, the why cut to `_TASK_FAILURE_CHARS` characters with an ellipsis; "" with no failed row or
+    once a roll-up passed, so the phase's reason names the task alone (`lane_verdict`) and that task spends its attempt."""
+    found = None if _rolled_up(rows) else _last_failure(rows)
     if found is None:
-        return f"{HARNESS_FAULT_PREFIX} the lane ended the task with no step failed and no roll-up"
+        return ""
     kind, why = found
     return f"{kind} failed: {_cut(why)}"
 

@@ -167,13 +167,11 @@ def test_a_task_left_with_no_failure_waives_the_refund_check_only_when_it_was_wa
     assert (unsaid.kind, unsaid.refund) == ("retry", False)
 
 
-def test_a_task_whose_rows_passed_but_never_rolled_up_says_the_lane_ended_it_unrecorded_a_refunded_harness_fault():
+def test_a_task_whose_rows_passed_but_never_rolled_up_says_nothing_and_spends_its_attempt():
     passed = [{"kind": "plan", "ok": 1, "result_json": {}}, {"kind": "build", "ok": 1, "result_json": {}}]
-    said = phase_pick.task_failure(passed)
-    assert said == "harness fault: the lane ended the task with no step failed and no roll-up"
-    assert phase_pick.harness_faulted({"t1": said}) == ("t1",)
-    verdict = phase_pick.lane_verdict(["t1"], [], None, 1, smoke=None, failures={"t1": said})
-    assert (verdict.reason, verdict.refund) == (f"tasks not rolled up: t1 ({said}) [lost lanes refunded: 1]", True)
+    assert phase_pick.task_failure(passed) == ""
+    verdict = phase_pick.lane_verdict(["t1"], [], None, 1, smoke=None, failures={})
+    assert (verdict.reason, verdict.refund) == ("tasks not rolled up: t1", False)
 
 
 def test_a_task_failure_is_its_last_failed_step_trimmed_or_nothing():

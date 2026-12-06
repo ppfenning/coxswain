@@ -51,9 +51,24 @@ def test_a_phase_whose_task_check_timed_out_goes_back_ready_with_its_attempt_ref
 
 @pytest.mark.parametrize("lane_machine", [(("t1", ""),)], indirect=True)
 def test_a_single_task_phase_whose_build_changed_nothing_spends_its_attempt_and_says_patch_empty(lane_machine):
-    """The cause of two of the four phases that failed on "tasks not rolled up" (p1-b and stick, 2026-12-02): every
-    run's build row of the one task was `{"error": "node 'build' patch_empty: ..."}`. A build that changed nothing is
-    the task's outcome, not a harness fault, so the claim spends its attempt, and the reason now says why."""
+    """A build that changed nothing is the task's outcome, so the claim spends its attempt and the reason says why.
+
+    The four phases that failed on "tasks not rolled up" (2026-12-02), as their step rows stood in the store when
+    they were read (commits aa013573d and 3bc9748fb quote them; the run logs were not re-read for this test):
+    - p1-b-1..3, task ...-drop-per-test-xdg-clearing-in-install-cli-tests, build, ok 0:
+      {"error": "node 'build' patch_empty: the scratch tree has no changes to show for it"}
+    - stick-1..3, task ...-worker-reopen-force, build, ok 0: the same row
+    - unstick-1, task ...-noop-phase-merge, handoff, ok 0, incomplete:
+      {"missing": ["No passing run of smoke/test_lander_noop_phase.py. ..."]}; unstick-2 and -3, a passing build row
+      {"patch_ok": true, "quarantine": "", "changed_lines": 176, "files_touched": []}, stopped at the checkpoint
+      (the next test)
+    - p1-named-1..5, task ...-smoke-row-names-failures, checks, ok 0:
+      "FAILED tests/test_check_levels.py::test_this_repositorys_file_names_the_three_levels"
+    Only patch_empty could be the harness's: `epic_phase` calls it a stale base when a surface of the task is absent
+    from the tree (`test_a_patch_empty_build_whose_surface_is_absent_is_stale_base`). The task of p1-b and stick was
+    settled on main by #1372, so its surfaces existed (`test_a_patch_empty_build_whose_files_all_exist_stays_no_work`):
+    that build needed no change, which is the task's outcome. The other two runs failed on the builder's own output.
+    This test scripts the empty patch itself, so it shows the path, not the cause."""
     sandbox, _repo, name, env, _init_sha, launchable = lane_machine
     empty = {"patch": "", "summary": "nothing to change", "files_touched": [], "commands_run": []}
     launchable.scripted({**_answers({}), "build@t1": empty, TREE: True})  # built in its tree, as Claude Code builds
@@ -70,8 +85,12 @@ SEAM = plan.new_file_patch("tests/test_t1.py", 'monkeypatch.setattr(app, "x", 1)
 @pytest.mark.parametrize("lane_machine", [(("t1", ""),)], indirect=True)
 def test_a_single_task_phase_whose_build_was_stopped_before_its_handoff_says_why_and_spends_its_attempt(lane_machine):
     """unstick-2 and -3 (2026-12-02) ended on a passing build row and no other: the build had been stopped at its
-    checkpoint ("the build could not be put into shape"), and the lane wrote that nowhere. A build the clean check
-    stops is the same path: its build row now fails with the stop, and the builder's stop spends the attempt."""
+    checkpoint ("the build could not be put into shape"), and the lane wrote that nowhere. The store held, for both,
+    node_calls build ok 0 with summary.result "error_max_budget_usd" (50 and 47 turns), and for -3 a checkpoint of
+    "decision": "revise", "reason": "re-scope: partial work touches src/tools/agent_tools/lander.py outside the
+    task's surfaces". The builder ran out of budget; neither a stale base nor an uncaptured tree shows in those rows,
+    so the stop spends the attempt. This test drives a different stop through the same path, the clean check (H10):
+    a build stopped before its handoff has a failing build row that keeps the stop."""
     sandbox, _repo, name, env, _init_sha, launchable = lane_machine
     seam = {"patch": SEAM, "summary": "built", "files_touched": ["tests/test_t1.py"], "commands_run": []}
     launchable.scripted({**_answers({}), "build@t1": seam, TREE: True})

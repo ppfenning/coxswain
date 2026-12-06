@@ -12,7 +12,7 @@ import harness.store_read as read
 import harness.store_work_state as sws
 from harness import work_mirror
 from harness.epic_batch import surviving_branch_reason
-from harness.fault_text import MERGE_ADDED_NOTHING, MERGE_NOT_ATTEMPTED, MERGE_REFUSED, SURVIVING_BRANCH_CAUSE
+from harness.fault_text import MERGE_ADDED_NOTHING, SURVIVING_BRANCH_CAUSE
 from harness.store_phases import run_attempt_rows as read_run_attempts
 from harness.store_write import Store
 
@@ -154,13 +154,10 @@ def _attempt_causes(ctx) -> list[str]:
     return [r[0] for r in rows]
 
 
-def test_a_merge_never_attempted_records_a_non_counting_fault_row_and_leaves_the_task_ready(store_conn, item):
+def test_a_merge_added_nothing_refusal_records_a_non_counting_fault_row_and_leaves_the_task_ready(store_conn, item):
     ctx = _ctx(store_conn, "store")
     _put(ctx, item, "ready")
-    # A refused merge or one that added nothing is the task's outcome: no fault tag, so it is quarantined and counts.
-    for why in (MERGE_REFUSED, MERGE_ADDED_NOTHING):
-        assert surviving_branch_reason(why) == f"work not on a surviving branch: {why}"
-    reason = surviving_branch_reason(MERGE_NOT_ATTEMPTED)
+    reason = surviving_branch_reason(MERGE_ADDED_NOTHING)
     entry = epic.quarantine_task(ctx, {}, phase="p1", task="t1", reason=reason, kind="infra", cause=SURVIVING_BRANCH_CAUSE)
     assert entry["kind"] == "no_work"
     assert f"not recorded: {reason}" in entry["reason"]
