@@ -53,48 +53,10 @@ def test_the_lane_review_prompt_carries_the_scope_and_the_later_task() -> None:
 
 def test_the_validator_prompt_carries_the_scope_and_the_later_task() -> None:
     phase, planned = phase_scope(INITIATIVE, ITEMS, "p1")
-    seen: list[str] = []
-
-    class Runner:
-        def run(self, **kw: object) -> dict[str, object]:
-            seen.append(str(kw["prompt"]))
-            return {
-                "satisfied": True,
-                "gaps": [],
-                "reasoning": "ok",
-                "goal_met": True,
-                "partial": False,
-                "missing": [],
-                "quarantine_blocks_dependents": False,
-            }
-
-    state = {
-        "phase": phase,
-        "tasks": [
-            {
-                "id": "t1",
-                "title": "Add the reader",
-                "description": "d",
-                "evidence": [],
-                "change_facts": {},
-                "review_verdict": "approve",
-                "patch": "",
-                "worktree": "",
-            }
-        ],
-        "planned_elsewhere": planned,
-        "quarantined": [],
-    }
-    phase_validate.run(
-        {
-            "run_id": "r",
-            "date": "2026-12-05",
-            "cartridge": {"cartridge_sha": "sha", "skills": {"validate_phase": "acme-skills:validate-phase"}},
-            "phase_state": state,
-        },
-        Runner(),
+    task = {"id": "t1", "title": "Add the reader", "description": "d", "evidence": [], "change_facts": {}}
+    final = phase_validate.phase_prompt(
+        phase, "2026-12-05", [task], phase_validate.planned_elsewhere_lines(planned), [], []
     )
-    final = seen[-1]
     assert BODY in final and "- t2 (p2): Add the writer. Done when: The writer stores rows." in final
     assert "not a gap of this phase" in final
 

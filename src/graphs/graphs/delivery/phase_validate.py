@@ -385,6 +385,35 @@ def _partition_evidence(worktree: str | None, paths: Sequence[str]) -> tuple[lis
     return accepted, [*outside, *overflow]
 
 
+def phase_prompt(
+    phase: Mapping[str, Any],
+    date: str,
+    tasks: Sequence[Mapping[str, Any]],
+    planned_elsewhere: str,
+    chunk_verdicts: Sequence[Mapping[str, Any]],
+    quarantined: Sequence[Mapping[str, Any]],
+) -> str:
+    """The final validator prompt; `planned_elsewhere` is the rendered text of the later phases' tasks."""
+    return (
+        "THE PHASE'S GOAL, which is what you are judging against:\n"
+        f"{phase.get('goal')}\n\n"
+        "THE INITIATIVE'S GOAL, context only and not a checklist:\n"
+        f"{phase.get('initiative_goal') or ''}\n\n"
+        "PLANNED ELSEWHERE, later phases' work and not this phase's: a missing item owned by one of these is "
+        f"not a gap of this phase.\n{planned_elsewhere}\n\n"
+        f"Phase: {phase.get('id')}\nDate: {date}\n\n"
+        f"What now exists, per task: {[_task_view(t) for t in tasks]}\n"
+        f"Per-task verdicts from an independent chunk validator: {list(chunk_verdicts)}\n"
+        f"Quarantined tasks, with the diagnosis that put them there: {list(quarantined)}\n\n"
+        "Five individually-green tasks that do not add up is the failure you "
+        "exist to catch. Each one passed its own review; the phase can still be "
+        "unfinished, and nothing below you can see that.\n\n"
+        "A quarantined task is a fact, not an absence: say whether what it left "
+        "undone blocks the work that depends on this phase. Say plainly what is "
+        "missing, and do not treat 'every task finished' as the goal being met."
+    )
+
+
 def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     """Run the graph. It touches no filesystem itself; see `EvidenceReader`."""
     cartridge = require_cartridge(args)
@@ -546,24 +575,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
         schema=VALIDATE_PHASE_SCHEMA,
         context=context,
         source=source,
-        prompt=(
-            "THE PHASE'S GOAL, which is what you are judging against:\n"
-            f"{phase.get('goal')}\n\n"
-            "THE INITIATIVE'S GOAL, context only and not a checklist:\n"
-            f"{phase.get('initiative_goal') or ''}\n\n"
-            "PLANNED ELSEWHERE, later phases' work and not this phase's: a missing item owned by one of these is "
-            f"not a gap of this phase.\n{planned_elsewhere}\n\n"
-            f"Phase: {phase.get('id')}\nDate: {date}\n\n"
-            f"What now exists, per task: {[_task_view(t) for t in tasks]}\n"
-            f"Per-task verdicts from an independent chunk validator: {chunk_verdicts}\n"
-            f"Quarantined tasks, with the diagnosis that put them there: {quarantined}\n\n"
-            "Five individually-green tasks that do not add up is the failure you "
-            "exist to catch. Each one passed its own review; the phase can still be "
-            "unfinished, and nothing below you can see that.\n\n"
-            "A quarantined task is a fact, not an absence: say whether what it left "
-            "undone blocks the work that depends on this phase. Say plainly what is "
-            "missing, and do not treat 'every task finished' as the goal being met."
-        ),
+        prompt=phase_prompt(phase, date, tasks, planned_elsewhere, chunk_verdicts, quarantined),
     )
     if phase_stalled:
         # There is nothing narrower to fall back to for the phase verdict: a
