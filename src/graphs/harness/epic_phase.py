@@ -16,7 +16,7 @@ from core.manifest import append_ledger, build_manifest, gate_diff
 from core.phase_hold import phase_holds
 from graphs._contract import proposal
 from graphs.delivery.repo_layout import repo_key
-from harness import rescue_select
+from harness import rescue_select, review_loop, store_phases
 from harness.artifacts import scrub, tail_secrets
 from harness.base_check import stale_base_stop
 from harness.base_sync import fetch_origin, merge_in
@@ -149,6 +149,7 @@ from harness.gate import apply_arm_for, gate
 from harness.handoff import plan_context
 from harness.invoke import Invocation, invoke_graphs
 from harness.resume import load_result, reusable
+from harness.rulings import is_revision_phase, phase_rulings
 from harness.stale_base import (
     failing_check_reason,
     is_patch_empty,
@@ -1158,6 +1159,18 @@ def run_phase_tasks(
             "skipped": f"phase not finished: {len(open_ids)} open task(s): {', '.join(open_ids)}",
         }
     elif validated and results:
+        # The initiative's review rounds are read for a revision phase only; any other phase reads no extra row.
+        rounds = (
+            [
+                {"round": r.number, "revision": r.revision}
+                for r in review_loop.episode(
+                    review_loop.rounds_of(store_phases.review_rounds(ctx.store.conn, ctx.initiative_id, ""))
+                )
+            ]
+            if ctx.store is not None and is_revision_phase(phase)
+            else []
+        )
+        rulings = phase_rulings(phase, rounds, [by_id.get(task) or {} for task in surviving] + list(earlier))
         phase_state = {
             "phase": {"id": phase, "goal": phase_goal(initiative, phase)},
             "tasks": [
@@ -1202,6 +1215,7 @@ def run_phase_tasks(
                 for item in earlier
             ],
             "quarantined": [{"id": q["id"], "reason": q["reason"]} for q in quarantined],
+            **({"rulings": rulings} if rulings else {}),
         }
         validations, _, failures = invoke_graphs(
             [

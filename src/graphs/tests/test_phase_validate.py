@@ -777,3 +777,32 @@ def test_the_default_source_passes_no_decision(cart) -> None:
     runner = _decided(cart, {"validate_chunk": CHUNK_OK, "validate_phase": PHASE_MET})
     assert len(runner.calls) == 3
     assert all(c["router_decision"] is None for c in runner.calls)
+
+
+RULINGS = "\n".join(
+    [
+        "RULINGS ALREADY MADE, which this review must keep:",
+        "round 1 removed: b.py: the retry shim",
+        "Operator ruling: keep the shim removed.",
+        "",
+        "The rule: an edit an earlier ruling ordered is not reversed.",
+    ]
+)
+
+
+def test_a_revision_phase_state_puts_its_rulings_in_the_phase_and_every_chunk_prompt(cart) -> None:
+    _, runner = run(cart, state={**PHASE_STATE, "phase": {"id": "revise-1", "goal": "g"}, "rulings": RULINGS})
+    prompts = [c["prompt"] for c in runner.calls]
+    assert len(prompts) == 3
+    for prompt in prompts:
+        assert "round 1 removed: b.py: the retry shim" in prompt
+        assert "Operator ruling: keep the shim removed." in prompt
+        assert prompt.endswith(RULINGS)
+
+
+def test_a_phase_state_without_rulings_gives_the_prompts_it_always_did(cart) -> None:
+    _, plain = run(cart)
+    _, blank = run(cart, state={**PHASE_STATE, "rulings": ""})
+    assert [c["prompt"] for c in blank.calls] == [c["prompt"] for c in plain.calls]
+    assert all("RULINGS ALREADY MADE" not in c["prompt"] for c in plain.calls)
+    assert plain.calls[-1]["prompt"].endswith("as the goal being met.")

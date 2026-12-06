@@ -399,6 +399,9 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
         key=lambda t: str(t.get("id")),
     )
     quarantined = [dict(q) for q in phase_state.get("quarantined") or []]
+    # A revision phase's rulings, built by `harness/rulings.py`. Absent for any other phase, whose prompts stay as they were.
+    rulings = str(phase_state.get("rulings") or "")
+    ruled = f"\n\n{rulings}" if rulings else ""
 
     # Per task, and only where the role is bound. An unbound `validate_chunk`
     # leaves this list empty rather than fabricating an opinion per task.
@@ -427,6 +430,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
                 "path must be exactly a repository-relative file path as it "
                 "would appear in `git ls-files`, and the reason belongs in "
                 "why, never in path."
+                f"{ruled}"
             )
             raw_verdict, stalled = _verdict(
                 runner,
@@ -551,6 +555,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
             "A quarantined task is a fact, not an absence: say whether what it left "
             "undone blocks the work that depends on this phase. Say plainly what is "
             "missing, and do not treat 'every task finished' as the goal being met."
+            f"{ruled}"
         ),
     )
     if phase_stalled:
