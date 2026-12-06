@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
 
 from agent_tools import tmpdir_check
 from agent_tools.tmpdir_check import UnitTmpdir
@@ -116,12 +121,18 @@ def test_a_running_process_started_with_another_tmpdir_warns_until_it_restarts()
     assert "warn" not in same
 
 
-def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one():
-    from pathlib import Path
-
-    proc = Path("/proc/self/environ")
-    if proc.exists():  # Linux only; macOS lane hosts have no /proc, and the cases below are pure
-        assert tmpdir_check.environ_tmpdir(proc.read_bytes()) == os.environ.get("TMPDIR", "/tmp")
+def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one(tmp_path):
+    known = str(tmp_path / "scratch")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"], env={**os.environ, "TMPDIR": known})
+    try:
+        try:
+            raw = Path(f"/proc/{child.pid}/environ").read_bytes()
+        except OSError:  # macOS lane hosts have no /proc, and the cases below are pure
+            pytest.skip("a child's environ file is not readable here")
+        assert tmpdir_check.environ_tmpdir(raw) == known
+    finally:
+        child.terminate()
+        child.wait()
     assert tmpdir_check.environ_tmpdir(b"A=1\0TMPDIR=/var/tmp/x\0B=2\0") == "/var/tmp/x"
     assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
 
