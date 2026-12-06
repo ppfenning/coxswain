@@ -233,6 +233,12 @@ def _critique(
     return "\n".join(lines)
 
 
+def _rulings_section(rulings: str | None) -> str:
+    """The rulings block as a prompt section ending in a blank line; empty when there is none."""
+    text = (rulings or "").strip()
+    return f"Rulings from earlier rounds:\n{text}\n\n" if text else ""
+
+
 def _handoff(
     runner: NodeRunner,
     *,

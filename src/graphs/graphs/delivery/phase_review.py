@@ -98,6 +98,8 @@ def _ticket(args: Mapping[str, Any]) -> str:
         f"THE {subject.upper()}'S GOAL, which is what you are judging against:\n{args.get('goal') or ''}",
         *([f"Its tasks: {', '.join(str(t) for t in args.get('tasks') or [])}"] if args.get("tasks") else []),
         *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}{ordered}"] if asked else []),
+        *([f"Rulings that stand, from the initiative's review rounds and the operator:\n{args['rulings_block']}"]
+          if str(args.get("rulings_block") or "").strip() else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,
     ])
 

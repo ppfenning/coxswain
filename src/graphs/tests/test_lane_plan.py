@@ -139,6 +139,20 @@ def test_a_stored_round_s_revision_reaches_the_next_round_s_prompt_as_what_it_or
     assert "round 1 ordered: lib/copy.py: drop the copy [no fat]" in prompt and OVERRULE_RULE in prompt
 
 
+def test_a_revise_phase_s_first_review_round_is_given_the_rulings_block_with_the_rule():
+    from graphs.delivery.phase_review import _ticket
+    from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling, prior_rulings_block
+
+    block = prior_rulings_block((Ruling(7, ("drop the refund",)),), ("Operator ruling: keep main's fixture",))
+    claim = phase_lane.LaneClaim("ship", "revise-8", "w1", 3)
+    args = phase_lane.review_args("ship.revise-8-1", "2026-11-20", {"team": "t"}, claim, 1, "Revise.", ["t1: Add t1"],
+                                  "diff", {"verdict": "passed"}, (), block)
+    prompt = _ticket(args)
+    assert "round 7 ordered: drop the refund\nOperator ruling: keep main's fixture\n" + OVERRULE_RULE in prompt
+    assert "rulings_block" not in phase_lane.review_args("r", "d", {}, claim, 1, "g", [], "", {}, ())
+    assert "Rulings that stand" not in _ticket(phase_lane.review_args("r", "d", {}, claim, 1, "g", [], "", {}, ()))
+
+
 def test_a_push_that_did_not_land_is_reconciled_and_only_a_lost_claim_stops_the_lane():
     move = lane_rollup.next_move
     assert move(False, "o", "ours", "tip", False, 1) == "lost"
