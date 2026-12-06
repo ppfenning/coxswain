@@ -462,6 +462,7 @@ def test_a_gate_failure_files_its_task_and_pushes_no_conflict_base(world: World)
     [(_, phase, title, body)] = world.rectified
     assert phase == "integrate" and title == "Integrate with main: the gate checks fail" and "test_y FAILED" in body
     assert ("push", "epic/i/integrate") not in world.forge.calls
+    assert world.notes == [], "a clean bring-up tells the chair nothing"
 
 
 def test_a_gate_failure_files_its_task_even_when_the_integrate_branch_cannot_be_brought_up(world: World) -> None:
@@ -474,6 +475,8 @@ def test_a_gate_failure_files_its_task_even_when_the_integrate_branch_cannot_be_
     [(_, phase, title, _body)] = world.rectified
     assert phase == "integrate" and title == "Integrate with main: the gate checks fail"
     assert ("push", "epic/i/integrate") not in world.forge.calls
+    [(topic, payload)] = world.notes
+    assert topic == "needs_chair" and payload["reason"].startswith("epic/i/integrate could not be brought up"), world.notes
 
 
 MARKED = "<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> main\n"
@@ -504,6 +507,23 @@ def test_an_integrate_build_that_resolves_its_conflict_is_merged_by_the_lander(w
     _integrate_world(world, "mine\ntheirs\n")
     lander.run_once(world.ports)
     assert run(world.repo, "show", "main:shared.txt") == "mine\ntheirs", "its one phase merged and the initiative landed"
+
+
+def test_an_integrate_build_that_resolves_its_conflict_is_still_held_when_the_gate_checks_fail(world: World) -> None:
+    _integrate_world(world, "mine\ntheirs\n")
+    world.check_result.update(dict.fromkeys(("level", lander.PHASE_GATE), (False, "tests/test_x.py::test_y FAILED")))
+    before = run(world.repo, "rev-parse", "init/i")
+    outcomes = lander.run_once(world.ports)
+    assert run(world.repo, "rev-parse", "init/i") == before, "the initiative branch did not move"
+    assert any("test_y FAILED" in o.detail for o in outcomes), outcomes
+
+
+def test_an_integrate_build_that_deleted_only_the_separator_is_held_and_names_the_lines(world: World) -> None:
+    _integrate_world(world, "<<<<<<< ours\nmine\ntheirs\n>>>>>>> main\n")
+    before = run(world.repo, "rev-parse", "init/i")
+    outcomes = lander.run_once(world.ports)
+    assert run(world.repo, "rev-parse", "init/i") == before, "the initiative branch did not move"
+    assert any("shared.txt lines 1-4" in o.detail for o in outcomes), outcomes
 
 
 def _aim_shape() -> list[dict]:

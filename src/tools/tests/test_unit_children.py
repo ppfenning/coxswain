@@ -79,10 +79,6 @@ def test_a_child_that_ignores_sigterm_is_killed_after_the_grace():
         assert stubborn.stdout is not None and stubborn.stdout.readline().strip() == "ready"
         me = os.getpid()
         unit_children.stop_children(grace=0.5, ps=lambda: f"{stubborn.pid} {me} {stubborn.pid}\n", leader=lambda: True)
-        end = time.monotonic() + 5.0  # a loaded machine can take longer than the reap window to deliver the kill
-        while not _gone(stubborn.pid) and time.monotonic() < end:
-            stubborn.poll()
-            time.sleep(0.05)
         assert _gone(stubborn.pid)
     finally:
         stubborn.kill()

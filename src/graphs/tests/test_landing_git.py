@@ -235,13 +235,30 @@ def test_conflict_hunks_of_two_blocks_are_ordered_by_line():
     assert lg.conflict_hunks(text) == [(1, 5), (8, 10)]
 
 
-def test_conflict_hunks_of_an_unterminated_block_is_empty():
-    assert lg.conflict_hunks("\n".join(["x", OPEN, "a", MID, "b", "y"])) == []
-    assert lg.conflict_hunks("\n".join([OPEN, "a", "b", CLOSE])) == []
+PARTIAL = {
+    "closer deleted": (["x", OPEN, "a", MID, "b", "y"], [(2, 4)]),
+    "separator deleted": ([OPEN, "a", "b", CLOSE], [(1, 4)]),
+    "opener deleted": (["x", "a", MID, "b", CLOSE, "y"], [(3, 5)]),
+    "opener alone": (["x", OPEN, "a"], [(2, 2)]),
+    "closer alone": (["x", "a", CLOSE], [(3, 3)]),
+}
+
+
+@pytest.mark.parametrize("name", PARTIAL)
+def test_conflict_hunks_of_a_block_missing_a_marker_line_still_names_it(name):
+    lines, hunks = PARTIAL[name]
+    assert lg.conflict_hunks("\n".join(lines) + "\n") == hunks
+    assert lg.marked("\n".join(lines) + "\n"), "`marked` and `conflict_hunks` agree on what a marker is"
+
+
+def test_conflict_hunks_of_an_unterminated_block_ends_where_the_next_block_begins():
+    assert lg.conflict_hunks("\n".join([OPEN, "a", MID, "b", "b", OPEN, "c", MID, "d", CLOSE])) == [(1, 3), (6, 10)]
 
 
 def test_conflict_hunks_of_clean_text_is_empty():
-    assert lg.conflict_hunks("one\n" + "=" * 7 + "\ntwo\n") == []
+    underlined = "one\n" + "=" * 7 + "\ntwo\n"
+    assert lg.conflict_hunks(underlined) == [] and not lg.marked(underlined)
+    assert not lg.marked("a <<<<<<< in the middle\n")
 
 
 def test_marker_reason_names_each_file_and_every_range():
