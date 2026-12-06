@@ -36,7 +36,7 @@ from graphs._contract import require, require_cartridge, review_tier
 from graphs._spec import GraphSpec, Need
 from graphs.delivery.lifecycle_patch import _change_facts, _file_chunks, patch_parses
 from graphs.delivery.lifecycle_review import _NodeFailure, _review_round
-from graphs.delivery.prior_rulings import Ruling, prior_rulings_block
+from graphs.delivery.prior_rulings import Ruling, prior_rulings_block, ruling_lines
 from runner.protocol import NodeRunner
 
 __all__ = ["GRAPH_NAME", "SPEC", "run"]
@@ -89,10 +89,11 @@ def _ticket(args: Mapping[str, Any]) -> str:
     previous = [p for p in args.get("previous") or [] if isinstance(p, Mapping)]
     asked = "".join(f"\nRound {p.get('round')} said {p.get('verdict')}: {p.get('reason')}" for p in previous)
     rulings = tuple(Ruling(int(p.get("round") or 0), tuple(str(e) for e in p["ordered"])) for p in previous if p.get("ordered"))
-    ordered = f"\n{prior_rulings_block(rulings)}" if rulings else ""
+    block = str(args.get("rulings") or "")  # built by `harness/rulings.py`; absent when there is none; it ends with the rule
+    held = "\n".join(ruling_lines(rulings)) if block else prior_rulings_block(rulings)
+    ordered = f"\n{held}" if rulings else ""
     whole = args.get("scope") == "initiative"
     subject = "initiative" if whole else "phase"
-    block = str(args.get("rulings") or "")  # built by `harness/rulings.py`; absent when there is none
     return "\n".join([
         (f"Initiative {args.get('initiative') or ''} as a whole, review round {args.get('round') or 1}." if whole else
          f"Phase {args['phase']} of initiative {args.get('initiative') or ''}, review round {args.get('round') or 1}."),

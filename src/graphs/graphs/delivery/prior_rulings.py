@@ -22,10 +22,12 @@ class Ruling(NamedTuple):
     edits: tuple[str, ...]
 
 
+def ruling_lines(rulings: Sequence[Ruling]) -> list[str]:
+    """One line per earlier round that ordered edits: `round 2 ordered: a; b`."""
+    return [f"round {r.attempt} ordered: {'; '.join(r.edits)}" for r in rulings if r.edits]
+
+
 def prior_rulings_block(rulings: Sequence[Ruling]) -> str:
-    """One line per earlier round that ordered edits, then the rule that keeps them standing; empty for none."""
-    held = [r for r in rulings if r.edits]
-    if not held:
-        return ""
-    lines = [f"round {r.attempt} ordered: {'; '.join(r.edits)}" for r in held]
-    return "\n".join([*lines, OVERRULE_RULE])
+    """The round lines, then the rule that keeps them standing; empty for none."""
+    lines = ruling_lines(rulings)
+    return "\n".join([*lines, OVERRULE_RULE]) if lines else ""

@@ -132,7 +132,7 @@ from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_types import as_list
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
-from harness.rulings import is_revision_phase, review_rulings
+from harness.rulings import review_rulings
 from harness.store_dialect import Connection, JsonObject, StoreDeadline, open_within
 from harness.store_steps import phase_review_rows, round_row, step_key, step_row, steps_of_result, with_checks
 from harness.store_types import StepRow
@@ -260,12 +260,18 @@ def rulings_for(conn: Connection, claim: LaneClaim, items: Mapping[str, Mapping[
     stored rounds, read here under the initiative's own phase ''; for any review the operator rulings in the items' notes.
     Empty for an ordinary phase with none."""
     whole = claim.phase == initiative_review.QUEUE_PHASE
-    # Only to skip the store read for any other phase: `review_rulings` guards the block itself.
     rounds = [
         {"round": r.number, "revision": r.revision}
         for r in review_loop.episode(review_loop.rounds_of(store_phases.review_rounds(conn, claim.initiative, "")))
-    ] if is_revision_phase(claim.phase) else []
+    ]
     return review_rulings(claim.phase, whole, rounds, items.values())
+
+
+def initiative_tasks(items: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Pure. Every task of the initiative that has a phase and is not dropped, by id: the initiative review's tasks, and
+    the notes a revision phase's review reads the operator's rulings from (the task being reworked is in another phase)."""
+    return sorted((i for i in items if str(i.get("phase") or "") and str(i.get("state") or "") != "dropped"),
+                  key=lambda i: str(i["id"]))
 
 
 def missing_rollups(done: Mapping[str, str], stored: Sequence[Mapping[str, object]], phase: str) -> dict[str, str]:
@@ -469,6 +475,9 @@ class Lane:
     # The phase its phase-level rows and review rounds are written under: the claim's, except the initiative review's,
     # which are the initiative's own (`initiative_review.rounds_phase`: phase '').
     rows_phase: str | None = None
+    # Every task of the initiative (`initiative_tasks`), where `items` holds only the phase's own: a revision phase's
+    # review reads the operator's rulings from the notes of the tasks it reworks. Empty where `items` is already that.
+    initiative_items: Mapping[str, Mapping[str, Any]] = field(default_factory=dict[str, Mapping[str, Any]])
 
     @property
     def scope(self) -> str:
@@ -962,7 +971,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
     with lane.store_lock:
-        rulings = rulings_for(lane.conn, c, lane.items)
+        rulings = rulings_for(lane.conn, c, lane.initiative_items or lane.items)
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
                        _smoke_at(lane, tip, number), held, rulings)
     try:
@@ -1177,8 +1186,7 @@ def _run_initiative(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, 
         log(f"lane: no parent to review {branch} against: {found}")
         return EXIT_FAILED
     budget = row.get("budget_usd")
-    tasks = sorted((i for i in items if str(i.get("phase") or "") and str(i.get("state") or "") != "dropped"),
-                   key=lambda i: str(i["id"]))
+    tasks = initiative_tasks(items)
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, found[1], {str(t["id"]): t for t in tasks}, log,
                 open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
                 rows_phase=initiative_review.rounds_phase(claim.phase))
@@ -1461,7 +1469,8 @@ def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequ
         log(f"lane: {sha[:12]} on {branch} is not a task commit of {claim.initiative}/{claim.phase}; ignored")
     budget = row.get("budget_usd")
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, base_sha, {str(t["id"]): t for t in tasks}, log,
-                open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0)
+                open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
+                initiative_items={str(t["id"]): t for t in initiative_tasks(items)})
     try:
         _origin_progress(lane, tip)
         order = [str(t["id"]) for t in tasks]

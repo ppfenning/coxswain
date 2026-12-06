@@ -318,13 +318,14 @@ def _args(claim, block):
 
 def test_a_revise_lane_s_review_args_carry_the_stored_initiative_round_and_the_revise_item_s_operator_ruling(stored):
     conn, items = stored
-    # `_run` gives a lane the tasks of its own phase: a revise-1 lane holds rev-1 and never t1, so the note sits on rev-1.
-    held = {str(t["id"]): t for t in phase_lane.phase_tasks(items, "revise-1")}
-    assert list(held) == ["rev-1"]
+    # `_run` gives a lane the tasks of its own phase (`items`: rev-1 only) and every task of the initiative
+    # (`initiative_items`: t1 too), and `_review` reads the rulings from the latter, so t1's note reaches the review.
+    assert [str(t["id"]) for t in phase_lane.phase_tasks(items, "revise-1")] == ["rev-1"]
+    held = {str(t["id"]): t for t in phase_lane.initiative_tasks(items)}
     claim = phase_lane.LaneClaim("ship", "revise-1", "w1", 1)
     args = _args(claim, phase_lane.rulings_for(conn, claim, held))
-    assert f"round 1 ordered: {EDIT}" in args["rulings"] and RULING in args["rulings"].splitlines()
-    assert P1_RULING not in args["rulings"] and "scope" not in args
+    assert f"round 1 ordered: {EDIT}" in args["rulings"]
+    assert {RULING, P1_RULING} <= set(args["rulings"].splitlines()) and "scope" not in args
     p1 = phase_lane.LaneClaim("ship", "p1", "w1", 1)  # an ordinary phase reads nothing
     p1_held = {str(t["id"]): t for t in phase_lane.phase_tasks(items, "p1")}
     assert phase_lane.rulings_for(conn, p1, p1_held) == "" and "rulings" not in _args(p1, "")
@@ -333,7 +334,7 @@ def test_a_revise_lane_s_review_args_carry_the_stored_initiative_round_and_the_r
 def test_the_initiative_review_s_args_carry_the_stored_operator_rulings_and_no_round_line(stored):
     conn, items = stored
     # `_run_initiative` gives the lane every task that has a phase and is not dropped.
-    held = {str(t["id"]): t for t in items if t["phase"] and t["state"] != "dropped"}
+    held = {str(t["id"]): t for t in phase_lane.initiative_tasks(items)}
     claim = phase_lane.LaneClaim("ship", initiative_review.QUEUE_PHASE, "w1", 1)
     args = _args(claim, phase_lane.rulings_for(conn, claim, held))
     assert args["scope"] == "initiative"
