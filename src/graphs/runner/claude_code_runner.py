@@ -132,6 +132,35 @@ _PATCH_ROLES = frozenset({"build"})
 # Roles that judge a builder's evidence and so must know which commands it could run.
 _REVIEW_ROLES = frozenset({"review_charter", "review_adversary", "arbitrate", "evidence_verify", "handoff"})
 
+# The builder's own words ride on the patch_empty failure, and the failure text becomes the task's
+# quarantine reason. harness/cause_rule.py scans that whole reason for these strings and
+# harness/stale_base.py `is_patch_empty` refuses `patch_outside_scratch`, so the excerpt stops at the
+# first one. Copied by hand from those two modules: the runner imports nothing from the harness.
+# tests/test_excerpt_markers.py asserts this tuple equals the classifier's markers, so the copy cannot drift.
+_EXCERPT_LIMIT = 300
+_EXCERPT_CUT_MARKERS: tuple[str, ...] = (
+    "error_max_budget_usd",
+    "error_max_turns",
+    "reached maximum budget",
+    "you've hit your session limit",
+    "usage limit",
+    "failed to authenticate",
+    "oauth session expired",
+    "not logged in",
+    "invalid api key",
+    "authentication_error",
+    "failed to refresh oauth token",
+    "patch_outside_scratch",
+)
+_EXCERPT_CUT = re.compile("|".join(re.escape(marker) for marker in _EXCERPT_CUT_MARKERS), re.IGNORECASE)
+
+
+def builder_reason_excerpt(text: str) -> str:
+    """Whitespace collapsed, cut before the first classifier marker, at most `_EXCERPT_LIMIT` characters."""
+    collapsed = " ".join(text.split())
+    found = _EXCERPT_CUT.search(collapsed)
+    return (collapsed[: found.start()] if found else collapsed).strip()[:_EXCERPT_LIMIT].rstrip()
+
 
 def _gate_checks_paragraph(task: list[str], gates: dict[str, list[str]]) -> str:
     """The reviewers' paragraph naming each check under its gate: task, level, ticket.
@@ -1440,6 +1469,9 @@ class ClaudeCodeRunner:
                     else "the scratch tree has no changes to show for it"
                 )
                 message = f"node '{role}' {reason}: {what}"
+                if reason == "patch_empty":
+                    said = builder_reason_excerpt(str(payload.get("result") or "") or str(data.get("summary") or ""))
+                    message = f"{message}; the builder said: {said}" if said else message
                 self._append_call_ledger(call, ok=False, error=message)
                 raise RunnerError(message)
             data = {**data, "patch": patch}

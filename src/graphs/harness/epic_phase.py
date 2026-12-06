@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -150,7 +150,8 @@ from harness.resume import load_result, reusable
 from harness.stale_base import is_patch_empty, stale_base_reason, wrong_repository, wrong_repository_reason
 from harness.store_steps import with_checks
 from harness.surface_heal import malformed_surfaces, notes_out_of_surfaces
-from harness.ticket_check import check_ticket, ticket_lookups
+from harness.ticket_check import LookupUnavailable, check_ticket, ticket_lookups
+from harness.ticket_needs import missing_dependencies
 from harness.worktree import registry_lock
 
 
@@ -170,6 +171,36 @@ class _TaskExtras(TypedDict, total=False):
 def _attempts(task: Mapping[str, object]) -> list[Mapping[str, object]]:
     """The task's attempts, each as a mapping."""
     return [as_mapping(a) for a in as_list(task.get("attempts"))]
+
+
+def missing_by_task(
+    ctx: Ctx, worktree: Path, tasks: Sequence[Mapping[str, object]], phase: str = ""
+) -> dict[str, list[str]]:
+    """Edge. Task id to the earlier-phase dependencies its ticket names that the phase worktree's head lacks.
+
+    Empty when the head or its tree cannot be read, or a lookup raises: an unreadable tree never refuses a task.
+    `phase` is the tasks' own phase; its tag (`p2`) in a ticket is not read as naming an earlier phase.
+    """
+    head = git_stdout("-C", str(worktree), "rev-parse", "--verify", "HEAD^{commit}")
+    listing = git_stdout("-C", str(worktree), "ls-files", "-z") if head else None
+    if not head or listing is None:
+        epic_log.warning("needs check skipped, tasks build unchanged: phase head or its tree not readable at %s", worktree)
+        return {}
+    # Not the lookups run_phase_tasks built for check_ticket: those read the default branch, and this reads the phase
+    # head, which is where an earlier phase's work lives.
+    defined, search = ticket_lookups(str(ctx.repo), head.strip(), git_stdout)
+    paths = frozenset(p for p in listing.split("\0") if p)
+    own = phase.partition("-")[0]
+
+    def mentioned(name: str) -> tuple[str, ...]:
+        return tuple(sorted({hit[0] for hit in search(name)}))
+
+    try:
+        found = {str(t["id"]): missing_dependencies(t, paths, defined, mentioned, own) for t in tasks}
+    except LookupUnavailable as exc:
+        epic_log.warning("needs check skipped, tasks build unchanged: %s", exc)
+        return {}
+    return {task_id: findings for task_id, findings in found.items() if findings}
 
 
 def over_build_cap(budget: float, cap: object) -> bool:
@@ -789,7 +820,7 @@ def run_phase_tasks(
         label = "ticket check" if checked != prepared else "surfaces"
         extra = f", {len(corrections)} correction(s)" if corrections else ""
         print(f"  {label}: {task_id} healed ({', '.join(changed) or 'surfaces unchanged'}){extra}")
-    runnable = [healed_by_id.get(str(t["id"]), t) for t in within_budget if str(t["id"]) not in refused_ids]
+    candidates = [healed_by_id.get(str(t["id"]), t) for t in within_budget if str(t["id"]) not in refused_ids]
 
     # A task the driver quarantined before carries its reasons — and, when one
     # was saved, its last patch — into the ticket body, so the planner and the
@@ -801,16 +832,16 @@ def run_phase_tasks(
             if isinstance(patch := as_mapping(as_mapping(load_result(ctx.runs_dir, str(_attempts(task)[-1]["run"]), phase, str(task["id"]))).get("build")).get("patch"), str) and patch
             else record_patches.get(str(task["id"]))
         )
-        for task in runnable
+        for task in candidates
         if task.get("attempts")
     }
 
     # The phase worktree is shared by the phase's tasks, so the base is checked once, before any build. A base
     # missing merged work is rebuilt by merging that work in; one that cannot be rebuilt stops the phase. No
     # task is quarantined and no attempt is recorded: the tasks stay ready for the next launch.
-    if runnable:
+    if candidates:
         worktree = ctx.phase_worktree(phase)
-        expected = base_expected(ctx, phase, parents, items, runnable)
+        expected = base_expected(ctx, phase, parents, items, candidates)
         missing = base_gaps(worktree, expected)
         if missing:
             fetch_origin(ctx.repo)
@@ -829,6 +860,21 @@ def run_phase_tasks(
                 return record
             record["base_rebuilt"] = sorted({g.task for g in missing})
             print(f"  base check: {phase} base rebuilt with {', '.join(record['base_rebuilt'])}")
+
+    # A ticket that says an earlier phase left a function or file on the base is checked against the phase base itself,
+    # after the rebuild above. A build on a base without it ends patch_empty and spends every attempt, so the task is
+    # refused plainly, like a malformed surface: no model call and no attempt.
+    lacking = missing_by_task(ctx, ctx.phase_worktree(phase), candidates, phase) if candidates else {}
+    for task_id, findings in lacking.items():
+        quarantined.append({
+            "id": task_id, "phase": phase, "grain": "task", "kind": "no_work",
+            "reason": f"missing dependency: {'; '.join(findings)}",
+        })
+        record_task_cause(ctx, phase, task_id, "ticket", "rule: a dependency the ticket names is not on the phase base")
+        quarantine_row(ctx, phase, task_id)
+        print(f"  needs: {task_id} refused (missing dependency: {'; '.join(findings)})")
+    refused_ids |= set(lacking)
+    runnable = [t for t in candidates if str(t["id"]) not in refused_ids]
 
     # A rebuild works from what the task already built. The last attempt is put back, in full, in a tree of its own;
     # the builder reads that tree and returns only the change; the two are composed below into the one patch that is
