@@ -37,13 +37,30 @@ def test_a_process_that_is_not_a_session_leader_stops_nothing():
     assert unit_children.stop_children(ps=lambda: f"9999 {os.getpid()} 9999\n", leader=lambda: False) == ()
 
 
-def _gone(pid: int) -> bool:
-    """`stop_children` reaps a direct child it stopped, so `Popen.wait` can no longer read its status: ask the kernel."""
+def _reaped_or_absent(pid: int) -> bool:
+    """A killed child nobody reaped still answers `kill(pid, 0)` on macOS, so reap it before judging the pid gone."""
+    try:
+        done, _ = os.waitpid(pid, os.WNOHANG)
+    except ChildProcessError:  # already reaped (`stop_children` does), or not our child
+        done = 0
+    if done == pid:
+        return True
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return True
     return False
+
+
+def _gone(pid: int, timeout: float = 10.0, interval: float = 0.02) -> bool:
+    """Edge. Wait up to `timeout` seconds, bounded, for `pid` to be gone; a loaded xdist worker needs several."""
+    deadline = time.monotonic() + timeout
+    while True:
+        if _reaped_or_absent(pid):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(interval)
 
 
 def _sleeper() -> subprocess.Popen:
@@ -77,6 +94,7 @@ def test_a_child_that_ignores_sigterm_is_killed_after_the_grace():
     )
     try:
         assert stubborn.stdout is not None and stubborn.stdout.readline().strip() == "ready"
+        assert not _gone(stubborn.pid, timeout=0.1)  # it ignores SIGTERM and nothing has stopped it yet
         me = os.getpid()
         unit_children.stop_children(grace=0.5, ps=lambda: f"{stubborn.pid} {me} {stubborn.pid}\n", leader=lambda: True)
         assert _gone(stubborn.pid)

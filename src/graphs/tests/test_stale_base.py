@@ -1,7 +1,11 @@
 from harness.stale_base import (
     WRONG_REPOSITORY_PREFIX,
+    failing_check_reason,
     is_patch_empty,
     missing_paths,
+    no_verify_reason,
+    settle_verdict,
+    settled_reason,
     stale_base_reason,
     ticket_paths,
     wrong_repository,
@@ -82,3 +86,46 @@ def test_the_wrong_repository_reason_names_the_paths_and_the_repository():
         "wrong repository: t1 names src/ui/a.rs, src/ui/b.rs, which belong to coxswain-dash, not this repository"
     )
     assert reason.startswith(WRONG_REPOSITORY_PREFIX)
+
+
+_PASS = [{"name": "verify-1", "passed": True}, {"name": "verify-2", "passed": True}]
+
+
+def test_passing_rows_are_satisfied():
+    assert settle_verdict(_PASS) is True
+
+
+def test_a_failing_row_is_failed():
+    rows = [_PASS[0], {"name": "verify-2", "passed": False}, {"name": "verify-3", "passed": False}]
+    assert settle_verdict(rows) is False
+
+
+def test_no_check_rows_is_failed():
+    assert settle_verdict([]) is False
+
+
+def test_no_verify_reason_names_the_task_the_missing_verify_and_the_failure():
+    reason = no_verify_reason("t1", "node 'build' failed: patch_empty")
+    assert reason == (
+        "empty build: t1: the build produced no change and the task has no verify command "
+        "(node 'build' failed: patch_empty)"
+    )
+
+
+def test_settled_reason_names_the_task_and_the_passing_checks():
+    assert settled_reason("t1-probe", _PASS) == (
+        "t1-probe: the build produced no change and its checks pass: verify-1, verify-2"
+    )
+
+
+def test_failing_check_reason_with_no_feedback_still_names_the_empty_result_not_patch_empty():
+    reason = failing_check_reason("t1", "")
+    assert reason.endswith("the check fails on the branch as it stands:\nno check produced a result")
+    assert "patch_empty" not in reason
+
+
+def test_failing_check_reason_carries_the_prefix_the_task_and_the_feedback():
+    assert failing_check_reason("t1", "verify-1: pytest -q\nexit 1\n1 failed") == (
+        "empty build: t1: the build produced no change and the check fails on the branch as it stands:\n"
+        "verify-1: pytest -q\nexit 1\n1 failed"
+    )

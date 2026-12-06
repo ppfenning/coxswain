@@ -149,6 +149,9 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     only while it is still lapsed, so a worker that claims meanwhile is never touched. `tell_gave_up` marks told the
     lost-lane refund tag of a ready row whose episode spent its refunds (`phase_pick.gave_up_alarm`): only while the
     row's reason is still the one the chair saw (`seen`), so a worker's claim or release meanwhile is never touched.
+    A `reopen` of the initiative review's row (`phase_pick.REVIEW_PHASE`) leaves it `waiting`, not ready, while a row of
+    its initiative holds it (`phase_pick.review_held`), a task with no queue row yet included; `release` makes a
+    `waiting` row ready once nothing does.
     Each is conditional on the state it moves from, so a repeat changes nothing."""
     p = conn.dialect.placeholder
     op, initiative, phase = change["op"], change["initiative"], change["phase"]
@@ -164,12 +167,18 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             (requires, change.get("band", 1), change.get("seq", 0), change.get("repo") or "", now, by, initiative, phase),
         ) == 1
     if op == "reopen":
+        held = phase_pick.review_held(
+            {"phase": phase, "initiative": initiative}, _siblings_of(conn, [str(initiative)]),
+            task_commits(conn, [str(initiative)]),
+        )
+        reopened = "waiting" if held else "ready"
+
         def reopen_from(state: str) -> bool:
             return conn.execute(
-                f"UPDATE phase_queue SET state = 'ready', outcome = '', reason = {p}, requires_json = {p}, band = {p}, "
+                f"UPDATE phase_queue SET state = {p}, outcome = '', reason = {p}, requires_json = {p}, band = {p}, "
                 f"seq = {p}, ready_at = {p}, attempts = 0, updated_at = {p}, updated_by = {p} "
                 f"WHERE initiative = {p} AND phase = {p} AND state = {p} AND claim_epoch = {p}",
-                (reason, requires, change.get("band", 1), change.get("seq", 0), now, now, by,
+                (reopened, reason, requires, change.get("band", 1), change.get("seq", 0), now, now, by,
                  initiative, phase, state, change.get("epoch", 0)),
             ) == 1
 
@@ -192,6 +201,12 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} AND state = 'finished' "
             f"AND outcome = 'revised' AND claim_epoch = {p}",
             (reason, now, now, by, initiative, phase, change.get("epoch", 0)),
+        ) == 1
+    if op == "release":
+        return conn.execute(
+            f"UPDATE phase_queue SET state = 'ready', reason = {p}, ready_at = {p}, updated_at = {p}, updated_by = {p} "
+            f"WHERE initiative = {p} AND phase = {p} AND state = 'waiting'",
+            (reason, now, now, by, initiative, phase),
         ) == 1
     if op == "withdraw":
         return conn.execute(
@@ -219,6 +234,19 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             (reason, now, by, initiative, phase, phase_pick.MAX_ATTEMPTS, now),
         ) == 1
     raise ValueError(f"unknown phase queue change {op!r}")
+
+
+def _siblings_of(conn: Connection, initiatives: Sequence[str]) -> list[Row]:
+    """Edge. Every row of `initiatives` but its initiative review's, for `phase_pick.review_held`."""
+    if not initiatives:
+        return []
+    p = conn.dialect.placeholder
+    marks = ", ".join(p for _ in initiatives)
+    found = conn.query_all(
+        f"SELECT {', '.join(PHASE_COLUMNS)} FROM phase_queue WHERE initiative IN ({marks}) AND phase <> {p}",
+        (*initiatives, phase_pick.REVIEW_PHASE),
+    )
+    return [_decode(PHASE_COLUMNS, r) for r in found]
 
 
 def _close_episode(conn: Connection, initiative: str, phase: str, reason: str, by: str, now: str) -> None:
@@ -310,7 +338,10 @@ def claim_next(conn: Connection, worker: str, capabilities: Sequence[str], free:
                 f"ORDER BY band, seq, initiative, phase LIMIT {phase_pick.CANDIDATES} OFFSET {offset}",
                 page_args,
             )
-            for chosen in phase_pick.choices([_decode(PHASE_COLUMNS, r) for r in page], capabilities, free, now):
+            rows = [_decode(PHASE_COLUMNS, r) for r in page]
+            reviews = sorted({str(r["initiative"]) for r in rows if r["phase"] == phase_pick.REVIEW_PHASE})
+            held_by = (_siblings_of(conn, reviews), task_commits(conn, reviews))
+            for chosen in phase_pick.choices(rows, capabilities, free, now, *held_by):
                 initiative, phase = str(chosen["initiative"]), str(chosen["phase"])
                 locked = conn.query_one(
                     f"SELECT initiative FROM phase_queue WHERE initiative = {p} AND phase = {p} AND {claimable_sql}"
