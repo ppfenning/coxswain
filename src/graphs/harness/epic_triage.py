@@ -14,7 +14,6 @@ from harness import rescue_select
 from harness.base_check import Expected, expected_merges, gaps
 from harness.base_sync import holds as base_holds
 from harness.cause_rule import TRANSIENT_AUTH
-from harness.checks import HARNESS_FAULT_PREFIX
 from harness.epic_batch import INTERRUPTED_KIND, quarantine_task
 from harness.epic_branches import ATTEMPT_CAP
 from harness.epic_context import Ctx, git_in
@@ -32,6 +31,7 @@ from harness.epic_records import (
     store_fresh,
 )
 from harness.epic_types import EpicItem, Quarantine, as_list, as_mapping
+from harness.fault_text import HARNESS_FAULT_PREFIX
 from harness.gate import apply_arm_for
 from harness.phase_remote import Kind, fetch_branch
 from harness.resume import write_atomic

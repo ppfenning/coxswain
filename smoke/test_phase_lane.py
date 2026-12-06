@@ -153,11 +153,16 @@ def _run_log(sandbox, run_id: str) -> str:
     return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
+# (task, needs) of the phase `lane_machine` files
+TASKS = (("t1", ""), ("t2", ""), ("t3", "[t1, t2]"))
+
+
 @pytest.fixture
-def lane_machine(launchable, repo) -> Iterator[tuple]:
-    """The launchable sandbox as one phase-model machine: the phase cartridge, the three tasks filed and queued by one
-    chair tick, `init/ship` on origin, and a scoped store role for this test's worker, dropped at the end. Yields
-    (sandbox, repo, worker name, the worker's environment, the sha `init/ship` started at)."""
+def lane_machine(request, launchable, repo) -> Iterator[tuple]:
+    """The launchable sandbox as one phase-model machine: the phase cartridge, the three tasks (or the (task, needs)
+    pairs an indirect parameter names) filed and queued by one chair tick, `init/ship` on origin, and a scoped store
+    role for this test's worker, dropped at the end. Yields six values: (sandbox, repo, worker name, the worker's
+    environment, the sha `init/ship` started at, the launchable)."""
     sandbox = launchable.sandbox
     marks = sandbox.home / "marks"
     marks.mkdir()
@@ -169,7 +174,7 @@ def lane_machine(launchable, repo) -> Iterator[tuple]:
     path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
     sandbox.write(f"work/{INITIATIVE}/initiative.md",
                   plan.work_item_text({"id": INITIATIVE, "title": "Ship", "repo": "~/src/app"}, "Ship three notes."))
-    for task, needs in (("t1", ""), ("t2", ""), ("t3", "[t1, t2]")):
+    for task, needs in getattr(request, "param", TASKS):
         fields = {"id": task, "title": f"Add note {task}", "state": "ready", "phase": PHASE, "repo": "app",
                   **({"needs": needs} if needs else {})}
         sandbox.write(f"work/{INITIATIVE}/{PHASE}/{task}.md", plan.work_item_text(fields, f"Add notes/{task}.txt."))

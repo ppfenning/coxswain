@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 from harness import bounded_proc
-from harness.checks import HARNESS_FAULT_PREFIX, all_passed, quarantine_reason, run_checks
+from harness.checks import all_passed, quarantine_reason, run_checks
+from harness.fault_text import HARNESS_FAULT_PREFIX
 from harness.worktree import registry_lock
 
 __all__ = ["evidence_rows", "verify_patch"]

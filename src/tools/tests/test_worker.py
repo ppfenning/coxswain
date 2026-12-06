@@ -339,6 +339,19 @@ def test_a_task_with_no_failed_step_row_falls_back_to_its_attempt_and_a_harness_
     assert f"tasks not rolled up: t2 ({reason})" in verdict.reason
 
 
+def test_the_tasks_waiting_on_a_harness_faulted_task_are_read_from_their_needs_and_only_they_waive_the_refund():
+    rows = [{"kind": "task", "task_id": "t1", "phase": "p1", "state": "ready"},
+            {"kind": "task", "task_id": "t2", "phase": "p1", "state": "ready", "needs": ["t1"]},
+            {"kind": "task", "task_id": "t3", "phase": "p1", "state": "ready"}]
+    ran = [{"task_id": "t1", "kind": "checks", "ok": 0, "verdict": "failed",
+            "result_json": {"error": "harness fault: check 'x' timed out after 2s"}}]
+    facts = worker.lane_facts(rows, [{"phase": "p1", "task_id": "t3"}], "p1", None, [], "r2", run_rows=ran)
+    assert facts.waiting == ("t2",)
+    assert worker.lane_verdict(_claim(), facts).refund is True
+    unrelated = worker.lane_facts(rows, [], "p1", None, [], "r2", run_rows=ran)  # t3 never ran and needs nothing
+    assert unrelated.waiting == ("t2",) and worker.lane_verdict(_claim(), unrelated).refund is False
+
+
 def _smoke(run: str, ok: int, sha: str = "a1", reason: str = "", fault: bool = False) -> dict[str, object]:
     return {"run_id": run, "ok": ok, "verdict": "passed" if ok else "failed", "subject_sha": sha,
             "result_json": {"tip": sha, "reason": reason, "harness_fault": fault}}

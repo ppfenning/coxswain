@@ -17,7 +17,6 @@ from graphs._contract import proposal
 from graphs.delivery import rescue_review
 from harness import rescue_checks, rescue_select
 from harness.autonomy import split_by_policy
-from harness.checks import HARNESS_FAULT_PREFIX
 from harness.epic_batch import (
     draft_note,
     item_path,
@@ -68,7 +67,7 @@ from harness.epic_types import (
     task_record,
 )
 from harness.epic_types import attempt as as_attempt
-from harness.fault_text import SURVIVING_BRANCH_CAUSE
+from harness.fault_text import HARNESS_FAULT_PREFIX, SURVIVING_BRANCH_CAUSE
 from harness.gate import apply_arm_for, auto_apply, gate
 from harness.handoff import build_handoff
 from harness.phase_remote import Kind, missing_branch_cause

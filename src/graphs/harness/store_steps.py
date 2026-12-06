@@ -44,6 +44,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Literal, cast
 
+from harness.fault_text import check_fault
 from harness.store_dialect import Connection, Json, JsonObject, insert_ignore, json_load, json_text
 from harness.store_types import StepRow
 
@@ -229,16 +230,21 @@ def _plan(result: Mapping[str, object]) -> tuple[bool, str, JsonObject] | None:
 
 
 def _build(result: Mapping[str, object]) -> tuple[bool, str, JsonObject] | None:
+    """A build stopped before its handoff (`build_stopped`: a checkpoint, a truncated or invalid output, the clean
+    check) failed, and keeps why as its `error`; a handoff's own stop is the handoff row's."""
     build = _mapping(result.get("build"))
     if not build or build.get("reused") is True:
         return None
     facts = _mapping(result.get("change_facts"))
+    raw = str(result.get("build_stopped") or "")
+    stopped = "" if result.get("handoff") is not None or raw.startswith("handoff") else raw
     ok = bool(str(build.get("patch") or "").strip()) and not build.get("quarantine") and result.get("failed_node") != "build"
-    return ok, "", {
+    return ok and not stopped, "stopped" if stopped else "", {
         "patch_ok": _json(facts.get("patch_ok")),
         "changed_lines": _json(facts.get("changed_lines")),
         "files_touched": _json(build.get("files_touched") or []),
         "quarantine": str(build.get("quarantine") or ""),
+        **({"error": stopped[:500]} if stopped else {}),
     }
 
 
@@ -291,7 +297,11 @@ def _checks(result: Mapping[str, object], run_id: str) -> tuple[bool, str, JsonO
          "outcome": str(c.get("outcome") or ""), **({"output_tail": tail} if i in kept and (tail := _tail(c)) else {})}
         for i, c in enumerate(ran)
     ]
-    return all(c.get("passed") is True for c in ran), "", {"checks": each}
+    # Checks that only timed out or could not run keep why, so the phase's reason can tell a harness fault (`phase_pick`).
+    fault = next((c for c in ran if c.get("passed") is not True and str(c.get("outcome") or "") in FAULT_OUTCOMES), None)
+    said: JsonObject = {} if refused or fault is None else {
+        "error": check_fault(str(fault.get("name") or ""), str(fault.get("outcome")), str(fault.get("error")))}
+    return all(c.get("passed") is True for c in ran), "", {"checks": each, **said}
 
 
 def _tail(check: Mapping[str, object]) -> str:

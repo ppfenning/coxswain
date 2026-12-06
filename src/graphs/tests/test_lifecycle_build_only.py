@@ -147,13 +147,35 @@ def test_a_phase_whose_tasks_left_all_failed_by_the_harness_refunds_its_attempt_
     capped = phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 2, smoke=None, failures=fault,
                                      refunds=phase_pick.LOST_REFUNDS)
     assert (capped.kind, capped.refund) == ("retry", False)
-    mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None, failures=fault)
+    mixed = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None,
+                                    failures={**fault, "t1": "build failed: patch_empty: x"})
     assert mixed.refund is False
+
+
+def test_a_fault_is_the_text_after_the_step_lead_starting_with_the_prefix_never_the_prefix_quoted_later():
+    quoted = {"t2": "checks failed: FAILED tests/test_x.py::test_y - assert 'harness fault: x' == ''"}
+    assert phase_pick.harness_faulted(quoted) == ()
+    assert phase_pick.lane_verdict(["t1", "t2"], ["t1"], None, 1, smoke=None, failures=quoted).refund is False
+    assert phase_pick.harness_faulted({"t2": "harness fault: work not on a surviving branch: x"}) == ("t2",)
+
+
+def test_a_task_left_with_no_failure_waives_the_refund_check_only_when_it_was_waiting_on_a_faulted_task():
+    fault = {"t2": "build failed: harness fault: check 'lint' could not run"}
+    waited = phase_pick.lane_verdict(["t1", "t2", "t3"], ["t1"], None, 1, smoke=None, failures=fault, waiting=["t3"])
+    assert (waited.kind, waited.refund) == ("retry", True)
+    unsaid = phase_pick.lane_verdict(["t1", "t2", "t3"], ["t1"], None, 1, smoke=None, failures=fault)
+    assert (unsaid.kind, unsaid.refund) == ("retry", False)
+
+
+def test_a_task_whose_rows_passed_but_never_rolled_up_says_nothing_and_spends_its_attempt():
+    passed = [{"kind": "plan", "ok": 1, "result_json": {}}, {"kind": "build", "ok": 1, "result_json": {}}]
+    assert phase_pick.task_failure(passed) == ""
+    verdict = phase_pick.lane_verdict(["t1"], [], None, 1, smoke=None, failures={})
+    assert (verdict.reason, verdict.refund) == ("tasks not rolled up: t1", False)
 
 
 def test_a_task_failure_is_its_last_failed_step_trimmed_or_nothing():
     assert phase_pick.task_failure([]) == ""
-    assert phase_pick.task_failure([{"kind": "build", "ok": 1, "result_json": {}}]) == ""
     rows = [{"kind": "build", "ok": 0, "verdict": "failed", "result_json": {"error": "first"}},
             {"kind": "checks", "ok": 0, "verdict": "failed", "result_json": {"reason": "configured  check\nfailed"}}]
     assert phase_pick.task_failure(rows) == "checks failed: configured check failed"
