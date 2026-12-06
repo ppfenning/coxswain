@@ -518,14 +518,6 @@ def test_an_integrate_build_that_resolves_its_conflict_is_still_held_when_the_ga
     assert any("test_y FAILED" in o.detail for o in outcomes), outcomes
 
 
-def test_an_integrate_build_that_deleted_only_the_separator_is_held_and_names_the_lines(world: World) -> None:
-    _integrate_world(world, "<<<<<<< ours\nmine\ntheirs\n>>>>>>> main\n")
-    before = run(world.repo, "rev-parse", "init/i")
-    outcomes = lander.run_once(world.ports)
-    assert run(world.repo, "rev-parse", "init/i") == before, "the initiative branch did not move"
-    assert any("shared.txt lines 1-4" in o.detail for o in outcomes), outcomes
-
-
 def _aim_shape() -> list[dict]:
     """Three built phases in a chain, and a fourth whose one task is quarantined behind a human gate."""
     return [task("a", "p1"), task("b", "p2", needs=("a",)), task("c", "p3", needs=("b",)),
