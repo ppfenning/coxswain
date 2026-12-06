@@ -349,14 +349,20 @@ REVIEW_PHASE = "initiative"  # the initiative review's row: it waits behind the 
 _HOLDING = frozenset({"ready", "claimed", "built"})
 
 
-def review_held(row: Row, siblings: Sequence[Row]) -> bool:
+def review_held(row: Row, siblings: Sequence[Row], tasks: Sequence[Row] = ()) -> bool:
     """The initiative review's row (`REVIEW_PHASE`) waits while another phase of its initiative in `siblings` is `ready`,
-    `claimed` or `built`. Any other row and any other state holds nothing, so a quarantined fix cannot deadlock it."""
+    `claimed` or `built`, or while a task of `tasks` in one of those states sits in a phase with no queue row in
+    `siblings` (a fix task filed before its row). Any other row and state holds nothing, so a quarantined fix cannot
+    deadlock it."""
     if row.get("phase") != REVIEW_PHASE:
         return False
-    return any(
-        s.get("initiative") == row.get("initiative") and s.get("phase") != REVIEW_PHASE and s.get("state") in _HOLDING
-        for s in siblings
+    initiative = row.get("initiative")
+    others = [s for s in siblings if s.get("initiative") == initiative and s.get("phase") != REVIEW_PHASE]
+    queued = {s.get("phase") for s in others}
+    return any(s.get("state") in _HOLDING for s in others) or any(
+        t.get("initiative", initiative) == initiative and t.get("state") in _HOLDING and t.get("phase") not in queued
+        and t.get("phase") not in (None, "", REVIEW_PHASE)
+        for t in tasks
     )
 
 
