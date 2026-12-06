@@ -260,10 +260,11 @@ def rulings_for(conn: Connection, claim: LaneClaim, items: Mapping[str, Mapping[
     stored rounds, read here under the initiative's own phase ''; for any review the operator rulings in the items' notes.
     Empty for an ordinary phase with none."""
     whole = claim.phase == initiative_review.QUEUE_PHASE
+    # Only to skip the store read for any other phase: `review_rulings` guards the block itself.
     rounds = [
         {"round": r.number, "revision": r.revision}
         for r in review_loop.episode(review_loop.rounds_of(store_phases.review_rounds(conn, claim.initiative, "")))
-    ] if is_revision_phase(claim.phase) and not whole else []
+    ] if is_revision_phase(claim.phase) else []
     return review_rulings(claim.phase, whole, rounds, items.values())
 
 

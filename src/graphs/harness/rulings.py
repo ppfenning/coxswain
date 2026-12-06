@@ -49,16 +49,20 @@ def ruling_block(edits: Sequence[str], rulings: Sequence[str]) -> str:
     return "\n".join(["RULINGS ALREADY MADE, which this review must keep:", *edits, *rulings, "", f"The rule: {RULE}."])
 
 
-def phase_rulings(phase_id: str, rounds: Sequence[Mapping[str, object]], tasks: Iterable[Mapping[str, object]]) -> str:
-    """The block for a phase: empty unless it is a revision phase. A task's note text is its `body`."""
-    if not is_revision_phase(phase_id):
-        return ""
-    rulings = [
+def task_rulings(tasks: Iterable[Mapping[str, object]]) -> list[str]:
+    """The tasks' operator rulings, each once, in order. A task's note text is its `body`."""
+    return list(dict.fromkeys(
         ruling
         for task in tasks
         for ruling in operator_rulings(str(task.get("body") or ""), str(task.get("operator_ruling") or ""))
-    ]
-    return ruling_block(ordered_edits(rounds), list(dict.fromkeys(rulings)))
+    ))
+
+
+def phase_rulings(phase_id: str, rounds: Sequence[Mapping[str, object]], tasks: Iterable[Mapping[str, object]]) -> str:
+    """The block for a phase: empty unless it is a revision phase."""
+    if not is_revision_phase(phase_id):
+        return ""
+    return ruling_block(ordered_edits(rounds), task_rulings(tasks))
 
 
 def review_rulings(
@@ -68,9 +72,4 @@ def review_rulings(
     The initiative review gets the operator rulings only, its own earlier rounds being in `previous`."""
     if not whole_initiative:
         return phase_rulings(phase_id, rounds, tasks)
-    found = [
-        ruling
-        for task in tasks
-        for ruling in operator_rulings(str(task.get("body") or ""), str(task.get("operator_ruling") or ""))
-    ]
-    return ruling_block([], list(dict.fromkeys(found)))
+    return ruling_block([], task_rulings(tasks))
