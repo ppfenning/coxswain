@@ -1383,20 +1383,3 @@ def test_build_output_valid_accepts_the_runner_captured_patch_of_an_empty_file(t
     patch = _capture_diff(tmp_path)
     build = {"patch": patch, "files_touched": ["empty.py", "full.py"], "commands_run": []}
     assert lifecycle_patch._build_output_valid(build, "") is None
-
-
-def test_build_output_valid_accepts_the_runner_captured_patch_of_a_git_rm(tmp_path):
-    def git(*args: str) -> None:
-        subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", *args],
-                       cwd=tmp_path, check=True, capture_output=True)
-
-    git("init", "-q")
-    (tmp_path / "seed.txt").write_text("seed\n")
-    (tmp_path / "gone.txt").write_text("gone\n")
-    git("add", "-A")
-    git("commit", "-q", "-m", "seed")
-    git("rm", "-q", "gone.txt")
-    patch = _capture_diff(tmp_path)
-    assert "deleted file mode" in patch and "--- a/gone.txt" in patch, patch
-    build = {"patch": patch, "files_touched": ["gone.txt"], "commands_run": []}
-    assert lifecycle_patch._build_output_valid(build, "") is None

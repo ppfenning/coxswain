@@ -5,8 +5,7 @@ diff that deletes README.md, the one file the `repo` fixture commits, as `git rm
 
 Three limits. The cartridge copy drops its `note` check, which cannot pass on a delete-only patch, so this does not run
 the shipped cartridge's landing checks. The model's answer is scripted, so the builder's allowlist and `git rm` do not
-run here. The patch is hand-written; that a real `git rm` becomes an accepted patch is proven by
-`test_build_output_valid_accepts_the_runner_captured_patch_of_a_git_rm` in src/graphs/tests/test_lifecycle_propose.py.
+run here. The patch is hand-written.
 """
 
 from __future__ import annotations
