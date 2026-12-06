@@ -863,7 +863,8 @@ def run_phase_tasks(
 
     # A ticket that says an earlier phase left a function or file on the base is checked against the phase base itself,
     # after the rebuild above. A build on a base without it ends patch_empty and spends every attempt, so the task is
-    # refused plainly, like a malformed surface: no model call and no attempt.
+    # refused plainly, like a malformed surface: no model call and no attempt. The row is quarantined with cause
+    # `ticket`; nothing on this path files it back to the decomposer, so a person or the chair's triage acts on it.
     lacking = missing_by_task(ctx, ctx.phase_worktree(phase), candidates, phase) if candidates else {}
     for task_id, findings in lacking.items():
         quarantined.append({

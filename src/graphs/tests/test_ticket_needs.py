@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+import pytest
+
 from harness.ticket_needs import missing_dependencies, quoted_in
 
 PATHS = frozenset({"src/lib.py", "src/other.py", "README.md"})
@@ -161,3 +163,38 @@ def test_the_tasks_own_phase_tag_is_not_earlier_wording() -> None:
 def test_another_phase_tag_still_reads_as_earlier_wording() -> None:
     body = "p1 added `new_fn` to `src/lib.py`."
     assert len(missing_dependencies(task(body), PATHS, defined, no_mentions, "p2")) == 1
+
+
+OTHER_PATHS = frozenset({"src/ui/regatta.rs", "src/app.rs", "web/rows.ts", "src/lib.py"})
+IN_OTHER_LANGUAGES = {
+    "render_frame": ("src/ui/regatta.rs",),
+    "fetchRows": ("web/rows.ts",),
+    "finish_removed": ("src/lib.py",),
+}
+
+
+def present(name: str) -> Sequence[str]:
+    return IN_OTHER_LANGUAGES.get(name, ())
+
+
+# Realistic ticket prose that names a dependency which is present, or names nothing the base must hold. A wrong
+# refusal costs a ticket round trip, so each of these must read as buildable.
+BUILDABLE = {
+    "rust identifier in a .rs file": "The earlier phase added `render_frame` to `src/ui/regatta.rs`. Call it from the new `draw_all`.",
+    "camelCase identifier in a .ts file": "p1 added `fetchRows` to `web/rows.ts`. Render its rows in the page.",
+    "hyphenated phrase for a function that exists": "p1 added a finish-as-removed function to `src/lib.py`. Use it here.",
+    "the task adds the quoted state itself": 'Following p1, the "removed" state is what this task adds to `src/lib.py`.',
+    "a command in backticks": "p1 already added the tests; run `pytest` to see them.",
+    "a branch name in backticks": "The previous phase merged into `main`; branch from `main` and add the note.",
+    "earlier wording with nothing named": "An earlier phase did the groundwork. The rest is plain prose.",
+}
+
+
+def test_a_plain_lowercase_word_is_still_held_to_the_base_when_the_sentence_names_a_file() -> None:
+    body = "p1 added `load` to `src/lib.py`."
+    assert len(missing_dependencies(task(body), PATHS, defined, no_mentions, "p2")) == 1
+
+
+@pytest.mark.parametrize("body", list(BUILDABLE.values()), ids=list(BUILDABLE))
+def test_a_realistic_ticket_naming_something_present_or_nothing_is_not_refused(body: str) -> None:
+    assert missing_dependencies(task(body), OTHER_PATHS, present, no_mentions, "p2") == []

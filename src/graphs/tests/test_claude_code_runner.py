@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from harness.cause_rule import is_auth_failure
+from harness.cause_rule import classify_cause, is_auth_failure
 from harness.stale_base import is_patch_empty
 from harness.store_migrate import open_store
 from harness.store_read import calls as store_calls
@@ -667,6 +667,10 @@ def test_a_reported_patch_that_does_not_apply_is_patch_outside_scratch_and_is_no
         ("Not\nlogged in", ""),
         ("no such API. See patch_outside_scratch for more", "no such API. See"),
         ("hit the Usage Limit", "hit the"),
+        ("no such API. The worktree could not be updated", "no such API. The"),
+        ("no such API. The patch did not apply", "no such API. The"),
+        ("no such API. A configured check failed", "no such API. A"),
+        ("no such API. The configured checks failed", "no such API. The"),
     ],
 )
 def test_builder_reason_excerpt_is_bounded_cut_at_a_classifier_marker_and_empty_without_text(text, excerpt) -> None:
@@ -710,11 +714,22 @@ def test_a_patch_empty_build_with_no_final_text_raises_the_message_it_always_did
     assert _empty_build_failure(tmp_path, repo, {"result": "", "structured_output": {"ok": True}}) == NO_CHANGES
 
 
-def test_a_final_message_with_an_authentication_marker_cannot_change_the_failure_class(tmp_path, repo) -> None:
-    said = "The frobnicate API does not exist. Failed to authenticate with the registry."
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Failed to authenticate with the registry.",
+        "The worktree could not be updated.",
+        "The patch did not apply.",
+        "The configured check failed.",
+        "The configured checks failed.",
+    ],
+)
+def test_a_final_message_with_a_classifier_string_cannot_change_the_failure_class(tmp_path, repo, phrase) -> None:
+    said = f"The frobnicate API does not exist. {phrase}"
     text = _empty_build_failure(tmp_path, repo, {"result": said, "structured_output": {"ok": True}})
     assert "The frobnicate API does not exist." in text
-    assert "failed to authenticate" not in text.lower() and not is_auth_failure(text)
+    assert not is_auth_failure(text)
+    assert classify_cause("no_work", text) == "ticket"
     assert is_patch_empty(text)
 
 

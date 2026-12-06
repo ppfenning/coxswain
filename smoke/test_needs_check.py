@@ -81,6 +81,21 @@ def test_a_task_whose_names_live_in_another_file_is_refused_naming_that_file(lau
     assert _scalar(sandbox, "SELECT count(*) FROM attempts WHERE run_id = %s AND task_id = %s", "ship-1", TASK) == 0
 
 
+def test_a_task_naming_a_function_that_lives_in_a_non_python_file_is_built(launchable, repo):
+    sandbox = launchable.sandbox
+    # The base holds the Rust function the ticket names, in the file it names, in prose the check must not misread.
+    (repo.path / "ui.rs").write_text("pub fn render_frame() -> u8 {\n    1\n}\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", "ui.rs")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "ui")
+    sandbox.git(repo.path, "push", "--quiet", "origin", "main")
+    _filed(sandbox, "The earlier phase added `render_frame` to `ui.rs`. Branch from `main`. Add the note holding ok.")
+    _responses(launchable)
+    log = _launched(sandbox, "ship-1")
+
+    assert "refused (missing dependency" not in log, log[-3000:]
+    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "approved"
+
+
 def test_a_task_naming_a_file_the_phase_base_holds_is_built(launchable, repo):
     sandbox = launchable.sandbox
     _filed(sandbox, PRESENT)

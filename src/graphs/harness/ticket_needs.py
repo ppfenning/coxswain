@@ -39,6 +39,8 @@ _PLAIN_PATH = re.compile(rf"(?<![\w/.-])((?:[\w.-]+/)+[\w-]+\.(?:{_EXTENSIONS}))
 _PHASE_TAG = re.compile(r"p\d+", re.IGNORECASE)
 # Wording that says the task itself creates the next name; `added` is deliberately not matched.
 _NEW_MARKER = re.compile(r"\b(?:adds?|new)\b", re.IGNORECASE)
+# The same, said after the name: `the "removed" state is what this task adds`.
+_TASK_CREATES = re.compile(r"\bthis\s+task\s+(?:adds?|creates?)\b", re.IGNORECASE)
 # A word in quotes. The single-quote form needs a non-word before it, so p1's is never a quote. It is a state name only
 # when `state`, `states` or `status` stands next to it (see `_beside_state_word`); `p1 wrote "TODO"` names nothing.
 _QUOTED = re.compile(r"\"([A-Za-z_]\w*)\"|(?<!\w)'([A-Za-z_]\w*)'(?!\w)")
@@ -111,12 +113,21 @@ def _mentions(sentence: str) -> list[_Mention]:
     return sorted(ticked + quoted + phrases, key=lambda m: m.start)
 
 
+def _is_plain_word(mention: _Mention, sentence: str) -> bool:
+    """True for a backticked all-lowercase single word (`main`, `pytest`): a branch or command as often as a name."""
+    token = sentence[mention.start : mention.end].strip("`").strip()
+    return mention.start < mention.end and sentence[mention.start] == "`" and token.islower() and token.isalpha()
+
+
 def _created(sentence: str, mentions: Sequence[_Mention]) -> list[bool]:
     """For each mention in order: True when the task creates it (see the module docstring)."""
     starts = [0] + [m.end for m in mentions[:-1]]
+    after = [m.start for m in mentions[1:]] + [len(sentence)]
     return [
-        _NEW_MARKER.search(sentence[start : m.start]) is not None or sentence[m.end :].startswith(" (new)")
-        for start, m in zip(starts, mentions)
+        _NEW_MARKER.search(sentence[start : m.start]) is not None
+        or sentence[m.end :].startswith(" (new)")
+        or _TASK_CREATES.search(sentence[m.end : stop]) is not None
+        for start, m, stop in zip(starts, mentions, after)
     ]
 
 
@@ -128,7 +139,11 @@ def _named(sentence: str) -> tuple[list[tuple[str, ...]], list[str]]:
     mentions = _mentions(sentence)
     paths = [m.path for m in mentions if m.path]
     paths += [m.group(1).rstrip(".,;:") for m in _PLAIN_PATH.finditer(_TICKS.sub(" ", sentence))]
-    names = [m.names for m, created in zip(mentions, _created(sentence, mentions)) if m.names and not created]
+    names = [
+        m.names
+        for m, created in zip(mentions, _created(sentence, mentions))
+        if m.names and not created and not (_is_plain_word(m, sentence) and not paths)
+    ]
     return list(dict.fromkeys(names)), list(dict.fromkeys(paths))
 
 
