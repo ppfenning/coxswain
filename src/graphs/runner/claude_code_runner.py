@@ -135,8 +135,10 @@ _REVIEW_ROLES = frozenset({"review_charter", "review_adversary", "arbitrate", "e
 # The builder's own words ride on the patch_empty failure, and the failure text becomes the task's
 # quarantine reason. harness/cause_rule.py scans that whole reason for these strings and
 # harness/stale_base.py `is_patch_empty` refuses `patch_outside_scratch`, so the excerpt stops at the
-# first one. Copied by hand from those two modules: the runner imports nothing from the harness.
-# tests/test_excerpt_markers.py asserts this tuple equals the classifier's markers, so the copy cannot drift.
+# first one. The classifier also reads "patch did not apply", "configured check(s) failed" and the pair
+# "worktree" + "could not be"; cutting at "worktree" removes the pair, so it stands for it here.
+# Copied by hand from those two modules: the runner imports nothing from the harness.
+# tests/test_excerpt_markers.py asserts this tuple covers every classifier string, so the copy cannot drift.
 _EXCERPT_LIMIT = 300
 _EXCERPT_CUT_MARKERS: tuple[str, ...] = (
     "error_max_budget_usd",
@@ -151,6 +153,10 @@ _EXCERPT_CUT_MARKERS: tuple[str, ...] = (
     "authentication_error",
     "failed to refresh oauth token",
     "patch_outside_scratch",
+    "patch did not apply",
+    "configured check failed",
+    "configured checks failed",
+    "worktree",
 )
 _EXCERPT_CUT = re.compile("|".join(re.escape(marker) for marker in _EXCERPT_CUT_MARKERS), re.IGNORECASE)
 
