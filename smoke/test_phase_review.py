@@ -217,6 +217,10 @@ def test_a_smoke_file_a_review_names_is_run_at_the_revisions_tip_and_its_check_i
     cmds = {step: _owner(sandbox, "SELECT result_json->'cmds' FROM step_results WHERE run_id = %s AND step = %s",
                          args=(run_id, step))[0][0][0] for step in ("phase/smoke/1", "phase/smoke/2")}
     assert named not in cmds["phase/smoke/1"] and named in cmds["phase/smoke/2"], cmds
+    ok, verdict, result = _owner(sandbox, "SELECT ok, verdict, result_json FROM step_results WHERE run_id = %s AND step = %s",
+                                 args=(run_id, "phase/smoke/2"))[0][0]
+    assert ok and verdict == "passed", (ok, verdict, result)
+    assert [(c["name"], c["passed"]) for c in result["checks"]] == [("named-smoke", True)], result
 
 
 def test_a_smoke_file_a_review_names_that_fails_reaches_the_next_review_as_a_failed_check(lane_machine):
