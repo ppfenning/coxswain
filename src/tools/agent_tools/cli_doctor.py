@@ -27,7 +27,6 @@ from agent_tools.cli_chair_service import (
     _chair_default_environment_file,
     _profile_tmpdir,
     _unit_tmpdir,
-    _write_private,
 )
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_host import _run_ssh
@@ -64,6 +63,7 @@ from agent_tools.cli_lazy import (
 from agent_tools.cli_runs_fetch import _lane_host_candidates, _profile_lane_hosts
 from agent_tools.cli_setup_store import _doctor_profile, _probe_store, _unit_env_loaded
 from agent_tools.cli_views import _dash_dirs
+from agent_tools.file_modes import write_unit_text
 
 
 def _core_freshness(provider_profile: str | None) -> list[str] | None:
@@ -583,6 +583,21 @@ def _doctor_dash_build_rows(profile: dict | None) -> list[dict]:
     return [doctor.dash_build_row(dev_install, dash_present, shutil.which("cargo") is not None)]
 
 
+def _doctor_worker_unit_rows(profile: dict | None) -> list[dict]:
+    """Edge. The `worker unit` row: this machine's hosts row (named by its hostname, as `cox host` registers it) and
+    whether the worker's service file exists; none without a profile or a workspace."""
+    from agent_tools import worker_service
+
+    workspace = (profile or {}).get("workspace_dir")
+    if not isinstance(workspace, str):
+        return []
+    runs = Path(workspace).expanduser() / "runs"
+    rows = run_store.hosts(runs) if runs.is_dir() else []
+    active, capacity = doctor.this_host_inputs(rows, socket.gethostname())
+    unit = worker_service.service_file(sys.platform, Path.home())
+    return [doctor.worker_unit_row(active, capacity, unit is not None and unit.is_file())]
+
+
 def _doctor_running_install_rows(profile: dict | None) -> list[dict]:
     """Edge. The `running install` row: where this interpreter's `coxswain` distribution is editable from, against the
     install checkout; none without a profile or a resolvable home."""
@@ -806,6 +821,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_notify_queue_rows(profile),
         *_doctor_worker_role_rows(profile),
         *_doctor_dash_build_rows(profile),
+        *_doctor_worker_unit_rows(profile),
         *_doctor_running_install_rows(profile),
         *_doctor_extras_rows(),
         *_doctor_tmpdir_rows(profile),
@@ -981,9 +997,10 @@ def _execute_step(step: dict) -> str | None:
         return _install_run(step)
     if op == "write":
         path = Path(step["path"])
-        if path.suffix in (".plist", ".service", ".timer"):
-            _write_private(path, step["text"])
+        if step.get("unit"):
+            write_unit_text(path, step["text"])
         else:
+            # Not a unit: seat, profile and record files stay governed by the umask.
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(step["text"], encoding="utf-8")
         print(f"write {path}")

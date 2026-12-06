@@ -246,7 +246,8 @@ def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: L
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
         "initiative": claim.initiative, "phase": claim.phase, "round": number, "goal": goal, "tasks": list(tasks),
         "patch": patch, "smoke": dict(smoke),
-        "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason} for r in held],
+        "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason,
+                      "ordered": review_loop.ordered_of(r.revision)} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
     }
 
@@ -865,7 +866,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             factor, problem = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
             if factor != 1.0 or problem:
                 lane.log(f"lane: the phase smoke's timeouts are scaled by {factor:g}" + (f": {problem}" if problem else ""))
-            env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
+            env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH, gate=True)
             link_venv(shared.repo, lane.phase_worktree)
             try:
                 with repo_gate_lock(shared.repo):
@@ -1067,7 +1068,7 @@ def _suite(lane: Lane, tip: str, round_: int) -> bool:
     results: list[dict[str, object]] = []
     if checks:
         lane.log(f"lane: the suite runs at {tip[:12]}: {'; '.join(cmds)}")
-        env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SUITE_SCRATCH)
+        env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SUITE_SCRATCH, gate=True)
         link_venv(shared.repo, lane.phase_worktree)
         try:
             with repo_gate_lock(shared.repo):
