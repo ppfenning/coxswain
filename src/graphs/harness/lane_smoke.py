@@ -16,7 +16,8 @@ skips beside real passes do not stop reuse. A failure is never reused.
 How a failed smoke ends is the worker's (`phase_pick.lane_verdict`): no review, and the phase is not parked `built`.
 A real failure finishes the phase `failed` at once, since a retry would run the same commands on the same tip. A
 harness fault (a check that could not run, `checks.is_harness_fault`) goes back to the queue once; a second one at
-the same tip finishes it `failed`.
+the same tip finishes it `failed`. A smoke file a review names is not the level gate (`gated`): its failed check is
+in the row the next review reads, and the lane goes on to that review.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ import posixpath
 import re
 import shlex
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import dropwhile, pairwise
 from typing import Literal
 
@@ -37,9 +38,12 @@ from harness.checks import (
     is_harness_fault,
     quarantine_reason,
 )
+from harness.smoke_proof import smoke_command
+from harness.store_steps import check_tail
 
-__all__ = ["SCALE_VAR", "Smoke", "outcome", "result_json", "reusable", "runs_whole_smoke", "scale_of",
-           "scale_timeouts", "skips_only", "suite_timeout_grants", "with_suite_timeout"]
+__all__ = ["NAMED_CHECK", "SCALE_VAR", "Smoke", "gated", "named_failed", "named_smoke_checks", "outcome", "result_json",
+           "reusable", "runs_whole_smoke", "scale_of", "scale_timeouts", "skips_only", "suite_timeout_grants",
+           "with_suite_timeout"]
 
 SCALE_VAR = "COX_SMOKE_TIMEOUT_SCALE"  # a worker's own factor on every phase smoke check's timeout
 _SCALE_LOW, _SCALE_HIGH = 1.0, 10.0
@@ -62,6 +66,38 @@ class Smoke:
     network_fault: bool = False
 
 
+NAMED_CHECK = "named-smoke"  # the check a named smoke file runs as; the level gate never fails on it
+NAMED_SMOKE_TIMEOUT_S = 900  # two named smoke files took 274 s together; the 600 s default leaves little slack
+
+
+def named_smoke_checks(level_checks: Sequence[Mapping[str, object]], files: Sequence[str]) -> list[dict[str, object]]:
+    """`level_checks`, then one `named-smoke` check running `files`: the `smoke/test_<name>.py` files the phase's goal
+    or an earlier round names that exist at the tip, kept by the lane. Nothing is added when `files` is empty or a level
+    check already runs that line, so a phase whose level gate lists nothing still smokes the files its review names."""
+    command = smoke_command(files)
+    own = [dict(check) for check in level_checks]
+    if command is None or any(check.get("cmd") == command for check in own):
+        return own
+    return [*own, {"name": NAMED_CHECK, "cmd": command, "timeout": NAMED_SMOKE_TIMEOUT_S}]
+
+
+def gated(results: Sequence[Mapping[str, object]]) -> Smoke:
+    """The smoke the lane gates on: the level checks decide `ok`. A failed `named-smoke` check never fails it and makes
+    a pass not reusable; it sets the verdict (`passed` or `failed`, never `none`) only when no level check ran.
+    The row then holds `ok=True` with `verdict="failed"`; `reusable` is False, and the review reads each check's
+    `passed`."""
+    smoke = outcome([r for r in results if r.get("name") != NAMED_CHECK])
+    failed = named_failed(results)
+    if smoke.verdict == "none" and any(r.get("name") == NAMED_CHECK for r in results):
+        return Smoke(True, "failed" if failed else "passed")
+    return replace(smoke, reusable=False) if failed else smoke
+
+
+def named_failed(results: Sequence[Mapping[str, object]]) -> bool:
+    """Whether a `named-smoke` check in `results` did not pass."""
+    return any(r.get("name") == NAMED_CHECK and r.get("passed") is not True for r in results)
+
+
 def skips_only(result: Mapping[str, object]) -> bool:
     """Whether a check result checked nothing: pytest's "no tests ran", or a run whose counts hold skips and no pass."""
     counts = result.get("counts")
@@ -82,11 +118,22 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
                  network_fault=failed_on_network(results))
 
 
+def _check_row(result: Mapping[str, object]) -> dict[str, object]:
+    """One check as stored: `{name, passed, outcome, exit_code}`, its `counts` when it has any, and the `output_tail` of
+    one that did not pass (the key `artifacts.scrub_tails` scrubs before the row is stored)."""
+    counts = result.get("counts")
+    tail = "" if result.get("passed") is True else check_tail(result)
+    return {"name": str(result.get("name") or ""), "passed": result.get("passed") is True,
+            "outcome": str(result.get("outcome") or ""), "exit_code": result.get("exit_code"),
+            **({"counts": dict(counts)} if isinstance(counts, Mapping) and counts else {}),
+            **({"output_tail": tail} if tail else {})}
+
+
 def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results: Sequence[Mapping[str, object]],
                 reused_from: str = "") -> dict[str, object]:
     """The `smoke` row's result: the tip, commands and host it ran on (what `reusable` matches on), the reason,
-    whether it is a harness fault, whether its tails report an outage, whether it may be reused, and each check as
-    `{name, passed, outcome, exit_code}`."""
+    whether it is a harness fault, whether its tails report an outage, whether it may be reused, and each check
+    (`_check_row`)."""
     return {
         "tip": tip,
         "cmds": list(cmds),
@@ -95,8 +142,7 @@ def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results:
         "harness_fault": smoke.harness_fault,
         "network_fault": smoke.network_fault,
         "reusable": smoke.reusable,
-        "checks": [{"name": str(r.get("name") or ""), "passed": r.get("passed") is True,
-                    "outcome": str(r.get("outcome") or ""), "exit_code": r.get("exit_code")} for r in results],
+        "checks": [_check_row(r) for r in results],
         **({"reused_from": reused_from} if reused_from else {}),
     }
 
