@@ -1156,10 +1156,10 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
     return [f"{initiative} sent back to build: integrate task {task}"]
 
 
-def recheck_decision(state: str, paths: Sequence[str] | None) -> Literal["clear", "keep"]:
+def recheck_decision(paths: Sequence[str] | None) -> Literal["clear", "keep"]:
     """Pure. Whether a conflicted record is cleared. `paths` is the fresh merge of the parent into the initiative tip:
     empty when it merged clean, the conflicting paths when it did not, None when it could not be tried."""
-    return "clear" if state == "conflicted" and paths is not None and len(paths) == 0 else "keep"
+    return "clear" if paths is not None and len(paths) == 0 else "keep"
 
 
 def _probe_merge(repo: Path, tip: str, parent_ref: str) -> tuple[str, ...] | None:
@@ -1187,7 +1187,7 @@ def recheck_conflicted(ports: Ports, initiative: str) -> list[str]:
     tip = lg.branch_ref(repo, branch)
     if tip is None:
         return []
-    if recheck_decision("conflicted", _probe_merge(repo, tip, parent_ref_of(repo, parent))) == "keep":
+    if recheck_decision(_probe_merge(repo, tip, parent_ref_of(repo, parent))) == "keep":
         return []
     current = ls.get_record(ports.conn, initiative) or record
     if current.get("state") != "conflicted" or not lr.initiative_move_allowed("conflicted", "building"):

@@ -367,14 +367,13 @@ def test_a_conflict_with_the_parent_goes_back_to_build_in_an_integrate_phase_and
     assert world.record("i")["state"] == "landed" and world.forge.kinds().count("pr_create") == 1
 
 
-@pytest.mark.parametrize(("state", "paths", "expected"), [
-    ("conflicted", (), "clear"),
-    ("conflicted", ("shared.txt",), "keep"),
-    ("conflicted", None, "keep"),
-    ("building", (), "keep"),
+@pytest.mark.parametrize(("paths", "expected"), [
+    ((), "clear"),
+    (("shared.txt",), "keep"),
+    (None, "keep"),
 ])
-def test_a_conflicted_record_is_cleared_only_when_the_fresh_merge_is_clean(state: str, paths: tuple[str, ...] | None, expected: str) -> None:
-    assert lander.recheck_decision(state, paths) == expected
+def test_a_conflicted_record_is_cleared_only_when_the_fresh_merge_is_clean(paths: tuple[str, ...] | None, expected: str) -> None:
+    assert lander.recheck_decision(paths) == expected
 
 
 def _conflicted_world(world: World) -> None:
