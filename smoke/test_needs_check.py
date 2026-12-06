@@ -16,7 +16,7 @@ from smoke.test_harness_launch import INITIATIVE, NOTE, TASK, _launched, _respon
 psycopg = pytest.importorskip("psycopg")
 
 PHASE = "p2-later"
-MISSING = "An earlier phase added `finish_removed` to `src/lib.py`. Add the note holding ok."
+MISSING = 'p1 added a "removed" state and a finish-as-removed function to `lib.py`. Add the note holding ok.'
 PRESENT = "An earlier phase added `README.md`. Add the note holding ok."
 
 
@@ -37,12 +37,19 @@ def _scalar(sandbox, sql: str, *args: str) -> object:
 
 def test_a_task_naming_a_function_the_phase_base_lacks_is_refused_before_any_build(launchable, repo):
     sandbox = launchable.sandbox
+    # The base holds lib.py, but it has neither the state nor the function the ticket says p1 added.
+    (repo.path / "lib.py").write_text("def other():\n    return 1\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", "lib.py")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "lib")
+    sandbox.git(repo.path, "push", "--quiet", "origin", "main")
     _filed(sandbox, MISSING)
     _responses(launchable)
     log = _launched(sandbox, "ship-1")
 
     refusal = next((line for line in log.splitlines() if f"needs: {TASK} refused (missing dependency:" in line), "")
-    assert "`finish_removed`" in refusal, log[-3000:]
+    assert "`removed` is named as already on the phase base" in refusal, log[-3000:]
+    assert "`finish_as_removed` or `finish_removed`" in refusal, log[-3000:]
+    assert "not defined in `lib.py`" in refusal, log[-3000:]
     assert sandbox.store_row(INITIATIVE, TASK)["state"] == "quarantined"
     cause = _scalar(sandbox, "SELECT record_json->>'cause' FROM task_records WHERE run_id = %s AND task_id = %s",
                     "ship-1", TASK)

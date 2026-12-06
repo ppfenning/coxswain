@@ -1,19 +1,26 @@
 """The pre-build needs check: what a ticket says an earlier phase left on the base must be on the base.
 
 Pure. `defined` is the callable `ticket_lookups` returns: `defined(name)` gives the paths that define `name` on the
-commit, empty when none does, and raises LookupUnavailable when the tree cannot be read.
+commit, empty when none does, and raises LookupUnavailable when the tree cannot be read. `mentioned(name)` gives the
+paths where `name` stands as a quoted string literal (see `quoted_in`), which is how a state is present.
 
-The rule: a sentence that names an earlier phase holds every backticked name in it to the base, except a name the task
-creates. A name is created when `add`, `adds` or `new` stands between it and the previous backticked name (or the start
-of the sentence), or when ` (new)` follows it. `added` is not `add`: "p1 added `x`" still holds `x` to the base.
+The rule: a sentence that names an earlier phase holds every name in it to the base, except a name the task creates.
+A name is a backticked identifier, a quoted word (`"removed"`), or a hyphenated or snake_case phrase before `function`
+or `method` (`finish-as-removed function`, read as `finish_as_removed` or `finish_removed`). A named file, backticked
+or a bare path with a directory, must be on the base, and the names must then be defined in it. A state is present
+only where `defined` finds it or where it stands as a quoted literal; a bare mention proves nothing. A name is created
+when `add`, `adds` or `new` stands between it and the previous name or file (or the start of the sentence), or when
+` (new)` follows it. `added` is not `add`: "p1 added `x`" still holds `x` to the base. Ordinary prose words are never
+names.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import NamedTuple
 
-__all__ = ["missing_dependencies"]
+__all__ = ["missing_dependencies", "quoted_in"]
 
 _EXTENSIONS = "py|rs|go|js|jsx|ts|tsx|mjs|cjs|md|rst|txt|toml|yaml|yml|json|sh|lock|snap"
 # Wording that says the thing came from before this task's phase.
@@ -28,8 +35,20 @@ _BACKTICKED_PATH = re.compile(rf"(?:[\w.-]+/)*[\w-]+\.(?:{_EXTENSIONS})")
 # Outside backticks only a path with a directory counts, so a word such as Node.js is never read as a file.
 _PLAIN_PATH = re.compile(rf"(?<![\w/.-])((?:[\w.-]+/)+[\w-]+\.(?:{_EXTENSIONS}))(?![\w/-])")
 _PHASE_TAG = re.compile(r"p\d+", re.IGNORECASE)
-# Wording that says the task itself creates the next backticked name; `added` is deliberately not matched.
+# Wording that says the task itself creates the next name; `added` is deliberately not matched.
 _NEW_MARKER = re.compile(r"\b(?:adds?|new)\b", re.IGNORECASE)
+# A state name in quotes. The single-quote form needs a non-word before it, so p1's is never a quote.
+_QUOTED = re.compile(r"\"([A-Za-z_]\w*)\"|(?<!\w)'([A-Za-z_]\w*)'(?!\w)")
+# A function written as a phrase: a hyphenated or snake_case token before `function` or `method`.
+_FUNCTION_PHRASE = re.compile(r"(?<![\w-])([A-Za-z]\w*(?:[-_]\w+)+)\s+(?:function|method)\b", re.IGNORECASE)
+_FILLER = frozenset({"a", "an", "as", "of", "the", "to"})
+
+
+class _Mention(NamedTuple):
+    start: int
+    end: int
+    names: tuple[str, ...]  # spellings that would satisfy the mention; empty when it is not a name
+    path: str | None
 
 
 def _sentences(task: Mapping[str, object]) -> list[str]:
@@ -41,31 +60,63 @@ def _is_path(token: str) -> bool:
     return _BACKTICKED_PATH.fullmatch(token.removesuffix(" (new)")) is not None
 
 
-def _created(sentence: str) -> list[bool]:
-    """For each backticked token in order: True when the task creates it (see the module docstring)."""
-    ticks = list(_TICKS.finditer(sentence))
-    starts = [0] + [m.end() for m in ticks[:-1]]
+def _spellings(phrase: str) -> tuple[str, ...]:
+    """A hyphenated phrase as identifiers: all words joined, and the words minus fillers joined."""
+    words = [w for w in re.split(r"[-_]", phrase) if w]
+    kept = [w for w in words if w.lower() not in _FILLER]
+    return tuple(dict.fromkeys(["_".join(words), "_".join(kept)]))
+
+
+def _tick_path(token: str) -> str | None:
+    return token.removesuffix(" (new)") if _is_path(token) else None
+
+
+def _tick_names(token: str) -> tuple[str, ...]:
+    ok = not _is_path(token) and _IDENTIFIER.fullmatch(token) and not _PHASE_TAG.fullmatch(token)
+    return (token.removesuffix("()"),) if ok else ()
+
+
+def _mentions(sentence: str) -> list[_Mention]:
+    """Every backticked token, quoted word and function phrase of the sentence, in the order written."""
+    ticked = [
+        _Mention(m.start(), m.end(), _tick_names(m.group(1).strip()), _tick_path(m.group(1).strip()))
+        for m in _TICKS.finditer(sentence)
+    ]
+    masked = _TICKS.sub(lambda m: " " * len(m.group()), sentence)
+    quoted = [
+        _Mention(m.start(), m.end(), () if _PHASE_TAG.fullmatch(word) else (word,), None)
+        for m in _QUOTED.finditer(masked)
+        for word in [m.group(1) or m.group(2)]
+    ]
+    phrases = [_Mention(m.start(), m.end(), _spellings(m.group(1)), None) for m in _FUNCTION_PHRASE.finditer(masked)]
+    return sorted(ticked + quoted + phrases, key=lambda m: m.start)
+
+
+def _created(sentence: str, mentions: Sequence[_Mention]) -> list[bool]:
+    """For each mention in order: True when the task creates it (see the module docstring)."""
+    starts = [0] + [m.end for m in mentions[:-1]]
     return [
-        _NEW_MARKER.search(sentence[start : m.start()]) is not None or sentence[m.end() :].startswith(" (new)")
-        for start, m in zip(starts, ticks)
+        _NEW_MARKER.search(sentence[start : m.start]) is not None or sentence[m.end :].startswith(" (new)")
+        for start, m in zip(starts, mentions)
     ]
 
 
-def _named(sentence: str) -> tuple[list[str], list[str]]:
-    """The identifiers and the file paths a sentence names, each once, in the order written.
+def _named(sentence: str) -> tuple[list[tuple[str, ...]], list[str]]:
+    """The names (each a tuple of acceptable spellings) and the file paths a sentence names, each once, in order.
 
-    An identifier the task creates is left out; a path is always kept.
+    A name the task creates is left out; a path is always kept.
     """
-    ticked = [t.strip() for t in _TICKS.findall(sentence)]
-    plain = _TICKS.sub(" ", sentence)
-    paths = [t.removesuffix(" (new)") for t in ticked if _is_path(t)]
-    paths += [m.group(1).rstrip(".,;:") for m in _PLAIN_PATH.finditer(plain)]
-    names = [
-        t.removesuffix("()")
-        for t, created in zip(ticked, _created(sentence))
-        if not created and not _is_path(t) and _IDENTIFIER.fullmatch(t) and not _PHASE_TAG.fullmatch(t)
-    ]
+    mentions = _mentions(sentence)
+    paths = [m.path for m in mentions if m.path]
+    paths += [m.group(1).rstrip(".,;:") for m in _PLAIN_PATH.finditer(_TICKS.sub(" ", sentence))]
+    names = [m.names for m, created in zip(mentions, _created(sentence, mentions)) if m.names and not created]
     return list(dict.fromkeys(names)), list(dict.fromkeys(paths))
+
+
+def quoted_in(name: str, hits: Iterable[tuple[str, int, str]]) -> tuple[str, ...]:
+    """The sorted paths with a hit (path, line, text) where `name` stands as a quoted string literal."""
+    literals = (f'"{name}"', f"'{name}'")
+    return tuple(sorted({path for path, _, text in hits if any(lit in text for lit in literals)}))
 
 
 def _on_base(path: str, base_paths: frozenset[str]) -> bool:
@@ -90,18 +141,19 @@ def _sentence_findings(
 
 
 def _where(
-    name: str, defined: Callable[[str], Sequence[str]], mentioned: Callable[[str], Sequence[str]]
+    spellings: Sequence[str], defined: Callable[[str], Sequence[str]], mentioned: Callable[[str], Sequence[str]]
 ) -> tuple[str, ...]:
-    """Paths that define `name`; when none does, the paths that merely mention it (a state string, a key, a field)."""
-    found = tuple(defined(name))
-    return found if found else tuple(mentioned(name))
+    """Paths that define any spelling; when none does, the paths where one stands as a quoted literal (a state)."""
+    found = tuple(p for s in spellings for p in defined(s))
+    return found if found else tuple(p for s in spellings for p in mentioned(s))
 
 
 def _defined_as_named(where: Sequence[str], paths: Sequence[str]) -> bool:
     return bool(where) if not paths else any(_is_file(w, p) for w in where for p in paths)
 
 
-def _not_defined(name: str, where: Sequence[str], paths: Sequence[str]) -> str:
+def _not_defined(spellings: Sequence[str], where: Sequence[str], paths: Sequence[str]) -> str:
+    name = "` or `".join(spellings)
     named = f" in {', '.join(f'`{p}`' for p in paths)}" if paths else " anywhere"
     elsewhere = f"; it is defined in {', '.join(f'`{w}`' for w in where)}" if where else ""
     return f"`{name}` is named as already on the phase base but is not defined{named}{elsewhere}"
@@ -123,12 +175,11 @@ def missing_dependencies(
 ) -> list[str]:
     """One sentence per dependency an earlier phase is said to have left that the phase base does not hold.
 
-    Only a sentence that names an earlier phase is read. Its backticked identifiers must be defined in the file it
-    names, or anywhere on the base when it names none; its paths must be in `base_paths`. A name the task creates is
-    not checked: one after `add`, `adds` or `new` since the previous backticked name, or followed by ` (new)`;
-    `added` does not count. A name is present when
-    `defined` finds it or, failing that, `mentioned` does. `own_phase` is the task's own tag (`p2`): naming it is not
-    naming an earlier phase. A sentence naming neither yields nothing. May raise LookupUnavailable from `defined`.
+    Only a sentence that names an earlier phase is read. Its names (backticked identifiers, quoted words, hyphenated
+    function phrases) must be defined in the file it names, or anywhere on the base when it names none, or stand there
+    as a quoted literal; its paths must be in `base_paths`. A name the task creates is not checked: one after `add`,
+    `adds` or `new` since the previous name, or followed by ` (new)`; `added` does not count. `own_phase` is the task's
+    own tag (`p2`): naming it is not naming an earlier phase. May raise LookupUnavailable from `defined`.
     """
     earlier = (s for s in _sentences(task) if _names_earlier(s, own_phase))
     return list(dict.fromkeys(f for s in earlier for f in _sentence_findings(s, base_paths, defined, mentioned)))
