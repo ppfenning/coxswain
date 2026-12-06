@@ -598,6 +598,7 @@ def _review_round(
     attempt: int,
     task_id: Any = None,
     charter_role: str = "review_charter",
+    prior_rulings: str = "",
 ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | str | None, str, bool, bool]:
     """One full round of review, and the verdict it reaches.
 
@@ -614,8 +615,12 @@ def _review_round(
     `charter_role` is the role that fills the first reviewer's seat: the
     charter reviewer here, the phase reviewer in `phase-review`, which reads a
     phase branch against its base under the same rules.
+
+    `prior_rulings` is the block of what earlier rounds ordered, empty on a first round;
+    every prompt below carries it, so a later round does not undo an earlier order.
     """
     # The call declares its role and hints; the resolver picks the model tier.
+    rulings = f"Earlier rounds' rulings:\n{prior_rulings}\n\n" if prior_rulings else ""
     patch = str(build.get("patch") or "")
     task = None if task_id is None else str(task_id)
     review_hints = _hints(patch, attempt=attempt)
@@ -626,6 +631,7 @@ def _review_round(
         f"Change facts: {facts}\n"
         + (f"Handoff brief: {handoff.get('brief')}\n" if handoff else "")
         + harness_verify_block(build)
+        + rulings
         + f"Patch:\n{build.get('patch')}\n\n"
         "Cite the charter principle behind every finding."
     )
@@ -659,6 +665,7 @@ def _review_round(
                     f"Task: {ticket}\nChange facts: {facts}\n"
                     f"First reviewer said: {review.get('verdict')} — {review.get('rationale')}\n"
                     f"{harness_verify_block(build)}"
+                    f"{rulings}"
                     f"Patch:\n{build.get('patch')}\n\n"
                     "State your strongest objection plainly, even if you end up approving."
                 ),
@@ -699,6 +706,7 @@ def _review_round(
                             "Charter reviewer: abstained, no judgment\n"
                             f"Adversary: {adversary.get('verdict')} — {adversary.get('strongest_objection')}\n"
                             f"Change facts: {facts}\n\n"
+                            f"{rulings}"
                             "Say who you sided with and why. 'neither' is allowed."
                         ),
                     )
@@ -722,6 +730,7 @@ def _review_round(
                             f"Charter reviewer: {review.get('verdict')} — {review.get('rationale')}\n"
                             "Adversary: abstained, no judgment\n"
                             f"Change facts: {facts}\n\n"
+                            f"{rulings}"
                             "Say who you sided with and why. 'neither' is allowed."
                         ),
                     )
@@ -751,6 +760,7 @@ def _review_round(
                         f"Charter reviewer: {review.get('verdict')} — {review.get('rationale')}\n"
                         f"Adversary: {adversary.get('verdict')} — {adversary.get('strongest_objection')}\n"
                         f"Change facts: {facts}\n\n"
+                        f"{rulings}"
                         "Say who you sided with and why. 'neither' is allowed."
                     ),
                 )

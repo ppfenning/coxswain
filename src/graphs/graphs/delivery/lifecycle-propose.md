@@ -140,7 +140,9 @@ fall. The retry is then reviewed under *exactly* the same rules as the first
 try: facts recounted from the new patch, handoff re-checked if it is bound, tier
 recomputed, the same reviewers at the same tier. A cheaper second pass would be
 a way of grinding a change past its reviewers, which is the thing this loop must
-not become.
+not become. Each review round also carries what the earlier rounds ordered, and
+an edit an earlier round ordered is not fat, scope creep or unneeded unless this
+round explicitly overrules it, naming the round and why.
 
 It is bounded three separate ways, and each stop is recorded by name:
 

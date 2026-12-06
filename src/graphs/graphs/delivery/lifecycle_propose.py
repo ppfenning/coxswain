@@ -98,6 +98,7 @@ from graphs.delivery.lifecycle_review import (
     round_summary,
 )
 from graphs.delivery.lifecycle_schemas import BUILD_SCHEMA, PLAN_SCHEMA, SCOPE_SCHEMA
+from graphs.delivery.prior_rulings import Ruling, prior_rulings_block, with_ruling
 from runner.decision_source import DecisionSource
 from runner.protocol import BudgetStop, NodeRunner
 
@@ -476,6 +477,8 @@ def _run(
     handoff: dict[str, Any] | None = None
     # Declared here, not beside `standing`: the first pass below appends to it.
     rounds: list[dict[str, Any]] = []
+    # What each real review round ordered, for this run's loop only. Rebound, never appended to.
+    rulings: tuple[Ruling, ...] = ()
     try:
         if not frozen and clean_finding is None and "handoff" in bound:
             handoff = _handoff(runner, context=context, ticket=ticket_text, plan=plan, build=build, facts=facts, ticket_id=ticket)
@@ -522,6 +525,7 @@ def _run(
                 task_id=ticket,
             )
             rounds.append(round_summary(1, "review", review, adversary, arbitration, verdict))
+            rulings = with_ruling(rulings, 1, review, adversary, arbitration, verdict)
     except _NodeFailure as exc:
         return _infra_result(run_id=run_id, date=date, ticket=ticket, scope=scope, build=build, handoff=handoff, exc=exc)
     # Carried across every round: an abstention two rounds ago is still an
@@ -689,8 +693,10 @@ def _run(
                 tier=tier,
                 attempt=int(attempts),
                 task_id=ticket,
+                prior_rulings=prior_rulings_block(rulings),
             )
             rounds.append(round_summary(int(attempts), "review", review, adversary, arbitration, verdict))
+            rulings = with_ruling(rulings, int(attempts), review, adversary, arbitration, verdict)
         except _NodeFailure as exc:
             return _infra_result(run_id=run_id, date=date, ticket=ticket, scope=scope, build=build, handoff=handoff, exc=exc)
         any_review_placeholder = any_review_placeholder or review_placeholder
