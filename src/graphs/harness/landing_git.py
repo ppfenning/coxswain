@@ -29,7 +29,6 @@ IDENTITY = ("-c", "user.email=lander@invalid", "-c", "user.name=lander")
 NO_RERERE = ("-c", "rerere.enabled=false")
 
 Checks = Callable[[Path], tuple[bool, str]]
-_MARKERS = ("<<<<<<< ", ">>>>>>> ", "<<<<<<<\n", ">>>>>>>\n")
 
 
 @dataclass(frozen=True)
@@ -132,24 +131,44 @@ def _move(repo: Path | str, branch: str, new: str, old: str) -> tuple[bool, str]
     return git(repo, "update-ref", "-m", "lander: merge", f"refs/heads/{branch}", new, old)
 
 
+def _opens(line: str) -> bool:
+    return line == "<" * 7 or line.startswith("<" * 7 + " ")
+
+
+def _closes(line: str) -> bool:
+    return line == ">" * 7 or line.startswith(">" * 7 + " ")
+
+
 def marked(text: str) -> bool:
-    """Pure. Whether `text` still holds a conflict marker line (`<<<<<<< ` or `>>>>>>> ` at a line's start). Looser than
-    `conflict_hunks` on purpose: a resolver's answer is refused on any marker line, the integrate scan only on a whole block."""
-    return any(line.startswith(_MARKERS) or line in ("<<<<<<<", ">>>>>>>") for line in text.splitlines(keepends=True))
+    """Pure. Whether `text` still holds a conflict marker line: an opening `<<<<<<<` or a closing `>>>>>>>` line.
+    The same lines `conflict_hunks` counts, so the two agree on what a marker is."""
+    return any(_opens(line) or _closes(line) for line in text.splitlines())
 
 
 def conflict_hunks(text: str) -> list[tuple[int, int]]:
-    """Pure. The (first, last) 1-based lines of each complete marker block in `text`, in line order. A block is an opening
-    `<<<<<<<` line, a `=======` line, then a closing `>>>>>>>` line; one missing any of the three is not a hunk."""
-    lines = text.splitlines()
-    opens = [i for i, line in enumerate(lines) if line == "<" * 7 or line.startswith("<" * 7 + " ")]
-    bounds = [*opens[1:], len(lines)]
-    spans = [(start, next((i for i in range(start + 1, stop) if lines[i] == "=" * 7), None), stop)
-             for start, stop in zip(opens, bounds)]
-    return [(start + 1, close + 1)
-            for start, sep, stop in spans if sep is not None
-            for close in [next((i for i in range(sep + 1, stop) if lines[i] == ">" * 7 or lines[i].startswith(">" * 7 + " ")), None)]
-            if close is not None]
+    """Pure. The (first, last) 1-based marker lines of each hunk in `text`, in line order.
+
+    Every opening or closing marker line is in a hunk, so a block that lost its `=======` or its closing line still shows.
+    An unterminated block ends at its last marker line; a closing line with no opener starts at the `=======` before it, if
+    any. A lone `=======` is no hunk, since a heading underline is one."""
+    hunks: list[tuple[int, int]] = []
+    start: int | None = None  # the opener of the block being read
+    last = 0  # the last marker line of that block
+    sep: int | None = None  # a `=======` seen outside any block
+    for i, line in enumerate(text.splitlines()):
+        if _opens(line):
+            if start is not None:
+                hunks.append((start + 1, last + 1))
+            start, last, sep = i, i, None
+        elif _closes(line):
+            hunks.append(((start if start is not None else i if sep is None else sep) + 1, i + 1))
+            start, sep = None, None
+        elif line == "=" * 7:
+            if start is not None:
+                last = i
+            else:
+                sep = i
+    return [*hunks, (start + 1, last + 1)] if start is not None else hunks
 
 
 def marked_hunks(tree: Path | str, only: Sequence[str]) -> dict[str, list[tuple[int, int]]]:
