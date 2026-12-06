@@ -54,6 +54,7 @@ __all__ = [
     "MAX_LEASE_S",
     "MIN_LEASE_S",
     "PUSH_BOUND_S",
+    "REVIEW_PHASE",
     "RUN_LOST",
     "SKEW_S",
     "STOP_AFTER_S",
@@ -82,6 +83,7 @@ __all__ = [
     "next_step",
     "refunds_of",
     "refusal",
+    "review_held",
     "seconds",
     "smoke_host_fault",
     "stamp_of",
@@ -343,6 +345,27 @@ def exhausted(row: Row, now: str, max_attempts: int = MAX_ATTEMPTS) -> bool:
     return _attempts(row) >= max_attempts and (row.get("state") == "ready" or _lapsed(row, now))
 
 
+REVIEW_PHASE = "initiative"  # the initiative review's row: it waits behind the initiative's other open rows
+_HOLDING = frozenset({"ready", "claimed", "built"})
+
+
+def review_held(row: Row, siblings: Sequence[Row], tasks: Sequence[Row] = ()) -> bool:
+    """The initiative review's row (`REVIEW_PHASE`) waits while another phase of its initiative in `siblings` is `ready`,
+    `claimed` or `built`, or while a task of `tasks` in one of those states sits in a phase with no queue row in
+    `siblings` (a fix task filed before its row). Any other row and state holds nothing, so a quarantined fix cannot
+    deadlock it."""
+    if row.get("phase") != REVIEW_PHASE:
+        return False
+    initiative = row.get("initiative")
+    others = [s for s in siblings if s.get("initiative") == initiative and s.get("phase") != REVIEW_PHASE]
+    queued = {s.get("phase") for s in others}
+    return any(s.get("state") in _HOLDING for s in others) or any(
+        t.get("initiative", initiative) == initiative and t.get("state") in _HOLDING and t.get("phase") not in queued
+        and t.get("phase") not in (None, "", REVIEW_PHASE)
+        for t in tasks
+    )
+
+
 def _order(row: Row) -> tuple[int, int, str, str]:
     band, seq = row.get("band"), row.get("seq")
     return (
@@ -351,13 +374,19 @@ def _order(row: Row) -> tuple[int, int, str, str]:
     )
 
 
-def choices(rows: Sequence[Row], capabilities: Collection[str], free: int, now: str) -> list[Row]:
-    """The rows this worker may claim, in (band, seq) order: claimable, with every requirement met; none without a
-    free lane. The claimer tries them in order and locks one at a time, so a row another worker holds is skipped, not
-    waited on, and rows no one here can meet never stand in front of one it can."""
+def choices(rows: Sequence[Row], capabilities: Collection[str], free: int, now: str,
+            siblings: Sequence[Row] = (), tasks: Sequence[Row] = ()) -> list[Row]:
+    """The rows this worker may claim, in (band, seq) order: claimable, with every requirement met, and not an initiative
+    review held by a row of `siblings` or a task of `tasks` (`review_held`); none without a free lane. The claimer tries them in order and
+    locks one at a time, so a row another worker holds is skipped, not waited on, and rows no one here can meet never
+    stand in front of one it can."""
     if free <= 0:
         return []
-    return [r for r in sorted(rows, key=_order) if claimable(r, now) and meets(_requires(r), capabilities)]
+    return [
+        r for r in sorted(rows, key=_order)
+        if claimable(r, now) and meets(_requires(r), capabilities)
+        and not review_held(r, siblings, tasks)
+    ]
 
 
 def fenced(row: Row | None, worker: str, epoch: int, now: str) -> bool:
