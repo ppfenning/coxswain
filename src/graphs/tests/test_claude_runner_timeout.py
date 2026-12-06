@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import stat
 import subprocess
+import sys
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -47,24 +49,24 @@ def _gone(pid: int) -> bool:
     try:
         stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
     except (FileNotFoundError, ProcessLookupError):
-        return _stat_says_gone(None)
+        return True
     return _stat_says_gone(stat_line)
 
 
-def test_no_stat_line_counts_as_gone() -> None:
-    assert _stat_says_gone(None)
+@pytest.mark.parametrize(
+    ("stat_line", "gone"),
+    [(None, True), ("123 (sleep) Z 1 123", True), ("123 (sleep) S 1 123", False), ("123 (a b)) Z 1", True)],
+    ids=["no-line", "zombie", "sleeping", "close-paren-in-name"],
+)
+def test_a_stat_line_is_gone_when_missing_or_in_state_z_after_the_last_paren(stat_line: str | None, gone: bool) -> None:
+    assert _stat_says_gone(stat_line) is gone
 
 
-def test_a_zombie_state_counts_as_gone() -> None:
-    assert _stat_says_gone("123 (sleep) Z 1 123")
-
-
-def test_a_sleeping_state_is_not_gone() -> None:
-    assert not _stat_says_gone("123 (sleep) S 1 123")
-
-
-def test_a_command_name_holding_a_close_paren_is_split_at_the_last_one() -> None:
-    assert _stat_says_gone("123 (a b)) Z 1")
+@linux_only
+def test_a_reaped_process_has_no_stat_entry_and_a_live_one_does() -> None:
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    assert _gone(child.pid) and not _gone(os.getpid())
 
 
 def _gone_within(pid: int, seconds: float) -> bool:
@@ -99,6 +101,7 @@ def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> Non
 
 
 @linux_only
+@pytest.mark.skipif(shutil.which("setsid") is None, reason="needs util-linux setsid to escape the group")
 def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(ccr, "_REAP_SECONDS", 1)
     monkeypatch.setattr(claude_stream, "_REAP_SECONDS", 1)
