@@ -146,7 +146,8 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     lost-lane refund tag of a ready row whose episode spent its refunds (`phase_pick.gave_up_alarm`): only while the
     row's reason is still the one the chair saw (`seen`), so a worker's claim or release meanwhile is never touched.
     A `reopen` of the initiative review's row (`phase_pick.REVIEW_PHASE`) leaves it `waiting`, not ready, while a row of
-    its initiative holds it (`phase_pick.review_held`); `release` makes a `waiting` row ready once nothing does.
+    its initiative holds it (`phase_pick.review_held`), a task with no queue row yet included; `release` makes a
+    `waiting` row ready once nothing does.
     Each is conditional on the state it moves from, so a repeat changes nothing."""
     p = conn.dialect.placeholder
     op, initiative, phase = change["op"], change["initiative"], change["phase"]
@@ -162,7 +163,10 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             (requires, change.get("band", 1), change.get("seq", 0), change.get("repo") or "", now, by, initiative, phase),
         ) == 1
     if op == "reopen":
-        held = phase_pick.review_held({"phase": phase, "initiative": initiative}, _siblings_of(conn, [str(initiative)]))
+        held = phase_pick.review_held(
+            {"phase": phase, "initiative": initiative}, _siblings_of(conn, [str(initiative)]),
+            task_commits(conn, [str(initiative)]),
+        )
         reopened = "waiting" if held else "ready"
 
         def reopen_from(state: str) -> bool:
@@ -291,7 +295,8 @@ def claim_next(conn: Connection, worker: str, capabilities: Sequence[str], free:
             )
             rows = [_decode(PHASE_COLUMNS, r) for r in page]
             reviews = sorted({str(r["initiative"]) for r in rows if r["phase"] == phase_pick.REVIEW_PHASE})
-            for chosen in phase_pick.choices(rows, capabilities, free, now, _siblings_of(conn, reviews)):
+            held_by = (_siblings_of(conn, reviews), task_commits(conn, reviews))
+            for chosen in phase_pick.choices(rows, capabilities, free, now, *held_by):
                 initiative, phase = str(chosen["initiative"]), str(chosen["phase"])
                 locked = conn.query_one(
                     f"SELECT initiative FROM phase_queue WHERE initiative = {p} AND phase = {p} AND {claimable_sql}"

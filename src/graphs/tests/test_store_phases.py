@@ -9,6 +9,7 @@ import pytest
 from harness import store_phases
 from harness.store_migrate import open_store
 from harness.store_phases import Claim
+from harness.store_write import upsert_work_item
 
 AT = "2026-11-20T00:00:00Z"
 PAST = "2000-01-01T00:00:00Z"
@@ -765,3 +766,32 @@ def test_reopening_an_initiative_review_beside_an_open_fix_row_leaves_it_waiting
     release = {"op": "release", "initiative": "ship", "phase": "initiative", "reason": "the fix finished"}
     assert store_phases.apply_changes(conn, [release], "chair-loop") == 1
     assert store_phases.get_row(conn, "ship", "initiative")["state"] == "ready"
+
+
+def _reopen_beside_fix_task(conn, task_state):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5)], "chair-loop")
+    _set(conn, "initiative", state="finished", outcome="quarantined")
+    upsert_work_item(conn, "ship", "t-fix", "fix-1", task_state, [], AT, "chair-loop")
+    conn.execute(f"UPDATE work_items SET kind = 'task' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
+    reopen = _change("initiative", op="reopen", seq=5, epoch=0, reason="the operator re-grounded the fix")
+    assert store_phases.apply_changes(conn, [reopen], "chair-loop") == 1
+    return store_phases.get_row(conn, "ship", "initiative")["state"]
+
+
+def test_reopening_an_initiative_review_beside_a_fix_task_with_no_queue_row_leaves_it_waiting(conn):
+    assert _reopen_beside_fix_task(conn, "ready") == "waiting"
+
+
+def test_reopening_an_initiative_review_beside_an_approved_fix_task_makes_it_ready(conn):
+    assert _reopen_beside_fix_task(conn, "approved") == "ready"
+
+
+def test_a_ready_initiative_review_is_not_claimed_beside_a_ready_fix_task_with_no_queue_row(conn):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5)], "chair-loop")
+    upsert_work_item(conn, "ship", "t-fix", "fix-1", "ready", [], AT, "chair-loop")
+    conn.execute(f"UPDATE work_items SET kind = 'task' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
+    assert store_phases.claim_next(conn, "w1", [], 1) is None
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "ready"
+    conn.execute(f"UPDATE work_items SET state = 'approved' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    assert claim is not None and claim.phase == "initiative"

@@ -153,7 +153,7 @@ def review_changes(records: Sequence[Mapping[str, object]], tasks: Sequence[Row]
             out.append({"op": "reopen", "initiative": initiative, "phase": initiative_review.QUEUE_PHASE,
                         "epoch": row.get("claim_epoch", 0), "requires": requires(repo), "band": 1, "seq": seq,
                         "reason": "nothing holds its initiative any more"})
-        elif row.get("state") == "waiting" and state in _WHOLE and not phase_pick.review_held(row, stored):
+        elif row.get("state") == "waiting" and state in _WHOLE and not phase_pick.review_held(row, stored, tasks):
             out.append({"op": "release", "initiative": initiative, "phase": initiative_review.QUEUE_PHASE,
                         "reason": "the rows it waited behind are finished: it is ready to review"})
     return out

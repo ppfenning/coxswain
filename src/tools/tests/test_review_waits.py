@@ -21,9 +21,8 @@ def test_review_beside_an_open_sibling_of_another_initiative_is_not_held() -> No
 
 
 def _changes(sibling_state: str | None, fix_task: str = "approved") -> list[dict]:
-    """The chair's changes for a waiting review: `sibling_state` is the fix's queue row, None when it has none yet.
-
-    `fix_task` is the fix task's state. `approved` makes the fix phase merged, so the initiative is whole; any other state leaves the fix phase unmerged."""
+    """A waiting review of a whole initiative. `sibling_state` is the `fix-1` queue row's state, None for no row;
+    `fix_task` is the state of the `fix-1` task row."""
     merged = ("p1", "fix-1") if fix_task == "approved" else ("p1",)
     record = {"initiative": "init", "lane_model": "phase", "state": "building",
               "phases": {p: {"state": "merged", "tip": "t"} for p in merged}}
@@ -43,9 +42,25 @@ def test_review_changes_does_not_release_a_waiting_review_while_a_sibling_is_cla
     assert _releases(_changes("claimed")) == []
 
 
+def test_review_changes_releases_a_waiting_review_once_its_sibling_is_finished() -> None:
+    assert _releases(_changes("finished")) == [("release", "init", "initiative")]
+
+
 def test_review_changes_does_not_release_a_waiting_review_while_the_fix_task_is_ready_with_no_queue_row() -> None:
     assert _releases(_changes(None, fix_task="ready")) == []
 
 
-def test_review_changes_releases_a_waiting_review_once_its_sibling_is_finished() -> None:
-    assert _releases(_changes("finished")) == [("release", "init", "initiative")]
+def test_review_beside_a_ready_task_with_no_queue_row_is_held() -> None:
+    assert phase_pick.review_held(REVIEW, [REVIEW], [{"phase": "fix-1", "state": "ready"}])
+
+
+def test_review_beside_a_ready_task_whose_queue_row_is_finished_is_not_held() -> None:
+    assert not phase_pick.review_held(REVIEW, [REVIEW, _sibling("finished")], [{"phase": "fix-1", "state": "ready"}])
+
+
+def test_review_beside_an_approved_task_with_no_queue_row_is_not_held() -> None:
+    assert not phase_pick.review_held(REVIEW, [REVIEW], [{"phase": "fix-1", "state": "approved"}])
+
+
+def test_review_beside_a_ready_task_of_another_initiative_is_not_held() -> None:
+    assert not phase_pick.review_held(REVIEW, [REVIEW], [{"initiative": "other", "phase": "fix-1", "state": "ready"}])
