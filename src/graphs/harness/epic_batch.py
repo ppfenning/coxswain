@@ -45,6 +45,16 @@ def item_path(item: Mapping[str, object] | None) -> str | None:
     return path if isinstance(path, str) else None
 
 
+def empty_build_failure(task: str, build: Mapping[str, object]) -> str | None:
+    """One line saying `task` built with no files touched, or None when it touched one or carries a patch.
+
+    Worded with `patch_empty`, so `is_patch_empty` and `invoke_failure_kind` read it as the runner's own failure.
+    """
+    if as_list(build.get("files_touched")) or str(build.get("patch") or "").strip():
+        return None
+    return f"{task}: patch_empty: the build passed with no files touched"
+
+
 def quarantine_task(
     ctx: Ctx,
     by_id: Mapping[str, Mapping[str, object]],

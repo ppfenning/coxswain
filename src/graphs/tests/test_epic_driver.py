@@ -57,7 +57,9 @@ from harness.epic import (
     unreached_warning,
     waiting_tasks,
 )
+from harness.epic_batch import empty_build_failure
 from harness.resume import load_result, save_result
+from harness.stale_base import is_patch_empty
 from harness.store_lease import acquire, release
 from harness.store_migrate import open_store
 from harness.store_pause import clear_paused, is_paused, set_paused
@@ -4584,3 +4586,58 @@ def test_a_store_retry_for_a_store_reconnects_that_stores_own_connection(monkeyp
     epic_module.StoreRetry.for_store(store).reconnect()
 
     assert reopened == [store.conn]
+
+
+# ── an approved build that touched no files leaves a failure line ──────────
+
+
+class EmptyBuildRunner(Runner):
+    """`empty` builds a patch-less result with no files touched; the rest build as `Runner` does."""
+
+    def __init__(self, patches: dict[str, str], *, empty: str, **kw) -> None:
+        super().__init__(patches, **kw)
+        self.empty = empty
+
+    def run(self, *, role, prompt, **kw):
+        if role == "build" and self.empty in prompt:
+            with self.lock:
+                self.calls.append({"role": role, "tier": kw.get("tier"), "prompt": prompt})
+            return {"patch": "", "summary": "nothing to change", "files_touched": [], "commands_run": []}
+        return super().run(role=role, prompt=prompt, **kw)
+
+
+EMPTY_LINE = "t1-probe: patch_empty: the build passed with no files touched"
+
+
+@pytest.mark.parametrize(
+    ("build", "expected"),
+    [
+        ({"patch": "", "files_touched": []}, EMPTY_LINE),
+        ({"files_touched": []}, EMPTY_LINE),
+        ({"patch": new_file_patch("a.py"), "files_touched": ["a.py"]}, None),
+        ({"patch": new_file_patch("a.py"), "files_touched": []}, None),
+    ],
+)
+def test_an_empty_build_names_the_task_and_that_no_files_were_touched(build, expected) -> None:
+    line = empty_build_failure("t1-probe", build)
+
+    assert line == expected
+    if line is not None:
+        assert "no files" in line
+        assert "\n" not in line
+        assert is_patch_empty(line)
+        assert invoke_failure_kind(line) == "no_work"
+
+
+def test_a_passing_build_with_no_files_touched_is_quarantined_with_its_failure_line(repo, cart, tmp_path) -> None:
+    runner = EmptyBuildRunner({t: new_file_patch(f"{t}.txt") for t in TASK_IDS}, empty="t1-probe")
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
+
+    quarantined = [q for q in result["quarantined"] if q["grain"] == "task"]
+    assert [q["id"] for q in quarantined] == ["t1-probe"]
+    assert quarantined[0]["kind"] == "no_work"
+
+    task = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert task["status"] == "quarantined"
+    assert task["quarantine"] == EMPTY_LINE
+    assert task["evidence"] == [{"check": "fix_loop", "output": EMPTY_LINE}]

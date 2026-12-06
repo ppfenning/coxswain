@@ -25,6 +25,7 @@ from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_faul
 from harness.digest import build_digest
 from harness.epic_batch import (
     build_batch,
+    empty_build_failure,
     phase_status,
     quarantine_task,
     record_task_cause,
@@ -1026,6 +1027,30 @@ def run_phase_tasks(
             )
             quarantined.append(
                 quarantine_task(ctx, by_id, phase=phase, task=task, reason=refused, kind="refused", result=result)
+            )
+            continue
+
+        # An approved build that touched no files has no failure row to quote, so the line is written here.
+        empty_line = empty_build_failure(task, as_mapping(result.get("build")))
+        if empty_line is not None:
+            record["task_records"].append(
+                {
+                    "id": task,
+                    "phase": phase,
+                    "branch": ctx.scratch_branch(task),
+                    "evidence": [{"check": "fix_loop", "output": empty_line}],
+                    "quarantine": empty_line,
+                    "governance_hits": [],
+                    "draft": None,
+                    "merged": False,
+                    "status": "quarantined",
+                }
+            )
+            quarantined.append(
+                quarantine_task(
+                    ctx, by_id, phase=phase, task=task, reason=empty_line, kind=invoke_failure_kind(empty_line),
+                    result=result,
+                )
             )
             continue
 
