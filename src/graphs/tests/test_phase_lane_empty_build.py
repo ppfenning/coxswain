@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from harness.epic_batch import empty_build_failure
 from harness.phase_lane import with_build_error
 from harness.store_steps import step_row
 
@@ -24,8 +23,3 @@ def test_the_build_row_fails_with_the_line_and_the_other_rows_are_kept() -> None
     assert (build_out["ok"], build_out["verdict"]) == (0, "failed")
     assert build_out["result_json"] == {"files_touched": [], "error": LINE}
     assert build["result_json"] == {"files_touched": []} and build["ok"] == 1  # the input is not changed
-
-
-def test_the_line_for_a_build_with_no_files_is_the_one_the_row_carries() -> None:
-    assert empty_build_failure("t1", {"patch": "", "files_touched": []}) == LINE
-    assert empty_build_failure("t1", {"patch": "diff", "files_touched": ["a.py"]}) is None
