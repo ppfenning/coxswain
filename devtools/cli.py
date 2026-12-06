@@ -413,7 +413,7 @@ def _release_bump_pyproject(directory: str, path: Path, to: str, branch: str, co
 
 
 def _release_bump_version(umbrella: str, manifest_file: Path, to: str, branch: str, commit_subject: str,
-                           rejoining: set, run, extra_paths: tuple[str, ...] = (),
+                           rejoining: set, run, extra_files: dict[str, str] | None = None,
                            start_point: str | None = None) -> tuple[bool, str]:
     """`_release_bump` for a `bump_version` step: rewrites `manifest_file`'s
     version and the tags of the components this release tags, the root
@@ -422,11 +422,10 @@ def _release_bump_version(umbrella: str, manifest_file: Path, to: str, branch: s
     checked out. Which of the checkout's files exist is read before the
     checkout (a read touches nothing), so `paths` is known up front without
     ever writing early.
-    `extra_paths` (files already rewritten on disk, such as the release index)
-    ride in the same commit."""
+    `extra_files` (path to text, e.g. the release index) are written in `write()`, after the checkout."""
     pyproject_path = Path(umbrella) / "pyproject.toml"
     lock_path = Path(umbrella) / "uv.lock"
-    paths = ["manifest.toml", *extra_paths]
+    paths = ["manifest.toml", *(extra_files or {})]
     package_name = None
     if pyproject_path.exists():
         package_name = tomllib.loads(pyproject_path.read_text()).get("project", {}).get("name")
@@ -440,6 +439,8 @@ def _release_bump_version(umbrella: str, manifest_file: Path, to: str, branch: s
             pyproject_path.write_text(release.bumped_version_line(pyproject_path.read_text(), to))
         if "uv.lock" in paths:
             lock_path.write_text(release.bumped_uv_lock_text(lock_path.read_text(), package_name, to))
+        for rel, text in (extra_files or {}).items():
+            (Path(umbrella) / rel).write_text(text)
 
     return _release_bump(umbrella, branch, commit_subject, paths, write, run, start_point)
 
@@ -934,9 +935,8 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
     # merge; its later land steps no-op the same way rather than push a
     # branch nothing was ever committed to.
     already_bumped: dict[str, str] = {}
-    # Paths the `notes` step really rewrote; the manifest bump commits them so
-    # the umbrella is clean again before the merge pulls.
-    rewritten: list[str] = []
+    # The index text `notes` rendered, written only by the step that commits it, after its checkout.
+    pending_index: str | None = None
 
     for step in steps:
         kind = step["kind"]
@@ -1000,9 +1000,7 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
             index_path = Path(umbrella) / "docs" / "releases" / "index.md"
             existing = index_path.read_text() if index_path.exists() else ""
             new_index = release.release_index_text(existing, version, manifest, tagged=release.rejoined(steps))
-            if new_index != existing:
-                index_path.write_text(new_index)
-                rewritten.append("docs/releases/index.md")
+            pending_index = new_index if new_index != existing else None
             print(f"notes notes: {step['path']}")
         elif kind == "note":
             print(f"note {step['component']}: {step['detail']}")
@@ -1047,19 +1045,21 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
                 continue
             ok, detail = _release_bump_version(umbrella, manifest_file, step["to"], step["branch"],
                                                 step["commit_subject"], release.rejoined(steps), run,
-                                                tuple(rewritten), _base_start(step))
+                                                {"docs/releases/index.md": pending_index} if pending_index else None,
+                                                _base_start(step))
             if not ok:
                 print(f"FAILED bump_version {step['component']}: {detail}")
                 return 2
             print(f"bump_version {step['component']}: {step['from']} -> {step['to']}")
         elif kind == "commit_index":
-            if not rewritten:
+            if pending_index is None:
                 already_bumped[step["component"]] = version
                 print(f"commit_index {step['component']}: nothing changed")
                 continue
-            # The notes step already wrote the file; this only branches and commits it.
+            # The index is written here, after the branch checkout, never by the notes step.
             ok, detail = _release_bump(umbrella, step["branch"], step["commit_subject"], step["paths"],
-                                       lambda: None, run, _base_start(step))
+                                       lambda p=step["paths"][0], t=pending_index: (Path(umbrella) / p).write_text(t),
+                                       run, _base_start(step))
             if not ok:
                 print(f"FAILED commit_index {step['component']}: {detail}")
                 return 2

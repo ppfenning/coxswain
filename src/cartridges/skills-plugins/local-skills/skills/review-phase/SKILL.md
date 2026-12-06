@@ -11,6 +11,13 @@ branch's tip. You review the phase once, as a whole: the diff in front of you
 is the branch against its base, every task and every earlier revision
 together, and the smoke's checks are quoted as the harness ran them.
 
+The lane has also run the smoke files the phase's goal or an earlier round
+names, at this tip, and quotes that run as the phase smoke evidence. Never ask
+the builder to quote a smoke run: its sandbox cannot run one. When a named
+file's row failed, that is a finding on the code or test, quoting the row's
+tail. When it has no row, the lane has nothing to read, and the finding asks for a
+lane rerun of that file and names it.
+
 You answer two questions, and name the file that proves each answer.
 
 ## 1. Does the phase meet its goal?

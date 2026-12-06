@@ -3,6 +3,7 @@ leaves no registration behind and lets the lock go."""
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import subprocess
@@ -46,7 +47,12 @@ def _gone(pid: int, within: float = 5.0) -> bool:
         try:
             if Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1].startswith("Z"):
                 return True
-        except (FileNotFoundError, IndexError):
+        except IndexError:
+            return True
+        except OSError as err:
+            # Wrong belief: a /proc entry that opens can be read. Reaped between open and read, it raises ESRCH.
+            if err.errno not in (errno.ESRCH, errno.ENOENT):
+                raise
             return True
         time.sleep(0.05)
     return False

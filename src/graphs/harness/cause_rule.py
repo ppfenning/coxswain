@@ -50,28 +50,41 @@ _OUTSIDE_SURFACES_WHY = "tests outside surfaces"
 _WRONG_REPOSITORY_PREFIX = "wrong repository:"
 
 
+# Substrings of the reason that classify it, matched case-sensitively. The builder's patch_empty excerpt
+# (runner/claude_code_runner.py) must never carry one: tests/test_excerpt_markers.py holds the two lists together.
+PATCH_NOT_APPLIED = "patch did not apply"
+WORKTREE_PAIR: tuple[str, str] = ("worktree", "could not be")
+CHECK_FAILED_SUBSTRINGS: tuple[str, ...] = ("configured check failed", "configured checks failed")
+
+# Must equal `harness.stale_base.EMPTY_BUILD_PREFIX`: an empty build whose own check fails carries that check's output,
+# which may print any marker below; the check failing is the ticket's, whatever the output says.
+_EMPTY_BUILD_PREFIX = "empty build:"
+
+
 def is_auth_failure(reason: str) -> bool:
     """True when the reason carries an authentication marker; `classify_cause` asks the same."""
     return any(marker in reason.lower() for marker in _AUTH_MARKERS)
 
 
 def classify_cause(kind: str, reason: str) -> Cause | None:
-    """An authentication failure first, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository as ticket, any other stale base as harness, ticket; None when no rule matches."""
+    """An empty build whose own check fails as ticket before any marker is read, then an authentication failure, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository as ticket, any other stale base as harness, ticket; None when no rule matches."""
+    if reason.startswith(_EMPTY_BUILD_PREFIX):
+        return "ticket"
     if is_auth_failure(reason):
         return "harness"
     if any(marker in reason.lower() for marker in _LIMIT_MARKERS):
         return "harness"
     if any(marker in reason.lower() for marker in TRANSIENT_AUTH):
         return "harness"
-    if kind == "infra" or "patch did not apply" in reason:
+    if kind == "infra" or PATCH_NOT_APPLIED in reason:
         return "harness"
-    if "worktree" in reason and "could not be" in reason:
+    if all(part in reason for part in WORKTREE_PAIR):
         return "harness"
     if reason.startswith(_HARNESS_FAULT_PREFIX):
         return "harness"
     if reason.startswith(_OUTSIDE_SURFACES_PREFIX):
         return "ticket"
-    if "configured check failed" in reason or "configured checks failed" in reason:
+    if any(text in reason for text in CHECK_FAILED_SUBSTRINGS):
         return "code"
     if kind == "stale_base" and reason.startswith(_WRONG_REPOSITORY_PREFIX):
         return "ticket"

@@ -8,13 +8,16 @@ The machine is `test_phase_lane.py`'s (`lane_machine`): three tasks t1, t2 and t
 adding `notes/<task>.txt`. The cases share it two to a test, since each run of the machine costs about a minute:
 - a duplicated helper revised away in round 1, approved in round 2; then a task added to the approved phase, which the
   chair reopens, and whose new episode is reviewed afresh and quarantined in its first round for missing the goal;
-- reviewers that always revise, stopped after round 3 with the revision budget spent.
+- reviewers that always revise, stopped after round 3 with the revision budget spent;
+- the initiative review's row reopened by the chair beside a ready fix phase row, which it leaves `waiting` and
+  releases to `ready` once the fix row is finished (on `test_initiative_review.py`'s machine).
 """
 
 from __future__ import annotations
 
 from runner.scripted import TREE
 from smoke import plan
+from smoke import test_initiative_review as review
 from smoke import test_phase_lane as lanes
 from smoke.test_phase_lane import (
     APPROVE,
@@ -162,6 +165,52 @@ def test_a_duplicated_helper_is_revised_away_and_a_reopened_phase_is_reviewed_af
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
 
 
+review_machine = review.review_machine  # the initiative review's machine, as a fixture of this module too
+
+FIX_FAILED = ("UPDATE phase_queue SET state = 'finished', outcome = 'failed', attempts = 3, lease_until = '', "
+              "reason = 'ran out' WHERE initiative = %s AND phase = 'fix'")
+FIX_FINISHED = ("UPDATE phase_queue SET state = 'finished', outcome = 'approved', lease_until = '' "
+                "WHERE initiative = %s AND phase = 'fix'")
+RELEASED = "the rows it waited behind are finished: it is ready to review"
+
+
+def test_the_chair_reopens_the_initiative_review_waiting_beside_a_ready_fix_and_releases_it_when_the_fix_finishes(
+        review_machine):
+    """The reopen rule on the real path: the review finished failed at the tip, the fix merged and moved the tip, then
+    the operator re-grounded the fix (`cox worker reopen`) before the chair's next pass. That pass reopens the review
+    through `review_changes` and the store's `reopen`: `waiting`, not `ready`, so no worker claims it beside the fix.
+    Once the fix row is finished the next pass releases it."""
+    sandbox, name, env, launchable, clone = review_machine
+    launchable.scripted({**review._plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=APPROVE,
+                                                fix_review_1=APPROVE),
+                         "build@fix": review._build("fix", "notes/fix.txt")})
+    review._phases_built_and_merged(sandbox, env, name, clone)
+    review._queued_review(sandbox)
+    out = review._claim_once(sandbox, env, name)
+    assert review._phase_row(sandbox, "initiative")["outcome"] == "failed", out
+    review._lander(sandbox)
+    fixed = review._fixed(sandbox, env, name, clone)
+
+    assert _owner(sandbox, FIX_FAILED, args=(review.INITIATIVE,))[0] == 1
+    reopened = sandbox.cox("worker", "reopen", f"{review.INITIATIVE}/fix", "--reason", "re-grounded", "--by", "smoke-op",
+                           cwd=sandbox.workspace)
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    assert review._phase_row(sandbox, "fix")["state"] == "ready"
+
+    out = review._tick(sandbox)
+    row = review._phase_row(sandbox, "initiative")
+    assert (row["state"], row["outcome"]) == ("waiting", ""), (out, row)
+    assert review._record(sandbox, review.INITIATIVE)["review_tip"]["tip"] == fixed
+
+    out = review._tick(sandbox)  # the fix is still ready: the review stays waiting
+    assert review._phase_row(sandbox, "initiative")["state"] == "waiting", out
+
+    assert _owner(sandbox, FIX_FINISHED, args=(review.INITIATIVE,))[0] == 1
+    out = review._tick(sandbox)
+    row = review._phase_row(sandbox, "initiative")
+    assert (row["state"], row["reason"]) == ("ready", RELEASED), (out, row)
+
+
 def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_with_the_lanes_own_clone(lane_machine):
     """E1, 2026-11-21: the lane rolls up in its own clone (E2) while its tasks build in the shared checkout, whose HEAD
     is main; a builder's scratch is cut at its runner's tree, which the lane left at that checkout, so the revision of
@@ -195,6 +244,58 @@ def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_wit
         commits[3]["sha"])
     # Every builder's tree is gone with the run: the shared checkout lists only itself.
     assert sandbox.git(repo.path, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_smoke_file_a_review_names_is_run_at_the_revisions_tip_and_its_check_is_the_smoke_row(lane_machine):
+    """Round 1's rationale names `smoke/test_named.py`, a file the phase holds. Round 1's smoke ran only the level gate;
+    round 2's smoke, at the revision's tip, also runs that file, whose check is in the `smoke` row the review reads."""
+    sandbox, _, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=None)
+    _with_file(answers, "t1", "lib/helper.py", HELPER)
+    _with_file(answers, "t2", "lib/copy.py", HELPER)
+    _with_file(answers, "t3", "smoke/test_named.py", "def test_named(): assert True")
+    answers[f"build@{PHASE}-rev-1"] = _build(DELETE_COPY, ["lib/copy.py"])
+    answers[f"review_phase@{PHASE}-review-1"] = {**REVISE, "rationale": "run smoke/test_named.py at the tip"}
+    answers[f"review_phase@{PHASE}-review-2"] = APPROVE
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    run_id = _row(sandbox)["run_id"]
+    assert "finished approved: the phase review approved it in round 2" in out, (out, _run_log(sandbox, run_id))
+    named = "python -m pytest smoke/test_named.py"
+    cmds = {step: _owner(sandbox, "SELECT result_json->'cmds' FROM step_results WHERE run_id = %s AND step = %s",
+                         args=(run_id, step))[0][0][0] for step in ("phase/smoke/1", "phase/smoke/2")}
+    assert named not in cmds["phase/smoke/1"] and named in cmds["phase/smoke/2"], cmds
+    ok, verdict, result = _owner(sandbox, "SELECT ok, verdict, result_json FROM step_results WHERE run_id = %s AND step = %s",
+                                 args=(run_id, "phase/smoke/2"))[0][0]
+    assert ok and verdict == "passed", (ok, verdict, result)
+    assert [(c["name"], c["passed"]) for c in result["checks"]] == [("named-smoke", True)], result
+
+
+def test_a_smoke_file_a_review_names_that_fails_reaches_the_next_review_as_a_failed_check(lane_machine):
+    """Round 1's rationale names `smoke/test_named.py`, a file the phase holds that fails, and `smoke/test_gone.py`,
+    which no tip holds. Round 2's smoke runs only the held file; its failure does not end the lane: the row records the
+    failed check and review round 2 runs, reading it."""
+    sandbox, _, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=None)
+    _with_file(answers, "t1", "lib/helper.py", HELPER)
+    _with_file(answers, "t2", "lib/copy.py", HELPER)
+    _with_file(answers, "t3", "smoke/test_named.py", "def test_named(): assert False")
+    answers[f"build@{PHASE}-rev-1"] = _build(DELETE_COPY, ["lib/copy.py"])
+    answers[f"review_phase@{PHASE}-review-1"] = {**REVISE, "rationale": "run smoke/test_named.py and smoke/test_gone.py"}
+    answers[f"review_phase@{PHASE}-review-2"] = APPROVE
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    run_id = _row(sandbox)["run_id"]
+    assert "finished approved: the phase review approved it in round 2" in out, (out, _run_log(sandbox, run_id))
+    assert _phase_steps(sandbox, run_id) == ["phase/smoke/1", "phase/review/1", "phase/smoke/2", "phase/review/2"]
+    ok, verdict, result = _owner(sandbox, "SELECT ok, verdict, result_json FROM step_results WHERE run_id = %s AND step = %s",
+                                 args=(run_id, "phase/smoke/2"))[0][0]
+    assert verdict == "failed", verdict
+    assert ok and result["cmds"] == ["python -m pytest smoke/test_named.py"] and result["reusable"] is False, result
+    assert [(c["name"], c["passed"]) for c in result["checks"]] == [("named-smoke", False)], result
+    assert "assert False" in result["checks"][0]["output_tail"], result  # the tail the next review quotes
 
 
 def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_budget_spent(lane_machine):

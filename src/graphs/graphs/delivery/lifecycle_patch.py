@@ -14,12 +14,15 @@ from core.bounded_proc import GIT_TIMEOUT_SECONDS, completed_in_group
 from graphs.delivery.snapshot_surfaces import drop_pending_snapshots, is_surface_snapshot
 from runner.tier_resolution import Hints
 
+TEST_DIRS = frozenset({"tests", "test"})
 
-def is_test_path(path: str) -> bool:
-    """A file whose changes are evidence for a change, not the change itself."""
-    name = path.rsplit("/", 1)[-1]
+
+def is_test_path(path: str, folders: frozenset[str] = TEST_DIRS) -> bool:
+    """A file whose changes are evidence for a change, not the change itself: under a `folders` folder at any depth,
+    or named `test_*.py`, `*_test.py` or `conftest.py`. Insta snapshots are judged by `is_surface_snapshot`, not here."""
+    *parents, name = path.split("/")
     return (
-        path.startswith("tests/")
+        any(part in folders for part in parents)
         or (name.startswith("test_") and name.endswith(".py"))
         or name.endswith("_test.py")
         or name == "conftest.py"
@@ -224,16 +227,9 @@ def _touched_paths(patch: str) -> list[str]:
     return [path for path, _ in _patch_files(patch or "")]
 
 
-def _is_test_path(path: str) -> bool:
-    """Whether `path` is a test or a test fixture: under a `tests/` or `test/` directory, or named `test_*.py` or
-    `*_test.py`. Insta snapshots are judged by `is_surface_snapshot`, not here."""
-    parts = path.split("/")
-    name = parts[-1]
-    return (
-        any(part in ("tests", "test") for part in parts[:-1])
-        or (name.startswith("test_") and name.endswith(".py"))
-        or name.endswith("_test.py")
-    )
+# Files a test change carries with it: adding `smoke/test_<name>.py` means adding its key to the timings map, so a
+# task that adds a smoke test always touches it, whatever its surfaces say.
+TEST_ADJACENT = frozenset({"smoke/timings.json"})
 
 
 def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> list[str]:
@@ -242,7 +238,8 @@ def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> 
     A surface written `path (new)` names the path; the marker is the
     decompose's note that the file does not exist yet, not part of it. A
     surface ending in `/` covers everything under it. Tests go with any
-    change, so a test path is never outside; review still judges it. An insta
+    change, so a test path is never outside, except a `conftest.py`, which
+    shared fixtures make a change of its own; review still judges it. An insta
     `.snap` is inside when its module is a surface; a pending `.snap.new` is
     never a touched file of its own.
     """
@@ -255,7 +252,8 @@ def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> 
         for path in drop_pending_snapshots(touched)
         if path not in declared
         and not path.startswith(dirs)
-        and not _is_test_path(path)
+        and not (is_test_path(path) and path.rsplit("/", 1)[-1] != "conftest.py")
+        and path not in TEST_ADJACENT
         and not is_surface_snapshot(path, declared)
     ]
 

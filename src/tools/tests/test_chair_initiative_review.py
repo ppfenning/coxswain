@@ -65,7 +65,7 @@ def test_a_revise_writes_its_revision_phase_once_then_queues_the_review_again_on
     assert (write["op"], write["phase"]) == (ir.REVISE_OP, "revise-1")
     assert write["task"]["task_id"] == "revise-1" and write["task"]["phase"] == "revise-1"
     assert write["task"]["title"] == "Revise ship after initiative review round 1" and "- lib/copy.py: delete it" in write["task"]["body"]
-    assert write["task"]["surfaces"] == ["lib/copy.py"] and write["task"]["state"] == "ready"
+    assert write["task"]["surfaces"] == [] and write["task"]["state"] == "ready"
     assert {k: write["row"][k] for k in ("phase", "kind", "base_ref", "requires", "seq")} == {
         "phase": "revise-1", "kind": "build", "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 2}
     building = [*DONE, *_tasks(("revise-1", "revise-1", "ready"))]

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 import types
 from collections.abc import Mapping, Sequence
@@ -19,7 +18,7 @@ from harness import bounded_proc, courier_adapter, landing_git, landing_ops, lan
 from harness.check_gate import repo_gate_lock
 from harness.checks import outside_surface_files, run_checks
 from harness.digest import build_digest
-from harness.epic_context import Ctx, git_in
+from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_phase_branch import branch_exists, publish_branch
 from harness.epic_records import END_WRITE_WINDOW_S, ctx_store, utc_now
 from harness.epic_types import EpicItem, PhaseRecord, as_list, as_mapping
@@ -164,7 +163,7 @@ def _compose_with_attempt(ctx: Ctx, phase: str, tree: Path, patch: str) -> str |
     checked and merged. None when the change does not apply to the attempt tree it was written against."""
     if not apply_patch(patch, tree)[0] or not git_in("-C", str(tree), "add", "-A")[0]:
         return None
-    ok, combined = git_in("-C", str(tree), "diff", "--cached", "--binary", ctx.phase_branch(phase))
+    ok, combined = git_raw("-C", str(tree), "diff", "--cached", "--binary", ctx.phase_branch(phase))
     return combined + "\n" if ok and combined.strip() else None
 
 
@@ -762,12 +761,19 @@ def scratch_dir(ctx: Ctx, phase: str, task: str) -> Path:
     return lane_scratch_dir(run_scratch(ctx), phase, task)
 
 
-def checks_env(ctx: Ctx, lane: Mapping[str, str], phase: str, task: str) -> dict[str, str]:
-    """The process environment with the worker count, the lane variable and a made temp directory (TMPDIR) over it."""
+def checks_env(
+    ctx: Ctx, lane: Mapping[str, str], phase: str, task: str, *, gate: bool = False
+) -> dict[str, str]:
+    """`ctx.environ` with the worker count, the lane variable and a made temp directory (TMPDIR) over it.
+
+    A gate check (level, smoke, suite) takes `ctx.gate_workers` when the lane states one, else the task share, so a gate
+    check never gets more workers than a task check when no capacity is stated and `-n auto` would take every core;
+    any other takes `ctx.lane_workers`."""
     scratch = scratch_dir(ctx, phase, task)
     scratch.mkdir(parents=True, exist_ok=True)
-    workers = {} if ctx.lane_workers is None else workers_env(os.environ, ctx.lane_workers)
-    return {**os.environ, **workers, **lane, **lane_tmp_env(scratch)}
+    count = ctx.gate_workers if gate and ctx.gate_workers is not None else ctx.lane_workers
+    workers = {} if count is None else workers_env(ctx.environ, count)
+    return {**ctx.environ, **workers, **lane, **lane_tmp_env(scratch)}
 
 
 class PhaseRunner:

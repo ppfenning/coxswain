@@ -131,7 +131,7 @@ def test_the_revision_task_carries_what_the_reviewers_asked_and_the_phase_goal()
     }
     task = review_loop.revision_task(1, output)
     assert {k: task[k] for k in ("id", "phase", "kind", "round", "needs", "surfaces", "state")} == {
-        "id": "p1-rev-1", "phase": "p1", "kind": "revision", "round": 1, "needs": [], "surfaces": ["lib/copy.py"],
+        "id": "p1-rev-1", "phase": "p1", "kind": "revision", "round": 1, "needs": [], "surfaces": [],
         "state": "ready"}
     body = str(task["body"])
     assert "Review round 1 of phase p1" in body and "The phase's goal: Ship three notes." in body
@@ -147,3 +147,37 @@ def test_the_revision_task_leaves_out_the_adversary_the_arbiter_overruled_and_fa
     body = str(review_loop.revision_task(2, output)["body"])
     assert "- trim it" in body and "- c: w" not in body
     assert review_loop.revision_task(2, output)["id"] == review_loop.revision_id("p2", 2) == "p2-rev-2"
+
+
+def test_a_revision_task_stores_the_asks_it_was_written_from_as_ordered_edits():
+    output = {"phase": "p1", "goal": "Ship.", "review": {"findings": [
+        {"charter_principle": "no fat", "detail": "drop the copy\n- and its test", "file": "lib/copy.py"},
+        {"charter_principle": "", "detail": "- add a test", "file": ""}]},
+        "adversary": {"verdict": "revise", "objections": [{"claim": "it is used", "why_wrong": "nothing imports it"}]}}
+    task = review_loop.revision_task(1, output)
+    assert task["ordered"] == ["lib/copy.py: drop the copy - and its test [no fat]", "(no file): - add a test",
+                               "it is used: nothing imports it"]
+    assert review_loop.ordered_of(task) == task["ordered"]
+
+
+def test_a_revision_task_with_no_asks_orders_its_fallback_reason():
+    assert review_loop.revision_task(1, {"phase": "p1", "reason": "trim it"})["ordered"] == ["trim it"]
+
+
+def test_the_ordered_edits_of_a_stored_row_are_read_from_its_revision_json_and_none_from_an_old_one():
+    row = {"round": 1, "verdict": "revise", "reason": "dup",
+           "revision_json": {"id": "p1-rev-1", "body": "Change exactly this:\n- lib/a.py: drop it",
+                             "ordered": ["lib/a.py: drop it"]}}
+    assert review_loop.ordered_of(review_loop.rounds_of([row])[0].revision) == ["lib/a.py: drop it"]
+    assert review_loop.ordered_of({"body": "Change exactly this:\n- lib/a.py: drop it"}) == []
+    assert review_loop.ordered_of({}) == []
+
+
+def test_a_revision_declares_no_surfaces_so_its_checkpoint_never_stops_it_for_another_file():
+    from graphs.delivery.lifecycle_patch import _files_outside_surfaces
+
+    output = {"phase": "p1", "reason": "add the smoke case",
+              "review": {"verdict": "revise", "findings": [{"detail": "no smoke case", "file": "src/app.py"}]}}
+    task = review_loop.revision_task(1, output)
+    assert task["surfaces"] == []
+    assert _files_outside_surfaces(["src/app.py", "src/other.py", "smoke/test_app.py"], task["surfaces"]) == []
