@@ -121,20 +121,23 @@ def test_a_running_process_started_with_another_tmpdir_warns_until_it_restarts()
     assert "warn" not in same
 
 
+def test_an_environ_blob_gives_its_tmpdir_or_tmp_without_one():
+    assert tmpdir_check.environ_tmpdir(b"A=1\0TMPDIR=/var/tmp/x\0B=2\0") == "/var/tmp/x"
+    assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
+
+
 def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one(tmp_path):
     known = str(tmp_path / "scratch")
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"], env={**os.environ, "TMPDIR": known})
     try:
         try:
             raw = Path(f"/proc/{child.pid}/environ").read_bytes()
-        except OSError:  # macOS lane hosts have no /proc, and the cases below are pure
+        except OSError:  # macOS lane hosts have no /proc; the pure byte cases are their own test
             pytest.skip("a child's environ file is not readable here")
         assert tmpdir_check.environ_tmpdir(raw) == known
     finally:
         child.terminate()
         child.wait()
-    assert tmpdir_check.environ_tmpdir(b"A=1\0TMPDIR=/var/tmp/x\0B=2\0") == "/var/tmp/x"
-    assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
 
 
 def test_a_refused_lane_tmpdir_is_a_warning_row_before_the_units():
