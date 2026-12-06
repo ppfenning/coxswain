@@ -1063,12 +1063,23 @@ def forge_users(fixtures_by_test: Mapping[str, Iterable[str]], marked: Iterable[
     return sorted(node for node, names in fixtures_by_test.items() if node not in skip and fixture in set(names))
 
 
-def leaked_worker_pids(lines: Sequence[str], root: str) -> list[int]:
-    """Pids in `ps -eo pid=,stat=,command=` lines whose command is a `worker run` with an executable path under `root`.
-    The state column is not read, so a stopped worker (`Ts`) counts."""
-    prefix = root.rstrip("/") + "/"
+def _ps_rows(lines: Sequence[str]) -> list[tuple[int, int, list[str]]]:
+    """(pid, ppid, command words) of each `pid ppid stat command` line; a line of another shape is dropped."""
     rows = [line.split() for line in lines]
-    return [int(row[0]) for row in rows if row and row[0].isdigit() and _runs_worker_under(row[2:], prefix)]
+    return [(int(row[0]), int(row[1]), row[3:]) for row in rows if len(row) >= 4 and row[0].isdigit() and row[1].isdigit()]
+
+
+def leaked_worker_pids(lines: Sequence[str], root: str) -> list[int]:
+    """Pids in `ps -wwo pid=,ppid=,stat=,command= -e` lines whose command is a `worker run` with an executable path
+    under `root`. The state column is not read, so a stopped worker (`Ts`) counts."""
+    prefix = root.rstrip("/") + "/"
+    return [pid for pid, _, words in _ps_rows(lines) if _runs_worker_under(words, prefix)]
+
+
+def orphan_worker_pids(lines: Sequence[str], root: str) -> list[int]:
+    """The leaked workers under `root` whose parent is pid 1. A live run has a real parent, so it is never returned."""
+    prefix = root.rstrip("/") + "/"
+    return [pid for pid, ppid, words in _ps_rows(lines) if ppid == 1 and _runs_worker_under(words, prefix)]
 
 
 def _runs_worker_under(words: Sequence[str], prefix: str) -> bool:

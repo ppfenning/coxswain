@@ -42,11 +42,6 @@ def _gone(pid: int) -> bool:
     return not state or state.startswith("Z")  # a zombie is dead, only not yet reaped by its parent
 
 
-def _leaked(root) -> list[int]:
-    """The guard's own reading of this machine's process table for `root`."""
-    return plan.leaked_worker_pids(_process_table(), str(root))
-
-
 def test_stopping_a_stopped_child_takes_its_own_children_with_it(sandbox):
     child = sandbox.spawn([str(sandbox.install.python), "-c", CHILD], cwd=sandbox.install.root)
     grandchild = int(child.proc.stdout.readline())
@@ -69,7 +64,7 @@ SETUP_S = 60
 def test_a_stopped_worker_run_is_gone_after_stop_children(sandbox, tmp_path_factory):
     root = tmp_path_factory.getbasetemp()
     worker = Worker(sandbox, "run", "--name", "leak")
-    _until(lambda: worker.proc.poll() is None and worker.proc.pid in _leaked(root),
+    _until(lambda: worker.proc.poll() is None and worker.proc.pid in plan.leaked_worker_pids(_process_table(), str(root)),
            f"the guard to see the running worker:\n{worker.said()}", SETUP_S)
     os.killpg(worker.proc.pid, signal.SIGSTOP)  # stopped (`Ts`), as the orphans were
     _until(lambda: _state(worker.proc.pid).startswith("T"), "the worker to stop", SETUP_S)
@@ -78,4 +73,4 @@ def test_a_stopped_worker_run_is_gone_after_stop_children(sandbox, tmp_path_fact
 
     assert worker.proc.poll() is not None
     _until(lambda: _gone(worker.proc.pid), "the worker to be gone", SETUP_S)
-    assert worker.proc.pid not in _leaked(root)
+    assert worker.proc.pid not in plan.leaked_worker_pids(_process_table(), str(root))

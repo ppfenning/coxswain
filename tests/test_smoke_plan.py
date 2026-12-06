@@ -711,27 +711,44 @@ INSTALL_PY = f"{TEMP_ROOT}/install0/.venv/bin/python"
 
 
 def test_a_worker_run_under_the_temp_root_is_returned_by_pid():
-    lines = [f"  412 S    {INSTALL_PY} {TEMP_ROOT}/install0/.venv/bin/cox worker run --name w1", "    1 Ss   /sbin/init"]
+    lines = [f"  412 1 S    {INSTALL_PY} {TEMP_ROOT}/install0/.venv/bin/cox worker run --name w1", "    1 0 Ss   /sbin/init"]
     assert plan.leaked_worker_pids(lines, TEMP_ROOT) == [412]
 
 
 def test_a_worker_run_outside_the_temp_root_is_not_returned():
-    elsewhere = "412 S /opt/x/other/bin/python /opt/x/other/bin/cox worker run"
-    sibling = f"413 S {TEMP_ROOT}2/bin/python {TEMP_ROOT}2/bin/cox worker run"  # shares the root's prefix, not its folder
+    elsewhere = "412 1 S /opt/x/other/bin/python /opt/x/other/bin/cox worker run"
+    sibling = f"413 1 S {TEMP_ROOT}2/bin/python {TEMP_ROOT}2/bin/cox worker run"  # shares the root's prefix, not its folder
     assert plan.leaked_worker_pids([elsewhere, sibling], TEMP_ROOT) == []
 
 
 def test_an_unrelated_process_under_the_temp_root_is_not_returned():
-    lines = [f"500 S {INSTALL_PY} -m pytest smoke", f"501 S sleep 600 {TEMP_ROOT}/x", f"502 S {INSTALL_PY} -c print('worker')"]
+    lines = [f"500 1 S {INSTALL_PY} -m pytest smoke", f"501 1 S sleep 600 {TEMP_ROOT}/x", f"502 1 S {INSTALL_PY} -c print('worker')"]
     assert plan.leaked_worker_pids(lines, TEMP_ROOT) == []
 
 
 def test_a_stopped_worker_run_is_returned():
-    line = f"731 Ts   {INSTALL_PY} {TEMP_ROOT}/install0/.venv/bin/cox worker run"
+    line = f"731 1 Ts   {INSTALL_PY} {TEMP_ROOT}/install0/.venv/bin/cox worker run"
     assert plan.leaked_worker_pids([line], TEMP_ROOT) == [731]
 
 
 def test_an_empty_listing_and_blank_lines_return_nothing():
     assert plan.leaked_worker_pids([], TEMP_ROOT) == []
     assert plan.leaked_worker_pids(["", "   "], TEMP_ROOT) == []
+
+
+def test_only_a_worker_run_with_parent_one_under_the_root_is_an_orphan():
+    command = f"{INSTALL_PY} {TEMP_ROOT}/install0/.venv/bin/cox worker run"
+    lines = [
+        f"412 1 S {command}",
+        f"413 4321 S {command}",  # a live run, in a parallel lane
+        "414 1 S /opt/x/other/bin/python /opt/x/other/bin/cox worker run",
+    ]
+    assert plan.orphan_worker_pids(lines, TEMP_ROOT) == [412]
+
+
+def test_a_worker_run_after_a_macos_length_path_still_matches():
+    root = "/private/var/folders/xx/yyyy/T/lane-2a2e0afcec10/pytest-tmp/d140c6af6434/pytest-of-u"
+    line = f"812 1 Ts {root}/pytest-5/install0/.venv/bin/python {root}/pytest-5/install0/.venv/bin/cox worker run --name leak"
+    assert len(line) > 190
+    assert plan.orphan_worker_pids([line], root) == [812]
 

@@ -654,20 +654,41 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def _process_table() -> list[str]:
-    """The edge: `ps -eo pid=,stat=,command=` lines for every process, or none when `ps` cannot be read."""
+    """The edge: `pid ppid stat command` lines for every process, or none when `ps` cannot be read. `-ww` stops BSD `ps`
+    on macOS cutting the command at the terminal width, which would hide `worker run` behind a long install path. The
+    session-start reaper and the session-end guard share this one read and line format."""
     try:
-        done = subprocess.run(["ps", "-eo", "pid=,stat=,command="], capture_output=True, text=True, timeout=30, check=False)
+        done = subprocess.run(["ps", "-wwo", "pid=,ppid=,stat=,command=", "-e"], capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return []
     return done.stdout.splitlines() if done.returncode == 0 else []
 
 
+def _session_basetemp(config: pytest.Config) -> Path:
+    # pytest has no public handle on the session's basetemp; read the private name bare so a rename raises, not skips
+    return config._tmp_path_factory.getbasetemp()
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Kill the `cox worker run` orphans (ppid 1) that earlier runs left under this user's pytest tmp root, such as a run
+    whose process group `.agent-checks` SIGKILLed at its timeout, when no finaliser ran. Only the xdist controller reaps."""
+    if hasattr(session.config, "workerinput"):
+        return
+    root = _session_basetemp(session.config).parent  # the `pytest-of-<user>` folder, which holds earlier runs' roots
+    reaped = plan.orphan_worker_pids(_process_table(), str(root))
+    for pid in reaped:
+        for sig in (signal.SIGCONT, signal.SIGKILL):  # a stopped process holds SIGTERM pending; CONT first
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                break
+    if reaped:
+        sys.stderr.write(f"\nsmoke reaped orphaned cox workers under {root}: {', '.join(f'pid {pid}' for pid in reaped)}\n")
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """A `cox worker run` of this session's installs still alive at the end is a leak: fail the run and name each pid."""
-    factory = getattr(session.config, "_tmp_path_factory", None)  # pytest's own, set up before any test runs
-    if factory is None:
-        return
-    root = factory.getbasetemp()
+    root = _session_basetemp(session.config)
     leaked = plan.leaked_worker_pids(_process_table(), str(root))
     if leaked:
         pids = ", ".join(f"pid {pid}" for pid in leaked)
