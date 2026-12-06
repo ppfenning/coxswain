@@ -156,7 +156,6 @@ def test_launch_argv_phase_is_still_the_last_pair():
         ("integrate", ["p1", "p2"], None, False),
         ("nope", ["p1", "p2"], "conflicted", False),
         ("p1", ["p1", "p2"], None, True),
-        (None, ["p1"], None, True),
     ],
 )
 def test_phase_launchable_accepts_integrate_only_for_a_conflicted_initiative(phase, known, state, launchable):

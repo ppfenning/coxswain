@@ -81,7 +81,7 @@ def _recorded_chair_model(runs_dir: Path) -> str:
 
 def phase_launchable(phase: str | None, known_phases: Sequence[str], landing_state: str | None) -> bool:
     """Whether `--phase` may launch: a decomposed phase, or `integrate`, which the lander files and no ticket names, for a conflicted initiative."""
-    if phase is None or phase in known_phases:
+    if phase in known_phases:
         return True
     return phase == INTEGRATE_PHASE and landing_state == "conflicted"
 

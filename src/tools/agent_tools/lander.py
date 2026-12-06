@@ -1193,7 +1193,23 @@ def recheck_conflicted(ports: Ports, initiative: str) -> list[str]:
     if current.get("state") != "conflicted" or not lr.initiative_move_allowed("conflicted", "building"):
         return []
     ls.put_record(ports.conn, lr.with_state(current, "building", ports.now(), error=""))
-    return [f"{initiative}: {parent} now merges cleanly into {branch}; the conflict is cleared"]
+    return [f"{initiative}: {parent} now merges cleanly into {branch}; the conflict is cleared", *_close_integrate(ports, initiative)]
+
+
+def _close_integrate(ports: Ports, initiative: str) -> list[str]:
+    """Edge. A cleared conflict leaves the integrate task and its queue row with nothing to resolve: drop the task nobody
+    began and finish the row nobody holds, so no build runs on the stale conflict markers of the integrate branch."""
+    from harness import store_phases, store_queue
+
+    phase = lr.INTEGRATE_PHASE
+    stored = {str(r["task_id"]) for r in store_queue.read(ports.conn, initiative, "task")}
+    ids = [i for i in ops.unstarted_rectify_ids(ports.tasks(initiative), phase) if i in stored]
+    for ident in ids:
+        store_queue.upsert(ports.conn, {"kind": "task", "initiative": initiative, "task_id": ident, "state": "dropped",
+                                        "updated_at": ports.now(), "updated_by": ports.worker})
+    rows = store_phases.finish_unheld_phase(ports.conn, initiative, phase, ports.worker, "the conflict with the parent cleared")
+    dropped = [f"{initiative}: dropped integrate task {ident}" for ident in ids]
+    return [*dropped, *([f"{initiative}: finished the {phase} row"] if rows else [])]
 
 
 def _finish_landed(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], url: str | None) -> list[str]:
