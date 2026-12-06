@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
+from harness.review_loop import ordered_of
+
 REVISION_PREFIXES = ("revise-", "fix-")
-EDIT_KEYS = ("ordered", "added", "removed")
 RULE = (
     "an edit an earlier ruling ordered, or a removal it ordered, is not reversed unless this round explicitly "
     "overrules it, naming the ruling and why"
@@ -29,19 +30,15 @@ def operator_rulings(notes: str, operator_ruling: str | None = None) -> list[str
     return [*found, *([field] if field else [])]
 
 
-def _strings(value: object) -> list[str]:
-    return [str(v) for v in value] if isinstance(value, list) else []
-
-
 def ordered_edits(rounds: Sequence[Mapping[str, object]]) -> list[str]:
-    """One line per edit the rounds' revisions ordered, added or removed, in round order: `round 2 removed: <edit>`."""
+    """One line per edit the rounds' revisions ordered, in round order: `round 2 ordered: <edit>`. A removal a round
+    ordered is part of the ordered text; `review_loop.revision_task` stores no other key."""
     return [
-        f"round {r.get('round')} {key}: {edit}"
+        f"round {r.get('round')} ordered: {edit}"
         for r in rounds
         for revision in [r.get("revision")]
         if isinstance(revision, Mapping)
-        for key in EDIT_KEYS
-        for edit in _strings(revision.get(key))
+        for edit in ordered_of(revision)
     ]
 
 
@@ -62,3 +59,18 @@ def phase_rulings(phase_id: str, rounds: Sequence[Mapping[str, object]], tasks: 
         for ruling in operator_rulings(str(task.get("body") or ""), str(task.get("operator_ruling") or ""))
     ]
     return ruling_block(ordered_edits(rounds), list(dict.fromkeys(rulings)))
+
+
+def review_rulings(
+    phase_id: str, whole_initiative: bool, rounds: Sequence[Mapping[str, object]], tasks: Iterable[Mapping[str, object]]
+) -> str:
+    """The block for one review. A revision phase gets the initiative's ordered edits and the tasks' operator rulings.
+    The initiative review gets the operator rulings only, its own earlier rounds being in `previous`."""
+    if not whole_initiative:
+        return phase_rulings(phase_id, rounds, tasks)
+    found = [
+        ruling
+        for task in tasks
+        for ruling in operator_rulings(str(task.get("body") or ""), str(task.get("operator_ruling") or ""))
+    ]
+    return ruling_block([], list(dict.fromkeys(found)))

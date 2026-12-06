@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from graphs.delivery import phase_review
 from graphs.delivery.prior_rulings import OVERRULE_RULE
+from harness.rulings import review_rulings
 from runner import ScriptedRunner
 from runner.protocol import RunnerError
 
@@ -49,6 +50,31 @@ def test_the_phase_reviewer_is_shown_what_an_earlier_round_ordered_and_the_rule_
     phase_review.run(args(cartridge, "review_phase", previous=previous), scripted)
     prompt = scripted.calls[0]["prompt"]
     assert "round 1 ordered: lib/copy.py: drop the copy" in prompt and OVERRULE_RULE in prompt
+
+
+def test_a_revise_phase_s_review_prompt_carries_the_initiative_round_s_edits_and_an_operator_ruling(cartridge) -> None:
+    rounds = [{"round": 7, "revision": {"ordered": ["drop the merge-stage refund"]}}]
+    tasks = [{"body": "Built it.\nOperator ruling: files outside the goal stay byte-equal to main."}]
+    block = review_rulings("revise-4", False, rounds, tasks)
+    scripted = ScriptedRunner({"review_phase": APPROVE})
+    phase_review.run(args(cartridge, "review_phase", phase="revise-4", rulings=block), scripted)
+    prompt = scripted.calls[0]["prompt"]
+    assert "round 7 ordered: drop the merge-stage refund" in prompt
+    assert "Operator ruling: files outside the goal stay byte-equal to main." in prompt
+    assert "is not reversed unless this round explicitly overrules it" in prompt
+
+
+def test_the_initiative_review_prompt_carries_an_operator_ruling(cartridge) -> None:
+    block = review_rulings("", True, [], [{"body": "Operator ruling: keep the refund out."}])
+    scripted = ScriptedRunner({"review_phase": APPROVE})
+    phase_review.run(args(cartridge, "review_phase", scope="initiative", rulings=block), scripted)
+    assert "Operator ruling: keep the refund out." in scripted.calls[0]["prompt"]
+
+
+def test_a_review_with_no_rulings_gets_the_prompt_it_always_did(cartridge) -> None:
+    scripted = ScriptedRunner({"review_phase": APPROVE})
+    phase_review.run(args(cartridge, "review_phase", rulings=""), scripted)
+    assert "RULINGS ALREADY MADE" not in scripted.calls[0]["prompt"]
 
 
 def test_a_phase_whose_earlier_rounds_ordered_nothing_gets_no_rule(cartridge) -> None:

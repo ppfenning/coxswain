@@ -147,6 +147,27 @@ def test_the_review_s_rows_are_written_under_the_initiative_while_its_claim_is_h
     assert not store_phases.put_steps_fenced(conn, [_suite("r2", "c", True)], "w2", claim.epoch, claimed=ir.QUEUE_PHASE)
 
 
+def test_a_revision_phase_s_lane_reads_the_initiative_s_stored_rounds_and_the_operator_ruling_into_its_review_args(conn):
+    from harness.phase_lane import LaneClaim, review_args, rulings_for
+
+    store_phases.apply_changes(conn, [_review_row()], "chair-loop")
+    claim = store_phases.claim_next(conn, "w1", ["repo:app"], 1)
+    assert claim is not None
+    revision = review_loop.revision_task(7, {"phase": "", "goal": "g", "reason": "drop the merge-stage refund"})
+    decided = round_row(initiative="ship", phase="", round_=7, verdict="revise", reason="refund", head_sha="b", run_id="r1",
+                        worker="w1", claim_epoch=claim.epoch, revision=revision)
+    assert store_phases.put_steps_fenced(conn, [_suite("r1", "b", False, 7)], "w1", claim.epoch, [decided],
+                                         claimed=ir.QUEUE_PHASE)
+    items = {"t1": {"body": "Operator ruling: files outside the goal stay byte-equal to main."}}
+    block = rulings_for(conn, LaneClaim("ship", "revise-1", "w1", 1), items)
+    assert "round 7 ordered: drop the merge-stage refund" in block
+    assert "Operator ruling: files outside the goal stay byte-equal to main." in block
+    args = review_args("ship.r-1", "2026-11-21", {}, LaneClaim("ship", "revise-1", "w1", 1), 1, "g", [], "d", {}, (), block)
+    assert args["rulings"] == block
+    assert rulings_for(conn, LaneClaim("ship", "p1", "w1", 1), items) == ""  # an ordinary phase reads nothing
+    assert "rulings" not in review_args("ship.r-1", "2026-11-21", {}, LaneClaim("ship", "p1", "w1", 1), 1, "g", [], "d", {}, ())
+
+
 def test_a_revised_review_is_claimable_again_in_the_same_episode_and_a_reopen_closes_the_initiative_s(conn):
     store_phases.apply_changes(conn, [_review_row()], "chair-loop")
     claim = store_phases.claim_next(conn, "w1", ["repo:app"], 1)

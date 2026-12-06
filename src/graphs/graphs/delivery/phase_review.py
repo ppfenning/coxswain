@@ -92,12 +92,14 @@ def _ticket(args: Mapping[str, Any]) -> str:
     ordered = f"\n{prior_rulings_block(rulings)}" if rulings else ""
     whole = args.get("scope") == "initiative"
     subject = "initiative" if whole else "phase"
+    block = str(args.get("rulings") or "")  # built by `harness/rulings.py`; absent when there is none
     return "\n".join([
         (f"Initiative {args.get('initiative') or ''} as a whole, review round {args.get('round') or 1}." if whole else
          f"Phase {args['phase']} of initiative {args.get('initiative') or ''}, review round {args.get('round') or 1}."),
         f"THE {subject.upper()}'S GOAL, which is what you are judging against:\n{args.get('goal') or ''}",
         *([f"Its tasks: {', '.join(str(t) for t in args.get('tasks') or [])}"] if args.get("tasks") else []),
         *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}{ordered}"] if asked else []),
+        *([block] if block else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,
     ])
 

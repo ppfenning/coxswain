@@ -132,6 +132,7 @@ from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_types import as_list
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
+from harness.rulings import is_revision_phase, review_rulings
 from harness.store_dialect import Connection, JsonObject, StoreDeadline, open_within
 from harness.store_steps import phase_review_rows, round_row, step_key, step_row, steps_of_result, with_checks
 from harness.store_types import StepRow
@@ -237,10 +238,11 @@ def smoke_due(failed: Mapping[str, str], stopping: bool) -> bool:
 
 def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: LaneClaim, number: int, goal: str,
                 tasks: Sequence[str], patch: str, smoke: Mapping[str, object],
-                held: Sequence[review_loop.Round]) -> dict[str, Any]:
+                held: Sequence[review_loop.Round], rulings: str = "") -> dict[str, Any]:
     """Pure. The `phase-review` graph's arguments for review round `number`: its graph run (`<run>:<phase>-review-N`,
     the task its model calls are recorded under), the phase's goal and tasks, the branch's diff against its base, the
-    smoke at the tip, and what the episode's earlier rounds said. The initiative review's claim
+    smoke at the tip, what the episode's earlier rounds said, and the rulings block (`rulings.review_rulings`) when
+    there is one: the initiative rounds' ordered edits and the operator's rulings. The initiative review's claim
     (`initiative_review.QUEUE_PHASE`) reviews the whole initiative: its run is `<run>:initiative-review-N`."""
     return {
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
@@ -249,7 +251,20 @@ def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: L
         "previous": [{"round": r.number, "verdict": r.verdict, "reason": r.reason,
                       "ordered": review_loop.ordered_of(r.revision)} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
+        **({"rulings": rulings} if rulings else {}),
     }
+
+
+def rulings_for(conn: Connection, claim: LaneClaim, items: Mapping[str, Mapping[str, Any]]) -> str:
+    """Edge. The rulings block for the claim's review: for a revision phase (`revise-N`, `fix-N`) the initiative review's
+    stored rounds, read here under the initiative's own phase ''; for any review the operator rulings in the items' notes.
+    Empty for an ordinary phase with none."""
+    whole = claim.phase == initiative_review.QUEUE_PHASE
+    rounds = [
+        {"round": r.number, "revision": r.revision}
+        for r in review_loop.episode(review_loop.rounds_of(store_phases.review_rounds(conn, claim.initiative, "")))
+    ] if is_revision_phase(claim.phase) and not whole else []
+    return review_rulings(claim.phase, whole, rounds, items.values())
 
 
 def missing_rollups(done: Mapping[str, str], stored: Sequence[Mapping[str, object]], phase: str) -> dict[str, str]:
@@ -945,8 +960,10 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     ok, diff = review_diff(lane.phase_worktree, lane.base_sha, tip)
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
+    with lane.store_lock:
+        rulings = rulings_for(lane.conn, c, lane.items)
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
-                       _smoke_at(lane, tip, number), held)
+                       _smoke_at(lane, tip, number), held, rulings)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)
