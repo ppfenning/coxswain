@@ -122,3 +122,14 @@ def test_a_recorded_goal_leads_the_task_lines() -> None:
     assert goal.startswith("Readers work.")
     assert goal.index("Readers work.") < goal.index("Add the reader")
     assert "Readers work." not in str(phase["initiative_goal"])
+
+
+def test_planned_elsewhere_lines_is_one_line_per_task() -> None:
+    tasks = [
+        {"id": "t2", "phase": "p2-refund", "title": "Title", "done_when": "Done"},
+        {"id": "t3", "phase": "p3", "title": "Other", "done_when": "Finished"},
+    ]
+    assert phase_validate.planned_elsewhere_lines(tasks) == (
+        "- t2 (p2-refund): Title. Done when: Done\n- t3 (p3): Other. Done when: Finished"
+    )
+    assert phase_validate.planned_elsewhere_lines([]) == ""

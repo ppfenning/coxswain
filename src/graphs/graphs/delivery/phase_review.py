@@ -36,6 +36,7 @@ from graphs._contract import require, require_cartridge, review_tier
 from graphs._spec import GraphSpec, Need
 from graphs.delivery.lifecycle_patch import _change_facts, _file_chunks, patch_parses
 from graphs.delivery.lifecycle_review import _NodeFailure, _review_round
+from graphs.delivery.phase_validate import planned_elsewhere_lines
 from runner.protocol import NodeRunner
 
 __all__ = ["GRAPH_NAME", "SPEC", "run"]
@@ -98,9 +99,9 @@ def _ticket(args: Mapping[str, Any]) -> str:
         f"THE {subject.upper()}'S GOAL, which is what you are judging against:\n{args.get('goal') or ''}",
         *([f"THE INITIATIVE'S GOAL, context only and not a checklist:\n{args['initiative_goal']}"]
           if args.get("initiative_goal") and not whole else []),
-        *(["PLANNED ELSEWHERE, later phases' work and not this phase's:\n" + "\n".join(
-            f"- {t.get('id')} ({t.get('phase')}): {t.get('title')}. Done when: {t.get('done_when')}"
-            for t in args["planned_elsewhere"])] if args.get("planned_elsewhere") and not whole else []),
+        *(["PLANNED ELSEWHERE, later phases' work and not this phase's:\n"
+           + planned_elsewhere_lines(args["planned_elsewhere"])]
+          if args.get("planned_elsewhere") and not whole else []),
         *([f"Its tasks: {', '.join(str(t) for t in args.get('tasks') or [])}"] if args.get("tasks") else []),
         *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}"] if asked else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,
