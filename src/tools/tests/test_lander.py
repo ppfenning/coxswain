@@ -367,6 +367,45 @@ def test_a_conflict_with_the_parent_goes_back_to_build_in_an_integrate_phase_and
     assert world.record("i")["state"] == "landed" and world.forge.kinds().count("pr_create") == 1
 
 
+@pytest.mark.parametrize(("state", "paths", "expected"), [
+    ("conflicted", (), "clear"),
+    ("conflicted", ("shared.txt",), "keep"),
+    ("conflicted", None, "keep"),
+    ("building", (), "keep"),
+])
+def test_a_conflicted_record_is_cleared_only_when_the_fresh_merge_is_clean(state: str, paths: tuple[str, ...] | None, expected: str) -> None:
+    assert lander.recheck_decision(state, paths) == expected
+
+
+def _conflicted_world(world: World) -> None:
+    world.start("i", [task("a", "p1")])
+    world.build("i", "p1", "shared.txt", "one\nTWO from the initiative\nthree\n")
+    commit(world.repo, "main", "shared.txt", "one\nTWO from main\nthree\n")
+    assert lander.run_once(world.ports)[-1].status == "failed"
+    assert world.record("i")["state"] == "conflicted" and len(world.rectified) == 1
+
+
+def test_a_record_that_still_conflicts_stays_conflicted_with_one_integrate_task(world: World) -> None:
+    _conflicted_world(world)
+    tip = run(world.repo, "rev-parse", "init/i")
+    lander.run_once(world.ports)
+    lander.run_once(world.ports)
+    assert world.record("i")["state"] == "conflicted" and len(world.rectified) == 1
+    assert run(world.repo, "rev-parse", "init/i") == tip, "the re-check moved no branch"
+
+
+def test_a_conflicted_record_whose_parent_now_merges_cleanly_leaves_conflicted_in_one_pass(world: World) -> None:
+    _conflicted_world(world)
+    tip = run(world.repo, "rev-parse", "init/i")
+    commit(world.repo, "main", "shared.txt", "one\ntwo\nthree\n")
+    lander.run_once(world.ports)
+    assert world.record("i")["state"] == "building"
+    assert lr.initiative_state(world.record("i"), world.rows["i"]) != "conflicted"
+    assert any("conflict is cleared" in line for line in world.logged)
+    assert len(world.rectified) == 1 and run(world.repo, "rev-parse", "init/i") == tip
+    assert run(world.repo, "worktree", "list").count("\n") == 0, "the scratch worktree was removed"
+
+
 def _aim_shape() -> list[dict]:
     """Three built phases in a chain, and a fourth whose one task is quarantined behind a human gate."""
     return [task("a", "p1"), task("b", "p2", needs=("a",)), task("c", "p3", needs=("b",)),
