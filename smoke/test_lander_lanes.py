@@ -131,6 +131,35 @@ def _status(sandbox) -> dict:
     return json.loads(done.stdout)
 
 
+FAILED_LAND = """
+from pathlib import Path
+from agent_tools import lander_ports
+from harness import landing_store as ls
+
+conn = lander_ports.connect(Path({runs!r}))
+ls.enqueue(conn, ls.INITIATIVE_LAND, "ship", repo="", now="2026-12-01T10:00:00Z", reason="smoke")
+ident = ls.item_id(ls.INITIATIVE_LAND, "ship")
+assert ls.claim(conn, ident, "seed", now="2026-12-01T10:01:00Z", lease_until="2026-12-01T10:30:00Z")
+assert ls.fail(conn, ident, "seed", now="2026-12-01T10:02:00Z", error={error!r})
+print("null")
+"""
+
+
+def test_a_failed_land_row_shows_how_it_is_retried_in_the_status(sandbox):
+    conflict = "merging main into init/ship conflicted in README.md"
+    sandbox.python_json(FAILED_LAND.format(runs=str(sandbox.workspace / "runs"), error=conflict))
+
+    [row] = _status(sandbox)["queue"]
+    assert (row["state"], row["last_error"]) == ("failed", conflict)
+    assert "cox lander once" in row["retry"]
+
+    shown = sandbox.cox("lander", "status")
+    assert shown.returncode == 0, shown.stdout + shown.stderr
+    lines = shown.stdout.splitlines()
+    at = next(n for n, line in enumerate(lines) if conflict in line)
+    assert "cox lander once" in lines[at + 1] and lines[at + 1].startswith("  "), shown.stdout
+
+
 def _until(condition, what: str, lander: subprocess.Popen, log: Path) -> None:
     deadline = time.monotonic() + PASS_TIMEOUT_S
     while time.monotonic() < deadline:

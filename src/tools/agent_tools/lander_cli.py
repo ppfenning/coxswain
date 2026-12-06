@@ -95,6 +95,7 @@ class _QueueStatus(TypedDict):
     claimed_by: object
     last_error: object
     reason: object
+    retry: str | None
 
 
 class _UnreadableStatus(TypedDict):
@@ -106,6 +107,15 @@ class _Status(TypedDict):
     initiatives: list[_InitiativeStatus]
     unreadable: list[_UnreadableStatus]
     queue: list[_QueueStatus]
+
+
+_LAND_RETRY = ("the lander retries this land on its next pass once the initiative branch moves; "
+               "run `cox lander once` to retry at once")
+
+
+def retry_text(kind: object, state: object) -> str | None:
+    """Pure. How a failed initiative land is retried; None for any other row, a failed phase merge included."""
+    return _LAND_RETRY if kind == "initiative_land" and state == "failed" else None
 
 
 def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row], tasks: Mapping[str, Sequence[lander.Row]],
@@ -129,7 +139,7 @@ def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row]
     queue: list[_QueueStatus] = [
         {"id": i["id"], "kind": i["kind"], "state": i["state"], "waiting": age(str(i.get("queued_at") or ""), now),
          "attempts": i.get("attempts"), "claimed_by": i.get("claimed_by") or None, "last_error": i.get("last_error") or None,
-         "reason": i.get("reason") or None}
+         "reason": i.get("reason") or None, "retry": retry_text(i["kind"], i["state"])}
         for i in items if i["state"] in ("queued", "claimed", "failed")
     ]
     return {"initiatives": initiatives, "unreadable": [{"initiative": u.initiative, "why": u.why} for u in unreadable],
@@ -155,6 +165,8 @@ def status_lines(status: _Status) -> list[str]:
         holder = f", held by {item['claimed_by']}" if item["state"] == "claimed" and item.get("claimed_by") else ""
         error = f": {item['last_error']}" if item.get("last_error") else ""
         lines.append(f"{item['id']}: {item['state']}, waiting {item['waiting']}, {item['attempts']} attempt(s){holder}{error}")
+        if item.get("retry"):
+            lines.append(f"  {item['retry']}")
     if not status["queue"]:
         lines.append("the land queue is empty")
     return lines
