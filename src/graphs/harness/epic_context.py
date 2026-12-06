@@ -354,3 +354,43 @@ def phase_goal(initiative: Mapping[str, object], phase: str) -> str:
             return str(entry["goal"])
     body = str(initiative.get("body") or "").strip()
     return f"phase '{phase}' of initiative '{initiative.get('id')}'" + (f"\n\n{body}" if body else "")
+
+
+def phase_scope(
+    initiative: Mapping[str, object], items: Sequence[Mapping[str, object]], phase: str
+) -> tuple[dict[str, object], list[dict[str, str]]]:
+    """What a phase review judges: the phase mapping and the tasks planned in later phases.
+
+    The goal is the phase's recorded goal, if any, then one line per task of
+    this phase; never the initiative body, which `initiative_goal` carries as
+    context. Done-when is the task's body, the work store's own prose.
+    """
+    task_lines = [
+        f"- {item['id']}: {item.get('title') or item['id']}. Done when: {str(item.get('body') or '').strip()}"
+        for item in items
+        if str(item.get("phase")) == phase
+    ]
+    recorded = next(
+        (str(e["goal"]) for e in _phase_entries(initiative) if str(e.get("id")) == phase and e.get("goal")),
+        "",
+    )
+    goal = "\n\n".join(part for part in (recorded, "\n".join(task_lines)) if part)
+    declared = declared_phases(initiative, items)
+    later = declared[declared.index(phase) + 1 :] if phase in declared else []
+    planned_elsewhere = [
+        {
+            "id": str(item["id"]),
+            "phase": str(item["phase"]),
+            "title": str(item.get("title") or item["id"]),
+            "done_when": str(item.get("body") or "").strip(),
+        }
+        for later_phase in later
+        for item in items
+        if str(item.get("phase")) == later_phase
+    ]
+    phase_info: dict[str, object] = {
+        "id": phase,
+        "goal": goal,
+        "initiative_goal": str(initiative.get("body") or "").strip(),
+    }
+    return phase_info, planned_elsewhere

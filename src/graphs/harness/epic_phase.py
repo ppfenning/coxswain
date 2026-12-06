@@ -59,7 +59,7 @@ from harness.epic_build import (
     unapproved,
     verify_of,
 )
-from harness.epic_context import Ctx, git_in, phase_goal, read_evidence_file
+from harness.epic_context import Ctx, git_in, phase_scope, read_evidence_file
 from harness.epic_execute import (
     caused_records,
     execute_cleared,
@@ -1122,8 +1122,9 @@ def run_phase_tasks(
             "skipped": f"phase not finished: {len(open_ids)} open task(s): {', '.join(open_ids)}",
         }
     elif validated and results:
+        phase_info, planned_elsewhere = phase_scope(initiative, fresh_items, phase)
         phase_state = {
-            "phase": {"id": phase, "goal": phase_goal(initiative, phase)},
+            "phase": phase_info,
             "tasks": [
                 {
                     "id": task,
@@ -1165,6 +1166,7 @@ def run_phase_tasks(
                 }
                 for item in earlier
             ],
+            "planned_elsewhere": planned_elsewhere,
             "quarantined": [{"id": q["id"], "reason": q["reason"]} for q in quarantined],
         }
         validations, _, failures = invoke_graphs(
