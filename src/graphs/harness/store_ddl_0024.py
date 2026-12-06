@@ -15,7 +15,7 @@ the columns stood then. It is replaced, in place and under the same name, by one
 from __future__ import annotations
 
 from harness.store_ddl_0021 import WATCHED as WATCHED_0021
-from harness.store_ddl_0021 import notified_columns
+from harness.store_ddl_0023 import notify_trigger
 from harness.store_dialect import Dialect
 
 VERSION = 24
@@ -37,15 +37,9 @@ ADDED: tuple[tuple[str, str], ...] = (("phase_queue", "cartridge_sha"),)
 WATCHED: tuple[tuple[str, tuple[str, ...]], ...] = (("phase_queue", (*dict(WATCHED_0021)["phase_queue"], "cartridge_sha")),)
 
 
-def _trigger(table: str, columns: tuple[str, ...]) -> str:
-    return (f"CREATE OR REPLACE TRIGGER cox_notify AFTER INSERT OR DELETE OR TRUNCATE OR "
-            f"UPDATE OF {', '.join(notified_columns(table, columns))} ON {table} "
-            "FOR EACH STATEMENT EXECUTE FUNCTION cox_notify()")
-
-
 def statements(dialect: Dialect) -> tuple[str, ...]:
     """The one ALTER on both dialects; on Postgres, then, the phase_queue trigger with cartridge_sha in its UPDATE OF list."""
     alters = ("ALTER TABLE phase_queue ADD COLUMN cartridge_sha TEXT NOT NULL DEFAULT ''",)
     if dialect.name != "postgres":
         return alters
-    return (*alters, *(_trigger(t, cs) for t, cs in WATCHED))
+    return (*alters, *(notify_trigger(t, cs) for t, cs in WATCHED))

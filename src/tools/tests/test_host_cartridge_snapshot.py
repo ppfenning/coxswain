@@ -12,7 +12,7 @@ HELD = "a" * 40
 def _row(on_disk: str | None, **extra: object) -> dict:
     versions = {"login_ok": True, **extra}
     if on_disk is not None:
-        versions["cartridge_snapshot"] = {"fetched": on_disk, "on_disk": on_disk}
+        versions["cartridge_snapshot"] = {"on_disk": on_disk}
     return {"name": "host-a", "ssh": "host-a", "capacity": 2, "state": "active",
             "beat_at": "2026-12-02T11:58:00+00:00", "versions_json": json.dumps(versions)}
 

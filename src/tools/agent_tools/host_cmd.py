@@ -92,10 +92,10 @@ def shadowed(profile_hosts: Sequence[LaneHost], table_names: Sequence[str]) -> l
 
 
 def cartridge_snapshot_of(row: Row | None) -> dict[str, str | None]:
-    """The `{fetched, on_disk, local}` shas of the snapshot a host last built with and of its own workspace cartridges, as its beat recorded them; None for any it never recorded."""
+    """The `{on_disk, local}` shas of the snapshot a host last built with and of its own workspace cartridges, as its beat recorded them; None for any it never recorded."""
     raw = _versions(row).get("cartridge_snapshot") if row is not None else None
     held = raw if isinstance(raw, Mapping) else {}
-    return {key: held[key] if isinstance(held.get(key), str) else None for key in ("fetched", "on_disk", "local")}
+    return {key: held[key] if isinstance(held.get(key), str) else None for key in ("on_disk", "local")}
 
 
 def snapshot_label(row: Row | None) -> str:
@@ -501,7 +501,7 @@ def beat_versions(
         CHECKOUT_ENV_KEY: dict(_checkout_env(run, repo) for repo in repos),
         "ref_faults": _ref_faults(repos),
         "cartridge_snapshot": (
-            read_snapshot_record(Path(runs_dir)) if runs_dir else {"fetched": None, "on_disk": None, "local": None}
+            read_snapshot_record(Path(runs_dir)) if runs_dir else {"on_disk": None, "local": None}
         ),
     }
 

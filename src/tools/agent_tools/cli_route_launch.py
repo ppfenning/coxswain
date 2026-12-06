@@ -1038,7 +1038,8 @@ def published_cartridges(runs_dir: Path) -> str | None:
 
 def _publish_workspace_cartridges(runs_dir: Path) -> str | None:
     """Edge. `published_cartridges` on a store it already found shared: the sha the workspace's cartridges directory
-    published, None when there is no such directory, or after saying so when the publish fails."""
+    published, None when there is no such directory, or after saying so when the publish fails. A test seam: split
+    from `published_cartridges` only so the unit tests, whose sqlite store fails its `uses_store` gate, can reach it."""
     from agent_tools import cartridge_snapshot
 
     folder = _workspace_cartridges(runs_dir)  # the same directory the rsync copies
