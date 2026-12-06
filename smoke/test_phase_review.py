@@ -15,7 +15,14 @@ adding `notes/<task>.txt`. The cases share it two to a test, since each run of t
 
 from __future__ import annotations
 
-from runner.scripted import TREE
+from graphs._spec import GraphSpec
+from graphs.delivery import phase_review, prior_rulings
+from harness import initiative_review, phase_lane, phase_pick, review_loop, store_phases
+from harness.epic import Ctx
+from harness.phase_lane import Fence, Lane, LaneClaim
+from harness.store_migrate import open_store
+from harness.store_steps import put_round, round_row
+from runner.scripted import TREE, ScriptedRunner
 from smoke import plan
 from smoke import test_initiative_review as review
 from smoke import test_phase_lane as lanes
@@ -270,3 +277,68 @@ def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_b
     assert {t: v[0] for t, v in tasks.items()} == {"t1": "quarantined", "t2": "quarantined", "t3": "quarantined"}, tasks
     assert {v[2]["reason"] for v in tasks.values()} == {reason}
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
+
+
+AT = "2026-12-06T00:00:00Z"
+ORDERED = ["drop the merge-stage refund", "restore the test_unit_children fixture"]
+RULING = "Operator ruling: files outside the goal stay byte-equal to main."
+
+
+def _review_prompt(sandbox, repo, tmp_path, initiative: str, phase: str, kind: str, number: int, items: dict) -> str:
+    """Claim `phase` of `initiative` in the real store, review round `number` of it through the lane's own `_review`
+    over the temp git repo (a base commit and a tip commit), and return the prompts the reviewers were given."""
+    conn = open_store(sandbox.store_url, AT)
+    try:
+        change = {"op": "insert", "initiative": initiative, "phase": phase, "kind": kind, "requires": []}
+        store_phases.apply_changes(conn, [change], "chair")
+        claimed = store_phases.claim_next(conn, f"w-{phase}", [], 4, lease_s=phase_pick.LEASE_S)
+        assert claimed is not None
+        claim = LaneClaim(initiative, phase, f"w-{phase}", claimed.epoch)
+        base = sandbox.git(repo.path, "rev-parse", "HEAD")
+        (repo.path / f"{phase}.txt").write_text(f"{phase}\n", encoding="utf-8")
+        sandbox.git(repo.path, "add", f"{phase}.txt")
+        sandbox.git(repo.path, "commit", "--quiet", "-m", f"work of {phase}")
+        tip = sandbox.git(repo.path, "rev-parse", "HEAD")
+        runner, log = ScriptedRunner({"review_phase": APPROVE, "review_charter": APPROVE}), []
+        spec = GraphSpec(name="phase-review", graph_name="phase-review", run=phase_review.run)
+        ctx = Ctx(repo=repo.path, cartridge={"team": "smoke", "cartridge_sha": "sha-smoke", "cartridge_dir": str(tmp_path / "cartridge"),
+                             "skills": {}, "context": [], "write_kinds": {}}, runner=runner,
+                  specs={"phase-review": spec}, run_id=f"{initiative}-{phase}", date="2026-12-06", max_parallel=1,
+                  ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs",
+                  worktree_root=tmp_path / "wt", assume=None, fix_attempts=None, initiative_id=initiative,
+                  default_ref="main", environ={}, check_levels=True)
+        whole = phase == initiative_review.QUEUE_PHASE
+        lane = Lane(ctx=ctx, claim=claim, conn=conn,
+                    fence=Fence(lambda: open_store(sandbox.store_url, AT), claim, log.append, lambda: None),
+                    phase_worktree=repo.path, branch="init/ship", base_sha=base, items=items, log=log.append,
+                    open_conn=lambda: open_store(sandbox.store_url, AT), goal="the goal",
+                    rows_phase=initiative_review.rounds_phase(phase) if whole else None)
+        held = review_loop.rounds_of(store_phases.review_rounds(conn, initiative, initiative_review.ROUNDS_PHASE)) if whole else ()
+        assert phase_lane._review(lane, held, number, tip, review_loop.Progress(), 0.0), log
+        return "\n".join(c["prompt"] for c in runner.calls)
+    finally:
+        conn.close()
+
+
+def test_a_revise_phase_s_review_and_the_initiative_review_are_given_the_operator_s_ruling(sandbox, repo, tmp_path):
+    """Round 7 of the initiative review ordered two edits and a task note carries an operator ruling. The revise
+    phase's review prompt carries both and the overrule rule. The initiative review's carries the ruling, and round
+    7 once only, as `previous`."""
+    conn = open_store(sandbox.store_url, AT)
+    try:
+        for initiative in ("ship", "whole"):  # each reviewed on its own: a review claim waits on its initiative's phases
+            put_round(conn, round_row(initiative=initiative, phase="", round_=7, verdict="revise", reason="out of scope",
+                                      revision={"ordered": ORDERED}, worker="chair", decided_at=AT))
+    finally:
+        conn.close()
+    task = {"id": "t1", "title": "Revise", "kind": "revision", "phase": "revise-1", "state": "ready",
+            "body": f"Revise the phase.\n{RULING}"}
+    ordered = f"round 7 ordered: {'; '.join(ORDERED)}"
+
+    prompt = _review_prompt(sandbox, repo, tmp_path / "a", "ship", "revise-1", "build", 1, {"t1": task})
+    assert ordered in prompt and RULING in prompt and prior_rulings.OVERRULE_RULE in prompt
+
+    whole = _review_prompt(sandbox, repo, tmp_path / "b", "whole", initiative_review.QUEUE_PHASE,
+                           initiative_review.KIND, 8, {"t1": {**task, "kind": "task", "phase": "p1"}})
+    assert RULING in whole and prior_rulings.OVERRULE_RULE in whole
+    assert whole.count(ordered) == 1, "the initiative's own rounds arrive as `previous` only"

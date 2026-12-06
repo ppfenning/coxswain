@@ -585,15 +585,18 @@ def rulings_block_for(lane: Lane, items: Sequence[Mapping[str, object]]) -> str 
     """Edge. The rulings block of a revision's prompts, a build's or the phase review's: what each of the initiative's
     own review rounds ordered (`review_rounds` under `initiative_review.ROUNDS_PHASE`) and the operator's "Operator ...
     ruling" lines of the `items`' bodies, or their `operator_ruling` fields. None when none of the `items` is a
-    revision, whose prompts then stay as they were."""
+    revision, whose prompts then stay as they were. The initiative review's claim gets the operator's lines alone: its
+    own earlier rounds already reach its prompt as `previous`."""
+    operator = [line for item in items
+                for line in (*operator_rulings(str(item.get("body") or "")), str(item.get("operator_ruling") or ""))]
+    if lane.claim.phase == initiative_review.QUEUE_PHASE:
+        return prior_rulings_block((), operator) or None
     if not any(is_revision(lane.claim, item) for item in items):
         return None
     with lane.store_lock:
         rows = store_phases.review_rounds(lane.conn, lane.claim.initiative, initiative_review.ROUNDS_PHASE)
     rulings = tuple(Ruling(r.number, tuple(review_loop.ordered_of(r.revision))) for r in review_loop.rounds_of(rows))
-    noted = [line for item in items
-             for line in (*operator_rulings(str(item.get("body") or "")), str(item.get("operator_ruling") or ""))]
-    return prior_rulings_block(rulings, noted) or None
+    return prior_rulings_block(rulings, operator) or None
 
 
 def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
