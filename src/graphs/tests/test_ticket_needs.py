@@ -161,8 +161,29 @@ def test_a_name_tied_to_a_file_that_lacks_it_is_reported() -> None:
 
 
 def test_a_consumer_path_beside_a_name_defined_in_another_file_gives_nothing() -> None:
-    bodies = ["Have `src/other.py` call p1's `load_rows`.", "Use p1's `load_rows` in `src/other.py`."]
-    assert [missing_dependencies(task(b), PATHS, defined, no_mentions, "p2") for b in bodies] == [[], []]
+    body = "Use p1's `load_rows` in `src/other.py`."
+    assert missing_dependencies(task(body), PATHS, defined, no_mentions, "p2") == []
+
+
+def test_a_has_added_sentence_tied_to_a_file_that_lacks_the_name_is_reported() -> None:
+    paths = LANDER_PATHS | {"harness/landing_store.py"}
+    where = {"finish_removed": ("harness/store_phases.py",)}
+    bodies = [
+        "p1 has added `finish_removed` to `harness/landing_store.py`.",
+        "p1 left `finish_removed` from `harness/landing_store.py`.",
+    ]
+    for body in bodies:
+        findings = missing_dependencies(task(body), paths, lambda n: where.get(n, ()), no_mentions, "p2")
+        assert len(findings) == 1
+        assert "in `harness/landing_store.py`" in findings[0]
+        assert "is defined in `harness/store_phases.py`" in findings[0]
+
+
+def test_a_plain_path_possessive_ties_the_name_to_that_file() -> None:
+    body = "p1 left src/other.py's `load_rows`."
+    findings = missing_dependencies(task(body), PATHS, defined, no_mentions, "p2")
+    assert len(findings) == 1
+    assert "in `src/other.py`" in findings[0]
 
 
 def test_a_possessive_path_ties_the_name_to_that_file() -> None:

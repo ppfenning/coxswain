@@ -10,7 +10,7 @@ snake_case phrase or one with two hyphens or more before `function` or `method` 
 `finish_as_removed` or `finish_removed`). A quoted word alone (`"TODO"`) and a phrase with one hyphen
 (`read-only function`, `built-in function`) are prose, not names. A named file, backticked
 or a bare path with a directory, must be on the base. A name is held to a file only when the sentence ties it there
-(`X` in, to or from `path`, or `path`'s `X`) and no use, call or have comes before it since the previous mention;
+(`X` in, to or from `path`, or `path`'s `X`) and no use, call or import comes before it since the previous mention;
 otherwise it need only be defined anywhere on the base. A state is present
 only where `defined` finds it or where it stands as a quoted literal; a bare mention proves nothing. A name is created
 when `add`, `adds` or `new` stands between it and the previous name or file (or the start of the sentence), or when
@@ -54,7 +54,7 @@ _FILLER = frozenset({"a", "an", "as", "of", "the", "to"})
 _TIES_BEFORE = re.compile(r"\b(?:in|to|from)\s+$", re.IGNORECASE)
 _POSSESSIVE = re.compile(r"'s\s+")
 # A verb that says the task uses the name, so a path after it is where the task works, not where the name lives.
-_CONSUMER = re.compile(r"\b(?:use|uses|using|call|calls|calling|have|has|import|imports)\b", re.IGNORECASE)
+_CONSUMER = re.compile(r"\b(?:use|uses|using|call|calls|calling|import|imports)\b", re.IGNORECASE)
 
 
 class _Mention(NamedTuple):
@@ -136,7 +136,7 @@ def _created(sentence: str, mentions: Sequence[_Mention]) -> list[bool]:
 def _path_spans(sentence: str, mentions: Sequence[_Mention]) -> list[_PathAt]:
     ticked = [_PathAt(m.start, m.end, m.path) for m in mentions if m.path]
     masked = _TICKS.sub(lambda m: " " * len(m.group()), sentence)
-    plain = [_PathAt(m.start(1), m.end(1), m.group(1).rstrip(".,;:")) for m in _PLAIN_PATH.finditer(masked)]
+    plain = [_PathAt(m.start(1), m.end(1), m.group(1)) for m in _PLAIN_PATH.finditer(masked)]
     return ticked + plain
 
 
