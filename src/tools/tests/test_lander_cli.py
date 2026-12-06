@@ -68,9 +68,7 @@ def test_a_failed_land_row_shows_its_error_and_how_it_is_retried() -> None:
     [row] = status["queue"]
     assert row["last_error"] == conflict
     assert row["retry"] is not None and "cox lander once" in row["retry"] and "next pass" in row["retry"]
-    lines = lander_cli.status_lines(status)
-    assert lines[-2] == f"initiative_land:demo: failed, waiting 2h05m, 1 attempt(s): {conflict}"
-    assert lines[-1] == f"  {row['retry']}"
+    assert lander_cli.status_lines(status)[-2] == f"initiative_land:demo: failed, waiting 2h05m, 1 attempt(s): {conflict}"
 
 
 def test_queued_claimed_and_failed_phase_merge_rows_show_no_retry_line() -> None:

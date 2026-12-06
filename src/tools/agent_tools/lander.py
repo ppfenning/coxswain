@@ -379,15 +379,28 @@ def _is_conflict_error(item: Row) -> bool:
     return error.startswith("merging") and "conflicted in" in error
 
 
-def conflict_requeue(item: Row, record: lr.LandingRecord, current_tip: str | None, parent_in_tip: bool = False) -> bool:
-    """Pure. A failed land that a conflict ended is tried again once its branch has moved since the conflict.
+def ended_in_conflict(item: Row) -> bool:
+    """Pure. Whether a land item is a failed `initiative_land` that a conflict with the parent ended."""
+    return item.get("kind") == ls.INITIATIVE_LAND and item.get("state") == "failed" and _is_conflict_error(item)
+
+
+def conflict_requeue(record: lr.LandingRecord, current_tip: str | None, parent_in_tip: bool = False) -> bool:
+    """Pure. A land that a conflict ended is tried again once its branch has moved since the conflict.
 
     Moved is a tip other than the record's `conflict_tip`; a record without one (a conflict from before it was kept)
     counts as moved when the branch now holds the parent (`parent_in_tip`). A branch that cannot be read has not moved."""
-    if item.get("kind") != ls.INITIATIVE_LAND or item.get("state") != "failed" or not _is_conflict_error(item) or not current_tip:
+    if not current_tip:
         return False
     seen = record.get("conflict_tip")
     return current_tip != seen if seen else parent_in_tip
+
+
+def rederived_state(merge_status: str, all_merged: bool) -> str | None:
+    """Pure. The state a `conflicted` record takes from a trial merge of its parent: None while it still conflicts or
+    the merge could not be tried, else `assembled` when every phase is merged and `building` when one is not."""
+    if merge_status not in ("merged", "up_to_date"):
+        return None
+    return "assembled" if all_merged else "building"
 
 
 def _level_checks(ports: Ports, repo: Path, record: lr.LandingRecord, phase: str,
@@ -1154,8 +1167,8 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
     initiative, branch, parent = record_text(record, "initiative"), record_text(record, "branch"), record_text(record, "parent")
     repo, phase = ports_repo(ports, record), lr.INTEGRATE_PHASE
     integrate = ops.phase_branch(initiative, phase)
-    tip, _, why = lg.ensure_branch(repo, integrate, branch)
-    if tip is None:
+    integrate_tip, _, why = lg.ensure_branch(repo, integrate, branch)
+    if integrate_tip is None:
         ports.notify("needs_chair", {"initiative": initiative, "reason": why})
         return [f"{initiative}: could not cut {integrate}: {why}"]
     lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
@@ -1175,11 +1188,11 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
     current = ls.get_record(ports.conn, initiative) or record.copy()
     stored = str(current.get("state") or "building")
     moved = lr.initiative_move_allowed(stored, "conflicted")
-    tip = _branch_tip(repo, branch) if cause == "conflict" else None
-    if moved or tip:
+    branch_tip = _branch_tip(repo, branch) if cause == "conflict" else None
+    if moved or branch_tip:
         # `conflict_tip` is the branch tip the conflict was met at; the sweep requeues the land once the branch leaves it.
         ls.put_record(ports.conn, {**(lr.with_state(current, "conflicted", ports.now(), error=detail) if moved else current),
-                                   **({"conflict_tip": tip} if tip else {})})
+                                   **({"conflict_tip": branch_tip} if branch_tip else {})})
     return [f"{initiative} sent back to build: integrate task {task}"]
 
 
@@ -1306,6 +1319,7 @@ def sweep(ports: Ports, initiatives: Collection[str] | None = None) -> list[str]
         ):
             events.append(f"sweep: queued {initiative} to land")
         events += _requeue_conflict_land(ports, ls.get_record(ports.conn, initiative) or current)
+        events += _rederive_conflict(ports, ls.get_record(ports.conn, initiative) or current, tasks)
     return events
 
 
@@ -1313,7 +1327,7 @@ def _requeue_conflict_land(ports: Ports, record: lr.LandingRecord) -> list[str]:
     """Edge. Queue a failed conflict land again, from nothing (`retry`), once its initiative branch has moved."""
     initiative, branch, parent = record_text(record, "initiative"), record_text(record, "branch"), record_text(record, "parent")
     item = ls.get_item(ports.conn, ls.item_id(ls.INITIATIVE_LAND, initiative))
-    if item is None or item.get("state") != "failed" or not _is_conflict_error(item):
+    if item is None or not ended_in_conflict(item):
         return []
     try:
         repo = ports_repo(ports, record)
@@ -1321,11 +1335,35 @@ def _requeue_conflict_land(ports: Ports, record: lr.LandingRecord) -> list[str]:
         return []
     tip = _branch_tip(repo, branch)
     holds_parent = bool(tip) and not record.get("conflict_tip") and lg.is_ancestor(repo, parent_ref_of(repo, parent), str(tip))
-    if not conflict_requeue(item, record, tip, holds_parent):
+    if not conflict_requeue(record, tip, holds_parent):
         return []
     queued = ls.enqueue(ports.conn, ls.INITIATIVE_LAND, initiative, repo=str(record.get("repo") or ""), parent=parent,
                         now=ports.now(), reason="sweep", retry=True)
     return [f"sweep: requeued {initiative} to land: {branch} moved since its conflict"] if queued else []
+
+
+def _rederive_conflict(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row]) -> list[str]:
+    """Edge. Re-derive a `conflicted` record from a fresh trial merge of its parent, the merge `_open_pr` makes.
+
+    Clean, the record leaves `conflicted` (`rederived_state`); still conflicting, it stays and keeps the tip it saw now
+    (`conflict_tip`), so the sweep's requeue rule compares against the latest. Whatever else the merge answers is left."""
+    if record.get("state") != "conflicted":
+        return []
+    initiative, branch, parent = record_text(record, "initiative"), record_text(record, "branch"), record_text(record, "parent")
+    try:
+        repo = ports_repo(ports, record)
+    except LookupError:
+        return []
+    trial = ops.take_parent_forward(ports.conn, repo, initiative=initiative, parent_ref=parent_ref_of(repo, parent),
+                                    worker=ports.worker, now=ports.now(), fetch=lambda b: ports.fetch(repo, b))
+    state = rederived_state(trial.status, all(s == "merged" for s in lr.phase_states(record, tasks).values()))
+    if state is not None and lr.initiative_move_allowed("conflicted", state):
+        ls.put_record(ports.conn, lr.with_state(record, state, ports.now()))
+        return [f"sweep: {initiative} no longer conflicts with {parent}: {state}"]
+    tip = _branch_tip(repo, branch)
+    if trial.status == "conflict" and tip and tip != record.get("conflict_tip"):
+        ls.put_record(ports.conn, {**record, "conflict_tip": tip})
+    return []
 
 
 def _lift_merge_hold(ports: Ports, record: lr.LandingRecord) -> list[str]:

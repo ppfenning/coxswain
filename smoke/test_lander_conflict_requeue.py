@@ -1,7 +1,8 @@
-"""A land that failed on a conflict is queued again by the pass after its initiative branch moves.
+"""A land that failed on a conflict is queued again by the pass after its initiative branch moves, and then lands.
 
 Real `cox lander once` against a real clone of a real bare origin and the store. The row is seeded as the lander leaves
-it after a conflict: failed, with the conflict error, on a conflicted record that kept the tip it saw.
+it after a conflict: failed, with the conflict error, on a conflicted record that kept the tip it saw. The branch really
+conflicts with main until the operator merges it, so the record leaves `conflicted` by the trial merge alone.
 """
 from __future__ import annotations
 
@@ -26,16 +27,28 @@ print("null")
 """
 
 
-def test_a_failed_conflict_land_is_requeued_with_no_attempts_once_its_branch_moves(sandbox, tmp_path):
-    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
-    repo, _origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
-    _in_flight(sandbox, repo, "app", "ship")
-    tip = _git(sandbox, repo, "rev-parse", "init/ship")
-    # What a send-back files: an integrate task not yet built, so the initiative is conflicted and not assembled.
-    fields = {"id": "ship-t2", "title": "Integrate with main", "phase": "integrate", "state": "ready"}
+def _integrate_task(sandbox, state: str) -> None:
+    fields = {"id": "ship-t2", "title": "Integrate with main", "phase": "integrate", "state": state}
     sandbox.write("work/ship/integrate/ship-t2.md", plan.work_item_text(fields, "Resolve the conflicts"))
     imported = sandbox.cox("route", "import")
     assert imported.returncode == 0, imported.stdout + imported.stderr
+
+
+def test_a_failed_conflict_land_is_requeued_once_its_branch_moves_and_then_lands(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, _origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    _in_flight(sandbox, repo, "app", "ship")
+    # README.md changes on main and on the initiative branch, so merging main into init/ship really conflicts.
+    (repo / "README.md").write_text("main moved on\n", encoding="utf-8")
+    _git(sandbox, repo, "commit", "--quiet", "-am", "main: edit the readme")
+    _git(sandbox, repo, "push", "--quiet", "origin", "main")
+    _git(sandbox, repo, "checkout", "--quiet", "init/ship")
+    (repo / "README.md").write_text("ship went its own way\n", encoding="utf-8")
+    _git(sandbox, repo, "commit", "--quiet", "-am", "ship: edit the readme")
+    _git(sandbox, repo, "checkout", "--quiet", "main")
+    tip = _git(sandbox, repo, "rev-parse", "init/ship")
+    # What a send-back files: an integrate task not yet built, so the initiative is conflicted and not assembled.
+    _integrate_task(sandbox, "ready")
     sandbox.python_json(SEED.format(runs=str(sandbox.workspace / "runs"), tip=tip, error=CONFLICT))
     ident = "initiative_land:ship"
     assert _item(sandbox, ident)["state"] == "failed"
@@ -44,13 +57,11 @@ def test_a_failed_conflict_land_is_requeued_with_no_attempts_once_its_branch_mov
     assert unmoved.returncode == 0, unmoved.stdout + unmoved.stderr
     still = _item(sandbox, ident)
     assert (still["state"], still["attempts"], still["last_error"]) == ("failed", 1, CONFLICT), "its branch has not moved"
-    assert _record(sandbox, "ship")["conflict_tip"] == tip
+    assert (_record(sandbox, "ship")["state"], _record(sandbox, "ship")["conflict_tip"]) == ("conflicted", tip), "it still conflicts"
 
-    # The operator resolves the branch by hand and pushes.
+    # The operator merges main into the branch by hand, keeping the branch's readme, and pushes.
     _git(sandbox, repo, "checkout", "--quiet", "init/ship")
-    (repo / "resolved.txt").write_text("resolved by hand\n", encoding="utf-8")
-    _git(sandbox, repo, "add", "resolved.txt")
-    _git(sandbox, repo, "commit", "--quiet", "-m", "ship: resolve the conflict")
+    _git(sandbox, repo, "merge", "--quiet", "--no-edit", "-s", "ours", "main")
     _git(sandbox, repo, "push", "--quiet", "origin", "init/ship")
     _git(sandbox, repo, "checkout", "--quiet", "main")
     assert _git(sandbox, repo, "rev-parse", "init/ship") != tip
@@ -61,3 +72,11 @@ def test_a_failed_conflict_land_is_requeued_with_no_attempts_once_its_branch_mov
     assert "sweep: requeued ship to land" in moved.stdout + moved.stderr, moved.stdout + moved.stderr
     row = _item(sandbox, ident)
     assert (row["state"], row["attempts"]) == ("queued", 0), row
+    assert _record(sandbox, "ship")["state"] == "building", "the trial merge is clean: the record left conflicted"
+
+    _integrate_task(sandbox, "done")  # the integrate phase is settled, so only the land was in the way
+    landed = sandbox.cox("lander", "once")
+
+    assert landed.returncode == 0, landed.stdout + landed.stderr
+    assert "opened the pull request for ship" in landed.stdout, landed.stdout + landed.stderr
+    assert _record(sandbox, "ship")["state"] != "conflicted"
