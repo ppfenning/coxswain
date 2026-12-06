@@ -87,8 +87,9 @@ def test_two_phases_declaring_the_same_surface_run_one_after_the_other(repo, car
     git("commit", "-qm", "pkg", cwd=repo)
     result, runner = drive(repo, cart, tmp_path, runner=Gated(directory="pkg/"), work=spec)
     by = by_phase(result)
-    mentions = [n for n, c in enumerate(runner.calls) if "ta-one" in c["prompt"]]
-    later = [n for n, c in enumerate(runner.calls) if "tb-one" in c["prompt"]]
+    # Build prompts only: pa's validator prompt lists pb's task as planned elsewhere, which is not pb building.
+    mentions = [n for n, c in enumerate(runner.calls) if c["role"] == "build" and "ta-one" in c["prompt"]]
+    later = [n for n, c in enumerate(runner.calls) if c["role"] == "build" and "tb-one" in c["prompt"]]
     assert by["pa"]["status"] == by["pb"]["status"] == "complete"
     assert "waits for phase 'pa'" in by["pb"]["serialised"] and "serialised" not in by["pa"]
     assert max(mentions) < min(later)

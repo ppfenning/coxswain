@@ -746,7 +746,7 @@ def _run_phase_lane(
     from harness.checks import repo_checks
     from harness.cli_launch import _child_pids, _pgrep_children, lane_store_url, profile_storage_url
     from harness.epic import Ctx, resolve_default_ref
-    from harness.epic_context import phase_goal
+    from harness.epic_context import phase_scope
     from harness.store_scoped import open_scoped
 
     phase = (getattr(args, "phase", None) or [None])[0]
@@ -791,13 +791,15 @@ def _run_phase_lane(
     # The lane's sockets find a dead peer within LANE_SOCKET_S; a store gone silent is found by the fence's bounded
     # check, which then abandons every connection of the lane's (`phase_lane.run_lane`).
     bound = phase_pick.LANE_SOCKET_S
+    phase_info, planned_elsewhere = phase_scope(initiative, list(initiative.get("items") or []), phase)
     code = phase_lane.run_lane(
         ctx, claim, store.conn.bound_socket(bound), lambda: open_scoped(url).bound_socket(bound),
         list(initiative.get("items") or []),
         default_ref, lambda line: print(line, flush=True),
         lambda: phase_lane.terminate_groups(_child_pids(pgrep=_pgrep_children)),
         goal=(initiative_review.initiative_goal(initiative) if phase == initiative_review.QUEUE_PHASE
-              else phase_goal(initiative, phase)),
+              else str(phase_info["goal"])),
+        context={"initiative_goal": phase_info["initiative_goal"], "planned_elsewhere": planned_elsewhere},
         stop_new_children=lambda: phase_lane.terminate_groups(_child_pids(pgrep=_pgrep_children), groups_only=True),
         # A lane still at its work `LOST_EXIT_S` after it lost its claim kills the children that lead groups of their
         # own (checks, agents, pushes; never its own git in the shared checkout) and exits (`run_lane`).

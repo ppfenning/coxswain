@@ -67,8 +67,8 @@ def rounds_phase(queue_phase: str) -> str:
 
 
 def initiative_goal(initiative: Mapping[str, object]) -> str:
-    """Pure. What the initiative review judges against: the initiative's own title and prose, as `epic_context.
-    phase_goal` gives a phase with no recorded goal its initiative's, never the task list."""
+    """Pure. What the initiative review judges against: the initiative's own title and prose, never the task list.
+    `epic_context.phase_scope` gives a phase with no recorded goal only its own phase name, not this text."""
     title = str(initiative.get("title") or "").strip()
     body = str(initiative.get("body") or "").strip()
     return f"initiative '{initiative.get('id')}'" + (f": {title}" if title else "") + (f"\n\n{body}" if body else "")
