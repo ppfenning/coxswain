@@ -737,6 +737,20 @@ def test_a_failing_check_quarantines_that_task_and_the_sibling_still_merges(repo
     assert result["totals"]["phases_complete"] == 0
 
 
+def test_the_phase_validator_prompt_is_the_phases_own_goal_with_the_later_task_as_planned_elsewhere(repo, cart, tmp_path) -> None:
+    """The prompt the driver really sends: it fails if `run_phase_tasks` stops delivering either new key."""
+    _, runner = drive(repo, cart, tmp_path)
+
+    prompt = next(c["prompt"] for c in runner.calls if c["role"] == "validate_phase" and "Phase: p1-foundations" in c["prompt"])
+    elsewhere = prompt.index("PLANNED ELSEWHERE")
+    assert "t1-probe: schema probe. Done when: read the vendor schema" in prompt[:elsewhere]
+    assert "t3-cutover" not in prompt[:elsewhere]
+    assert "t3-cutover (phase p2-rollout): cutover. Done when: move traffic" in prompt[elsewhere:]
+    assert "THE INITIATIVE'S GOAL, context only" in prompt[:elsewhere]
+    assert "make the vendor join measurable end to end" in prompt[:elsewhere]
+    assert "is not a finding" in prompt[elsewhere:]
+
+
 # ── the lint_fix step, mechanical and model-free ─────────────────────────────
 
 
@@ -2847,7 +2861,9 @@ def test_a_task_sent_back_with_rebuild_is_built_from_the_build_node(repo, cart, 
     assert is_ancestor(repo, "main", BRANCH)
     roles = [c["role"] for c in runner.calls if "t2-bench" in c["prompt"]]
     assert roles[0] == "plan" and "build" in roles, "a fresh ready task plans, then builds"
+    # A later task's id rides in the validate and review prompts as planned elsewhere; plan and build never carry it.
     assert not any("t1-probe" in c["prompt"] for c in runner.calls if c["role"] in ("plan", "build"))
+    assert not any("PLANNED ELSEWHERE" in c["prompt"] for c in runner.calls if c["role"] in ("plan", "build"))
 
 
 @pytest.mark.usefixtures("at_task")

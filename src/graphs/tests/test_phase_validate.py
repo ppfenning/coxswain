@@ -206,6 +206,15 @@ def test_later_phase_tasks_are_listed_as_planned_elsewhere_and_the_initiative_go
     assert prompt.index("the vendor join is measurable and then cut over", context) > context
 
 
+def test_the_closing_instruction_checks_each_done_when_line_and_does_not_fight_the_goal() -> None:
+    goal = "phase 'p1'. Its own tasks, each with its done-when line:\n- t1: probe. Done when: it prints every column\n"
+    prompt = phase_validate._phase_prompt({"id": "p1", "goal": goal}, [], [], [], [], "2026-12-06")
+    assert "it prints every column" in prompt
+    assert "A finished task is not its done-when line met" in prompt
+    assert "check each one against that task's evidence" in prompt
+    assert "do not treat 'every task finished' as the goal being met" not in prompt
+
+
 def test_a_phase_state_with_neither_key_gets_neither_new_heading(cart) -> None:
     _, runner = run(cart)
     prompt = _phase_prompt_of(runner)

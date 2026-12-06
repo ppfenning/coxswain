@@ -23,6 +23,18 @@ def test_the_last_body_paragraph_is_the_done_when_line_and_a_field_wins() -> Non
     assert done_when_of({}) == ""
 
 
+def test_an_evidence_section_is_never_read_as_the_done_when_line() -> None:
+    body = "Read the schema.\n\nThe probe prints every column.\n\n## Evidence 2026-12-04\n\nRound 9 rejected it."
+    assert done_when_of({"body": body}) == "The probe prints every column."
+
+
+def test_a_later_task_s_done_when_line_is_clipped_but_the_task_stays_listed() -> None:
+    long_task = {"id": "t9-cut", "phase": "p2-cutover", "title": "cut over", "body": "Move.\n\n" + "x" * 1000}
+    listed = planned_elsewhere({**TWO_PHASES, "items": [TWO_PHASES["items"][0], long_task]}, "p1-measure")
+    assert [p["id"] for p in listed] == ["t9-cut"]
+    assert len(listed[0]["done_when"]) == 241 and listed[0]["done_when"].endswith("…")
+
+
 def test_the_phase_goal_is_its_own_tasks_and_never_a_later_phases_done_when() -> None:
     goal = phase_goal(TWO_PHASES, "p1-measure")
     assert "t1-probe: probe. Done when: The probe prints every column." in goal

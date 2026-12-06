@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import sqlite3
 import subprocess
 import threading
@@ -320,6 +321,7 @@ def unreached_warning(unreached: Mapping[str, Mapping[str, Sequence[str]]]) -> s
 
 
 _EVIDENCE_LINE_CAP = 400
+_PLANNED_DONE_WHEN_CHARS = 240
 
 
 def read_evidence_file(worktree: str, rel: str) -> str | None:
@@ -340,9 +342,13 @@ def read_evidence_file(worktree: str, rel: str) -> str | None:
 
 
 def done_when_of(item: Mapping[str, object]) -> str:
-    """A task's done-when line: its `done_when` field, else the last paragraph of its body (the renderer writes it last)."""
+    """A task's done-when line: its `done_when` field, else the last paragraph of its body (the renderer writes it last).
+
+    A body's `## Evidence` section is a note about the ticket, never a done condition, so the paragraph is read above it.
+    """
     field_text = str(item.get("done_when") or "").strip()
-    paragraphs = [p.strip() for p in str(item.get("body") or "").split("\n\n") if p.strip()]
+    body = re.split(r"(?m)^## Evidence\b", str(item.get("body") or ""), maxsplit=1)[0]
+    paragraphs = [p.strip() for p in body.split("\n\n") if p.strip()]
     return field_text or (paragraphs[-1] if paragraphs else "")
 
 
@@ -359,15 +365,22 @@ def phase_scope(
     return own, later
 
 
+def _clipped(text: str, cap: int) -> str:
+    return text if len(text) <= cap else text[:cap].rstrip() + "…"
+
+
 def planned_elsewhere(initiative: Mapping[str, object], phase: str) -> list[dict[str, str]]:
-    """The later phases' tasks as `{id, phase, title, done_when}`, which the phase review is told are not this phase's work."""
+    """The later phases' tasks as `{id, phase, title, done_when}`, which the phase review is told are not this phase's work.
+
+    Each done-when line is clipped to `_PLANNED_DONE_WHEN_CHARS`; every later task stays listed, so none turns into a finding.
+    """
     _, later = phase_scope(initiative, phase)
     return [
         {
             "id": str(i.get("id")),
             "phase": str(i.get("phase")),
             "title": str(i.get("title") or i.get("id")),
-            "done_when": done_when_of(i),
+            "done_when": _clipped(done_when_of(i), _PLANNED_DONE_WHEN_CHARS),
         }
         for i in later
     ]

@@ -87,7 +87,9 @@ def test_two_phases_declaring_the_same_surface_run_one_after_the_other(repo, car
     git("commit", "-qm", "pkg", cwd=repo)
     result, runner = drive(repo, cart, tmp_path, runner=Gated(directory="pkg/"), work=spec)
     by = by_phase(result)
+    # Validate prompts name a later phase's task as planned elsewhere, so the order is read from the builds alone.
     builds = [(n, c) for n, c in enumerate(runner.calls) if c["role"] == "build"]
+    assert not any("PLANNED ELSEWHERE" in c["prompt"] for _, c in builds)
     mentions = [n for n, c in builds if "ta-one" in c["prompt"]]
     later = [n for n, c in builds if "tb-one" in c["prompt"]]
     assert by["pa"]["status"] == by["pb"]["status"] == "complete"

@@ -421,7 +421,8 @@ def _phase_prompt(
         "unfinished, and nothing below you can see that.\n\n"
         "A quarantined task is a fact, not an absence: say whether what it left "
         "undone blocks the work that depends on this phase. Say plainly what is "
-        "missing, and do not treat 'every task finished' as the goal being met."
+        "missing. A finished task is not its done-when line met: where the goal "
+        "lists done-when lines, check each one against that task's evidence."
     )
 
 
