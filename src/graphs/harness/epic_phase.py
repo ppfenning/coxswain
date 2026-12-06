@@ -1011,35 +1011,16 @@ def run_phase_tasks(
         # before anything says no, and what finally says no is a validator
         # reading a stale verdict rather than the loop that actually decided.
         refused = unapproved(result)
-        if refused is not None:
-            record["task_records"].append(
-                {
-                    "id": task,
-                    "phase": phase,
-                    "branch": ctx.scratch_branch(task),
-                    "evidence": [{"check": "fix_loop", "output": refused}],
-                    "quarantine": refused,
-                    "governance_hits": [],
-                    "draft": None,
-                    "merged": False,
-                    "status": "quarantined",
-                }
-            )
-            quarantined.append(
-                quarantine_task(ctx, by_id, phase=phase, task=task, reason=refused, kind="refused", result=result)
-            )
-            continue
-
         # An approved build that touched no files has no failure row to quote, so the line is written here.
-        empty_line = empty_build_failure(task, as_mapping(result.get("build")))
-        if empty_line is not None:
+        reason = refused if refused is not None else empty_build_failure(task, as_mapping(result.get("build")))
+        if reason is not None:
             record["task_records"].append(
                 {
                     "id": task,
                     "phase": phase,
                     "branch": ctx.scratch_branch(task),
-                    "evidence": [{"check": "fix_loop", "output": empty_line}],
-                    "quarantine": empty_line,
+                    "evidence": [{"check": "fix_loop", "output": reason}],
+                    "quarantine": reason,
                     "governance_hits": [],
                     "draft": None,
                     "merged": False,
@@ -1048,8 +1029,8 @@ def run_phase_tasks(
             )
             quarantined.append(
                 quarantine_task(
-                    ctx, by_id, phase=phase, task=task, reason=empty_line, kind=invoke_failure_kind(empty_line),
-                    result=result,
+                    ctx, by_id, phase=phase, task=task, reason=reason,
+                    kind="refused" if refused is not None else invoke_failure_kind(reason), result=result,
                 )
             )
             continue
