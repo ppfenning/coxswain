@@ -4485,6 +4485,17 @@ Coxswain is in beta — versions may change between releases
 </li>
       
         <li class="md-nav__item">
+  <a href="#service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        service
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checkout" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6803,6 +6814,17 @@ Coxswain is in beta — versions may change between releases
 </li>
       
         <li class="md-nav__item">
+  <a href="#service" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        service
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checkout" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6862,17 +6884,19 @@ Coxswain is in beta — versions may change between releases
 
 
 <h1 id="worker">worker</h1>
-<div class="highlight"><pre><span></span><code>usage: cox worker [-h] {run,once,status,checkout,forget,reopen} ...
+<div class="highlight"><pre><span></span><code>usage: cox worker [-h] {run,once,status,service,checkout,forget,reopen} ...
 
 The phase worker. The chair queues each ready phase of a phase-model initiative; a worker claims the next one it qualifies for, runs it through the harness on this machine, and keeps its claim alive while it runs.
 Nothing reaches a worker over ssh: it pulls.
 
 positional arguments:
-  {run,once,status,checkout,forget,reopen}
+  {run,once,status,service,checkout,forget,reopen}
     run                 claim and run phases until interrupted
     once                one claim pass, then run what it claimed to its end
     status              every queued phase with its claim, and every
                         registered worker
+    service             write or show the systemd user unit or launchd agent;
+                        never runs the service manager
     checkout            clone a repository here, borrowing objects from this
                         machine's git mirror
     forget              mark a dead worker's row stopping, so the next start
@@ -6887,6 +6911,7 @@ examples:
   cox worker status
   cox worker once
   cox worker run --capability os:macos
+  cox worker service --install
   cox worker checkout https://example.org/app.git ~/repos/app
   cox worker forget devbox
   cox worker reopen ship/p1 --reason "the flaky check is fixed"
@@ -6933,6 +6958,24 @@ options:
   --json             print the status as JSON
   --profile PROFILE  the routing profile (default: ~/.config/agent-
                      tools/profile.yaml or $AGENT_TOOLS_PROFILE)
+</code></pre></div>
+<h2 id="service">service</h2>
+<div class="highlight"><pre><span></span><code>usage: cox worker service [-h] [--install] [--status]
+                          [--environment-file ENVIRONMENT_FILE]
+                          [--lanes LANES] [--name NAME] [--capability TOKEN]
+                          [--profile PROFILE]
+
+options:
+  -h, --help            show this help message and exit
+  --install             write the file and print the lines to run
+  --status              print the file as it is on disk
+  --environment-file ENVIRONMENT_FILE
+                        an EnvironmentFile for the unit (default: the chair's)
+  --lanes LANES         phases it runs at once, passed to `worker run`
+  --name NAME           the worker's name, passed to `worker run`
+  --capability TOKEN    a capability passed to `worker run`; repeatable
+  --profile PROFILE     the routing profile (default: ~/.config/agent-
+                        tools/profile.yaml or $AGENT_TOOLS_PROFILE)
 </code></pre></div>
 <h2 id="checkout">checkout</h2>
 <div class="highlight"><pre><span></span><code>usage: cox worker checkout [-h] [--branch BRANCH] [--base BASE] [--json]
