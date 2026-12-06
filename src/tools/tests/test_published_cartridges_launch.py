@@ -1,9 +1,8 @@
 """A worker's local launch builds with the snapshot the chair published last, in a directory of its own.
 
-The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` returns None here; the publish it
-gates (`_publish_workspace_cartridges`) runs against that sqlite store for real. The lane-worker launch that calls
-`_fetch_published_cartridges` and `_record_worker_cartridges` is covered on Postgres by
-smoke/test_worker_cartridge_snapshot.py.
+The sqlite `board_store` double makes `uses_store` false, so `published_cartridges` returns None here; what it publishes
+on a shared store, and the lane-worker launch that calls `_fetch_published_cartridges` and `_record_worker_cartridges`,
+are covered on Postgres by smoke/test_worker_cartridge_snapshot.py.
 """
 
 from __future__ import annotations
@@ -105,33 +104,6 @@ def test_published_cartridges_publishes_nothing_where_the_store_is_not_shared_or
     assert crl.published_cartridges(bare / "runs") is None
     assert capsys.readouterr().out == ""
     assert cs.latest_sha(workspace / "runs") is None
-
-
-def test_a_workspace_with_cartridges_publishes_them_and_returns_the_sha_it_stored(
-    workspace: Path, capsys: pytest.CaptureFixture[str],
-) -> None:
-    runs = workspace / "runs"
-    got = crl._publish_workspace_cartridges(runs)
-    assert got == cs.latest_sha(runs) == cs.sha_of(cs.read_tree(workspace / "cartridges"))
-    assert capsys.readouterr().out == ""
-
-
-def test_a_workspace_with_no_cartridges_directory_publishes_nothing_and_says_nothing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str],
-) -> None:
-    runs = tmp_path / "bare" / "runs"
-    runs.mkdir(parents=True)
-    assert crl._publish_workspace_cartridges(runs) is None
-    assert capsys.readouterr().out == "" and cs.latest_sha(runs) is None
-
-
-def test_a_publish_the_store_cannot_take_is_said_and_returns_none(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    runs = tmp_path / "empty" / "runs"
-    runs.mkdir(parents=True)
-    (runs.parent / "cartridges").mkdir()  # a directory with no file: `publish` raises on it
-    assert crl._publish_workspace_cartridges(runs) is None
-    assert "cartridges: could not publish to the store, copying them instead: ValueError" in capsys.readouterr().out
-    assert cs.latest_sha(runs) is None
 
 
 def _register(runs: Path, name: str) -> None:
