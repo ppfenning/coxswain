@@ -52,6 +52,7 @@ from agent_tools.chair_idle_stall import IDLE_STALL_MINUTES
 from agent_tools.chair_land_backoff import LandRefusal, aligned
 from agent_tools.chair_launch_budget import DEFAULT_MAX_LAUNCHES_PER_HOUR, WINDOW
 from agent_tools.chair_no_progress import NoProgress, RunOutcome, no_progress_facts, resolve_no_progress_after
+from agent_tools.chair_phases import states_by_id
 from agent_tools.chair_plan import initiative_homes
 from agent_tools.chair_plan_fill import less_phase_ready
 from agent_tools.chair_plan_land import planned_tasks
@@ -613,8 +614,11 @@ def initiative_facts(
     rows: Mapping[str, Sequence[Row]] | None = None,
     claimed: Collection[tuple[str, str]] = (),
     live_phases: Collection[tuple[str, str]] = (),
+    task_states: Mapping[str, str] | None = None,
 ) -> list[InitiativeFacts]:
     """The docket's initiatives with no live run, so a live run is never relaunched.
+
+    `task_states` maps every task id of the store to its state: a phase waits on a need in another initiative until it is done.
 
     `repo`, `ready_surfaces`, `land_at` and `phases` ride along only when their source was read, `lane_model` only when
     the docket entry holds one; `rows` is each initiative's ticket rows. `phases` leaves out a phase in `live_phases` and a task in `claimed` (initiative, task id), and is absent
@@ -626,7 +630,7 @@ def initiative_facts(
             return []
         held = {t for i, t in claimed if i == initiative}
         live_here = {p for i, p in live_phases if i == initiative}
-        listed = phase_facts(rows[initiative], (land_at or {}).get(initiative, DEFAULT_LAND_AT), held)
+        listed = phase_facts(rows[initiative], (land_at or {}).get(initiative, DEFAULT_LAND_AT), held, task_states)
         return [p for p in listed if p["phase"] not in live_here]
 
     def entry(i: DocketInitiative) -> InitiativeFacts:
@@ -1216,6 +1220,7 @@ def gather_facts(
             {i["id"]: [t for t in items if t["initiative"] == i["id"]] for i in ready} if deps.tickets is not None else None,
             leased,
             live_phase_pairs,
+            states_by_id(items),
         )
     ]
     newest_run_host = dict(deps.newest_run_host()) if deps.newest_run_host is not None else {}
