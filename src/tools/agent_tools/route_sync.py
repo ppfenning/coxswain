@@ -371,6 +371,17 @@ def resolve_scope(profile_scope: str | None, cartridge: Mapping[str, Any]) -> st
     return named
 
 
+def resolve_project(profile_value: str | None, cartridge: Mapping[str, Any]) -> str | None:
+    """The cartridge's `policy.tracker_project` over the profile's `tracker_project`, `None` when neither names one.
+    Raises `ValueError` for a value that is not `<org>/<number>`: a misspelt board must not fall through to find-or-create."""
+    named = (cartridge.get("policy") or {}).get("tracker_project") or profile_value
+    if named is None:
+        return None
+    if not isinstance(named, str) or not re.fullmatch(r"[^/\s]+/\d+", named):
+        raise ValueError(f"tracker_project {named!r} is not <org>/<number>")
+    return named
+
+
 def is_epic(threshold: Mapping[str, Any], tasks: Sequence[Item]) -> bool:
     """True when an initiative with these `tasks` meets the cartridge's `epic_threshold`.
     A copy of graphs' `_contract.epic_shape` epic test (src/graphs/graphs/_contract.py), because tools does not
