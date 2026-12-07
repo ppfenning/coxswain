@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
-from harness import initiative_review, phase_pick, phase_reopen, review_loop, worker_identity
+from harness import initiative_review, phase_cost, phase_pick, phase_reopen, review_loop, worker_identity
 from harness.store_dialect import Cell, Connection, Json, insert_ignore, json_load, json_text, upsert
 from harness.store_steps import put_round, put_step, round_row
 from harness.store_types import StepRow
@@ -101,9 +101,67 @@ def store_now(conn: Connection) -> str:
 
 
 def list_rows(conn: Connection) -> list[Row]:
-    """Edge. Every queue row, in claim order."""
+    """Edge. Every queue row, in claim order. A `ready` row also carries `estimate` (`phase_cost.as_dict`): its size
+    class, flags and the median duration of the latest approved phases of a similar shape."""
     rows = conn.query_all(f"SELECT {', '.join(PHASE_COLUMNS)} FROM phase_queue ORDER BY band, seq, initiative, phase")
-    return [_decode(PHASE_COLUMNS, r) for r in rows]
+    return _with_estimates(conn, [_decode(PHASE_COLUMNS, r) for r in rows])
+
+
+_HISTORY_LIMIT = 50  # the latest approved phases a ready phase's estimate is read from
+
+
+def _duration(row: Row) -> int | None:
+    """Seconds from claim to finish, None when the row holds no claim stamp or the span is not positive."""
+    try:
+        seconds = phase_pick.seconds(str(row["claimed_at"]), str(row["updated_at"]))
+    except ValueError:
+        return None
+    return seconds if seconds > 0 else None
+
+
+def _shapes(conn: Connection, rows: Sequence[Row]) -> dict[Key, phase_cost.PhaseShape]:
+    """Edge. The shape of each row's phase: its task count (`work_items`), the suite its step rows show (any `suite`
+    row is the full suite, `phase_lane`) and whether it runs the phase smoke (a `smoke` row, or a build phase)."""
+    initiatives = sorted({str(r["initiative"]) for r in rows})
+    p = conn.dialect.placeholder
+    marks = ", ".join(p for _ in initiatives)
+    counts = {
+        (str(i), str(ph)): int(str(n))
+        for i, ph, n in conn.query_all(
+            f"SELECT initiative, phase, COUNT(*) FROM work_items WHERE kind = 'task' AND initiative IN ({marks}) "
+            "GROUP BY initiative, phase", tuple(initiatives))
+    }
+    seen = {
+        (str(k), str(i), str(ph))
+        for k, i, ph in conn.query_all(
+            f"SELECT DISTINCT kind, initiative, phase FROM step_results WHERE kind IN ('smoke', 'suite') "
+            f"AND initiative IN ({marks})", tuple(initiatives))
+    }
+    return {
+        (str(r["initiative"]), str(r["phase"])): phase_cost.PhaseShape(
+            task_count=counts.get((str(r["initiative"]), str(r["phase"])), 0),
+            suites=(phase_cost.FULL_SUITE,) if ("suite", str(r["initiative"]), str(r["phase"])) in seen else (),
+            runs_smoke=r["kind"] == "build" or ("smoke", str(r["initiative"]), str(r["phase"])) in seen,
+        )
+        for r in rows
+    }
+
+
+def _with_estimates(conn: Connection, rows: list[Row]) -> list[Row]:
+    """Edge. `rows` with an `estimate` on each ready one; the history is the approved finished rows among them."""
+    ready = [r for r in rows if r["state"] == "ready"]
+    if not ready:
+        return rows
+    done = sorted((r for r in rows if r["state"] == "finished" and r["outcome"] == "approved"),
+                  key=lambda r: str(r["updated_at"]), reverse=True)[:_HISTORY_LIMIT]
+    timed = [(r, d) for r in done if (d := _duration(r)) is not None]
+    shapes = _shapes(conn, [*ready, *(r for r, _ in timed)])
+    history = [phase_cost.Finished(shapes[(str(r["initiative"]), str(r["phase"]))], d) for r, d in timed]
+    return [
+        {**r, "estimate": phase_cost.as_dict(phase_cost.estimate(shapes[(str(r["initiative"]), str(r["phase"]))], history))}
+        if r["state"] == "ready" else r
+        for r in rows
+    ]
 
 
 def get_row(conn: Connection, initiative: str, phase: str) -> Row | None:
