@@ -290,27 +290,6 @@ def merge_into(repo: Path | str, *, branch: str, source: str, message: str, reco
         _drop(repo, scratch)
 
 
-def trial_merge(repo: Path | str, *, branch: str, source: str) -> Merge:
-    """Whether merging `source` into local `branch` would conflict, answered without writing a branch or a worktree.
-
-    `up_to_date` when the branch holds `source`, `merged` when the merge is clean, `conflict` with the paths, else
-    `error`. `git merge-tree --write-tree` only adds objects; no ref moves."""
-    old = rev(repo, f"refs/heads/{branch}")
-    incoming = rev(repo, source)
-    if old is None or incoming is None:
-        return Merge("error", tip=old or "", detail=f"no local branch {branch}" if old is None else f"{source} is not a commit")
-    if is_ancestor(repo, incoming, old):
-        return Merge("up_to_date", tip=old, merged=incoming)
-    ok, out = git(repo, *NO_RERERE, "merge-tree", "--write-tree", "--name-only", "--no-messages", old, incoming)
-    if ok:
-        return Merge("merged", tip=old, merged=incoming)
-    lines = out.splitlines()
-    if len(lines) < 2:
-        return Merge("error", tip=old, merged=incoming, detail=out)
-    return Merge("conflict", tip=old, merged=incoming, paths=tuple(p for p in lines[1:] if p),
-                 detail=f"conflict in {', '.join(p for p in lines[1:] if p)}")
-
-
 def conflict_commit(repo: Path | str, *, branch: str, source: str, message: str) -> Merge:
     """Commit the conflicted merge of `source` into local `branch`, conflict markers and all, and move the branch.
 

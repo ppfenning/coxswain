@@ -144,6 +144,9 @@ class LandingRecord(TypedDict, total=False):
     created_at: str
     updated_at: str
     error: str
+    # Why the record was last sent back `conflicted`: `conflict` (the parent did not merge) or `checks` (the gate
+    # failed). Read only while the state is `conflicted`; a record stored before the field has none.
+    conflict_cause: str
     landed_pr: str
     held: Hold | None  # set by the lander's reconcile; absent or None means not held
     retried: Hold | None  # a merge hold the sweep lifted to try again: its count, which the next hold counts on
@@ -156,6 +159,7 @@ class StateFields(TypedDict, total=False):
 
     pr: PullRequest | None
     error: str
+    conflict_cause: str
     landed_pr: str
 
 
@@ -492,23 +496,6 @@ def with_state(record: LandingRecord, state: str, now: str, **fields: Unpack[Sta
     if not initiative_move_allowed(old, state):
         raise RecordError(f"initiative {record.get('initiative')} cannot move from {old} to {state}")
     return {**record, **fields, "state": state, "updated_at": now}
-
-
-def resolved_conflict(record: LandingRecord, trial_status: str, tasks: Sequence[Mapping[str, object]]) -> bool:
-    """Whether a `conflicted` record may move to `assembled`: its parent now merges cleanly and every phase but
-    `integrate` (the send-back's own) is merged."""
-    if record.get("state") != "conflicted" or trial_status not in ("merged", "up_to_date"):
-        return False
-    return all(state == "merged" for phase, state in phase_states(record, tasks).items() if phase != INTEGRATE_PHASE)
-
-
-def assembled_after_conflict(record: LandingRecord, now: str) -> LandingRecord:
-    """`record` moved `conflicted` to `assembled`, with a stored `integrate` entry moved to `merged`: its conflict is gone."""
-    moved = with_state(record, "assembled", now)
-    entry = _stored(moved, INTEGRATE_PHASE)
-    if entry and phase_move_allowed(str(entry.get("state") or "open"), "merged"):
-        return with_phase(moved, INTEGRATE_PHASE, now, state="merged")
-    return moved
 
 
 def recorded_shas(record: LandingRecord) -> list[str]:

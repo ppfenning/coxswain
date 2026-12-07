@@ -23,7 +23,7 @@ from agent_tools import courier, forge, lander, lander_merge, repo_path, route, 
 from agent_tools.forge import ForgeModule
 from agent_tools.store_url import read_provider_profile
 from core.jsontypes import is_mapping
-from core.landing_record import LandingRecord, Listing
+from core.landing_record import LandingRecord, Listing, Unreadable
 from harness import lane_merge
 from harness.landing_git import Resolved
 from harness.store_dialect import Connection
@@ -82,8 +82,9 @@ def connect(runs_dir: Path) -> Connection:
     return conn
 
 
-def _sqlite_listing(path: Path) -> Listing:
-    """Edge. The records of a sqlite store, read-only: no file is created, no journal mode is set, nothing is touched."""
+def _sqlite_listing(path: Path, initiative: str | None = None) -> Listing:
+    """Edge. The records of a sqlite store, or only `initiative`'s, read-only: no file is created, no journal mode is
+    set, nothing is touched."""
     from core.landing_record import listing
 
     if not path.is_file():
@@ -93,7 +94,8 @@ def _sqlite_listing(path: Path) -> Listing:
         # A store no opener has migrated yet has no landing table, and so no records: that is a true empty read.
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'landing_records'").fetchone() is None:
             return Listing()
-        rows = conn.execute("SELECT initiative, record_json FROM landing_records ORDER BY initiative").fetchall()
+        where, args = ("WHERE initiative = ? ", (initiative,)) if initiative is not None else ("", ())
+        rows = conn.execute(f"SELECT initiative, record_json FROM landing_records {where}ORDER BY initiative", args).fetchall()
     finally:
         conn.close()
     return listing((str(initiative), raw) for initiative, raw in rows)
@@ -104,29 +106,33 @@ def _sqlite_listing(path: Path) -> Listing:
 PROGRAM_FAULTS: tuple[type[BaseException], ...] = (AttributeError, ImportError, NameError, TypeError)
 
 
-def read_listing(runs_dir: Path) -> Listing:
-    """Edge. The landing-record table, for a reader that only looks: never migrates, and writes nothing. A row that
-    does not read is in `unreadable`, apart from the rest. Raises when the store cannot be read at all."""
+def read_listing(runs_dir: Path, initiative: str | None = None) -> Listing:
+    """Edge. The landing-record table, or only `initiative`'s row, for a reader that only looks: never migrates, and
+    writes nothing. A row that does not read is in `unreadable`, apart from the rest. Raises when the store cannot be
+    read at all."""
     from harness import landing_store
     from harness.store_dialect import connect as open_url
 
     url = run_store.store_url_for(Path(runs_dir))
     if url.startswith("sqlite:"):
-        return _sqlite_listing(run_store.sqlite_path(url))
+        return _sqlite_listing(run_store.sqlite_path(url), initiative)
     conn = open_url(url)
     try:
-        return landing_store.list_records(conn)
+        if initiative is None:
+            return landing_store.list_records(conn)
+        found = landing_store.read_record(conn, initiative)
+        return Listing() if found is None else Listing(unreadable=(found,)) if isinstance(found, Unreadable) else Listing((found,))
     finally:
         conn.close()
 
 
-def read_records(runs_dir: Path, log: Callable[[str], None] | None = None) -> list[LandingRecord]:
-    """Edge. Every landing record that reads, for a reader that only looks (the chair's tick). Never migrates and
+def read_records(runs_dir: Path, log: Callable[[str], None] | None = None, initiative: str | None = None) -> list[LandingRecord]:
+    """Edge. Every landing record that reads, or only `initiative`'s, for a reader that only looks (the chair's tick). Never migrates and
     never raises: a store with no landing tables yet, or one that cannot be reached, reads as no records, so nothing
     reads as merged. A row that does not read is left out, with a note: the others still read. A fault in this code
     (`PROGRAM_FAULTS`) is raised, never read as an empty store."""
     try:
-        table = read_listing(runs_dir)
+        table = read_listing(runs_dir, initiative)
     except PROGRAM_FAULTS:
         raise
     except Exception as exc:
@@ -626,22 +632,6 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
         with WORKSPACE_WRITES:
             return cli._close_approved_item(str(item), runs_dir=runs_dir, by=name, merged=True, mode=mode)
 
-    def drop_task(initiative: str, task: str) -> str | None:
-        """The store row first, then the work file: a task the conflict made moot, returned as dropped."""
-        from harness import store_work_state
-
-        paths = sorted((work / initiative).glob(f"*/{task}.md"))
-        with WORKSPACE_WRITES:
-            try:
-                done = store_work_state.set_state(store, initiative, task, "dropped", name, None, now_stamp())
-                if not isinstance(done, dict) and mode == "store":
-                    return f"the store did not move it to dropped ({done})"
-                if paths and workstore.read_item(paths[0])["state"] != "dropped":
-                    workstore.set_state(paths[0], "dropped")
-            except Exception as exc:
-                return f"{type(exc).__name__}: {exc}"
-        return None
-
     def file_rectify(initiative: str, phase: str, title: str, body: str) -> str | None:
         with WORKSPACE_WRITES:
             return _file_rectify(initiative, phase, title, body)
@@ -696,7 +686,7 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
     ports_ref.append(lander.Ports(
         conn=store, worker=name, now=now_stamp, tasks=tasks, meta=meta, forge=Forge(module), checks=checks,
         mark_merged=lambda initiative, task, tip: None,  # the landing record is the one place that says a phase merged
-        mark_done=mark_done, file_rectify=file_rectify, drop_task=drop_task, split_blocked=split_blocked, notify=notify, repo=repo_of,
+        mark_done=mark_done, file_rectify=file_rectify, split_blocked=split_blocked, notify=notify, repo=repo_of,
         fetch=fetch_branch, log=log, resolve_conflict=conflict_resolver(profile, ws),
         worker_alive=lambda worker: worker_alive(worker, socket.gethostname(), pid_exists),
     ))

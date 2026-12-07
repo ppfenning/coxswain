@@ -109,20 +109,6 @@ def test_a_conflict_aborts_names_the_paths_and_leaves_the_branch_and_the_checkou
     assert "lander-" not in run(repo, "worktree", "list")
 
 
-def test_a_trial_merge_answers_clean_conflict_and_up_to_date_and_never_moves_the_branch(repo):
-    lg.ensure_branch(repo, "init/i", "main")
-    commit(repo, "init/i", "shared.txt", "one\nTWO from the branch\nthree\n")
-    commit(repo, "main", "later.txt", "later\n")
-    before = run(repo, "rev-parse", "init/i")
-    clean = lg.trial_merge(repo, branch="init/i", source="main")
-    commit(repo, "main", "shared.txt", "one\nTWO from main\nthree\n")
-    clash = lg.trial_merge(repo, branch="init/i", source="main")
-    held = lg.trial_merge(repo, branch="init/i", source="init/i")
-    assert (clean.status, clash.status, clash.paths, held.status) == ("merged", "conflict", ("shared.txt",), "up_to_date")
-    assert run(repo, "rev-parse", "init/i") == before, "a trial writes no merge commit"
-    assert run(repo, "worktree", "list").count("\n") == 0
-
-
 def test_failing_checks_leave_the_branch_where_it_was_and_passing_checks_see_the_merged_tree(repo):
     lg.ensure_branch(repo, "init/i", "main")
     cut(repo, "epic/i/p1", "init/i")
