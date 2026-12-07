@@ -378,7 +378,9 @@ def _carry_ports(
     return git, forge, _StoreEdge(runs_dir, workspace, action, forge, now)
 
 
-def _target_branch_edge(runs_dir: Path, workspace: Path, cartridge_target: str | None, initiative: str) -> str | None:
+def _target_branch_edge(
+    runs_dir: Path, workspace: Path, cartridge_target: str | None, initiative: str, base_by_kind: Mapping[str, object] | None = None,
+) -> str | None:
     """Edge. Reads the initiative's row, then its own epic's file only when the row sets no branch, then `target_for`.
     A value that cannot be told raises TargetUnreadable; None means no branch is set anywhere."""
     from core.epic_files import parse_epic
@@ -396,7 +398,7 @@ def _target_branch_edge(runs_dir: Path, workspace: Path, cartridge_target: str |
         except (ValueError, OSError) as exc:
             raise TargetUnreadable(f"epic file {path}: {exc}") from exc
     try:
-        return target_for(initiative, rows, epics, cartridge_target)
+        return target_for(initiative, rows, epics, cartridge_target, base_by_kind)
     except ValueError as exc:
         raise TargetUnreadable(str(exc)) from exc
 
@@ -447,11 +449,14 @@ def edge_deps(
     dry_run: bool = False,
     cartridge_target: str | None = None,
     lane_capacity: int | None = None,
+    base_by_kind: Mapping[str, object] | None = None,
 ) -> Deps:
     """Edge. The real bundle: subprocess for cox and git, chair.acquire_lease for the lease.
 
     `cartridge_target` is the cartridge's `landing_areas.target_branch`, the lowest rung of an initiative's target;
     unset, only the initiative row and its epic file name one.
+
+    `base_by_kind` is the cartridge's `landing_areas.base_by_kind`: an initiative whose row carries a `kind` in it targets that branch.
 
     `lane_capacity` is the lane cap the carry's `.agent-checks` run under; None leaves them uncapped.
 
@@ -474,7 +479,7 @@ def edge_deps(
         refusal, takeover = _lease_state(runs_dir, session, pid, host)
         return refusal or chair.acquire_lease(runs_dir, session, pid, host, steal=steal or takeover)
 
-    target_branch = partial(_target_branch_edge, runs_dir, workspace, cartridge_target)
+    target_branch = partial(_target_branch_edge, runs_dir, workspace, cartridge_target, base_by_kind=base_by_kind)
 
     return Deps(
         run=run,

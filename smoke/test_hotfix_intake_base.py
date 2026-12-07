@@ -77,6 +77,14 @@ def _planned_base(sandbox, name: str) -> str | None:
     return argv[argv.index("--base") + 1] if "--base" in argv else None
 
 
+def _chair_target(sandbox, name: str) -> str | None:
+    """The branch the chair's own resolver gives `name` for its carry and land: its queue row's `kind` against the cartridge's map."""
+    return sandbox.python_json(
+        "import json; from pathlib import Path; from agent_tools import chair_exec; "
+        f"ws = Path({str(sandbox.workspace)!r}); "
+        f"print(json.dumps(chair_exec._target_branch_edge(ws / 'runs', ws, None, {name!r}, {LANDING['base_by_kind']!r})))")
+
+
 def _wait_exit(pid: int) -> bool:
     deadline = time.monotonic() + EXIT_WAIT_S
     while time.monotonic() < deadline:
@@ -118,6 +126,10 @@ def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_
 
     assert _planned_base(sandbox, "hot") == "origin/main"
     assert _planned_base(sandbox, "plain") == "origin/develop"
+
+    # The chair's resolver feeds its launch `--base`, its carry onto the base and its land; it must agree with `route launch epic`.
+    assert _chair_target(sandbox, "hot") == "main"
+    assert _chair_target(sandbox, "plain") is None
 
     hot = _landing_record(launchable, "hot")
     assert (hot["branch"], hot["parent"]) == ("fix/hot", "main"), hot

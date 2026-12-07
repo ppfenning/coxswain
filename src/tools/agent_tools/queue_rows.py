@@ -134,6 +134,12 @@ def stamp_lane_model(row: Row, lane_model: str) -> Row:
     return {**row, "extra": {**(extra if isinstance(extra, Mapping) else {}), "lane_model": "phase"}}
 
 
+def kind_of_row(row: Mapping[str, Any]) -> str | None:
+    """The intake `kind` an initiative row carries in `extra.kind`; None for any other row or a non-string or empty value."""
+    value = _initiative_extra(row, "kind")
+    return value if isinstance(value, str) and value else None
+
+
 def target_branch_of_row(row: Mapping[str, Any]) -> str | None:
     """The branch an initiative row lands on. A bad value is None, not an error: a chair tick must not crash on a row."""
     from core.landing import valid_branch  # lazy: core sits beside agent_tools in one venv

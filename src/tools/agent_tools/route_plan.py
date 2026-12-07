@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime
-import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -524,7 +523,9 @@ _TASK_FIELDS = ("id", "phase", "title", "body", "needs", "surfaces")
 def intake_kind(value: object) -> str | None:
     """`value` when it is a lowercase word of letters, digits and hyphens, the `kind:` an intake may carry; else None.
     The decompose graph already refused an intake whose kind is not such a word, so None here is an absent kind."""
-    return value if isinstance(value, str) and re.fullmatch(r"[a-z0-9-]+", value) else None
+    from core.landing import is_kind_word  # lazy: core sits beside agent_tools in one venv
+
+    return value if isinstance(value, str) and is_kind_word(value) else None
 
 
 def plan_from_result(

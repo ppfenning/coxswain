@@ -95,13 +95,19 @@ def _branch_ok(value: object) -> bool:
     return True
 
 
+_KIND_WORD = re.compile(r"[a-z0-9-]+")
+
+
+def is_kind_word(value: object) -> bool:
+    """True for a lowercase word of letters, digits and hyphens: the `kind:` an intake carries and a `base_by_kind` key."""
+    return isinstance(value, str) and _KIND_WORD.fullmatch(value) is not None
+
+
 def base_by_kind_problems(value: object) -> list[str]:
     """Problems with `landing_areas.base_by_kind`: it must map a lowercase word to a valid branch name; absent is fine."""
     if value is None:
         return []
-    if is_object_mapping(value) and all(
-        isinstance(word, str) and word != "" and branch_slug(word) == word and _branch_ok(branch) for word, branch in value.items()
-    ):
+    if is_object_mapping(value) and all(is_kind_word(word) and _branch_ok(branch) for word, branch in value.items()):
         return []
     return ["landing_areas.base_by_kind must map a lowercase word to a valid branch name"]
 

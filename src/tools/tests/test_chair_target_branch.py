@@ -32,6 +32,41 @@ def test_target_for_reads_the_row_then_the_epic() -> None:
     assert chair_exec.target_for("missing", rows, EPICS, None) is None
 
 
+HOTFIX_ROW = {"kind": "initiative", "initiative": "h1", "extra": {"kind": "hotfix"}}
+BY_KIND = {"hotfix": "main"}
+
+
+def test_a_kind_picks_its_base_between_the_initiative_and_the_epic() -> None:
+    assert chair_exec.resolved_target("cart", "epic", None, "hotfix", BY_KIND) == "main"
+    assert chair_exec.resolved_target("cart", "epic", "init", "hotfix", BY_KIND) == "init"
+    assert chair_exec.resolved_target("cart", "epic", None, "feature", BY_KIND) == "epic"
+    assert chair_exec.resolved_target(None, None, None, "hotfix", None) is None
+
+
+def test_target_for_reads_the_kind_of_the_row() -> None:
+    assert chair_exec.target_for("h1", [HOTFIX_ROW], {}, None, BY_KIND) == "main"
+    assert chair_exec.target_for("h1", [HOTFIX_ROW], {}, None) is None
+    assert chair_exec.target_for("i3", [BARE_ROW], {}, None, BY_KIND) is None
+
+
+def test_a_local_epic_launch_passes_the_resolved_base() -> None:
+    deps = SimpleNamespace(target_branch=lambda initiative: "main")
+    launch = {"kind": "launch_epic", "initiative": "h1"}
+    base = chair_exec.launch_base(deps, launch)  # type: ignore[arg-type]
+    argv = chair_exec.argv_for(launch, base=base)  # type: ignore[arg-type]
+    assert base == "main"
+    assert argv[-2:] == ["--base", "main"]  # type: ignore[index]
+
+
+def test_no_base_is_passed_for_a_remote_launch_or_an_unset_target() -> None:
+    deps = SimpleNamespace(target_branch=lambda initiative: "main")
+    assert chair_exec.launch_base(deps, {"kind": "launch_epic", "initiative": "h1", "host": "host-a"}) == ""  # type: ignore[arg-type]
+    assert chair_exec.launch_base(deps, {"kind": "land", "initiative": "h1"}) == ""  # type: ignore[arg-type]
+    unset = SimpleNamespace(target_branch=lambda initiative: None)
+    assert chair_exec.launch_base(unset, {"kind": "launch_epic", "initiative": "h1"}) == ""  # type: ignore[arg-type]
+    assert "--base" not in chair_exec.argv_for({"kind": "launch_epic", "initiative": "h1"})  # type: ignore[operator]
+
+
 def store(tmp_path: Path, monkeypatch, rows: list[dict], epics: dict[str, str]) -> None:
     (tmp_path / "epics").mkdir()
     for name, text in epics.items():

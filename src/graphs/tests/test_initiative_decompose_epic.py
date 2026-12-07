@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sys
-
 import pytest
 
 from graphs.delivery.initiative_decompose import LintRefusal, _carry, initiative_text
@@ -76,16 +74,19 @@ def test_a_kind_that_is_not_a_lowercase_word_is_refused_naming_the_key() -> None
         _carry({"intake": {"frontmatter": {"kind": "Not A Word"}}}, {}, VALIDATORS)
 
 
-def test_a_kind_needs_no_core(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "core.epics", None)
-    monkeypatch.setitem(sys.modules, "core.landing", None)
-    assert _carry({}, {"kind": "hotfix"}) == {"kind": "hotfix"}
+def _never_called(value: object) -> str:
+    raise AssertionError("a core validator ran")
 
 
-def test_neither_key_set_needs_no_core(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "core.epics", None)
-    monkeypatch.setitem(sys.modules, "core.landing", None)
-    assert _carry({}, {"title": "t"}) == {}
+UNUSED = {"epic": _never_called, "target_branch": _never_called}
+
+
+def test_a_kind_alone_runs_no_core_validator() -> None:
+    assert _carry({}, {"kind": "hotfix"}, UNUSED) == {"kind": "hotfix"}
+
+
+def test_neither_key_set_runs_no_core_validator() -> None:
+    assert _carry({}, {"title": "t"}, UNUSED) == {}
 
 
 def test_the_core_validators_refuse_a_bad_epic_and_branch() -> None:

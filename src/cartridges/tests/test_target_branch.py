@@ -5,6 +5,7 @@ import pytest
 from core.landing import (
     base_by_kind_problems,
     initiative_branch_name,
+    is_kind_word,
     landing_config_problems,
     resolve_target_branch,
     valid_branch,
@@ -113,3 +114,13 @@ def test_landing_config_problems_checks_base_by_kind_without_an_initiative_pr_bl
 def test_a_main_target_renders_the_main_branch_template() -> None:
     cartridge = {"landing_areas": {"initiative_pr": {"branch": {"develop": "feat/{name}", "main": "fix/{name}"}}}}
     assert initiative_branch_name(cartridge, {"id": "Fix-Login", "title": "Fix login"}, "main") == "fix/fix-login"
+
+
+@pytest.mark.parametrize("word", ["hotfix", "a-b", "v2"])
+def test_is_kind_word_accepts_a_lowercase_word(word: str) -> None:
+    assert is_kind_word(word)
+
+
+@pytest.mark.parametrize("word", ["", "Hot", "a b", "a_b", 3, None])
+def test_is_kind_word_refuses_anything_else(word: object) -> None:
+    assert not is_kind_word(word)
