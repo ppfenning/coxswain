@@ -436,10 +436,8 @@ def _gained_work(entry: PhaseEntry, own: Sequence[Mapping[str, object]]) -> bool
 
 
 def phase_states(record: LandingRecord | None, tasks: Sequence[Mapping[str, object]]) -> dict[str, str]:
-    """Every phase's state, in merge order. A retired record's phases stay as stored: nothing derives from its tasks."""
+    """Every phase's state, in merge order."""
     parents = phase_parents(tasks)
-    if (record or {}).get("state") == "retired":
-        return {phase: str(_stored(record, phase).get("state") or "open") for phase in sorted(parents, key=natural_key)}
     return {phase: phase_state(record, phase, tasks, parents) for phase in sorted(parents, key=natural_key)}
 
 

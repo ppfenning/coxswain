@@ -37,6 +37,25 @@ def _land(sandbox) -> list:
     return _owner(sandbox, "SELECT state, reason FROM land_queue WHERE id = %s", args=(LAND,))[0]
 
 
+def _task_ids(sandbox) -> list:
+    return _owner(sandbox, "SELECT task_id FROM work_items WHERE initiative = %s AND kind = 'task' ORDER BY task_id",
+                  args=(INITIATIVE,))[0]
+
+
+def _rejected_by_review(sandbox) -> None:
+    """The initiative review row finished `quarantined`, with its round: what the chair would send to triage if the
+    record were live."""
+    _owner(sandbox, "INSERT INTO phase_queue (initiative, phase, kind, repo, base_ref, branch, requires_json, state, outcome, "
+                    "reason, band, seq, budget_usd, queued_at, ready_at, claimed_by, claim_epoch, run_id, claimed_at, "
+                    "heartbeat_at, lease_until, attempts, updated_at, updated_by) VALUES (%s, 'initiative', "
+                    "'initiative_review', 'repo', %s, '', '[]', 'finished', 'quarantined', '', 1, 2, 0, '', '', '', 1, "
+                    "'run-1', '', '', '', 1, '', 'smoke')", args=(INITIATIVE, INIT))
+    _owner(sandbox, "INSERT INTO review_rounds (initiative, phase, round, head_sha, verdict, reason, revision_json, "
+                    "evidence_step, run_id, worker, claim_epoch, cost_usd, decided_at) VALUES (%s, '', 1, 'abc', "
+                    "'quarantine', 'the writer is not in this repository', '{}', 'initiative/smoke/1', 'run-1', "
+                    "'smoke-w1', 1, 0.1, '')", args=(INITIATIVE,))
+
+
 def _launched(launchable, clone) -> None:
     """`ship` on the phase model, adopted with its branch on origin, its phases queued, task a quarantined (which the
     lander's pass stores as p1 blocked) and its land queued."""
@@ -93,6 +112,11 @@ def test_an_operator_retires_a_blocked_initiative_and_the_lander_lists_it_apart(
 
     _tick(sandbox)  # the chair queues nothing of a retired initiative again
     assert not any(state in ("waiting", "ready", "claimed") for state, *_ in _rows(sandbox).values()), _rows(sandbox)
+
+    _rejected_by_review(sandbox)  # a finished, quarantined initiative review row, as the initiative the goal names has
+    before = (_rows(sandbox), _task_ids(sandbox))
+    _tick(sandbox)
+    assert (_rows(sandbox), _task_ids(sandbox)) == before, "a retired initiative's review row triggers no fix task"
 
     status = _status(sandbox)
     assert status["initiatives"] == [], status
