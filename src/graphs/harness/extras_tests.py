@@ -62,8 +62,6 @@ ALLOWED_SKIPS = (
     ("rsync", ("rsync is required", "rsync is not installed", "rsync and git are required"),
      "the remote-fetch tests copy with rsync; a host without it cannot run them"),
     ("git", ("needs git", "no git on PATH"), "the test drives a real git; a host without git cannot run it"),
-    ("setsid", ("needs util-linux setsid to escape the group",),
-     "the test leaves its process group with util-linux setsid, which is Linux only"),
     ("root", ("root can write to any directory", "root reads files regardless of mode",
               "running as a user that ignores file modes", "root reads a mode-000 directory"),
      "a file-mode refusal does not hold for root"),

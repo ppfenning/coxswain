@@ -54,7 +54,6 @@ def test_a_backend_parametrized_fixture_marks_only_its_database_param():
         ("rsync and git are required", "rsync"),
         ("needs git", "git"),
         ("no git on PATH", "git"),
-        ("needs util-linux setsid to escape the group", "setsid"),
         ("root can write to any directory", "root"),
         ("running as a user that ignores file modes", "root"),
         ("POSIX shells and process groups", "win32"),
