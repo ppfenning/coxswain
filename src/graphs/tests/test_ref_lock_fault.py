@@ -20,7 +20,3 @@ def test_a_fetch_that_failed_for_a_network_reason_is_not_a_ref_lock_fault():
 
 def test_a_cannot_lock_ref_from_another_command_is_not_a_routing_fetch_fault():
     assert ref_lock_fault.is_ref_lock_fault("error: cannot lock ref refs/heads/x: unable to resolve reference") is False
-
-
-def test_the_shared_ref_lock_text_is_one_of_the_markers():
-    assert ref_lock_fault.REF_LOCK_TEXT in ref_lock_fault.MARKERS

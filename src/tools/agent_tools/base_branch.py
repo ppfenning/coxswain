@@ -17,7 +17,6 @@ from typing import Any
 import yaml
 
 from agent_tools import bounded_run, git_fetch_lock
-from harness.ref_lock_fault import REF_LOCK_TEXT
 
 Run = Callable[[list[str]], tuple[int, str]]
 
@@ -61,7 +60,7 @@ def run_git(argv: list[str]) -> tuple[int, str]:
 def fetch_failure_detail(out: str) -> str:
     """At most 120 characters of a failed fetch's output; the line that names a ref-lock failure comes first when there is one,
     so the worker's `ref_lock_fault` still sees it behind a long `From ...` preamble."""
-    lock_line = next((line for line in out.splitlines() if REF_LOCK_TEXT in line.lower()), None)
+    lock_line = next((line for line in out.splitlines() if git_fetch_lock.is_ref_lock_failure(line)), None)
     return (lock_line if lock_line is not None else out).strip()[:120]
 
 
