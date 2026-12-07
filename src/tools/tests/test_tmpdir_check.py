@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 from agent_tools import tmpdir_check
 from agent_tools.tmpdir_check import UnitTmpdir
@@ -117,16 +120,26 @@ def test_a_running_process_started_with_another_tmpdir_warns_until_it_restarts()
     assert "warn" not in same
 
 
-@linux_only
-def test_this_processs_proc_environ_gives_its_tmpdir():
-    from pathlib import Path
-
-    assert tmpdir_check.environ_tmpdir(Path("/proc/self/environ").read_bytes()) == os.environ.get("TMPDIR", "/tmp")
-
-
-def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one():
+def test_an_environ_blob_gives_its_tmpdir_or_tmp_without_one():
     assert tmpdir_check.environ_tmpdir(b"A=1\0TMPDIR=/var/tmp/x\0B=2\0") == "/var/tmp/x"
     assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
+
+
+@linux_only
+def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one(tmp_path):
+    known = str(tmp_path / "scratch")
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; print('up', flush=True); time.sleep(5)"],
+        env={**os.environ, "TMPDIR": known}, stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        # Until the child has exec'd, /proc/<pid>/environ is still the parent's; its first line means it has.
+        assert child.stdout is not None and child.stdout.readline().strip() == "up"
+        raw = Path(f"/proc/{child.pid}/environ").read_bytes()
+        assert tmpdir_check.environ_tmpdir(raw) == known
+    finally:
+        child.terminate()
+        child.wait()
 
 
 def test_a_refused_lane_tmpdir_is_a_warning_row_before_the_units():

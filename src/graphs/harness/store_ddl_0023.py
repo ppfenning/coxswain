@@ -45,7 +45,8 @@ ADDED: tuple[tuple[str, str], ...] = tuple((t, c) for t, c, _, _ in _COLUMNS)
 WATCHED: tuple[tuple[str, tuple[str, ...]], ...] = (("workers", (*dict(WATCHED_0021)["workers"], "machine_id")),)
 
 
-def _trigger(table: str, columns: tuple[str, ...]) -> str:
+def notify_trigger(table: str, columns: tuple[str, ...]) -> str:
+    """Postgres: `table`'s cox_notify statement trigger, its UPDATE OF list `notified_columns` of `columns`; 0024 and 0025 reuse it."""
     return (f"CREATE OR REPLACE TRIGGER cox_notify AFTER INSERT OR DELETE OR TRUNCATE OR "
             f"UPDATE OF {', '.join(notified_columns(table, columns))} ON {table} "
             "FOR EACH STATEMENT EXECUTE FUNCTION cox_notify()")
@@ -56,4 +57,4 @@ def statements(dialect: Dialect) -> tuple[str, ...]:
     alters = tuple(f"ALTER TABLE {t} ADD COLUMN {c} {k}{tail}" for t, c, k, tail in _COLUMNS)
     if dialect.name != "postgres":
         return alters
-    return (*alters, *(_trigger(t, cs) for t, cs in WATCHED))
+    return (*alters, *(notify_trigger(t, cs) for t, cs in WATCHED))

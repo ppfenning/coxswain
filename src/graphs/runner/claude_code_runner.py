@@ -724,9 +724,9 @@ class ClaudeCodeRunner:
         allowed = [f"Bash({w}:*)" for w in firsts]
         allowed += [f"Bash({py} -m {w}:*)" for w in firsts if w in _PY_TOOLS for py in ("python", "python3")]
         allowed += [f"Bash(uv run {flags}{w}:*)" for w in firsts if w in _PY_TOOLS for flags in ("", "--frozen ")]
-        allowed += ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)"]
+        allowed += ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)", "Bash(git rm:*)"]
         safe = scratch is not None and _PLAIN_PATH.fullmatch(str(scratch)) is not None
-        allowed += [f"Bash(git -C {scratch} {verb}:*)" for verb in ("status", "diff", "add")] if safe else []
+        allowed += [f"Bash(git -C {scratch} {verb}:*)" for verb in ("status", "diff", "add", "rm")] if safe else []
         return list(dict.fromkeys(allowed))
 
     def permitted_prefixes(self, scratch: Path | None = None) -> list[str]:
@@ -819,7 +819,7 @@ class ClaudeCodeRunner:
         if role in _REVIEW_ROLES and self.check_commands:
             lines.append(
                 f"The builder's session could run only these shell commands: {self._permitted_commands()}, "
-                "and `git -C <its own scratch>` with `status`, `diff` or `add`. "
+                "and `git -C <its own scratch>` with `status`, `diff`, `add` or `rm`. "
                 "Output from any of them is valid evidence for a check: `pytest -q` and "
                 "`python -m pytest -q` are the same check. Never ask the builder for a command outside "
                 "this list (for example a `make ...` form), because it cannot run one. "
