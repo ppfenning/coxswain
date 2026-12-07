@@ -1,7 +1,7 @@
 """A conflicted record whose branch now merges its parent leaves `conflicted` on the next pass, and its land opens the PR.
 
 Real `cox lander once` and `cox lander status` against a real clone of a real bare origin and the store, seeded as the
-send-back leaves it (`smoke.test_lander_conflict_requeue.conflicted_land`). While the branch still conflicts, the pass
+send-back leaves it (`smoke.test_lander_conflict_requeue.conflicted_land`). While the branch has not moved, the pass
 does nothing and the status names the conflicting path; once the operator merges main in and pushes, one pass clears the
 record, drops the integrate task, requeues the failed land and opens the pull request; the pass after only waits on it.
 """

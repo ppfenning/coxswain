@@ -1,10 +1,11 @@
-"""A land that failed on a conflict is queued again by the pass that clears its conflict, and not by a push that does not.
+"""A land that failed on a conflict is queued again by the pass that sees its branch move, whether or not the push clears it.
 
 Real `cox lander once` and `cox lander status` against a real clone of a real bare origin and the store. The record and
 the land row are seeded as the lander leaves them after a conflict (`_send_back_initiative`, then the failed land): the
 record `conflicted` by a `conflict` with the tip it was met at, its integrate task filed, the row failed with the
 conflict error. README.md really differs on main and on the branch, so only the lander's one re-check of a conflicted
-record (`recheck_conflicted`) decides when the conflict is gone. What is asserted is what those commands print and store.
+record (`recheck_conflicted`) decides when the conflict is gone; a push that does not clear it still requeues the land.
+What is asserted is what those commands print and store.
 """
 from __future__ import annotations
 
@@ -14,8 +15,8 @@ from smoke.test_lander_lanes import _git, _in_flight, _item, _profile_with_cartr
 CONFLICT = "merging main into init/ship conflicted in README.md"
 CHECKS = "gate checks failed on init/ship"
 LAND = "initiative_land:ship"
-RETRY = ("  merge its parent into the initiative branch and push it; once the branch merges its parent cleanly, the next "
-         "lander pass (`cox lander once`) queues this land again. A push that still conflicts is not retried")
+RETRY = ("  merge its parent into the initiative branch and push it; once the branch has moved, the next "
+         "lander pass (`cox lander once`) queues this land again")
 
 SEED = """
 from pathlib import Path
@@ -119,23 +120,24 @@ def test_a_failed_conflict_land_is_requeued_once_its_branch_moves_and_then_lands
     assert RETRY not in status, "a land no conflict failed shows no retry advice"
 
 
-def test_a_push_that_still_conflicts_costs_no_second_land_and_keeps_the_integrate_task(sandbox, tmp_path):
+def test_a_push_that_still_conflicts_requeues_the_land_which_waits_on_its_record_and_keeps_the_integrate_task(sandbox, tmp_path):
     repo, _tip = conflicted_land(sandbox, tmp_path)
-    # A push that does not take main in: README.md still differs on both sides.
+    # A push that does not take main in: README.md still differs on both sides. Any push requeues the land, as the goal
+    # says, so a re-check that cannot probe the merge never leaves the row failed for good.
     pushed = push_to_branch(sandbox, repo, readme="ship went its own way, again\n")
 
-    assert lander(sandbox, "once") == ["lander: nothing to do"]
+    assert lander(sandbox, "once") == [
+        "sweep: requeued ship to land: init/ship moved since its conflict",
+        f"{LAND}: waiting: ship is conflicted, not assembled",
+    ]
 
     row = _item(sandbox, LAND)
-    assert (row["state"], row["attempts"], row["last_error"]) == ("failed", 1, CONFLICT), row
+    assert (row["state"], row["attempts"], row["reason"]) == ("queued", 0, "sweep"), row
     record = _record(sandbox, "ship")
     assert (record["state"], record["conflict_cause"], record["error"]) == ("conflicted", "conflict", CONFLICT), record
     assert _task_state(sandbox) == "ready"
     assert _git(sandbox, repo, "rev-parse", "init/ship") == pushed
     status = lander(sandbox, "status")
-    # The conflicting path is named on the row, and the advice says what would retry it.
-    failed = f"{LAND}: failed, waiting 0m, 1 attempt(s): {CONFLICT}"
-    assert failed in status and status[status.index(failed) + 1] == RETRY, status
     assert "ship: conflicted on init/ship -> main" in status, status
 
 

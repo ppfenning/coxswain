@@ -383,16 +383,15 @@ def ended_in_conflict(item: Row) -> bool:
 
 
 def conflict_requeue(record: lr.LandingRecord, current_tip: str | None, parent_in_tip: bool = False, cleared: bool = False) -> bool:
-    """Pure. A land that a conflict ended is tried again once the conflict is gone, not on any push.
+    """Pure. A land that a conflict ended is tried again once its branch moves: any push, as the goal says.
 
-    The conflict is judged by `recheck_conflicted` alone: once it clears the record (`cleared`) the land is tried again
-    whatever the tip, and while the record stays `conflicted` it is not, so a push that still conflicts is not retried.
-    A record not `conflicted` (the send-back could not move it) requeues once its branch left the tip the conflict was
-    met at (`conflict_tip`), or, with none kept, once the branch holds the parent (`parent_in_tip`). An unreadable
-    branch never does."""
+    A record `recheck_conflicted` cleared (`cleared`) requeues whatever the tip. Otherwise the land requeues once the
+    branch left the tip the conflict was met at (`conflict_tip`), or, with none kept, once it holds the parent
+    (`parent_in_tip`). The tip rule does not wait on the record: a re-check that could not probe the merge leaves the
+    record `conflicted`, and the row would stay failed for good. An unreadable branch never requeues."""
     if cleared:
         return True
-    if record.get("state") == "conflicted" or not current_tip:
+    if not current_tip:
         return False
     seen = record.get("conflict_tip")
     return current_tip != seen if seen else parent_in_tip

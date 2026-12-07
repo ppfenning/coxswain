@@ -68,8 +68,7 @@ def test_a_failed_land_row_shows_its_error_and_how_it_is_retried() -> None:
     [row] = status["queue"]
     assert row["last_error"] == conflict
     assert row["retry"] == lander_cli._LAND_RETRY
-    assert "next lander pass (`cox lander once`)" in row["retry"] and "merges its parent cleanly" in row["retry"]
-    assert "A push that still conflicts is not retried" in row["retry"]
+    assert "next lander pass (`cox lander once`)" in row["retry"] and "once the branch has moved" in row["retry"]
     assert "push the initiative branch" not in row["retry"]
     assert "at once" not in row["retry"]
     assert lander_cli.status_lines(status)[-2] == f"initiative_land:demo: failed, waiting 2h05m, 1 attempt(s): {conflict}"

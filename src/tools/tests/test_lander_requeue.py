@@ -30,9 +30,10 @@ def test_a_land_is_left_while_the_branch_is_where_the_conflict_saw_it():
     assert conflict_requeue(_record(state="building", conflict_tip=OLD), OLD) is False
 
 
-def test_a_land_is_left_while_its_record_stays_conflicted_however_the_branch_moved():
-    assert conflict_requeue(_record(conflict_tip=OLD), NEW) is False
-    assert conflict_requeue(_record(), NEW, parent_in_tip=True) is False
+def test_a_land_is_requeued_on_any_push_even_while_its_record_stays_conflicted():
+    assert conflict_requeue(_record(conflict_tip=OLD), NEW) is True
+    assert conflict_requeue(_record(conflict_tip=OLD), OLD) is False
+    assert conflict_requeue(_record(), NEW, parent_in_tip=True) is True
 
 
 def test_a_land_is_requeued_once_the_recheck_cleared_its_record_with_the_branch_unmoved():
