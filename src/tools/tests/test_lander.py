@@ -367,13 +367,17 @@ def test_a_conflict_with_the_parent_goes_back_to_build_in_an_integrate_phase_and
     assert world.record("i")["state"] == "landed" and world.forge.kinds().count("pr_create") == 1
 
 
-@pytest.mark.parametrize(("paths", "expected"), [
-    ((), "clear"),
-    (("shared.txt",), "keep"),
-    (None, "keep"),
+@pytest.mark.parametrize(("cause", "paths", "expected"), [
+    ("conflict", (), "clear"),
+    ("conflict", ("shared.txt",), "keep"),
+    ("conflict", None, "keep"),
+    ("checks", (), "keep"),
+    (None, (), "clear"),
+    (None, ("shared.txt",), "keep"),
 ])
-def test_a_conflicted_record_is_cleared_only_when_the_fresh_merge_is_clean(paths: tuple[str, ...] | None, expected: str) -> None:
-    assert lander.recheck_decision(paths) == expected
+def test_a_conflicted_record_is_cleared_only_when_its_parents_merge_caused_it_and_the_fresh_merge_is_clean(
+        cause: str | None, paths: tuple[str, ...] | None, expected: str) -> None:
+    assert lander.recheck_decision(cause, paths) == expected
 
 
 def _conflicted_world(world: World) -> None:
@@ -382,6 +386,7 @@ def _conflicted_world(world: World) -> None:
     commit(world.repo, "main", "shared.txt", "one\nTWO from main\nthree\n")
     assert lander.run_once(world.ports)[-1].status == "failed"
     assert world.record("i")["state"] == "conflicted" and len(world.rectified) == 1
+    assert world.record("i")["conflict_cause"] == "conflict"
 
 
 def test_a_record_that_still_conflicts_stays_conflicted_with_one_integrate_task(world: World) -> None:
@@ -403,6 +408,20 @@ def test_a_conflicted_record_whose_parent_now_merges_cleanly_leaves_conflicted_i
     assert any("conflict is cleared" in line for line in world.logged)
     assert len(world.rectified) == 1 and run(world.repo, "rev-parse", "init/i") == tip
     assert run(world.repo, "worktree", "list").count("\n") == 0, "the scratch worktree was removed"
+
+
+def test_a_record_sent_back_for_its_gate_checks_stays_conflicted_though_its_parent_merges_cleanly(world: World) -> None:
+    world.start("i", [task("a", "p1")])
+    world.build("i", "p1")
+    world.forge.checks = ("failed", "failing checks: test")
+    assert lander.run_once(world.ports)[-1].status == "failed"
+    assert world.record("i")["state"] == "conflicted" and world.record("i")["conflict_cause"] == "checks"
+    commit(world.repo, "main", "elsewhere.txt", "main moved, touching nothing of the initiative\n")
+    lander.run_once(world.ports)
+    assert world.record("i")["state"] == "conflicted"
+    assert not any("conflict is cleared" in line for line in world.logged), world.logged
+    assert [r["state"] for r in world.rows["i"] if r["phase"] == lr.INTEGRATE_PHASE] == ["ready"]
+    assert len(world.rectified) == 1
 
 
 def _aim_shape() -> list[dict]:

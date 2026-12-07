@@ -4,7 +4,8 @@ initiative branch cleanly.
 2026-12-06: five initiatives sat `conflicted` after their conflict was gone, one of them merged by hand with no
 conflict at all. Real `cox lander once` against a real clone of a real bare origin and the store: the record is written
 as the lander writes it when a land conflicts, the initiative branch and main then touch different files, and one pass
-moves the record out of `conflicted`. A branch whose merge still conflicts stays `conflicted` through the same pass.
+moves the record out of `conflicted`. A branch whose merge still conflicts stays `conflicted` through the same pass, and
+so does a record sent back for its gate checks, whose parent merges cleanly all along.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ def _commit_file(sandbox, repo, branch: str, name: str, text: str) -> None:
     _git(sandbox, repo, "push", "--quiet", "origin", branch)
 
 
-def _pass(sandbox, tmp_path, *, main_file: str) -> str:
+def _pass(sandbox, tmp_path, *, main_file: str, cause: str = "conflict") -> str:
     _profile_with_cartridge(sandbox, tmp_path, gate="full")
     repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _git(sandbox, repo, "branch", "init/ship", "main")
@@ -57,7 +58,7 @@ def _pass(sandbox, tmp_path, *, main_file: str) -> str:
     imported = sandbox.cox("route", "import")
     assert imported.returncode == 0, imported.stdout + imported.stderr
     _queue_the_integrate_row(sandbox)
-    conflict_the_landing_record(sandbox, "ship", "init/ship")
+    conflict_the_landing_record(sandbox, "ship", "init/ship", cause)
     done = sandbox.cox("lander", "once")
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout
@@ -72,6 +73,13 @@ def test_a_conflicted_record_whose_parent_now_merges_cleanly_leaves_conflicted_i
 
 def test_a_conflicted_record_whose_parent_still_conflicts_stays_conflicted_through_a_lander_pass(sandbox, tmp_path):
     out = _pass(sandbox, tmp_path, main_file="shared.txt")
+    assert CLEARED not in out, out
+    assert _record(sandbox, "ship")["state"] == "conflicted", _record(sandbox, "ship")
+    assert _integrate_state(sandbox) == ("ready", "ready"), _integrate_state(sandbox)
+
+
+def test_a_record_sent_back_for_its_gate_checks_stays_conflicted_through_a_pass_whose_parent_merges_cleanly(sandbox, tmp_path):
+    out = _pass(sandbox, tmp_path, main_file="elsewhere.txt", cause="checks")
     assert CLEARED not in out, out
     assert _record(sandbox, "ship")["state"] == "conflicted", _record(sandbox, "ship")
     assert _integrate_state(sandbox) == ("ready", "ready"), _integrate_state(sandbox)
