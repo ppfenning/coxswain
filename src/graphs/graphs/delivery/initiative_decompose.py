@@ -348,10 +348,11 @@ def initiative_frontmatter(
     home: str | None = None,
     epic: str | None = None,
     target_branch: str | None = None,
+    kind: str | None = None,
     lint: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Pure: the `initiative.md` frontmatter fields, in the order `initiative_text` renders them."""
-    carried = (("epic", epic), ("target_branch", target_branch))
+    carried = (("epic", epic), ("target_branch", target_branch), ("kind", kind))
     return {
         "id": idea.get("id"),
         "title": idea.get("title"),
@@ -381,6 +382,7 @@ def initiative_text(
     home: str | None = None,
     epic: str | None = None,
     target_branch: str | None = None,
+    kind: str | None = None,
     lint: Sequence[str] = (),
 ) -> str:
     """The `initiative.md` shape every hand-written initiative in the workspace carries.
@@ -391,7 +393,15 @@ def initiative_text(
     if "\n" in str(idea.get("title") or ""):
         raise ContractViolation(f"initiative {idea.get('id')} has a multi-line title; a title is one line")
     fields = initiative_frontmatter(
-        idea, repo, intake=intake, size=size, home=home, epic=epic, target_branch=target_branch, lint=lint
+        idea,
+        repo,
+        intake=intake,
+        size=size,
+        home=home,
+        epic=epic,
+        target_branch=target_branch,
+        kind=kind,
+        lint=lint,
     )
     lines = "".join(
         "lint:\n" + "".join(f"  - {_scalar(note)}\n" for note in value)
@@ -595,9 +605,14 @@ def _core_validators() -> dict[str, Callable[[Any], str]]:
     Imported here, and only when a key is set, because a graph does not otherwise import `core`:
     a run that carries neither key must work where `core.epics` is absent."""
     from core.epics import valid_epic_id
-    from core.landing import valid_branch
+    from core.landing import is_kind_word, valid_branch
 
-    return {"epic": valid_epic_id, "target_branch": lambda value: valid_branch(value, "initiative")}
+    def valid_kind(value: Any) -> str:
+        if is_kind_word(value):
+            return str(value)
+        raise ValueError("must be a lowercase word of letters, digits and hyphens")
+
+    return {"epic": valid_epic_id, "target_branch": lambda value: valid_branch(value, "initiative"), "kind": valid_kind}
 
 
 def _carry(
@@ -605,13 +620,13 @@ def _carry(
     idea_frontmatter: Mapping[str, Any],
     validators: Mapping[str, Callable[[Any], str]] | None = None,
 ) -> dict[str, str]:
-    """The valid `epic` and `target_branch` the intake's frontmatter names, else the idea's own; unset keys are absent.
+    """The valid `epic`, `target_branch` and `kind` the intake's frontmatter names, else the idea's own; unset keys are absent.
 
     Raises LintRefusal naming the key when a value is set but invalid. `validators` default to core's."""
     intake = args.get("intake")
     source = intake.get("frontmatter") if isinstance(intake, Mapping) else idea_frontmatter
     found = source if isinstance(source, Mapping) else {}
-    keys = [key for key in ("epic", "target_branch") if found.get(key) is not None]
+    keys = [key for key in ("epic", "target_branch", "kind") if found.get(key) is not None]
     checks = (validators or _core_validators()) if keys else {}
     return {key: _checked(key, checks[key], found[key]) for key in keys}
 
@@ -1509,6 +1524,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
         home=str(Path.home()),
         epic=carried.get("epic"),
         target_branch=carried.get("target_branch"),
+        kind=carried.get("kind"),
         lint=[*heal.notes, *ordering_notes, *split_notes],
     )
     initiative_where = "/".join(part for part in (landing, initiative_id) if part)

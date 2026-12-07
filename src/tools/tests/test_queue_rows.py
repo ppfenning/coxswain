@@ -215,3 +215,11 @@ def test_target_branch_of_row_valid() -> None:
 
 def test_target_branch_of_row_invalid() -> None:
     assert target_branch_of_row(_row("initiative", target_branch="bad..name")) is None
+
+
+def test_kind_of_row_reads_an_initiative_rows_kind() -> None:
+    from agent_tools.queue_rows import kind_of_row
+
+    assert kind_of_row({"kind": "initiative", "extra": {"kind": "hotfix"}}) == "hotfix"
+    assert kind_of_row({"kind": "initiative", "extra": {}}) is None
+    assert kind_of_row({"kind": "task", "extra": {"kind": "hotfix"}}) is None

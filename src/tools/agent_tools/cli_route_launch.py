@@ -578,6 +578,7 @@ def _route_launch(a: argparse.Namespace) -> int:
             return 1
         plan = route.plan_from_result(
             result, a.initiative_id, idea_fields.get("title", ""), idea_body, repo=idea_fields["repo"],
+            kind=idea_fields.get("kind"),
         )
         rows_code, rows_lines = route.decompose_into_rows(runs_dir, idea_path.stem, lambda _intake: plan, lane_model)
         for line in rows_lines:

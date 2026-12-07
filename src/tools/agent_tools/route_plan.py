@@ -520,10 +520,13 @@ def plan_writes(
 _TASK_FIELDS = ("id", "phase", "title", "body", "needs", "surfaces")
 
 
-def plan_from_result(result: Mapping, initiative_id: str, title: str, body: str, *, repo: str = "") -> dict:
+def plan_from_result(
+    result: Mapping, initiative_id: str, title: str, body: str, *, repo: str = "", kind: str | None = None,
+) -> dict:
     """The plan `decompose_into_rows` wants, from a decompose graph result; no tasks gives an empty tasks list.
 
-    `repo` is the intake's repo, carried as `plan["repo"]`; empty when the caller has none.
+    `repo` is the intake's repo, carried as `plan["repo"]`; empty when the caller has none. `kind` is the intake's
+    `kind:`, carried as `plan["kind"]` when set and absent otherwise; the decompose graph has already checked it.
     """
     tasks = [
         {k: (list(t[k]) if k in ("needs", "surfaces") else t[k]) for k in _TASK_FIELDS if k in t}
@@ -537,6 +540,7 @@ def plan_from_result(result: Mapping, initiative_id: str, title: str, body: str,
         "tasks": tasks,
         "lint": list(result.get("lint") or []),
         "repo": repo,
+        **({"kind": kind} if kind else {}),
     }
 
 

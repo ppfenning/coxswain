@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import TypedDict, cast
 
-from core.jsontypes import is_mapping
+from core.jsontypes import is_mapping, is_object_mapping
 
 # `land_at` answers one question: which level opens a pull request on origin. Everything below it completes locally.
 # `initiative` is the default; `ticket` is its permanent alias, so no cartridge or `initiative.md` needs editing.
@@ -87,16 +87,49 @@ def valid_branch(value: object, where: str) -> str:
     raise ValueError(f"{where} target_branch must be a valid branch name, got {value!r}")
 
 
+def _branch_ok(value: object) -> bool:
+    try:
+        valid_branch(value, "")
+    except ValueError:
+        return False
+    return True
+
+
+_KIND_WORD = re.compile(r"[a-z0-9-]+")
+
+
+def is_kind_word(value: object) -> bool:
+    """True for a lowercase word of letters, digits and hyphens: the `kind:` an intake carries and a `base_by_kind` key."""
+    return isinstance(value, str) and _KIND_WORD.fullmatch(value) is not None
+
+
+def base_by_kind_problems(value: object) -> list[str]:
+    """Problems with `landing_areas.base_by_kind`: it must map a lowercase word to a valid branch name; absent is fine."""
+    if value is None:
+        return []
+    if is_object_mapping(value) and all(is_kind_word(word) and _branch_ok(branch) for word, branch in value.items()):
+        return []
+    return ["landing_areas.base_by_kind must map a lowercase word to a valid branch name"]
+
+
 def resolve_target_branch(
-    cartridge: Mapping[str, object], epic_branch: str | None, initiative_branch: str | None
+    cartridge: Mapping[str, object], epic_branch: str | None, initiative_branch: str | None, kind: str | None = None
 ) -> str | None:
-    """The initiative value, else the epic, else `landing_areas.target_branch`, else None; every value given is validated."""
+    """The initiative value, else `landing_areas.base_by_kind[kind]`, else the epic, else `landing_areas.target_branch`,
+    else None; every value given, and every `base_by_kind` entry, is validated."""
     landing = cartridge.get("landing_areas")
     configured = landing.get("target_branch") if is_mapping(landing) else None
-    # Validate all three even when a higher one wins, so a bad lower value never hides.
+    by_kind = landing.get("base_by_kind") if is_mapping(landing) else None
+    entries = {word: valid_branch(branch, "base_by_kind") for word, branch in by_kind.items()} if is_mapping(by_kind) else {}
+    # Validate all of them even when a higher one wins, so a bad lower value never hides.
     checked = [
         None if value is None else valid_branch(value, where)
-        for value, where in ((initiative_branch, "initiative"), (epic_branch, "epic"), (configured, "cartridge"))
+        for value, where in (
+            (initiative_branch, "initiative"),
+            (entries.get(kind) if kind is not None else None, "base_by_kind"),
+            (epic_branch, "epic"),
+            (configured, "cartridge"),
+        )
     ]
     return next((value for value in checked if value is not None), None)
 
@@ -428,6 +461,7 @@ def landing_config_problems(landing: Mapping[str, object]) -> list[str]:
             resolve({"landing_areas": landing})
         except ValueError as exc:
             problems.append(str(exc))
+    problems += base_by_kind_problems(landing.get("base_by_kind"))
     block = landing.get("initiative_pr")
     if block is None:
         return problems

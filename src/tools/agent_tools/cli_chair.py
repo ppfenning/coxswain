@@ -1211,6 +1211,7 @@ def _chair_run_deps(
         ids_mode=profile.get("ids", "slug"),
         dry_run=dry_run,
         lane_capacity=lane_capacity,
+        base_by_kind=(_team_cartridge(profile)[0].get("landing_areas") or {}).get("base_by_kind"),
     )
     exec_deps = dataclasses.replace(
         exec_deps,

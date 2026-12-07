@@ -734,6 +734,21 @@ def test_apply_overlay_carries_a_lone_target_branch_and_keeps_the_base_checks() 
     assert merged["landing_areas"] == {"checks": base_checks, "target_branch": "release"}
 
 
+def test_overlay_errors_accepts_a_base_by_kind_map() -> None:
+    assert overlay_errors({"landing_areas": {"base_by_kind": {"hotfix": "main"}}}) == []
+
+
+@pytest.mark.parametrize("value", [["main"], {"Hot": "main"}, {"hotfix": "bad..name"}])
+def test_overlay_errors_refuses_a_bad_base_by_kind(value: object) -> None:
+    expected = "project layer overlay refuses landing_areas.base_by_kind must map a lowercase word to a valid branch name"
+    assert overlay_errors({"landing_areas": {"base_by_kind": value}}) == [expected]
+
+
+def test_apply_overlay_carries_base_by_kind_beside_the_base_target_branch() -> None:
+    merged = apply_overlay({"landing_areas": {"target_branch": "develop"}}, {"landing_areas": {"base_by_kind": {"hotfix": "main"}}})
+    assert merged["landing_areas"] == {"target_branch": "develop", "base_by_kind": {"hotfix": "main"}}
+
+
 def test_apply_overlay_carries_a_lone_land_checks_and_keeps_the_base_checks() -> None:
     base_checks = [{"name": "lint", "cmd": "ruff check ."}]
     resolved = {"landing_areas": {"checks": base_checks}}

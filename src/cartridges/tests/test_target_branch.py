@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from core.landing import resolve_target_branch, valid_branch
+from core.landing import (
+    base_by_kind_problems,
+    is_kind_word,
+    landing_config_problems,
+    resolve_target_branch,
+    valid_branch,
+)
 
 CARTRIDGE = {"landing_areas": {"target_branch": "release"}}
 
@@ -58,3 +64,57 @@ def test_bad_cartridge_value_is_refused_even_when_initiative_would_win() -> None
 def test_empty_string_is_refused_not_skipped() -> None:
     with pytest.raises(ValueError, match="epic target_branch"):
         resolve_target_branch(CARTRIDGE, "", None)
+
+
+BY_KIND = {"landing_areas": {"base_by_kind": {"hotfix": "main"}, "target_branch": "release"}}
+BAD_WORDS = "landing_areas.base_by_kind must map a lowercase word to a valid branch name"
+
+
+def test_kind_entry_wins_over_epic_and_cartridge() -> None:
+    assert resolve_target_branch(BY_KIND, "epic-b", None, "hotfix") == "main"
+
+
+def test_initiative_wins_over_kind_entry() -> None:
+    assert resolve_target_branch(BY_KIND, "epic-b", "init-b", "hotfix") == "init-b"
+
+
+def test_kind_with_no_entry_falls_through_to_epic_then_cartridge() -> None:
+    assert resolve_target_branch(BY_KIND, "epic-b", None, "feature") == "epic-b"
+    assert resolve_target_branch(BY_KIND, None, None, "feature") == "release"
+
+
+def test_default_is_unchanged_when_kind_is_absent() -> None:
+    assert resolve_target_branch(BY_KIND, "epic-b", None) == "epic-b"
+    assert resolve_target_branch(BY_KIND, None, None) == "release"
+    assert resolve_target_branch({"landing_areas": {"base_by_kind": {"hotfix": "main"}}}, None, None) is None
+
+
+def test_bad_kind_entry_is_refused_even_when_the_initiative_wins() -> None:
+    cartridge = {"landing_areas": {"base_by_kind": {"hotfix": "a..b"}}}
+    with pytest.raises(ValueError, match="base_by_kind target_branch must be a valid branch name, got 'a..b'"):
+        resolve_target_branch(cartridge, None, "init-b", "other")
+
+
+@pytest.mark.parametrize("value", [{"hotfix": "main"}, {"hotfix": "release/2.0", "docs": "main"}, None])
+def test_base_by_kind_problems_accepts_a_word_to_branch_map(value: object) -> None:
+    assert base_by_kind_problems(value) == []
+
+
+@pytest.mark.parametrize("value", [["main"], "main", {"Hot": "main"}, {"": "main"}, {"hotfix": "bad..name"}, {"hotfix": 3}, {3: "main"}])
+def test_base_by_kind_problems_refuses_a_bad_map(value: object) -> None:
+    assert base_by_kind_problems(value) == [BAD_WORDS]
+
+
+def test_landing_config_problems_checks_base_by_kind_without_an_initiative_pr_block() -> None:
+    assert landing_config_problems({"base_by_kind": {"Hot": "main"}}) == [BAD_WORDS]
+    assert landing_config_problems({"base_by_kind": {"hotfix": "main"}}) == []
+
+
+@pytest.mark.parametrize("word", ["hotfix", "a-b", "v2"])
+def test_is_kind_word_accepts_a_lowercase_word(word: str) -> None:
+    assert is_kind_word(word)
+
+
+@pytest.mark.parametrize("word", ["", "Hot", "a b", "a_b", 3, None])
+def test_is_kind_word_refuses_anything_else(word: object) -> None:
+    assert not is_kind_word(word)
