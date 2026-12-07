@@ -228,3 +228,41 @@ def test_a_stored_record_reads_back_as_itself():
 def test_a_malformed_stored_record_is_refused_naming_the_bad_key(stored, named):
     with pytest.raises(ShapeError, match=named):
         lr.record_from_store(stored)
+
+
+def conflicted(**phases: dict) -> dict:
+    return {**record(**phases), "state": "conflicted"}
+
+
+DONE_P1 = [task("a", "p1", "done")]
+
+
+@pytest.mark.parametrize("status", ["merged", "up_to_date"])
+def test_a_conflicted_record_resolves_when_its_other_phases_are_merged_and_the_trial_is_clean(status) -> None:
+    tasks = [*DONE_P1, task("i", "integrate", "ready")]
+    assert lr.resolved_conflict(conflicted(), status, tasks) is True
+
+
+@pytest.mark.parametrize("status", ["conflict", "error", "busy"])
+def test_a_conflicted_record_stays_while_the_trial_merge_does_not_come_clean(status) -> None:
+    assert lr.resolved_conflict(conflicted(), status, DONE_P1) is False
+
+
+def test_a_conflicted_record_stays_while_a_phase_other_than_integrate_is_unmerged() -> None:
+    tasks = [task("a", "p1", "done"), task("b", "p2", "ready")]
+    assert lr.resolved_conflict(conflicted(), "merged", tasks) is False
+
+
+def test_a_record_that_is_not_conflicted_does_not_resolve() -> None:
+    assert lr.resolved_conflict(record(), "merged", DONE_P1) is False
+
+
+def test_an_assembled_move_sets_a_stored_integrate_entry_merged_and_leaves_the_other_phases() -> None:
+    before = conflicted(integrate={"state": "conflicted"}, p1={"state": "merged"})
+    after = lr.assembled_after_conflict(before, LATER)
+    assert (after["state"], after["phases"]["integrate"]["state"], after["phases"]["p1"]) == ("assembled", "merged", {"state": "merged"})
+    assert before["state"] == "conflicted"
+
+
+def test_an_assembled_move_adds_no_integrate_entry_the_record_never_had() -> None:
+    assert "integrate" not in lr.assembled_after_conflict(conflicted(p1={"state": "merged"}), LATER)["phases"]

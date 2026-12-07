@@ -1373,13 +1373,20 @@ def _rederive_conflict(ports: Ports, record: lr.LandingRecord, tasks: Sequence[R
     if trial.status in ("merged", "up_to_date"):
         if refused := [why for task in open_integrate_tasks(tasks) if (why := ports.drop_task(initiative, task))]:
             return [f"{initiative}: its integrate task could not be dropped: {refused[0]}"]
-        state = rederived_state(trial.status, all(s == "merged" for s in lr.phase_states(record, ports.tasks(initiative)).values()))
+        tasks_now = ports.tasks(initiative)
+        if lr.resolved_conflict(record, trial.status, tasks_now):
+            ls.put_record(ports.conn, lr.assembled_after_conflict(record, ports.now()))
+            ls.enqueue(ports.conn, ls.INITIATIVE_LAND, initiative, repo=str(record.get("repo") or ""), parent=parent,
+                       now=ports.now(), reason="sweep")  # a failed conflict land is requeued by `_requeue_conflict_land`
+            return [f"sweep: {initiative} no longer conflicts with {parent}: assembled"]
+        state = rederived_state(trial.status, all(s == "merged" for s in lr.phase_states(record, tasks_now).values()))
         if state is not None and lr.initiative_move_allowed("conflicted", state):
             ls.put_record(ports.conn, lr.with_state(record, state, ports.now()))
             return [f"sweep: {initiative} no longer conflicts with {parent}: {state}"]
     tip = _branch_tip(repo, branch)
     if trial.status == "conflict" and tip and tip != record.get("conflict_tip"):
         ls.put_record(ports.conn, {**record, "conflict_tip": tip})
+        return [f"sweep: {initiative} still conflicts with {parent} in {', '.join(trial.paths)}"]  # once per tip
     return []
 
 
