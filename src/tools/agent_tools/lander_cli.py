@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 from agent_tools import lander, lander_ports, lander_release, unit_env, unit_tmpdir
 from core import landing_record as lr
@@ -112,7 +112,7 @@ class _RetiredStatus(TypedDict):
 
 class _Status(TypedDict):
     initiatives: list[_InitiativeStatus]
-    retired: list[_RetiredStatus]
+    retired: NotRequired[list[_RetiredStatus]]  # a status mapping built before the key existed has none
     unreadable: list[_UnreadableStatus]
     queue: list[_QueueStatus]
 
@@ -127,13 +127,9 @@ def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row]
     for record in records:
         initiative = lander.record_text(record, "initiative")
         if record.get("state") == "retired":
-            why = record.get("retired")
-            retired.append({
-                "initiative": initiative, "branch": record.get("branch"), "parent": record.get("parent"),
-                "reason": str(why.get("reason") or "") if is_mapping(why) else "",
-                "by": str(why.get("by") or "") if is_mapping(why) else "",
-                "at": str(why.get("at") or "") if is_mapping(why) else "",
-            })
+            why: lr.Retirement = record.get("retired") or {}
+            retired.append({"initiative": initiative, "branch": record.get("branch"), "parent": record.get("parent"),
+                            "reason": why.get("reason") or "", "by": why.get("by") or "", "at": why.get("at") or ""})
             continue
         rows = list(tasks.get(initiative) or [])
         state = lr.initiative_state(record, rows) if rows else str(record.get("state") or "")
@@ -168,7 +164,7 @@ def status_lines(status: _Status) -> list[str]:
             lines.append(f"  held: {row['held']}")
     if not status["initiatives"]:
         lines.append("no initiative is in flight")
-    retired = status.get("retired") or []  # a status mapping built before the key existed has none
+    retired = status.get("retired", [])
     if retired:
         lines.append("retired:")
         for entry in retired:
