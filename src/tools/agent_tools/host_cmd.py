@@ -67,8 +67,9 @@ def host_rows_to_lane_hosts(rows: Sequence[Row], profile_hosts: Sequence[LaneHos
     """Only `active` rows, minus one named `local`: the machine running the loop is never a remote lane-host
     candidate for itself. workspace_dir is the host's own beat's, else the same-named profile host's, else ''."""
     workspaces = {h.name: h.workspace_dir for h in profile_hosts}
+    accounts = {h.name: h.account for h in profile_hosts}
     return tuple(
-        LaneHost(str(r["name"]), str(r["ssh"]), _workspace(r) or workspaces.get(str(r["name"]), ""))
+        LaneHost(str(r["name"]), str(r["ssh"]), _workspace(r) or workspaces.get(str(r["name"]), ""), accounts.get(str(r["name"])))
         for r in rows if r.get("state") == "active" and str(r["name"]) != local
     )
 
@@ -176,14 +177,19 @@ def _display_state(row: Row, live_by_host: Mapping[str, int]) -> str:
     return "drained" if state == "draining" and live_by_host.get(str(row["name"]), 0) == 0 else state
 
 
-def host_line(row: Row, now: datetime.datetime, live_by_host: Mapping[str, int] | None = None) -> str:
+def host_line(
+    row: Row, now: datetime.datetime, live_by_host: Mapping[str, int] | None = None, accounts: Mapping[str, str] | None = None
+) -> str:
     state = _display_state(row, live_by_host or {})
     age = _age(row.get("beat_at"), now)
     # Failed unreachable checks do not stamp beat_at, so it is the last time the host itself was seen.
     cartridges = f"cartridges {snapshot_label(row)}"
+    account = (accounts or {}).get(str(row["name"]))
+    # Breadcrumb: smoke tests read the line's end as `cartridges <sha>`, so the account sits before it.
+    tail = f"account {account}  {cartridges}" if account else cartridges
     if state == "unreachable":
-        return f"{row['name']}  unreachable  cap {row['capacity']}  last seen {age}  login {_login(row)}  {cartridges}"
-    return f"{row['name']}  {state}  cap {row['capacity']}  beat {age}  login {_login(row)}  {cartridges}"
+        return f"{row['name']}  unreachable  cap {row['capacity']}  last seen {age}  login {_login(row)}  {tail}"
+    return f"{row['name']}  {state}  cap {row['capacity']}  beat {age}  login {_login(row)}  {tail}"
 
 
 def env_rows(row: Row) -> list[str]:
@@ -211,8 +217,10 @@ def doctor_line(row: Row | None, now: datetime.datetime) -> str:
     return "\n".join([table, *env_rows(row)])
 
 
-def format_host_list(rows: Sequence[Row], now: datetime.datetime, live_by_host: Mapping[str, int] | None = None) -> list[str]:
-    return [host_line(r, now, live_by_host) for r in rows]
+def format_host_list(
+    rows: Sequence[Row], now: datetime.datetime, live_by_host: Mapping[str, int] | None = None, accounts: Mapping[str, str] | None = None
+) -> list[str]:
+    return [host_line(r, now, live_by_host, accounts) for r in rows]
 
 
 def add_argv(name: str, ssh: str, capacity: int, weight: int, capabilities: str, by: str) -> list[str]:

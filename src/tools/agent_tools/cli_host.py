@@ -10,6 +10,7 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+from agent_tools import pacing_accounts
 from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none
 from agent_tools.cli_land import _cartridges_checkout, _host_repos
 from agent_tools.cli_land_steps import _git_out
@@ -159,12 +160,16 @@ def _host_capacity(a: argparse.Namespace) -> int:
 
 
 def _host_list(a: argparse.Namespace) -> int:
-    _, runs_dir, rc = _leader_runs_dir_or_refuse(a)
+    profile, runs_dir, rc = _leader_runs_dir_or_refuse(a)
     if rc is not None:
         return rc
     rows = run_store.hosts(runs_dir)
     live_by_host = _live_by_host_name(run_store.live_lanes(runs_dir, _now_iso()), socket.gethostname())
-    lines = host_cmd.format_host_list(rows, datetime.datetime.now(datetime.UTC), live_by_host)
+    parsed = _profile_lane_hosts(_read_text_or_none(_profile_path(a)) or "")
+    profile_hosts = () if isinstance(parsed, lane_hosts.LaneHostError) else parsed
+    local = socket.gethostname()
+    accounts = {str(r["name"]): pacing_accounts.host_account(str(r["name"]), profile_hosts, local, profile.get("account")) for r in rows}
+    lines = host_cmd.format_host_list(rows, datetime.datetime.now(datetime.UTC), live_by_host, accounts)
     print("\n".join(lines) if rows else "no hosts")
     return 0
 
