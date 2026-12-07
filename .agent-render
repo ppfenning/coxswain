@@ -1,5 +1,8 @@
 # Rules the lane runs after a build whose patch touches a matching path: `<glob> => <command>`.
-# Globs use fnmatchcase on the repo-relative path, so `*` also crosses `/`.
-# The README Commands block renders from agent_tools.cli.COMMAND_TABLE, whose rows live in cli.py and cli_tables_route.py.
-# agent_tools/commands.py holds the Arg, Command and Group types only, so it has no rule.
-src/tools/agent_tools/*cli*.py => uv run --frozen python -m devtools commands render
+# Globs use fnmatchcase on the repo-relative path, so `*` also crosses `/`. The lane runs a shared command once.
+# The README Commands block renders from agent_tools.cli.COMMAND_TABLE: cli.py builds it, commands.py holds its row types,
+# and the split-out parser modules (cli_*.py, *_cli.py) feed it. Tests and other modules do not.
+src/tools/agent_tools/cli.py => PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render
+src/tools/agent_tools/cli_*.py => PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render
+src/tools/agent_tools/*_cli.py => PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render
+src/tools/agent_tools/commands.py => PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render
