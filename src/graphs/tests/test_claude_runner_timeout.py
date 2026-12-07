@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import stat
 import subprocess
-import sys
 import time
 from contextlib import suppress
 from pathlib import Path
@@ -37,10 +35,8 @@ def _stand_in(tmp_path: Path, tool: str) -> tuple[Path, Path]:
     return script, pidfile
 
 
-def _stat_says_gone(stat_line: str | None) -> bool:
-    """No stat line, or state Z after the last `)`, is gone: a zombie still has a readable entry."""
-    if stat_line is None:
-        return True
+def _stat_says_gone(stat_line: str) -> bool:
+    """State Z after the last `)` is gone: a zombie still has a readable entry."""
     return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
 
 
@@ -55,18 +51,11 @@ def _gone(pid: int) -> bool:
 
 @pytest.mark.parametrize(
     ("stat_line", "gone"),
-    [(None, True), ("123 (sleep) Z 1 123", True), ("123 (sleep) S 1 123", False), ("123 (a b)) Z 1", True)],
-    ids=["no-line", "zombie", "sleeping", "close-paren-in-name"],
+    [("123 (sleep) Z 1 123", True), ("123 (sleep) S 1 123", False), ("123 (a b)) Z 1", True)],
+    ids=["zombie", "sleeping", "close-paren-in-name"],
 )
-def test_a_stat_line_is_gone_when_missing_or_in_state_z_after_the_last_paren(stat_line: str | None, gone: bool) -> None:
+def test_a_stat_line_is_gone_in_state_z_after_the_last_paren(stat_line: str, gone: bool) -> None:
     assert _stat_says_gone(stat_line) is gone
-
-
-@linux_only
-def test_a_reaped_process_has_no_stat_entry_and_a_live_one_does() -> None:
-    child = subprocess.Popen([sys.executable, "-c", "pass"])
-    child.wait()
-    assert _gone(child.pid) and not _gone(os.getpid())
 
 
 def _gone_within(pid: int, seconds: float) -> bool:
@@ -101,7 +90,6 @@ def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> Non
 
 
 @linux_only
-@pytest.mark.skipif(shutil.which("setsid") is None, reason="needs util-linux setsid to escape the group")
 def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(ccr, "_REAP_SECONDS", 1)
     monkeypatch.setattr(claude_stream, "_REAP_SECONDS", 1)

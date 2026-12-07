@@ -21,7 +21,6 @@ from agent_tools.bounded_run import (
     popen_runner,
     run,
 )
-from harness.extras_tests import linux_only
 
 
 def test_result_holds_its_three_fields() -> None:
@@ -119,7 +118,6 @@ def test_popen_runner_kills_the_whole_process_group_on_timeout(tmp_path: Path) -
     assert (first > 0, beat.stat().st_size == first) == (True, True)
 
 
-@linux_only
 @pytest.mark.skipif(shutil.which("setsid") is None, reason="needs util-linux setsid to escape the group")
 def test_popen_runner_gives_up_on_a_descendant_that_escaped_the_group(tmp_path: Path) -> None:
     """The unreaped-child case: a real grandchild in its own session holds the pipe; the runner still returns within
