@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from core import workstore
 from core.jsontypes import is_dict, is_mapping
@@ -45,11 +45,12 @@ from harness.epic_branches import (
     permit_outside_surfaces,
     resume_body,
     scratch_dir,
+    take_parent_forward_at_claim,
 )
 from harness.epic_context import Ctx, git_in
-from harness.epic_phase_branch import trace_evidence
+from harness.epic_phase_branch import locked_merges, refresh_for_retry, trace_evidence
 from harness.epic_records import epic_log, record_steps, save_task_result, wait_if_paused_here
-from harness.epic_types import BuildRecord, PhaseRecord, as_list, as_mapping
+from harness.epic_types import BuildRecord, EpicItem, PhaseRecord, as_list, as_mapping
 from harness.escalate import touched_paths
 from harness.integration_scope import scope_integration
 from harness.invoke import Invocation, invoke_graphs
@@ -601,6 +602,15 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
     return True
 
 
+def reentry_hold(forward: str | None, merge: str | None) -> str | None:
+    """The evidence text for a re-entry held back, else None.
+
+    `forward` is why the parent could not be taken into the initiative branch, `merge` why that branch could not be
+    merged into the phase's; the first one given is named. A held re-entry spends no attempt."""
+    why = forward or merge
+    return f"held, not re-entered: {why}" if why else None
+
+
 def refix_task(
     ctx: Ctx,
     by_id: Mapping[str, Mapping[str, object]],
@@ -641,6 +651,14 @@ def refix_task(
             spent += 1
             routes.append("style_pass")
             continue
+        # A fix that landed on the parent since the phase was claimed must reach the retry, or it fails the same check again.
+        with ctx.items_lock:
+            rows = [cast(EpicItem, {**as_mapping(row), "id": ident}) for ident, row in by_id.items()]
+        forward = take_parent_forward_at_claim(ctx, rows)
+        merge = None if forward else refresh_for_retry(ctx, phase, locked_merges(ctx, by_id.values(), phase))
+        if held := reentry_hold(forward, merge):
+            build["evidence"].append({"check": "fix loop re-entry", "output": held})
+            break
         failed = {
             "run": ctx.run_id,
             "phase": phase,

@@ -383,6 +383,29 @@ def refresh_level(
     return None
 
 
+def refresh_for_retry(ctx: Ctx, phase: str, recorded: Iterable[str] = ()) -> str | None:
+    """Edge. Merge the initiative branch into the phase branch before a check-failure retry builds; why not, else None.
+
+    The step after the parent was taken into the initiative branch. A merge, never a rebase or a recreate: a merge that
+    would drop one of `recorded` is refused, and a conflict aborts and leaves the branch where it was. A branch that
+    already holds the initiative tip is not touched, and a moved one is published. Without an initiative branch
+    (land_at task) there is nothing to merge."""
+    if ctx.initiative_branch is None:
+        return None
+    branch, onto = ctx.phase_branch(phase), ctx.initiative_branch
+    if _branch_has(ctx, onto, branch):
+        return None
+    before = _branch_head(ctx, branch)
+    merged = guarded_refresh(ctx.phase_worktree(phase), branch, onto, recorded)
+    if not merged.ok:
+        return merged.reason
+    if _branch_head(ctx, branch) != before:
+        print(f"  {branch} brought up to {onto} before its retry builds")
+        if warning := publish_branch(ctx, branch):
+            print(f"  {warning}")
+    return None
+
+
 # ── one task's build, applied and measured in a worktree the harness owns ────
 
 
