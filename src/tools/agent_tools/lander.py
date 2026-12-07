@@ -373,6 +373,15 @@ def _branch_tip(repo: Path, branch: str) -> str | None:
     return lg.rev(repo, ref) if ref else None
 
 
+def _fetched_tip(ports: Ports, repo: Path, branch: str) -> str | None:
+    """Edge. The commit `branch` is at once origin's copy is fetched, so a push from another machine is seen: the local
+    branch is brought forward to origin's (`ports.fetch`), never moved back. None when the local branch diverged from
+    origin's (nothing here can say which tip is the one to test) or the branch cannot be read."""
+    if ports.fetch(repo, branch):
+        return None
+    return _branch_tip(repo, branch)
+
+
 def ended_in_conflict(item: Row) -> bool:
     """Pure. Whether a land item is a failed `initiative_land` that a conflict with the parent ended.
 
@@ -1207,7 +1216,8 @@ def recheck_decision(paths: Sequence[str] | None) -> Literal["clear", "keep"]:
 
 def _probe_merge(repo: Path, tip: str, parent_ref: str) -> tuple[str, ...] | None:
     """Edge. Merge `parent_ref` into `tip` on a throwaway worktree and move no ref. () when it is clean, else the
-    unmerged paths. A worktree that could not be made gives its error text in place of paths: it is never empty."""
+    unmerged paths. A worktree that could not be made gives its error text in place of paths. A failure that names no
+    path and prints nothing gives None: the merge could not be tried, and `recheck_decision` keeps the record."""
     def attempt(tree: Path) -> tuple[bool, str]:
         merged, out = lg.git(tree, *lg.IDENTITY, *lg.NO_RERERE, "merge", "--no-commit", "--no-ff", parent_ref)
         return (True, "") if merged else (False, lg.git(tree, "diff", "--name-only", "--diff-filter=U")[1] or out)
@@ -1216,7 +1226,8 @@ def _probe_merge(repo: Path, tip: str, parent_ref: str) -> tuple[str, ...] | Non
 
 
 def recheck_conflicted(ports: Ports, initiative: str) -> list[str]:
-    """Edge. A record sent back as `conflicted` by a merge of its parent is tried against the parent afresh each pass.
+    """Edge. A record sent back as `conflicted` by a merge of its parent is tried against the parent afresh each pass,
+    on the initiative tip origin holds (`_fetched_tip`; a local branch diverged from origin's waits a pass).
     Once the parent merges cleanly into the initiative tip the record leaves `conflicted`. While it still conflicts
     nothing is filed: the integrate task from the first conflict stands. One sent back for its gate checks is not
     tried at all (`merge_caused`)."""
@@ -1230,7 +1241,8 @@ def recheck_conflicted(ports: Ports, initiative: str) -> list[str]:
     except LookupError:
         return []
     branch, parent = record_text(record, "branch"), record_text(record, "parent")
-    tip = lg.branch_ref(repo, branch)
+    # Fetched first: the resolution may have been pushed from another machine, and this clone's branch is then stale.
+    tip = _fetched_tip(ports, repo, branch)
     if tip is None:
         return []
     if recheck_decision(_probe_merge(repo, tip, parent_ref_of(repo, parent))) == "keep":
@@ -1385,7 +1397,8 @@ def sweep(ports: Ports, initiatives: Collection[str] | None = None) -> list[str]
 
 def requeue_conflict_land(ports: Ports, initiative: str, cleared: bool = False) -> list[str]:
     """Edge. Queue a failed conflict land again, from nothing (`retry`), once `recheck_conflicted` cleared its record
-    (`cleared`) or its branch moved while the record was not `conflicted`; see `conflict_requeue`."""
+    (`cleared`) or its branch moved since the conflict, read after a fetch so a push from another machine counts;
+    see `conflict_requeue`."""
     record = ls.get_record(ports.conn, initiative)
     item = ls.get_item(ports.conn, ls.item_id(ls.INITIATIVE_LAND, initiative))
     if record is None or item is None or not ended_in_conflict(item):
@@ -1395,7 +1408,7 @@ def requeue_conflict_land(ports: Ports, initiative: str, cleared: bool = False) 
         repo = ports_repo(ports, record)
     except LookupError:
         return []
-    tip = _branch_tip(repo, branch)
+    tip = _fetched_tip(ports, repo, branch)
     holds_parent = bool(tip) and not record.get("conflict_tip") and lg.is_ancestor(repo, parent_ref_of(repo, parent), str(tip))
     if not conflict_requeue(record, tip, holds_parent, cleared):
         return []
