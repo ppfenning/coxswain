@@ -1,7 +1,6 @@
 """`route pull --label NAME` considers only the issues carrying NAME and files each as a draft."""
 
 from agent_tools import cli, route
-from agent_tools.cli_route_sync import _only_labelled
 from agent_tools.intake_pull_map import PullMap
 from agent_tools.sources import Candidate
 
@@ -59,8 +58,8 @@ def test_a_ready_label_on_the_labelled_issue_still_files_a_draft():
 
 def test_the_considered_candidates_are_all_without_a_label_and_prs_plus_labelled_issues_with_one():
     cands = (_issue(1), _issue(2, {"cox"}), _pr())
-    assert _only_labelled(cands, "") == cands
-    assert _only_labelled(cands, "cox") == (cands[1], cands[2])
+    assert route.labelled_only(cands, "") == cands
+    assert route.labelled_only(cands, "cox") == (cands[1], cands[2])
 
 
 def test_the_pull_command_parses_label_and_defaults_it_to_empty():

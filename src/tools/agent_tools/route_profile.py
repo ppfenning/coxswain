@@ -684,6 +684,11 @@ def row_issue_key(row: Mapping, repo_map: Mapping[str, str]) -> tuple[str, str] 
     return (repo, str(number)) if number is not None and repo else None
 
 
+def labelled_only(candidates: Sequence, label: str) -> tuple:
+    """The candidates a `--label` pull considers: every one when `label` is empty, else the PRs and the issues carrying it."""
+    return tuple(c for c in candidates if not label or c.kind == "pr" or label in c.labels)
+
+
 def held_candidates(candidates: Sequence, known_issues: Mapping[tuple[str, str], str]) -> list[tuple]:
     """(candidate, row label) for each issue candidate whose (repo, number) the store already holds."""
     keyed = [(c, (c.repo, _issue_number(c.link))) for c in candidates if c.kind != "pr"]
@@ -713,7 +718,7 @@ def pull_plan(
     nothing is written for it. With none (a source that carries no labels), the file has no stage line and reads as ready.
     With `only_label`, an issue lacking that label is dropped before any refusal is computed, and every file is a draft.
     """
-    kept = [c for c in candidates if c.kind == "pr" or not only_label or only_label in c.labels]
+    kept = labelled_only(candidates, only_label)
     reviews = [c.link for c in kept if c.kind == "pr"]
     held = [c for c, _ in held_candidates(kept, known_issues)]
     fresh = [c for c in kept if c.kind != "pr" and c.link not in taken_links and c not in held]

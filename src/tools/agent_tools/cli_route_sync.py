@@ -677,11 +677,6 @@ def _held_issues(ws: Path, repo_map: dict) -> dict[tuple[str, str], str]:
     return {key: f"{row.get('initiative')}/{row.get('task_id')}" for key, row in keyed if key is not None}
 
 
-def _only_labelled(candidates: Sequence, label: str) -> tuple:
-    """The candidates a `--label` pull considers: every one without a label, else the PRs and the issues carrying it."""
-    return tuple(c for c in candidates if not label or c.kind == "pr" or label in c.labels)
-
-
 def _pull_source(a: argparse.Namespace, profile: dict, source: str, *, named: bool) -> int:
     """One source's pull; `named` puts the source in the nothing-written line when several pull in one run."""
     config = sources.source_config(profile, source)
@@ -709,7 +704,7 @@ def _pull_source(a: argparse.Namespace, profile: dict, source: str, *, named: bo
     repo_map = profile.get("repo_map", {})
     held = _held_issues(ws, repo_map)
     only = getattr(a, "label", "") or ""
-    considered = _only_labelled(tuple(found.values()), only)
+    considered = route.labelled_only(tuple(found.values()), only)
     plan, reviews, refusals = route.pull_plan(
         tuple(found.values()),
         taken,

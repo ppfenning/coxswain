@@ -21,6 +21,7 @@ from agent_tools.chair_types import (
     action_text,
 )
 from agent_tools.checkout_env import blocks_launch, host_env_verdict, sync_instruction
+from agent_tools.intake_pull_policy import ON, PullPolicy
 from agent_tools.queue_rows import launchable_by_tick
 
 # name, weight (a host's share of new placements; its capacity when the hosts table sets none),
@@ -359,10 +360,20 @@ def _decompose_launches(
     return launches if launch_budget is None else launches[: max(0, launch_budget)]
 
 
+def pull_action(policy: PullPolicy) -> Action:
+    """The planned pull; under explicit it names the label, so the pull files only those issues, as drafts."""
+    return {"kind": ActionKind.PULL, "pull_label": policy.label} if policy.mode == "explicit" else {"kind": ActionKind.PULL}
+
+
 def _wants_pull(facts: Facts, lanes_left: int) -> bool:
+    """Whether this tick plans a pull: never under the cartridge's `intake.pull: off`, and otherwise only with `sources`
+    configured (`repo_map` alone never configures them) and nothing else to do. An absent pull policy reads as on."""
     has_ready = any(i["ready_tasks"] for i in facts["initiatives"])
+    policy = facts.get("pull_policy", ON)
     return (
-        lanes_left > 0
+        policy.mode != "off"
+        and (policy.mode != "explicit" or bool(policy.label))
+        and lanes_left > 0
         and not facts["work_store_ready"]
         and facts["sources_configured"]
         and not has_ready
@@ -472,5 +483,5 @@ def plan_fill(
     epics = epics_on(_after_placing(host_free, decomposes), epic_budget)
     local_decomposes = [a for a in decomposes if "host" not in a]
     lanes_left = local_lanes - len(local_epics) - len(local_decomposes)
-    pulls: list[Action] = [{"kind": ActionKind.PULL}] if _wants_pull(facts, lanes_left) else []
+    pulls = [pull_action(facts.get("pull_policy", ON))] if _wants_pull(facts, lanes_left) else []
     return [*epics, *decomposes, *pulls]
