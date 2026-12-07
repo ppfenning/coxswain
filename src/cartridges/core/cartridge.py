@@ -329,6 +329,7 @@ def _as_mapping(value: object) -> Mapping[str, object]:
 # `landing_areas.land_checks` is a `ci` or `local` selector, not a list; absent means local.
 # `landing_areas.land_at` is `ticket`, `level` or `task`, the granularity landing happens at; absent means ticket.
 # `landing_areas.target_branch` is the default branch an initiative lands into; absent means the repository's default chain.
+# `landing_areas.base_by_kind` maps a lowercase kind word to the branch an initiative of that kind lands into, for example `{hotfix: main}`.
 # `landing_areas.integration_checks` is an additive list of the same shape, run against the packages a change touched; a `cmd` may hold the literal placeholder `{packages}`; absent stays absent.
 # `landing_areas.test_database` names a lane's test database (`env`, `template`) and optionally how to remove it (`drop`); absent means no per-lane test database.
 # `test_database.schema` is a repository-relative path (no leading slash, no `..` segment); `test_database.create` holds `{name}`, may hold `{schema}`, and requires `schema`.
@@ -343,6 +344,7 @@ _OVERLAY_NESTED_ALLOWED = {
             "land_checks",
             "land_at",
             "target_branch",
+            "base_by_kind",
             "test_database",
         }
     ),
@@ -399,6 +401,13 @@ def _target_branch_problems(value: object) -> list[str]:
     except ValueError:
         return [f"project layer overlay refuses landing_areas.target_branch: must be a valid branch name, got {value!r}"]
     return []
+
+
+def _base_by_kind_overlay_problems(value: object) -> list[str]:
+    """`base_by_kind` must map a lowercase word to a valid branch name."""
+    from core.landing import base_by_kind_problems  # lazy: keeps the import edge one way
+
+    return [f"project layer overlay refuses {problem}" for problem in base_by_kind_problems(value)]
 
 
 _TEST_DATABASE_KEYS = frozenset({"env", "template", "drop", "schema", "create"})
@@ -471,6 +480,8 @@ def overlay_errors(overlay: Mapping[str, object]) -> list[str]:
                 problems += _land_at_problems(sub_value)
             elif allowed_subkey == "target_branch":
                 problems += _target_branch_problems(sub_value)
+            elif allowed_subkey == "base_by_kind":
+                problems += _base_by_kind_overlay_problems(sub_value)
             elif allowed_subkey == "test_database":
                 problems += _test_database_problems(sub_value)
             elif allowed_subkey == "cost":
@@ -545,6 +556,7 @@ def apply_overlay(
             "land_checks",
             "land_at",
             "target_branch",
+            "base_by_kind",
             "test_database",
         )
         if key in landing_areas

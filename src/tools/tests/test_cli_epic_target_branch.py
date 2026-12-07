@@ -230,6 +230,27 @@ def test_land_without_a_target_branch_keeps_the_repo_default(tmp_path, monkeypat
     assert planned == [base_branch.base_name(str(tmp_path / "repo"))]
 
 
+def _real_kind_cartridge(tmp_path, monkeypatch):
+    """A profile whose real cartridge maps the kind `hotfix` to `main`; the repo default stays what the repo says."""
+    monkeypatch.setattr(cli, "_team_cartridge", _REAL_TEAM_CARTRIDGE)
+    (tmp_path / "cartridges" / "acme").mkdir(parents=True)
+    (tmp_path / "cartridges" / "acme" / "cartridge.yaml").write_text("team: acme\nlanding_areas:\n  base_by_kind:\n    hotfix: main\n")
+    return {"team": "acme", "cartridges_dir": str(tmp_path / "cartridges")}
+
+
+def test_a_hotfix_initiative_resolves_to_main_and_an_initiative_with_no_kind_keeps_the_default(tmp_path, monkeypatch):
+    profile = _real_kind_cartridge(tmp_path, monkeypatch)
+    assert cli._initiative_target_branch(profile, None, _store(tmp_path, _initiative(kind="hotfix")), "x") == ("main", None)
+    assert cli._initiative_target_branch(profile, None, _store(tmp_path / "f", _initiative(kind="feature")), "x") == (None, None)
+    assert cli._initiative_target_branch(profile, None, _store(tmp_path / "n"), "x") == (None, None)
+
+
+def test_a_non_string_kind_is_ignored_with_one_note(tmp_path, monkeypatch, capsys):
+    profile = _real_kind_cartridge(tmp_path, monkeypatch)
+    assert cli._initiative_target_branch(profile, None, _store(tmp_path, _initiative(kind="[a, b]")), "x") == (None, None)
+    assert capsys.readouterr().err.count("kind: is not a string") == 1
+
+
 def test_land_cuts_from_the_initiatives_target_branch(tmp_path, monkeypatch):
     _, planned = _land(tmp_path, monkeypatch, _store(tmp_path, _initiative(target_branch="release")))
     assert planned == ["release"]
