@@ -9,7 +9,7 @@ import subprocess
 import pytest
 
 from graphs._spec import GraphSpec
-from graphs.delivery import lifecycle_propose, prior_rulings
+from graphs.delivery import lifecycle_propose
 from harness import lane_feedback, phase_lane, phase_pick, review_loop, store_phases
 from harness.conflict_markers import refusal_check
 from harness.epic import Ctx
@@ -351,37 +351,5 @@ def test_a_revision_s_rows_of_one_run_say_why_it_did_not_roll_up(tmp_path, lane_
         assert sorted(r["kind"] for r in rows) == ["build", "plan"]
         assert phase_pick.revision_failure(rows) == f"its build failed: {why}"
         assert store_phases.task_run_rows(conn, "ship", "p1", "p1-rev-1", "ship.p1-7") == []
-    finally:
-        conn.close()
-
-
-def test_a_revise_phase_s_build_prompts_carry_the_initiative_s_ordered_edits_and_the_operator_s_ruling(tmp_path, lane_store):
-    conn = open_store(lane_store, AT)
-    try:
-        claim, log = _claim(conn), []
-        put_round(conn, round_row(initiative="ship", phase="", round_=7, verdict="revise", reason="out of scope",
-                                  revision={"ordered": ["drop the merge-stage refund", "restore the fixture"]},
-                                  worker="chair", decided_at="2026-11-20T12:00:00Z"))
-        note = "Operator ruling: files outside the goal stay byte-equal to main."
-        ordinary = ScriptedRunner({"plan": PLAN, "build": BUILD, "handoff": COMPLETE})
-        lane = _lane(tmp_path, lane_store, conn, claim, "ship-p1-1", ordinary, log)
-        lane.items["t1"] = {**lane.items["t1"], "kind": "revision", "body": f"Revise the phase.\n{note}"}
-        phase_lane._build(lane, "t1", _base(tmp_path))
-        assert all(prior_rulings.OVERRULE_RULE not in c["prompt"] for c in ordinary.calls), "p1 is no revision phase"
-
-        store_phases.apply_changes(conn, [{"op": "insert", "initiative": "ship", "phase": "revise-7", "requires": []}],
-                                   "chair")
-        claimed = store_phases.claim_next(conn, "w2", [], 1, lease_s=phase_pick.LEASE_S)
-        assert claimed is not None and claimed.phase == "revise-7"
-        runner = ScriptedRunner({"plan": PLAN, "build": BUILD, "handoff": COMPLETE})
-        lane = _lane(tmp_path, lane_store, conn, LaneClaim("ship", "revise-7", "w2", claimed.epoch), "ship-revise-7-1",
-                     runner, log)
-        lane.items["t1"] = {**lane.items["t1"], "kind": "revision", "phase": "revise-7"}
-        lane.initiative_items = {"t0": {"id": "t0", "phase": "p1", "body": f"Built it.\n{note}"}, **lane.items}
-        phase_lane._build(lane, "t1", _base(tmp_path))
-        for role in ("plan", "build"):
-            prompt = next(c["prompt"] for c in runner.calls if c["role"] == role)
-            assert "round 7 ordered: drop the merge-stage refund; restore the fixture" in prompt
-            assert note in prompt and prior_rulings.OVERRULE_RULE in prompt
     finally:
         conn.close()

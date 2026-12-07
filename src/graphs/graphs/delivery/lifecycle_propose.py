@@ -94,7 +94,6 @@ from graphs.delivery.lifecycle_review import (
     _NodeFailure,
     _patch_truncated_review,
     _review_round,
-    _rulings_section,
     review_is_placeholder,
     round_summary,
 )
@@ -207,8 +206,6 @@ def _run(
     # ticket, because the id was all they were given; a title and a body in
     # the prompt is the difference between a 10-turn plan and a 24-turn one.
     ticket_text = _ticket_text(ticket, args.get("ticket_title"), args.get("ticket_body"))
-    # The rulings block of a revision phase, rendered by the caller; absent or empty changes no prompt.
-    rulings = args.get("rulings_block")
 
     # A per-call dollar ceiling for the build role. The harness has no
     # "float" kind (`Need` offers str, int, json_file, jsonl_file,
@@ -300,7 +297,7 @@ def _run(
         schema=PLAN_SCHEMA,
         context=context,
         prompt=(
-            f"Decompose this ticket into an ordered plan.\n\nTicket: {ticket_text}\n{_rulings_section(rulings)}"
+            f"Decompose this ticket into an ordered plan.\n\nTicket: {ticket_text}\n"
             f"Date: {date}\n\nName the files you expect to touch, and state what is "
             "explicitly out of scope."
         ),
@@ -345,7 +342,7 @@ def _run(
             budget_usd=build_budget_usd,
             prompt=(
                 f"Carry out this plan and return the change as a unified diff.\n\n"
-                f"Ticket: {ticket_text}\nPlan: {plan}\n\n{_rulings_section(rulings)}"
+                f"Ticket: {ticket_text}\nPlan: {plan}\n\n"
                 "Return the patch only — it is applied "
                 "by the shell into a worktree, never by you. No tags, no fences, no trailing "
                 "markup of any kind — the text is fed to `git apply` verbatim and a stray "

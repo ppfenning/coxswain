@@ -59,7 +59,7 @@ def test_a_revise_phase_s_review_prompt_carries_the_initiative_round_s_edits_and
     scripted = ScriptedRunner({"review_phase": APPROVE})
     phase_review.run(args(cartridge, "review_phase", phase="revise-4", rulings=block), scripted)
     prompt = scripted.calls[0]["prompt"]
-    assert "round 7 ordered: drop the merge-stage refund" in prompt
+    assert "initiative round 7 ordered: drop the merge-stage refund" in prompt
     assert "Operator ruling: files outside the goal stay byte-equal to main." in prompt
     assert prompt.count(OVERRULE_RULE) == 1
 

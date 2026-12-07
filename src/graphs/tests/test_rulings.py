@@ -35,7 +35,7 @@ def test_no_edit_and_no_ruling_is_an_empty_block() -> None:
 
 def test_the_block_has_each_line_then_the_rule() -> None:
     lines = ruling_block([Ruling(1, ("x", "y"))], ["Operator ruling: z"]).splitlines()
-    assert lines[1:3] == ["round 1 ordered: x; y", "Operator ruling: z"]
+    assert lines[1:3] == ["initiative round 1 ordered: x; y", "Operator ruling: z"]
     assert lines[-1] == OVERRULE_RULE
 
 
@@ -46,7 +46,7 @@ def test_an_ordinary_phase_gets_no_block_whatever_it_is_given() -> None:
 def test_a_revision_phase_gets_the_rounds_edits_and_the_task_rulings_once_each() -> None:
     block = review_rulings("revise-2", False, ROUNDS, [{"body": NOTES}, {"body": "Operator ruling: keep the shim removed."}])
     assert block.count("Operator ruling: keep the shim removed.") == 1
-    assert "round 1 ordered: a.py: drop the cache; b.py: remove the retry shim" in block
+    assert "initiative round 1 ordered: a.py: drop the cache; b.py: remove the retry shim" in block
     assert "Operator ruling two: no retries." in block
     assert block.count(OVERRULE_RULE) == 1
 
