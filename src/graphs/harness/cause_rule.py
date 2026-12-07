@@ -14,8 +14,11 @@ CAUSES: tuple[str, ...] = get_args(Cause)
 # A node stopped by its budget, turn cap or the account's session limit did no work
 # the ticket can be blamed for. Lowercase, matched against the lowercased reason. The
 # last two are the banner text `LimitStop` carries (runner/claude_code_runner.py).
+# `error_spend_cap` is the operator's --node-cap-usd stop: the runner renames the
+# `error_max_budget_usd` subtype to it when the cap governs.
 _LIMIT_MARKERS: tuple[str, ...] = (
     "error_max_budget_usd",
+    "error_spend_cap",
     "error_max_turns",
     "reached maximum budget",
     "you've hit your session limit",
