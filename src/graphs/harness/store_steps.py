@@ -8,7 +8,7 @@ first write left.
 `steps_of_result` turns one lifecycle result, as the epic driver saves it, into its plan, build, review, adversary,
 arbitration and checks rows, and a build-only result (the phase lane's task build) into a `handoff` row too, which keeps
 what an incomplete handoff found missing for the task's next build (`lane_feedback`); a `checks` row keeps the capped
-end of each failed check's output for it (`_tail`), scrubbed on every save (`artifacts.scrub_tails`). It is pure: the run, the place and the time arrive as arguments. Only `put_step` and
+end of each failed check's output for it (`check_tail`), scrubbed on every save (`artifacts.scrub_tails`). It is pure: the run, the place and the time arrive as arguments. Only `put_step` and
 `steps_for` touch the store.
 
 On today's model a fix-loop re-entry (`epic_build.refix_task`) is a second lifecycle run of the same task inside the
@@ -288,13 +288,13 @@ def _checks(result: Mapping[str, object], run_id: str) -> tuple[bool, str, JsonO
     kept = set(refused[:TAIL_KEPT_CHECKS])
     each: list[Json] = [
         {"name": str(c.get("name") or ""), "passed": c.get("passed") is True, "exit_code": _json(c.get("exit_code")),
-         "outcome": str(c.get("outcome") or ""), **({"output_tail": tail} if i in kept and (tail := _tail(c)) else {})}
+         "outcome": str(c.get("outcome") or ""), **({"output_tail": tail} if i in kept and (tail := check_tail(c)) else {})}
         for i, c in enumerate(ran)
     ]
     return all(c.get("passed") is True for c in ran), "", {"checks": each}
 
 
-def _tail(check: Mapping[str, object]) -> str:
+def check_tail(check: Mapping[str, object]) -> str:
     """The end of a failed check's output a `checks` row keeps: the last `_TAIL_KEPT_LINES` of its excerpt (a pytest
     run's failures, else its last lines; `checks.output_excerpt`), else of its output tail, at most `_TAIL_KEPT_CHARS`.
     What the task's next build is shown of why it was refused (`lane_feedback`)."""
@@ -317,7 +317,7 @@ def steps_of_result(
 
     A step the result does not carry (no plan on a resumed task, no checks before they ran, no arbitration when the
     reviewers agreed) has no row. `result_json` holds only the step's verdict, counts and check names and exits, and
-    the capped end of up to three failed checks' output (`_tail`): never a patch or a whole log. Plan is round 0; every other step is the round of the result's fix loop.
+    the capped end of up to three failed checks' output (`check_tail`): never a patch or a whole log. Plan is round 0; every other step is the round of the result's fix loop.
 
     Only the steps `run_id` performed: a result another run produced gives no plan, build or review rows, and checks
     another run ran give no checks row (see the module docstring)."""

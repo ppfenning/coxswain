@@ -1,5 +1,6 @@
 {
 "smoke/test_artifacts_store.py": 43.5,
+"smoke/test_cartridge_writers_keep_comments.py": 7.7,
 "smoke/test_chair_actions_window.py": 12.3,
 "smoke/test_chair_approved_not_on_phase_branch.py": 1.4,
 "smoke/test_chair_decompose_once.py": 21.6,
@@ -52,6 +53,7 @@
 "smoke/test_lane_model_stamp.py": 6.6,
 "smoke/test_local_image.py": 0.3,
 "smoke/test_lost_worker.py": 125.7,
+"smoke/test_needs_check.py": 13.0,
 "smoke/test_operator_commands.py": 6.1,
 "smoke/test_phase_check_no_forge.py": 0.0,
 "smoke/test_phase_lane.py": 214.8,
