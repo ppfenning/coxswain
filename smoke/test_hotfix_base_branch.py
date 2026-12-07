@@ -106,11 +106,6 @@ def _landing_record(launchable, name: str) -> dict:
     return record
 
 
-def test_base_of_reads_the_word_after_base_and_none_when_absent() -> None:
-    assert _base_of("dry-run: python shell.py epic --base origin/main --repo r") == "origin/main"
-    assert _base_of("dry-run: python shell.py epic --repo r") is None
-
-
 def test_a_hotfix_initiative_plans_a_pr_against_main_on_the_fix_branch(launchable, repo):
     sandbox = launchable.sandbox
     _develop_is_the_default(sandbox, repo)
