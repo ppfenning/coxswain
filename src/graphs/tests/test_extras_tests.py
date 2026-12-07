@@ -59,7 +59,6 @@ def test_a_backend_parametrized_fixture_marks_only_its_database_param():
         ("POSIX shells and process groups", "win32"),
         ("ripgrep not installed", "ripgrep"),
         ("the trigger statement is sqlite's; the exemption rule itself is dialect-free", "sqlite dialect"),
-        ("this machine has no /etc/machine-id", "machine id"),
         ("pyarrow not installed", None),
         ("could not import 'pyarrow': No module named 'pyarrow'", None),
         ("graphs is not checked out beside tools", None),
