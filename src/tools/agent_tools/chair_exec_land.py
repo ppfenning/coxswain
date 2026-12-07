@@ -65,6 +65,7 @@ class Result(TypedDict):
     commit: NotRequired[str]  # a landed land's origin/main commit, from land_commit; set only when landed() was True
     landed_commits: NotRequired[list[partial_land.LandedCommit]]  # a partial_land's every landed task commit, any status
     already_landed: NotRequired[bool]  # a land_phase whose phase branch is gone with every task done; never escalated
+    base: NotRequired[str]  # a dry-run local epic launch's `--base` (`launch_base`), the branch it would cut from
 
 
 class LandSink(Protocol):

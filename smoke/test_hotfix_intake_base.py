@@ -5,9 +5,11 @@ The team cartridge routes by kind: `landing_areas.base_by_kind: {hotfix: main}`,
 
 Each intake goes the way the chair takes it, through the installed `cox`, offline (the harness's scripted runner):
 `cox route launch decompose` writes the initiative's rows and `cox route export` its file, which carries the intake's
-`kind`; then `cox route launch epic` with no `--base`, as the chair's `launch_epic` runs it. Its dry run names the base
-the epic cuts from. A real run cuts the initiative branch and starts its landing record, whose parent is the branch the
-initiative's pull request targets. The record is read once the run has exited; the run's tasks are not the point here.
+`kind`; then `cox route launch epic` with no `--base`. Its dry run names the base the epic cuts from. A dry-run tick of
+`cox chair run` names the `--base` the chair's own launch would pass, from the cartridge's map it reads itself: `main`
+for the hotfix, none for the other, which then cuts from the default. A real run cuts the initiative branch and starts
+its landing record, whose parent is the branch the initiative's pull request targets. The record is read once the run has
+exited; the run's tasks are not the point here.
 """
 
 from __future__ import annotations
@@ -77,12 +79,14 @@ def _planned_base(sandbox, name: str) -> str | None:
     return argv[argv.index("--base") + 1] if "--base" in argv else None
 
 
-def _chair_target(sandbox, name: str) -> str | None:
-    """The branch the chair's own resolver gives `name` for its carry and land: its queue row's `kind` against the cartridge's map."""
-    return sandbox.python_json(
-        "import json; from pathlib import Path; from agent_tools import chair_exec; "
-        f"ws = Path({str(sandbox.workspace)!r}); "
-        f"print(json.dumps(chair_exec._target_branch_edge(ws / 'runs', ws, None, {name!r}, {LANDING['base_by_kind']!r})))")
+def _chair_would(sandbox) -> list[str]:
+    """The items of the `would:` segment a dry-run tick of the installed chair prints: `launch_epic:<name>@<base>` when its
+    launch argv would carry `--base <base>`. The base is the chair's own resolver's, fed the cartridge's map by `cox chair`."""
+    done = sandbox.cox("chair", "run", "--once", "--dry-run", timeout=180)
+    lines = [line for line in done.stdout.splitlines() if " | " in line]
+    assert done.returncode == 0 and lines, done.stdout + done.stderr
+    part = next((p for p in lines[-1].split(" | ") if p.startswith("would:")), "would:")
+    return [w.strip() for w in part.removeprefix("would:").split(",") if w.strip()]
 
 
 def _wait_exit(pid: int) -> bool:
@@ -128,8 +132,8 @@ def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_
     assert _planned_base(sandbox, "plain") == "origin/develop"
 
     # The chair's resolver feeds its launch `--base`, its carry onto the base and its land; it must agree with `route launch epic`.
-    assert _chair_target(sandbox, "hot") == "main"
-    assert _chair_target(sandbox, "plain") is None
+    would = _chair_would(sandbox)
+    assert "launch_epic:hot@main" in would and "launch_epic:plain" in would, would
 
     hot = _landing_record(launchable, "hot")
     assert (hot["branch"], hot["parent"]) == ("fix/hot", "main"), hot
