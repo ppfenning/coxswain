@@ -46,7 +46,7 @@ variable whose name holds TOKEN, SECRET, PASSWORD, PASSWD or KEY (`secret_values
 every URL in the text. That is a floor, not a guarantee, so the bucket must be private to the fleet and reached with
 credentials scoped to it. An item whose bytes the scrub changed carries `scrubbed: true` in `artifacts_json`, so a
 reader knows the stored copy is not the bytes the step saw. A failed check's row keeps the end of its output for the
-task's next build (`store_steps._tail`), and that tail is scrubbed the same way on every save, with or without a root
+task's next build (`store_steps.check_tail`), and that tail is scrubbed the same way on every save, with or without a root
 and whether or not the uploads succeed (`scrub_tails`, with the root's secrets or the environment's: `tail_secrets`).
 
 **The patch is never scrubbed** (`UNSCRUBBED`, `text/x-diff`). It is repo content on its way into git, so the stored
@@ -322,7 +322,7 @@ def attach(row: StepRow, entries: Sequence[JsonObject]) -> StepRow:
 
 
 def scrub_tails(row: StepRow, secrets: Sequence[str]) -> StepRow:
-    """Pure. `row` with `scrub` run over each check's `output_tail` (`store_steps._tail`), the piece of a check's
+    """Pure. `row` with `scrub` run over each check's `output_tail` (`store_steps.check_tail`), the piece of a check's
     output a `checks` row keeps for the task's next build, so the store and the prompt never hold what an uploaded log
     would not. A row with no tail is returned as it is."""
     checks = _rows(row["result_json"].get("checks"))

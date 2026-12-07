@@ -511,6 +511,39 @@ def dash_build_row(dev_install: bool, dash_present: bool, toolchain_found: bool)
     )
 
 
+_WORKER_UNIT = "worker unit"
+
+
+def this_host_inputs(rows: list[dict], hostname: str) -> tuple[bool, int]:
+    """(active, capacity) of this machine's hosts row; (False, 0) when none, a null or non-numeric capacity is 0.
+    A row matches by its exact name first, else by name ignoring case and any domain (`host-a` and `host-a.local`).
+    Two or more such rows with none exact are ambiguous, so no row decides and the result is (False, 0)."""
+    short = hostname.split(".")[0].lower()
+    named = [r for r in rows if str(r.get("name")).split(".")[0].lower() == short]
+    exact = [r for r in named if str(r.get("name")) == hostname]
+    mine = exact[0] if exact else (named[0] if len(named) == 1 else None)
+    if mine is None:
+        return False, 0
+    try:
+        capacity = int(mine["capacity"]) if mine.get("capacity") is not None else 0
+    except (TypeError, ValueError):
+        capacity = 0
+    return mine.get("state") == "active", capacity
+
+
+def worker_unit_row(hosts_row_active: bool, capacity: int, unit_present: bool) -> dict:
+    """Warns only for an active hosts row with capacity and no worker unit; `ok` stays True so `exit_code` ignores it."""
+    if not hosts_row_active or capacity <= 0:
+        return {"check": _WORKER_UNIT, "ok": True, "detail": "no active hosts row with capacity"}
+    if unit_present:
+        return {"check": _WORKER_UNIT, "ok": True, "detail": "worker unit installed"}
+    return _home_warn_row(
+        _WORKER_UNIT,
+        "no worker unit is installed, so nothing claims queued phases here after a logout, reboot or crash; "
+        "run cox worker service --install",
+    )
+
+
 _STEWARD = "steward"
 
 
