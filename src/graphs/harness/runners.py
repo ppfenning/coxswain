@@ -188,6 +188,24 @@ def _openai_compatible(
     return _with_workdir(OpenAICompatibleRunner(profile, role_skills=role_skills or {}), workdir, repo)
 
 
+def _antigravity(
+    profile: Mapping[str, Any],
+    *,
+    role_skills: Mapping[str, str] | None,
+    workdir: str | Path | None,
+    repo: str | Path | None,
+) -> Any:
+    from runner.antigravity_runner import AntigravityRunner
+
+    return AntigravityRunner(
+        profile,
+        role_skills=role_skills or {},
+        cwd=workdir,
+        repo_dir=repo,
+        trace_dir=os.environ.get("AGENT_GRAPHS_TRACE_DIR") or None,
+    )
+
+
 def _scripted(
     profile: Mapping[str, Any],
     *,
@@ -207,6 +225,7 @@ _RUNNERS: dict[str, _RunnerFactory] = {
     "claude-code": _claude_code,
     "anthropic": _anthropic,
     "openai-compatible": _openai_compatible,
+    "antigravity_cli_runner": _antigravity,
     "scripted": _scripted,
 }
 
@@ -253,7 +272,7 @@ def build_runner(
     being what the node actually knows.
 
     Which runner is the PROFILE's call (`runner:` names a built-in, claude-code,
-    anthropic, openai-compatible or the offline scripted, or a plugin registered under coxswain.runners; no key means
+    anthropic, openai-compatible, antigravity_cli_runner or the offline scripted, or a plugin registered under coxswain.runners; no key means
     anthropic, and an unregistered name refuses), because the
     vendor axis is the profile's whole job and a CLI flag would be a second copy
     of it. `workdir` and `repo` matter only to a runner whose nodes can read
