@@ -10,6 +10,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from harness.ref_lock_fault import REF_LOCK_TEXT
+
 Run = Callable[[list[str]], tuple[int, str]]
 
 LOCK_NAME = "cox-fetch.lock"
@@ -19,12 +21,17 @@ BACKOFF_BASE_SECONDS = 0.2
 
 def is_ref_lock_failure(out: str) -> bool:
     """True when git's output says it could not lock a ref, the one failure a retry can cure."""
-    return "cannot lock ref" in out.lower()
+    return REF_LOCK_TEXT in out.lower()
 
 
 def backoff_seconds(retry: int) -> float:
     """The wait before retry number `retry` (1 is the first): 0.2, 0.4, 0.8 seconds, doubling."""
     return BACKOFF_BASE_SECONDS * 2 ** (max(retry, 1) - 1)
+
+
+def next_wait(code: int, out: str, retry: int) -> float | None:
+    """Seconds to wait before retry number `retry` after a fetch that gave `code` and `out`; None when it is not to be retried."""
+    return backoff_seconds(retry) if code != 0 and is_ref_lock_failure(out) and retry <= RETRIES else None
 
 
 def git_dir_of(repo: str, run: Run) -> Path | None:
@@ -56,9 +63,9 @@ def fetch_origin(repo: str, run: Run, sleep: Callable[[float], None] = time.slee
     A ref-lock failure is retried up to RETRIES times with a growing wait, the lock released while waiting;
     the last result is returned unchanged once the retries are spent. Any other failure returns at once."""
     code, out = fetch_once(repo, run)
-    for retry in range(1, RETRIES + 1):
-        if code == 0 or not is_ref_lock_failure(out):
-            break
-        sleep(backoff_seconds(retry))
+    retry = 1
+    while (wait := next_wait(code, out, retry)) is not None:
+        sleep(wait)
         code, out = fetch_once(repo, run)
+        retry += 1
     return code, out
