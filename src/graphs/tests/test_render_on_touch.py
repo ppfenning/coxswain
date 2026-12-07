@@ -100,6 +100,7 @@ NEW_HELP = "usage stats and cost for one run, as the clone's parser words it"
 RENDER_COMMAND = (
     'PYTHONPATH="$PWD/src/tools:$PWD/src/graphs:$PWD/src/cartridges:$PWD" uv run --frozen python -m devtools commands render'
 )
+GATE_TEST = "tests/devtools/test_commands_render.py::test_the_committed_readme_commands_block_is_what_render_produces"
 
 
 def test_the_real_render_command_rewrites_a_stale_readme_block_in_a_linked_clone(tmp_path: Path):
@@ -128,3 +129,8 @@ def test_the_real_render_command_rewrites_a_stale_readme_block_in_a_linked_clone
     assert rows[0]["passed"] is True, rows[0]
     # The new text exists only in the clone's parser, so the table came from the clone and not from REPO_ROOT's install.
     assert readme.read_text(encoding="utf-8") == committed.replace(OLD_HELP, NEW_HELP, 1)
+    gate = subprocess.run(
+        ["uv", "run", "--frozen", "python", "-m", "pytest", "-q", GATE_TEST],
+        cwd=clone, env=env, capture_output=True, text=True,
+    )
+    assert gate.returncode == 0, gate.stdout[-2000:]
