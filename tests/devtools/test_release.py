@@ -118,6 +118,8 @@ def _fake_git_run(dirty=(), fail=None, off_branch=(), gh_conclusion="success", c
                                      "url": "https://x/1", "event": "push", "headBranch": tag}]))
         if argv[0] == "gh" and argv[1] == "release" and argv[2] == "view":
             return (1, "release not found")
+        if argv[:3] == ["gh", "pr", "checks"] and "--json" in argv:
+            return (0, json.dumps([{"name": "build", "state": "SUCCESS", "bucket": "pass"}]))
         if argv[0] == "gh":
             return (0, "")
         if fail and argv[2] == fail[0] and argv[3] == fail[1]:
@@ -802,13 +804,14 @@ def _wait_checks_run(answers):
 
 def test_release_execute_wait_checks_polls_until_green(tmp_path, capsys):
     unprotected = [(1, ""), (1, "gh: Branch not protected (HTTP 404)")]
-    calls, run = _wait_checks_run(iter([(1, f"no checks reported on the 'release/{V1}' branch")] * 2 + [(0, "")] + unprotected))
+    listing = (0, json.dumps([{"name": "build", "state": "SUCCESS", "bucket": "pass"}]))
+    calls, run = _wait_checks_run(iter([(1, f"no checks reported on the 'release/{V1}' branch")] * 2 + [(0, "")] + unprotected + [listing]))
     slept = []
     rc = cli._release_execute([{"kind": "wait_checks", "component": "coxswain"}], V1, str(tmp_path), {}, str(tmp_path),
                               run, {"components": {}}, str(tmp_path / "manifest.toml"), sleep=slept.append, now=lambda: 0.0)
     assert rc == 0
     symbolic_ref = ["git", "-C", str(tmp_path), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]
-    assert calls == [release.pr_checks_argv()] * 3 + [symbolic_ref, release.required_checks_argv("main")]
+    assert calls == [release.pr_checks_argv()] * 3 + [symbolic_ref, release.required_checks_argv("main"), release.pr_checks_json_argv()]
     assert slept == [15, 15]
     assert "wait_checks coxswain: green" in capsys.readouterr().out
 

@@ -32,6 +32,8 @@ def _execute(tmp_path, steps, rehearsed=None):
             return 0, "0\t0\n"
         if argv[:1] == ["git"] and argv[3] == "symbolic-ref":
             return 1, ""
+        if argv[:3] == ["gh", "pr", "checks"] and "--json" in argv:
+            return 0, '[{"name": "build", "state": "SUCCESS", "bucket": "pass"}]'
         if argv[:3] == ["gh", "pr", "checks"]:
             return 0, "build\tpass\t1s\thttps://example.test/1\n"
         return 0, ""

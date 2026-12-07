@@ -69,10 +69,21 @@ def test_required_check_that_never_appears_fails_with_name_and_timeout():
     assert detail.startswith(f"{BRANCH}: ") and "build" in detail and "180s" in detail
 
 
-def test_unprotected_branch_merges_without_polling_checks():
-    ok, _, calls, sleeps = _merge_back(UNPROTECTED, [_reported()], Clock())
-    assert ok and sleeps == [] and _merged(calls)
-    assert release.pr_checks_json_argv(BRANCH) not in calls
+def test_unprotected_branch_with_a_pending_check_waits_and_merges_after_all_pass():
+    ok, _, calls, sleeps = _merge_back(UNPROTECTED, [_reported(("lint", "pending")), _reported(("lint", "pass"))], Clock())
+    assert ok and sleeps == [15] and _merged(calls)
+    merge_at = next(i for i, argv in enumerate(calls) if argv[:3] == ["gh", "pr", "merge"])
+    assert calls[:merge_at].count(release.pr_checks_json_argv(BRANCH)) == 2
+
+
+def test_unprotected_branch_with_a_failed_check_does_not_merge():
+    ok, detail, calls, sleeps = _merge_back(UNPROTECTED, [_reported(("lint", "pass"), ("docs", "fail"))], Clock())
+    assert not ok and "docs" in detail and sleeps == [] and not _merged(calls)
+
+
+def test_unprotected_branch_with_no_check_reported_fails_after_the_bound():
+    ok, detail, calls, sleeps = _merge_back(UNPROTECTED, [_reported()], Clock())
+    assert not ok and "180s" in detail and sum(sleeps) == 180 and not _merged(calls)
 
 
 def test_required_check_pending_then_green_waits_and_merges():
@@ -85,12 +96,13 @@ def test_failed_required_check_does_not_merge():
     assert not ok and "build" in detail and sleeps == [] and not _merged(calls)
 
 
-def test_unreadable_protection_prints_one_line_and_returns_green(capsys):
-    calls, run = _stub((1, "gh: HTTP 500"), [_reported()])
+def test_unreadable_protection_polls_the_listing_and_prints_one_line(capsys):
+    pending, passed = _reported(("lint", "pending")), _reported(("lint", "pass"))
+    calls, run = _stub((1, "gh: HTTP 500"), [pending, pending, passed])
     clock = Clock()
     assert cli._await_required("main", None, "/d", run, clock.sleep, clock.now) == (True, "green")
-    assert len(capsys.readouterr().out.strip().splitlines()) == 1
-    assert calls == [release.required_checks_argv("main")]
+    assert clock.sleeps == [15, 15] and len(capsys.readouterr().out.strip().splitlines()) == 1
+    assert calls == [release.required_checks_argv("main")] + [release.pr_checks_json_argv()] * 3
 
 
 def test_missing_prints_one_waiting_line_and_head_none_polls_current_branch(capsys):

@@ -34,6 +34,7 @@ from devtools import (
     release_check_notes,
     release_check_pages,
     release_check_readmes,
+    release_checks_settled,
     release_clean,
     release_migrations,
     release_notes_blanks,
@@ -107,28 +108,23 @@ def _await_required(base: str, branch: str | None, directory: str, run, sleep, n
                     timeout_s: float = 180.0) -> tuple[bool, str]:
     """Waits for every check `base`'s branch protection requires on `branch`'s pull request (None: the checkout's own).
     Pending waits without bound; a required check that never reports fails after `timeout_s`.
-    An unprotected or unreadable protection answer means no required checks: the caller merges as before."""
+    With no required names known (unprotected, unreadable or empty) it waits for every reported check to conclude."""
     started, waiting = now(), False
     rc, out = run(release.required_checks_argv(base), directory)
-    unprotected = rc != 0 and ("not protected" in out.lower() or "404" in out)
     required = None if rc != 0 else release_required_checks.required_names(out)
-    if unprotected or required == []:
-        return True, "green"
-    if required is None:
-        print(f"required checks of {base} could not be read, merging on the passing checks alone")
-        return True, "green"
     while True:
         _, reported = run(release.pr_checks_json_argv(branch or None), directory)
-        verdict = release_required_checks.judge(required, reported)
+        verdict = (release_required_checks.judge(required, reported) if required
+                   else release_checks_settled.judge_settled(reported))
         if verdict.kind == "green":
             return True, "green"
         if verdict.kind == "failed":
             return False, f"required checks failed: {', '.join(verdict.names)}"
-        if verdict.kind == "missing":
-            if now() - started >= timeout_s:
-                return False, release_required_checks.render_missing(verdict.names, timeout_s)
-            if not waiting:
-                print(f"required check not reported yet, waiting up to {timeout_s:.0f}s: {', '.join(verdict.names)}")
+        if verdict.kind == "missing" and now() - started >= timeout_s:
+            return False, release_required_checks.render_missing(verdict.names or ("any check",), timeout_s)
+        if not waiting and (verdict.kind == "missing" or not required):
+            label = "required check not reported yet" if required else "checks not all concluded yet"
+            print(": ".join(filter(None, (f"{label}, waiting up to {timeout_s:.0f}s", ", ".join(verdict.names)))))
             waiting = True
         sleep(15)
 

@@ -32,6 +32,8 @@ class Origin:
             return (1, "release not found") if body is None else (0, body if "--json" in argv else "title\n")
         if argv[:3] == ["gh", "pr", "list"]:
             return 0, self.refs.get("open-prs", "[]")
+        if argv[:3] == ["gh", "pr", "checks"] and "--json" in argv:
+            return 0, '[{"name": "build", "state": "SUCCESS", "bucket": "pass"}]'
         if argv[:3] == ["gh", "pr", "checks"]:
             return self.checks.pop(0) if len(self.checks) > 1 else self.checks[0]
         if argv[:2] == ["gh", "api"]:

@@ -35,6 +35,8 @@ def _execute(umbrella, steps):
             return 0, "0\t0\n"
         if argv[:1] == ["git"] and argv[3] == "symbolic-ref":
             return 1, ""
+        if argv[:3] == ["gh", "pr", "checks"] and "--json" in argv:
+            return 0, '[{"name": "build", "state": "SUCCESS", "bucket": "pass"}]'
         return 0, ""
 
     rc = cli._release_execute(steps, _VERSION, str(umbrella), {}, str(umbrella), run, _MANIFEST,
