@@ -10,11 +10,18 @@ adding `notes/<task>.txt`. The cases share it two to a test, since each run of t
   chair reopens, and whose new episode is reviewed afresh and quarantined in its first round for missing the goal;
 - reviewers that always revise, stopped after round 3 with the revision budget spent;
 - the initiative review's row reopened by the chair beside a ready fix phase row, which it leaves `waiting` and
-  releases to `ready` once the fix row is finished (on `test_initiative_review.py`'s machine).
+  releases to `ready` once the fix row is finished (on `test_initiative_review.py`'s machine);
+- the review args a lane builds (`phase_lane.rulings_for`, `review_args`) from a stored initiative round and work files
+  read back by `workstore`, with no worker: the rulings reach a revise phase's review and the initiative review's;
+- the prompts the lane's own `_review` gives a revise phase and the initiative review over a real store: the initiative
+  round's ordered edits and a task's operator ruling reach the first, the ruling alone the second.
 """
 
 from __future__ import annotations
 
+import pytest
+
+from core import workstore
 from graphs._spec import GraphSpec
 from graphs.delivery import phase_review, prior_rulings
 from harness import initiative_review, phase_lane, phase_pick, review_loop, store_phases
@@ -320,6 +327,36 @@ def _review_prompt(sandbox, repo, tmp_path, initiative: str, phase: str, kind: s
         conn.close()
 
 
+EDIT = "drop the merge-stage refund"
+P1_RULING = "Operator ruling: t1 keeps its own fixture."
+
+
+@pytest.fixture
+def stored(store_url, tmp_path):
+    """A real store holding initiative round 1 (phase '') that orders `EDIT`, and the work files of `ship` read back:
+    t1 of p1 and rev-1 of revise-1, each with an operator ruling in its note. Yields (conn, the initiative's items)."""
+    conn = open_store(store_url, AT)
+    try:
+        row = {"op": "insert", "initiative": "ship", "phase": initiative_review.QUEUE_PHASE, "kind": initiative_review.KIND,
+               "repo": "~/src/app", "base_ref": "init/ship", "requires": ["repo:app"], "band": 1, "seq": 2}
+        store_phases.apply_changes(conn, [row], "chair-loop")
+        claim = store_phases.claim_next(conn, "w1", ["repo:app"], 1)
+        assert claim is not None
+        revision = review_loop.revision_task(1, {"phase": "", "goal": "g", "reason": EDIT})
+        decided = round_row(initiative="ship", phase="", round_=1, verdict="revise", reason="refund", head_sha="b",
+                            run_id="r1", worker="w1", claim_epoch=claim.epoch, revision=revision)
+        assert store_phases.put_steps_fenced(conn, [], "w1", claim.epoch, [decided], claimed=initiative_review.QUEUE_PHASE)
+        root = tmp_path / "work" / "ship"
+        for phase, task, note in (("p1", "t1", P1_RULING), ("revise-1", "rev-1", RULING)):
+            fields = {"id": task, "phase": phase, "state": "ready", "title": f"Task {task}"}
+            path = root / phase / f"{task}.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(plan.work_item_text(fields, f"Build {task}.\n\n{note}"), encoding="utf-8")
+        yield conn, workstore.read_initiative(root)["items"]
+    finally:
+        conn.close()
+
+
 def test_a_revise_phase_s_review_and_the_initiative_review_are_given_the_operator_s_ruling(sandbox, repo, tmp_path):
     """Round 7 of the initiative review ordered two edits and a task note carries an operator ruling. The revise
     phase's review prompt carries both and the overrule rule. The initiative review's carries the ruling, and round
@@ -342,3 +379,33 @@ def test_a_revise_phase_s_review_and_the_initiative_review_are_given_the_operato
                            initiative_review.KIND, 8, {"t1": {**task, "kind": "task", "phase": "p1"}})
     assert RULING in whole and prior_rulings.OVERRULE_RULE in whole
     assert whole.count(ordered) == 1, "the initiative's own rounds arrive as `previous` only"
+
+
+def _args(claim, block):
+    return phase_lane.review_args("ship.r-1", "2026-11-21", {}, claim, 1, "g", [], "d", {}, (), block)
+
+
+def test_a_revise_lane_s_review_args_carry_the_stored_initiative_round_and_the_revise_item_s_operator_ruling(stored):
+    conn, items = stored
+    # `_run` gives a lane the tasks of its own phase (`items`: rev-1 only) and every task of the initiative
+    # (`initiative_items`: t1 too), and `_review` reads the rulings from the latter, so t1's note reaches the review.
+    assert [str(t["id"]) for t in phase_lane.phase_tasks(items, "revise-1")] == ["rev-1"]
+    held = {str(t["id"]): t for t in phase_lane.initiative_tasks(items)}
+    claim = phase_lane.LaneClaim("ship", "revise-1", "w1", 1)
+    args = _args(claim, phase_lane.rulings_for(conn, claim, held))
+    assert f"round 1 ordered: {EDIT}" in args["rulings"]
+    assert {RULING, P1_RULING} <= set(args["rulings"].splitlines()) and "scope" not in args
+    p1 = phase_lane.LaneClaim("ship", "p1", "w1", 1)  # an ordinary phase reads nothing
+    p1_held = {str(t["id"]): t for t in phase_lane.phase_tasks(items, "p1")}
+    assert phase_lane.rulings_for(conn, p1, p1_held) == "" and "rulings" not in _args(p1, "")
+
+
+def test_the_initiative_review_s_args_carry_the_stored_operator_rulings_and_no_round_line(stored):
+    conn, items = stored
+    # `_run_initiative` gives the lane every task that has a phase and is not dropped.
+    held = {str(t["id"]): t for t in phase_lane.initiative_tasks(items)}
+    claim = phase_lane.LaneClaim("ship", initiative_review.QUEUE_PHASE, "w1", 1)
+    args = _args(claim, phase_lane.rulings_for(conn, claim, held))
+    assert args["scope"] == "initiative"
+    assert {RULING, P1_RULING} <= set(args["rulings"].splitlines())
+    assert "ordered:" not in args["rulings"]
