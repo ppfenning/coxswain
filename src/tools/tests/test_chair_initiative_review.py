@@ -155,3 +155,15 @@ def test_only_the_current_episode_s_revise_asks_for_a_revision():
     closed = {"ship": [*_rounds("revise")["ship"], {"round": 2, "verdict": review_loop.REOPENED, "reason": "",
                                                     "head_sha": "", "revision_json": {}, "cost_usd": 0.0}]}
     assert _changes([_record("p1", "p2")], stored=stored, rounds=closed) == []
+
+
+def test_a_retired_record_gets_no_triage_revision_or_review_row():
+    revision = ir.revision_task("ship", 1, {"phase": ir.QUEUE_PHASE, "reason": "dedupe",
+                                            "review": {"findings": [{"file": "lib/copy.py", "detail": "delete it"}]}})
+    cases = [(_review("finished", "quarantined"), _rounds("quarantine")),
+             (_review("finished", "revised"), _rounds("revise", revision=revision))]
+    for review, rounds in cases:
+        stored = [*PHASES, review]
+        assert len(_changes([_record("p1", "p2", state="building")], stored=stored, rounds=rounds)) == 1
+        assert _changes([_record("p1", "p2", state="retired")], stored=stored, rounds=rounds) == []
+    assert _changes([_record("p1", "p2", state="retired")]) == []

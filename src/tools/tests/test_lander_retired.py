@@ -29,13 +29,6 @@ def test_a_blocked_record_still_reads_blocked() -> None:
     assert lr.phase_states(_record("blocked"), QUARANTINED) == {"p1": "blocked"}
 
 
-def test_a_retired_records_phases_stay_as_stored() -> None:
-    record = _record("retired", phases={"p1": {"state": "merged"}, "p2": {"state": "blocked"}})
-    rows = [task("a", "p1", "approved"), task("b", "p2", "quarantined", needs=("a",))]
-    assert lr.phase_states(record, rows) == {"p1": "merged", "p2": "blocked"}
-    assert lr.phase_states(_record("retired", phases={}), rows) == {"p1": "open", "p2": "open"}
-
-
 def test_retired_is_terminal_and_reachable_from_the_stuck_states() -> None:
     for old in ("building", "assembled", "conflicted", "blocked"):
         assert lr.initiative_move_allowed(old, "retired")

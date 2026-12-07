@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NotRequired, TypedDict
+from typing import TypedDict
 
 from agent_tools import lander, lander_ports, lander_release, unit_env, unit_tmpdir
 from core import landing_record as lr
@@ -112,7 +112,7 @@ class _RetiredStatus(TypedDict):
 
 class _Status(TypedDict):
     initiatives: list[_InitiativeStatus]
-    retired: NotRequired[list[_RetiredStatus]]  # a status mapping built before the key existed has none
+    retired: list[_RetiredStatus]
     unreadable: list[_UnreadableStatus]
     queue: list[_QueueStatus]
 
@@ -164,10 +164,9 @@ def status_lines(status: _Status) -> list[str]:
             lines.append(f"  held: {row['held']}")
     if not status["initiatives"]:
         lines.append("no initiative is in flight")
-    retired = status.get("retired", [])
-    if retired:
+    if status["retired"]:
         lines.append("retired:")
-        for entry in retired:
+        for entry in status["retired"]:
             who = f" (by {entry['by']} at {entry['at']})" if entry["by"] or entry["at"] else ""
             lines.append(f"  {entry['initiative']} on {entry['branch']} -> {entry['parent']}: {entry['reason']}{who}")
     for row in status["unreadable"]:
