@@ -427,7 +427,9 @@ cox route cartridges fetch --sha <sha>   # writes it into cartridges_dir
 A fetch you run by hand refuses to write over cartridges a person put there
 or edited. Only a directory that is empty, or still exactly what the last
 fetch left, is replaced without `--replace`. The worker's own fetch before an
-epic launch always passes `--replace`, which is why it overwrites an edit.
+epic launch always passes `--replace`, but it writes only
+`runs/cartridge-snapshots/<sha12>`: an edit there is replaced, and the
+workspace `cartridges/` directory is never touched.
 
 A builder reads the published snapshot, not the cartridges in a worker's own
 workspace checkout. It is easy to believe an edit committed to that checkout
