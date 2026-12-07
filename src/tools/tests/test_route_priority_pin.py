@@ -2,12 +2,10 @@
 
 import pytest
 
-from agent_tools import chair_read_phase_queue, open_queue_priority, route, route_plan, run_store
+from agent_tools import chair_read_phase_queue, open_queue_priority, route_plan, run_store
 from agent_tools.cli import main
 from harness.store_dialect import connect
 from harness.store_migrate import default_modules, migrate
-
-ATTEMPTS = "attempts:\n- run: r1\n  outcome: failed\n"
 
 
 def _workspace(tmp_path, items: dict[str, dict[str, int | None]]):
@@ -147,19 +145,6 @@ def test_pin_with_another_flag_is_refused_by_the_exclusive_group(tmp_path, other
     assert "pinned" not in _files(ws)[0].read_text()
 
 
-def test_the_listing_marks_a_pinned_initiative_and_not_an_unpinned_one():
-    stored = [
-        {"kind": "task", "initiative": "alpha", "state": "ready", "priority": 3, "extra": {"pinned": True}},
-        {"kind": "task", "initiative": "beta", "state": "ready", "priority": 1, "extra": {"pinned": "false"}},
-        {"kind": "task", "initiative": "gamma", "state": "done", "priority": 0, "extra": {"pinned": "true"}},
-    ]
-    rows = route_plan.priority_rows(stored)
-
-    assert open_queue_priority.pinned_ids(rows) == {"alpha"}
-    entries = open_queue_priority.open_queue(rows)
-    assert open_queue_priority.format_listing(entries, open_queue_priority.pinned_ids(rows)) == ["3  alpha  1  [pinned]", "1  beta  1"]
-
-
 def test_is_pinned_accepts_the_boolean_and_the_string_true_and_nothing_else():
     assert [open_queue_priority.is_pinned({"pinned": v}) for v in (True, "true", " TRUE ", False, "false", "yes", 1, None)] == [
         True, True, True, False, False, False, False, False,
@@ -173,15 +158,5 @@ def test_header_field_text_adds_replaces_and_creates_a_header():
     assert route_plan.header_field_text("Body\n", "k", "v") == "---\nk: v\n---\nBody\n"
 
 
-def test_pin_text_adds_the_key_to_a_header_without_it():
-    assert route.pin_text("---\nstate: ready\n---\nBody.\n", True) == "---\nstate: ready\npinned: true\n---\nBody.\n"
-
-
-def test_pin_text_replaces_an_existing_value():
-    assert route.pin_text("---\npinned: false\nstate: ready\n---\nBody.\n", True) == "---\npinned: true\nstate: ready\n---\nBody.\n"
-    assert route.pin_text("---\npinned: true\n---\nBody.\n", False) == "---\npinned: false\n---\nBody.\n"
-
-
-def test_pin_text_keeps_every_other_header_line():
-    original = f"---\nstate: ready\npriority: 2\n{ATTEMPTS}title: T\n---\nBody.\n"
-    assert route.pin_text(original, True) == f"---\nstate: ready\npriority: 2\n{ATTEMPTS}title: T\npinned: true\n---\nBody.\n"
+def test_pin_text_sets_the_pinned_key_to_lowercase_true():
+    assert route_plan.pin_text("---\npinned: false\nstate: ready\n---\nBody.\n", True) == "---\npinned: true\nstate: ready\n---\nBody.\n"

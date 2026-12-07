@@ -6,7 +6,7 @@ for the initiative review (D2), the phase initiatives' landing records and their
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from agent_tools import chair_capacity, open_queue_priority, queue_rows, release_gate, run_store
+from agent_tools import chair_capacity, open_queue_priority, queue_rows, release_gate, route_plan, run_store
 from agent_tools.chair_types import PhaseQueueFacts
 
 
@@ -40,15 +40,11 @@ def initiative_priorities(heads: Sequence[Mapping[str, object]]) -> dict[str, in
     return out
 
 
-def _pinned(row: Mapping[str, object]) -> bool:
-    return open_queue_priority.is_pinned(row.get("extra"))
-
-
 def initiative_pins(heads: Sequence[Mapping[str, object]]) -> list[str]:
-    """Pure. The initiatives with an open task row whose `extra.pinned` is true (the boolean or the string `true`).
-    Any other value is unpinned, and an initiative with no open task row, landed or dropped, holds no pin."""
-    return sorted({str(r.get("initiative")) for r in heads
-                   if r.get("kind") == "task" and r.get("state") in _OPEN and _pinned(r)})
+    """Pure. The initiatives with an open task row whose `extra.pinned` is true (the boolean or the string `true`),
+    open by the same states the `cox route priority` listing uses (`open_queue_priority.pinned_ids`). Any other value is
+    unpinned, and an initiative with no open task row, landed or dropped, holds no pin."""
+    return sorted(open_queue_priority.pinned_ids(route_plan.priority_rows(heads)))
 
 
 def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: Sequence[Mapping[str, object]]) -> PhaseQueueFacts:

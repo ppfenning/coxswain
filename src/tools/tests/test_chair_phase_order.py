@@ -215,7 +215,7 @@ def test_the_read_takes_an_initiative_as_pinned_only_with_an_open_task_row_pinne
     from agent_tools.chair_read_phase_queue import initiative_pins
 
     heads = [{"kind": "task", "initiative": "a", "state": "ready", "extra": {"pinned": True}},
-             {"kind": "task", "initiative": "b", "state": "todo", "extra": {"pinned": "true"}},
+             {"kind": "task", "initiative": "b", "state": "approved", "extra": {"pinned": "true"}},
              {"kind": "task", "initiative": "done", "state": "done", "extra": {"pinned": True}},
              {"kind": "task", "initiative": "done", "state": "done", "extra": {"pinned": "true"}},
              {"kind": "task", "initiative": "no", "state": "ready", "extra": {"pinned": "false"}},
