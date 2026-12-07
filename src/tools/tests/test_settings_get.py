@@ -1,6 +1,6 @@
 from agent_tools import cox_settings
 
-CARTRIDGE = {"policy": {"build_budget_usd_max": 5}}
+CARTRIDGE = {"epic_threshold": 5}
 PROFILE = {"chair": {"stale_days": 3}}
 SECTIONS = ("builds and budgets", "housekeeping", "models and tiers")
 
@@ -20,9 +20,7 @@ def _keys(rows: list[dict]) -> list[tuple[str, str]]:
 
 def test_defaults_follow_the_set_rows_in_each_section():
     by_section = _rows(_grouped())
-    assert _keys(by_section["builds and budgets"]) == [
-        ("cartridge", "policy.build_budget_usd_max"), ("cartridge", "epic_threshold"),
-    ]
+    assert _keys(by_section["builds and budgets"]) == [("cartridge", "epic_threshold")]
     assert _keys(by_section["housekeeping"]) == [
         ("profile", "chair.stale_days"), ("profile", "chair.housekeeping_hours"),
         ("profile", "analytics.snapshot_max_age_s"),
@@ -37,8 +35,7 @@ def test_set_rows_keep_their_source_and_defaults_say_built_in():
     assert by_section["housekeeping"][0]["source_file"] == "profile.yaml"
     defaults = [r for s in SECTIONS for r in by_section[s] if r["source_file"] == "built-in"]
     assert [r["key"] for r in defaults] == [
-        "epic_threshold", "chair.housekeeping_hours", "analytics.snapshot_max_age_s",
-        "policy.review_tier",
+        "chair.housekeeping_hours", "analytics.snapshot_max_age_s", "policy.review_tier",
     ]
 
 
@@ -60,7 +57,7 @@ def test_text_marks_a_default_row_built_in():
     assert "profile:chair.housekeeping_hours = " in text
     line = next(ln for ln in text.splitlines() if "chair.housekeeping_hours" in ln)
     assert "(built-in, local)" in line
-    assert "(cartridge.yaml, tracked)" in next(ln for ln in text.splitlines() if "build_budget_usd_max" in ln)
+    assert "(cartridge.yaml, tracked)" in next(ln for ln in text.splitlines() if "epic_threshold" in ln)
 
 
 def test_with_defaults_does_not_mutate_its_input():

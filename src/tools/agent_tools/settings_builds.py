@@ -6,9 +6,6 @@ environment access, and no default row for a key the cartridge does not carry.
 
 Keys carried, in row order, all cartridge scope, each with where the repo names it:
 
-- `policy.build_budget_usd_max`, the per-run build budget ceiling.
-  `agent_tools/provenance.py:17` lists it in `_FIXED_PATHS` and
-  `agent_tools/settings_model.py:93` registers it under builds and budgets.
 - `epic_threshold`, the size bar above which work becomes an epic.
   `docs/superpowers/specs/2026-09-03-route-layer-design.md:166` reads
   "Size against the cartridge's `epic_threshold`." and
@@ -33,7 +30,6 @@ from agent_tools.settings_model import SettingRow
 SECTION = "builds and budgets"
 
 BUILDS_KEYS: tuple[str, ...] = (
-    "policy.build_budget_usd_max",
     "epic_threshold",
     "landing_areas.checks",
 )

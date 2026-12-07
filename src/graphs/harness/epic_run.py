@@ -635,3 +635,5 @@ def _run_lanes(
         else:
             reason = f"held by {tally.lane.get('binding')}: {tally.lane.get('free')} free slot(s)"
             settle(phase, {"phase": phase, "status": "paused", "parents": sorted(parents[phase]), "reason": reason})
+    # Settling can make calls of its own (the merge and review nodes); no fold follows them.
+    tell_over_guide(ctx.runner, told_over_guide)

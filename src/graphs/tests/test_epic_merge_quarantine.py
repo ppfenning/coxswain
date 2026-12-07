@@ -164,7 +164,6 @@ def _fake_triage(monkeypatch, triaged: list, failures: list) -> None:
 
 
 def test_a_budget_over_the_old_cap_does_not_quarantine_the_row(repo, cart, tmp_path, store_conn):  # noqa: F811
-    cart["policy"]["build_budget_usd_max"] = 3.0
     work = initiative(two_phases=False)
     next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
     result, states = _drive_store(repo, cart, tmp_path, store_conn, work)

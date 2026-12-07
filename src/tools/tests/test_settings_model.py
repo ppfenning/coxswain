@@ -36,9 +36,9 @@ def test_spend_and_pacing():
 
 
 def test_builds_and_budgets():
-    cartridge = {"policy": {"build_budget_usd_max": 2.5}}
+    cartridge = {"epic_threshold": 2.5}
     assert rows(cartridge, {}, TRACKED)["builds and budgets"] == [
-        _row("builds and budgets", "cartridge", "policy.build_budget_usd_max", 2.5, True),
+        _row("builds and budgets", "cartridge", "epic_threshold", 2.5, True),
     ]
 
 

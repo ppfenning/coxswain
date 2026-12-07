@@ -1797,7 +1797,6 @@ def test_a_failing_repo_declared_check_quarantines_naming_it(repo, cart, tmp_pat
 
 
 def test_a_build_budget_under_the_cap_reaches_the_build_call(repo, cart, tmp_path) -> None:
-    cart["policy"]["build_budget_usd_max"] = 3.0
     work = initiative(two_phases=False)
     next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 2.0
     result, runner = drive(repo, cart, tmp_path, work=work)
@@ -1807,7 +1806,6 @@ def test_a_build_budget_under_the_cap_reaches_the_build_call(repo, cart, tmp_pat
 
 
 def test_a_build_budget_over_the_old_cap_is_a_guide_and_is_not_quarantined(repo, cart, tmp_path) -> None:
-    cart["policy"]["build_budget_usd_max"] = 3.0
     work = initiative(two_phases=False)
     next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
     result, runner = drive(repo, cart, tmp_path, work=work)

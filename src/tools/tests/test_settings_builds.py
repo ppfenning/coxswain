@@ -5,7 +5,6 @@ FILE = "cartridge.yaml"
 TRACKED = {FILE: True}
 
 FULL = {
-    "policy": {"build_budget_usd_max": 2.5},
     "epic_threshold": 3,
     "landing_areas": {"checks": ["lint", "tests"]},
 }
@@ -21,7 +20,6 @@ def test_keys_have_no_duplicates():
 
 def test_full_cartridge_yields_exact_rows_in_order():
     assert builds_rows(FULL, FILE, TRACKED) == [
-        _row("policy.build_budget_usd_max", 2.5),
         _row("epic_threshold", 3),
         _row("landing_areas.checks", ["lint", "tests"]),
     ]
