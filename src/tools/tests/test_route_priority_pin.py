@@ -97,6 +97,11 @@ def test_a_pin_set_from_the_cli_is_read_by_the_chair_listed_and_cleared_when_the
     listing = capsys.readouterr().out.splitlines()
     assert listing == ["0  alpha  1  [pinned]", "9  beta  1"]
 
+    for state in ("in_progress", "todo"):  # a running phase, or one not yet ready, keeps the pin
+        for row in _stored(ws).values():
+            assert run_store.upsert_row(ws / "runs", {**row, "state": state})
+        assert chair_read_phase_queue.initiative_pins(run_store.read_queue(ws / "runs")) == ["alpha"]
+
     for row in _stored(ws).values():
         assert run_store.upsert_row(ws / "runs", {**row, "state": "done"})
     assert chair_read_phase_queue.initiative_pins(run_store.read_queue(ws / "runs")) == []

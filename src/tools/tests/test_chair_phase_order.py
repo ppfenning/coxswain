@@ -215,7 +215,7 @@ def test_the_read_takes_an_initiative_as_pinned_only_with_an_open_task_row_pinne
     from agent_tools.chair_read_phase_queue import initiative_pins
 
     heads = [{"kind": "task", "initiative": "a", "state": "ready", "extra": {"pinned": True}},
-             {"kind": "task", "initiative": "b", "state": "approved", "extra": {"pinned": "true"}},
+             {"kind": "task", "initiative": "b", "state": "todo", "extra": {"pinned": "true"}},
              {"kind": "task", "initiative": "done", "state": "done", "extra": {"pinned": True}},
              {"kind": "task", "initiative": "done", "state": "done", "extra": {"pinned": "true"}},
              {"kind": "task", "initiative": "no", "state": "ready", "extra": {"pinned": "false"}},
@@ -225,6 +225,25 @@ def test_the_read_takes_an_initiative_as_pinned_only_with_an_open_task_row_pinne
              {"kind": "task", "initiative": "bare", "state": "ready"},
              {"kind": "initiative", "initiative": "own", "state": "ready", "extra": {"pinned": True}}]
     assert initiative_pins(heads) == ["a", "b"]
+
+
+def test_a_pin_holds_on_todo_and_in_progress_rows_and_not_on_approved_or_quarantined():
+    from agent_tools.chair_read_phase_queue import initiative_pins
+
+    states = ("todo", "in_progress", "ready", "approved", "quarantined", "done")
+    heads = [{"kind": "task", "initiative": f"i-{s}", "state": s, "extra": {"pinned": True}} for s in states]
+    assert initiative_pins(heads) == ["i-in_progress", "i-ready", "i-todo"]
+    running_then_next = [{"kind": "task", "initiative": "mix", "state": "in_progress", "extra": {"pinned": True}},
+                         {"kind": "task", "initiative": "mix", "state": "todo", "extra": {"pinned": True}}]
+    assert initiative_pins(running_then_next) == ["mix"]
+
+
+def test_pin_and_priority_agree_on_which_task_states_are_open():
+    from agent_tools.chair_read_phase_queue import initiative_pins, initiative_priorities
+
+    states = ("todo", "in_progress", "ready", "approved", "quarantined", "done", "dropped")
+    heads = [{"kind": "task", "initiative": f"i-{s}", "state": s, "priority": 3, "extra": {"pinned": True}} for s in states]
+    assert set(initiative_pins(heads)) == set(initiative_priorities(heads))
 
 
 # -- one order pass over every claimable row: no two share a (band, seq) ---------------------------------------------

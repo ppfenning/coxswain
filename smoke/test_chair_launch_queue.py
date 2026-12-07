@@ -124,6 +124,21 @@ def test_an_initiative_pinned_with_the_cli_is_queued_at_band_minus_1_ahead_of_a_
     assert sandbox.python_json(CLAIM.format(url=sandbox.store_url)) == ["d", "b"]
 
 
+def test_unpinning_with_the_cli_puts_the_initiative_back_in_band_1_behind_the_hotfix(launchable):
+    sandbox = launchable.sandbox
+    _cartridge(launchable, lane_model="phase", lane_prereqs=False)
+    _queue(_profile(sandbox), "launch")
+    _file_phase_initiative(sandbox, "b", kind="hotfix")
+    _file_phase_initiative(sandbox, "d")
+    for flag in ("--pin", "--unpin"):
+        changed = sandbox.cox("route", "priority", "d", flag)
+        assert changed.returncode == 0, changed.stdout + changed.stderr
+        _launch_pass(sandbox)
+        rows = _queued_rows(sandbox.store_url)
+        want = [("d", -1), ("b", 0)] if flag == "--pin" else [("b", 0), ("d", 1)]
+        assert [(r[0], r[1]) for r in rows] == want, json.dumps(rows, default=str)
+
+
 # -- the last lane ---------------------------------------------------------------------------------------------------
 
 DECOMPOSE_SKILLS = {**plan.SMOKE_SKILLS, "decompose": "smoke-skills:decompose", "review_adversary": "smoke-skills:review-adversary"}
