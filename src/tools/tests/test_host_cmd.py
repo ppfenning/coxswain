@@ -145,6 +145,7 @@ def test_a_gather_that_cannot_run_is_null_and_never_raises():
 
     result = host_cmd.beat_versions(run, "0.20.0", "/h", None)
     host_facts = result.pop("host_facts")
+    capacity = result.pop("capacity")
     load = result.pop(LOAD_KEY)
     host_load = result.pop("host_load")
     assert result == {
@@ -157,6 +158,8 @@ def test_a_gather_that_cannot_run_is_null_and_never_raises():
     assert isinstance(host_facts["os"], str) and host_facts["os"]
     assert isinstance(host_facts["cpu_count"], int)
     assert isinstance(host_facts["mem_total_gb"], float)
+    assert set(capacity) == {"cores", "free_mem_mb", "load_avg", "lanes_busy", "lanes_free"}
+    assert capacity["lanes_busy"] is None and capacity["lanes_free"] is None
     assert set(load) == {"cpu", "mem", "load_1m", "cores"}
 
 
@@ -273,6 +276,7 @@ def test_the_beat_reads_login_from_claude_auth_status_json():
 
     result = host_cmd.beat_versions(run, None, "/h", "/c", "/srv/ws", ["/h", "/c", "/t"])
     result.pop("host_facts")
+    result.pop("capacity")
     result.pop(LOAD_KEY)
     result.pop("host_load")
     assert result == {

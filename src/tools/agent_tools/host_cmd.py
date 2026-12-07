@@ -10,11 +10,13 @@ import datetime
 import json
 import os
 import platform
+import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from agent_tools import run_store
 from agent_tools.cartridge_snapshot import read_snapshot_record
 from agent_tools.checkout_env import (
     CHECKOUT_ENV_KEY,
@@ -25,6 +27,7 @@ from agent_tools.checkout_env import (
     sync_instruction,
 )
 from agent_tools.git_ref_health import scan_repo_refs
+from agent_tools.host_capacity import CAPACITY_KEY, capacity_record
 from agent_tools.host_load import LOAD_KEY, load_report
 from agent_tools.lane_hosts import LaneHost
 from agent_tools.remote_argv import ssh_argv
@@ -480,12 +483,44 @@ def _checkout_env(run: Run, repo: str) -> tuple[str, CheckoutEnvEntry]:
     return Path(repo).name, {"lock_hash": lock_hash, "synced_hash": synced_hash}
 
 
+def _lane_counts(runs_dir: str | Path | None) -> tuple[int | None, int | None]:
+    """Edge. (lanes busy, lanes configured) for this machine: the live lanes it runs and its hosts-table row's capacity.
+    Both are None with no runs_dir; configured is also None with no row under this machine's hostname."""
+    if not runs_dir:
+        return None, None
+    local = socket.gethostname()
+    names = (local, local.split(".")[0])
+    now = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lanes = run_store.live_lanes(Path(runs_dir), now)
+    row = next((r for r in run_store.hosts(Path(runs_dir)) if r.get("name") in names), None)
+    capacity = row.get("capacity") if row is not None else None
+    return (
+        sum(1 for lane in lanes if lane.host in (None, *names)),
+        capacity if isinstance(capacity, int) and not isinstance(capacity, bool) else None,
+    )
+
+
+def _capacity(runs_dir: str | Path | None, facts: Mapping[str, object]) -> dict:
+    """Edge. The beat's capacity record. A reading this machine cannot take is None: no cpu count, no /proc/meminfo, no getloadavg."""
+    _, available_kb = _meminfo_kb()
+    try:
+        load_avg: float | None = round(os.getloadavg()[0], 2)
+    except (OSError, AttributeError):
+        load_avg = None
+    cores = facts.get("cpu_count")
+    busy, configured = _lane_counts(runs_dir)
+    return capacity_record(
+        cores if isinstance(cores, int) and cores > 0 else None,
+        round(available_kb / 1024, 1) if available_kb else None, load_avg, busy, configured,
+    )
+
+
 def beat_versions(
     run: Run, package_version: str | None, harness_dir: str | None, cartridges_dir: str | None,
     workspace_dir: str | None = None, repos: Sequence[str] = (),
     runs_dir: str | Path | None = None,
 ) -> dict:
-    """This machine's versions, plus its workspace_dir, checkout paths, host facts, live host load, load record, per-checkout branch
+    """This machine's versions, plus its workspace_dir, checkout paths, host facts, capacity record, live host load, load record, per-checkout branch
     and commits-behind-main, per-checkout lock and synced hashes, per-checkout corrupt ref paths, and the cartridge snapshot last
     last built with: the sha its marker names beside the sha of that snapshot directory's files. `cox --version` text if it answers, else the package version."""
     def tag(directory: str | None) -> str | None:
@@ -495,9 +530,10 @@ def beat_versions(
         _out(run, ["cox", "--version"]) or package_version, tag(harness_dir), tag(cartridges_dir),
         _out(run, ["claude", "--version"]), _logged_in(run),
     )
+    facts = _host_facts()
     return {
         **versions, "workspace_dir": workspace_dir, "repos": list(repos),
-        "host_facts": _host_facts(), "host_load": _host_load(), LOAD_KEY: _load_record(), "checkouts": _checkouts(run, repos),
+        "host_facts": facts, CAPACITY_KEY: _capacity(runs_dir, facts), "host_load": _host_load(), LOAD_KEY: _load_record(), "checkouts": _checkouts(run, repos),
         CHECKOUT_ENV_KEY: dict(_checkout_env(run, repo) for repo in repos),
         "ref_faults": _ref_faults(repos),
         "cartridge_snapshot": (
