@@ -13,6 +13,7 @@ from typing import TypedDict, cast
 
 from core import workstore
 from core.jsontypes import is_dict, is_mapping
+from core.landing_record import INTEGRATE_PHASE
 from graphs.delivery.budget_estimate import estimate_budget
 from graphs.delivery.lifecycle_propose import DEFAULT_FIX_ATTEMPTS
 from harness import pool_edge, warm_pool
@@ -643,9 +644,11 @@ def refix_task(
             routes.append("style_pass")
             continue
         # A fix that landed on the parent since the phase was claimed must reach the retry, or it fails the same check again.
+        # Not the integrate phase: its rectify task is what resolves the conflict with the parent, so a take-forward here
+        # conflicts again, finds that same task open and holds it on itself, and it is never retried.
         with ctx.items_lock:
             rows = [cast(EpicItem, {**as_mapping(row), "id": ident}) for ident, row in by_id.items()]
-        forward = take_parent_forward_at_claim(ctx, rows)
+        forward = None if phase == INTEGRATE_PHASE else take_parent_forward_at_claim(ctx, rows)
         merge = None if forward else refresh_for_retry(ctx, phase, locked_merges(ctx, by_id.values(), phase))
         # A held re-entry names the first reason given and spends no attempt.
         if held := forward or merge:

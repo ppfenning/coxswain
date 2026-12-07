@@ -24,7 +24,8 @@ from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
     new_file_patch,
     repo,
 )
-from tests.test_epic_stale_branch import _lands_on_origin, _with_origin
+from tests.test_epic_stale_branch import Resolves, _commit_on_main, _first_then, _lands_on_origin, _with_origin
+from tests.test_epic_stale_branch import _builds as builds_of
 from tests.test_epic_waves import Gated
 
 INIT = "init/demo-initiative"
@@ -248,6 +249,40 @@ def test_a_retry_whose_parent_cannot_be_taken_forward_is_held_names_the_conflict
     assert t1_builds(runner) == 1 and len(runner.seen) == 1, "no re-entry built"
     assert not any("revise after" in str(row["output"]) for row in task_row["evidence"])
     assert [r["task_id"] for r in store_queue.read(store.conn, "demo-initiative") if r["phase"] == "integrate"] == [RECTIFY]
+
+
+class FailsOnce(Resolves):
+    """The rectify task's first build leaves the conflict in place, so its check fails; the retry resolves it."""
+
+    def run(self, *, role, tier=None, hints=None, schema, prompt, context=(), thread=None, budget_usd=None, task=None,
+            wait_if_paused=None):
+        if role == "build" and "failed its configured checks" in prompt:
+            return super().run(role=role, tier=tier, schema=schema, prompt=prompt, context=context, thread=thread,
+                               budget_usd=budget_usd, task=RECTIFY)
+        if role == "build" and task == RECTIFY:
+            with self.lock:
+                self.calls.append({"role": role, "prompt": prompt, "task": task})
+            patch = new_file_patch("note.md", "left for the retry")
+            return {"patch": patch, "summary": "started", "files_touched": ["note.md"], "commands_run": []}
+        return super().run(role=role, tier=tier, schema=schema, prompt=prompt, context=context, thread=thread,
+                           budget_usd=budget_usd, task=task)
+
+
+def test_a_retry_in_the_integrate_phase_builds_again_and_is_not_held_on_its_own_task(repo, cart, tmp_path) -> None:  # noqa: F811
+    store = one_store()
+    first, second = _first_then()
+    drive(repo, cart, tmp_path, store=store, run_id="epic-1", work=first)
+    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+
+    runner = FailsOnce(repo, {"t2-bench": new_file_patch("t2-bench.txt")})
+    result, _ = drive(repo, cart, tmp_path, store=store, run_id="epic-2", work=second, runner=runner)
+
+    row = next(t for t in result["tasks"] if t["id"] == RECTIFY)
+    assert not any(str(e["output"]).startswith("held, not re-entered") for e in row["evidence"])
+    assert row["refix"] == ["revise"] and not row.get("quarantine") and result["quarantined"] == []
+    assert [c["task"] for c in builds_of(runner)] == [RECTIFY, RECTIFY], "the rectify task built, failed its check, and built again"
+    assert next(p for p in result["phases"] if p["phase"] == "integrate")["status"] == "complete"
+    assert git("show", f"{INIT}:t1-probe.txt", cwd=repo) == "ok"
 
 
 @pytest.mark.usefixtures("at_task")
