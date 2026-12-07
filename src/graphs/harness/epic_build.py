@@ -602,15 +602,6 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
     return True
 
 
-def reentry_hold(forward: str | None, merge: str | None) -> str | None:
-    """The evidence text for a re-entry held back, else None.
-
-    `forward` is why the parent could not be taken into the initiative branch, `merge` why that branch could not be
-    merged into the phase's; the first one given is named. A held re-entry spends no attempt."""
-    why = forward or merge
-    return f"held, not re-entered: {why}" if why else None
-
-
 def refix_task(
     ctx: Ctx,
     by_id: Mapping[str, Mapping[str, object]],
@@ -656,8 +647,9 @@ def refix_task(
             rows = [cast(EpicItem, {**as_mapping(row), "id": ident}) for ident, row in by_id.items()]
         forward = take_parent_forward_at_claim(ctx, rows)
         merge = None if forward else refresh_for_retry(ctx, phase, locked_merges(ctx, by_id.values(), phase))
-        if held := reentry_hold(forward, merge):
-            build["evidence"].append({"check": "fix loop re-entry", "output": held})
+        # A held re-entry names the first reason given and spends no attempt.
+        if held := forward or merge:
+            build["evidence"].append({"check": "fix loop re-entry", "output": f"held, not re-entered: {held}"})
             break
         failed = {
             "run": ctx.run_id,

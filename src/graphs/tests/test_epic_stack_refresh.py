@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from harness import landing_store, store_queue
-from harness.epic_build import reentry_hold
 from harness.store_migrate import open_store
 from harness.store_write import Store
 from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
@@ -260,16 +259,3 @@ def test_at_task_a_retry_takes_nothing_forward_and_builds_as_before(repo, cart, 
 
     assert result["quarantined"] == [] and t1_builds(runner) == 2
     assert git("branch", "--list", "init/*", cwd=repo) == ""
-
-
-@pytest.mark.parametrize(
-    ("forward", "merge", "expected"),
-    [
-        (None, None, None),
-        ("main conflicts in a.py", None, "held, not re-entered: main conflicts in a.py"),
-        (None, "merging init/x into epic/x/p1 conflicted in: b.py", "held, not re-entered: merging init/x into epic/x/p1 conflicted in: b.py"),
-        ("main conflicts in a.py", "never read", "held, not re-entered: main conflicts in a.py"),
-    ],
-)
-def test_reentry_hold_names_the_first_reason_given_and_none_means_re_enter(forward, merge, expected) -> None:
-    assert reentry_hold(forward, merge) == expected
