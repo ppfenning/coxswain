@@ -7793,18 +7793,64 @@ is an unchanged copy of a row the store has since dropped is deleted, so a
 machine that was behind never puts the row back. A store that cannot be
 reached leaves the files as they are and the command still runs.</p>
 <p><strong>Cartridges stay yours.</strong> They are written and versioned where you keep
-them; the store never becomes the place they are authored. With git off and
-a shared store, a launch to a lane host publishes the exact files of the
-chair's <code>cartridges/</code> directory to the store under the digest of those
-files, and the lane host writes that snapshot itself before the run. Nothing
-is copied from machine to machine, and a host that cannot produce the same
-digest stops the launch. A publish that fails falls back to the copy.</p>
+them; the store never becomes the place they are authored. The chair
+publishes the files of its <code>cartridges/</code> directory to the store under the
+digest of those files at two moments. The first is queue time. When the
+chair queues ready phases, it publishes the cartridges it holds at that
+moment, and a worker's claim of the phase then fetches that snapshot. The
+second is a remote launch to a lane host, which publishes the same way and
+hands the digest to the host.</p>
+<p>Both publishes need a shared store and a <code>cartridges/</code> directory in the
+chair's workspace. They work with git on or off. Without either, nothing is
+published. A phase worker then keeps whatever its own workspace holds, which
+may be stale. A remote launch that published hands the lane host the pinned
+digest. The host writes that snapshot to <code>runs/cartridge-snapshots/&lt;sha12&gt;</code>
+in its workspace and the run builds from there; its workspace <code>cartridges/</code>
+directory is left untouched. A host that cannot produce the same digest
+stops the launch. A remote launch without a publish, or whose publish fails,
+copies the chair's <code>cartridges/</code> directory over the host's workspace
+<code>cartridges/</code> instead, deleting files the chair does not have, and stops
+when the copy does not match.</p>
+<p>The launch pins the snapshot the chair published when it queued the phase. The
+phase worker fetches that digest, writes it to
+<code>runs/cartridge-snapshots/&lt;sha12&gt;</code> in its workspace and builds the epic graph
+from that directory, whatever was published since. A phase queued without a
+sha, an older row or one queued with nothing published, falls back to the
+latest published snapshot and says so. Its workspace <code>cartridges/</code> directory is neither read nor
+written, so a stale copy is not used and an uncommitted edit there, on the
+chair's own machine or any other, is kept and never built with. A phase
+worker only launches epic graphs. When nothing
+is published, the worker builds with the workspace copy. When the fetch
+fails, the launch is refused with the reason and the phase waits.</p>
 <div class="highlight"><pre><span></span><code>cox<span class="w"> </span>route<span class="w"> </span>cartridges<span class="w"> </span>publish<span class="w">             </span><span class="c1"># prints the sha</span>
 cox<span class="w"> </span>route<span class="w"> </span>cartridges<span class="w"> </span>fetch<span class="w"> </span>--sha<span class="w"> </span>&lt;sha&gt;<span class="w">   </span><span class="c1"># writes it into cartridges_dir</span>
 </code></pre></div>
-<p>A fetch refuses to write over cartridges a person put there or edited. Only
-a directory that is empty, or still exactly what the last fetch left, is
-replaced without <code>--replace</code>.</p>
+<p>A fetch you run by hand refuses to write over cartridges a person put there
+or edited. Only a directory that is empty, or still exactly what the last
+fetch left, is replaced without <code>--replace</code>. The worker's own fetch before an
+epic launch always passes <code>--replace</code>, but it writes only
+<code>runs/cartridge-snapshots/&lt;sha12&gt;</code>: an edit there is replaced, and the
+workspace <code>cartridges/</code> directory is never touched.</p>
+<p>A builder reads the published snapshot, not the cartridges in a worker's own
+workspace checkout. It is easy to believe an edit committed to that checkout
+reaches the builder, and it does not. <code>cox worker status</code> shows the snapshot
+each worker last used. Once a worker's own launch has fetched a snapshot, its
+line ends with <code>cartridges</code> and the first 12 characters of that sha, whatever
+the worker is named and however many workers share its machine; <code>--json</code>
+carries the full sha as <code>cartridge_sha</code>. A worker that has not built with a
+snapshot shows none. A local edit to the worker's cartridges does not change
+that value. <code>cox host list</code> shows something else. It ends each host
+line with <code>cartridges</code> and the first 12 characters of the sha of the
+cartridges the host built with. The <code>lane host
+cartridges</code> row of <code>cox setup doctor</code> compares two shas with the latest
+published sha: the one the host built with, and the one of the host's own
+workspace <code>cartridges</code>. It warns and names the host when either differs. A
+worker whose local copy is stale therefore warns in the doctor even when
+<code>cox worker status</code> shows that it built with the latest snapshot. A host
+that has not built with a snapshot yet is noted, not warned about. The chair
+publishes its copy only when it queues a phase, so a copy that matches the
+chair host's own is an edit waiting for the next queue, not a stale one: the
+row notes it and does not warn.</p>
 <p>With a shared store the courier bus is the store's <code>courier_log</code> table, one
 bus for every machine, with git on or off. The first write loads what
 <code>courier.jsonl</code> already held. A read never writes: until that first write, it
