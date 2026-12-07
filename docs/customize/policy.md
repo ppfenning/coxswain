@@ -37,13 +37,6 @@ that tests the chosen plan before anyone builds it. The tier is judged
 from the task's surfaces and patterns, since no diff exists yet. Base sets
 1. Set 0 to run the competition on every task, or 3 to never run it.
 
-## build_budget_usd_max
-
-The most a work item may ask for with its own `budget_usd:` field. Base
-sets 6.0, the runaway ceiling. A build without `budget_usd` uses its
-measured guide. The harness refuses an item that asks for more than this
-and quotes the number. See [Budgets](../methodology/budgets.md).
-
 ## dispatch.max_in_flight
 
 How many harness runs the chair may have alive at once on one machine.

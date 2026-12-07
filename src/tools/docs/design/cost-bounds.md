@@ -78,7 +78,7 @@ table in `agent_tools/stats_derive.py`, named per model id, with a test pinning 
 ## 5. Out of bounds
 
 Changing any ceiling number in the provider profile (numbers move by PR with a `cox stats bounds` table
-pasted in); per-ticket `budget_usd` (already exists, capped by `build_budget_usd_max`); the router (P4).
+pasted in); per-ticket `budget_usd` (already exists, an uncapped guide); the router (P4).
 
 ## 6. Rules, one literal test each
 

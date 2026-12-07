@@ -880,12 +880,11 @@ def scripted_provider_profile_text(storage_url: str, scripted: str) -> str:
             "capabilities:\n  tool_use: true\n")
 
 
-def claude_provider_profile_text(storage_url: str, command: str, build_guide_usd: float) -> str:
+def claude_provider_profile_text(storage_url: str, command: str) -> str:
     """A provider profile whose runner is the real Claude Code runner and whose `claude` binary is `command`, a stand-in
-    script. `build_guide_usd` is the build's per-role guide: guidance only, never sent to the CLI."""
+    script."""
     return (provider_profile_text(storage_url) + f"runner: claude-code\ncommand: {command}\n"
-            "tiers: {cheap: haiku, standard: sonnet, deep: opus}\ncapabilities:\n  tool_use: true\n"
-            f"role_budget_usd:\n  build: {build_guide_usd}\n")
+            "tiers: {cheap: haiku, standard: sonnet, deep: opus}\ncapabilities:\n  tool_use: true\n")
 
 
 # --- GitHub, replayed for the real gh ------------------------------------------------------------------------------

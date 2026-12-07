@@ -17,7 +17,6 @@ from smoke.test_harness_launch import INITIATIVE, NOTE, SUMMARY, TASK, _filed, _
 
 pytest.importorskip("psycopg")
 
-GUIDE_USD = 0.5
 BUILD_COST_USD = 9.0
 # The schema key each node's reply is chosen by; checked in this order.
 SCHEMA_KEYS = ("goal_met", "satisfied", "applied", "verdict", "patch", "steps")
@@ -50,8 +49,8 @@ def test_a_build_past_its_guide_finishes_quarantines_nothing_and_is_told_to_the_
     _filed(sandbox)
     answers = plan.scripted_epic_responses(plan.new_file_patch(NOTE, "ok"), [NOTE])
     provider = sandbox.home / ".config" / "agent-tools" / "provider.yaml"
-    provider.write_text(plan.claude_provider_profile_text(sandbox.store_url, _stand_in_claude(launchable, answers),
-                                                          GUIDE_USD), encoding="utf-8")
+    provider.write_text(plan.claude_provider_profile_text(sandbox.store_url, _stand_in_claude(launchable, answers)),
+                        encoding="utf-8")
     log = _launched(sandbox, "ship-1")
 
     assert SUMMARY.format(run="ship-1") in log, log[-3000:]
@@ -63,4 +62,5 @@ def test_a_build_past_its_guide_finishes_quarantines_nothing_and_is_told_to_the_
     told = [line for line in inbox.stdout.splitlines() if "over guide" in line]
     assert len(told) == 1, inbox.stdout
     assert f"coxswain://task/{TASK}" in told[0], told[0]
+    # The guide in force is the build's own estimate, which overrides any `role_budget_usd`.
     assert "node 'build' cost $8.99 of guide $1.50; it finished and nothing was quarantined for cost" in told[0], told[0]
