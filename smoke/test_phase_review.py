@@ -269,6 +269,7 @@ def test_a_cap_round_that_asks_only_for_fat_approves_the_phase_and_records_the_f
     assert len(intakes) == 1, intakes
     text = intakes[0].read_text(encoding="utf-8")
     assert f"after: [{INITIATIVE}]" in text and "- fat in lib/copy.py: A8: delete lib/copy.py" in text, text
+    assert f"Cleanup after phase {PHASE} of {INITIATIVE}" in text, text
 
 
 def test_a_smoke_file_a_review_names_is_run_at_the_revisions_tip_and_its_check_is_the_smoke_row(lane_machine):

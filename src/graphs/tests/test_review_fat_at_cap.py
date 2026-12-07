@@ -32,13 +32,23 @@ def test_fat_an_earlier_phase_already_left_is_not_filed_again() -> None:
     assert not_carried(again, []) == again
 
 
-def test_a_recorded_reason_alone_suppresses_the_initiative_reviews_filing() -> None:
-    # A recorded FAT_LEFT reason does not prove an intake was filed: the phase's filing can fail after the round is
-    # written. The initiative review still reads that reason as carried, so it files none of that fat itself.
-    rows = [{"phase": "p1", "round": 2, "verdict": "approve", "reason": f"{FAT_LEFT}fat A8: a test per branch (src/a.py)"}]
-    again = deferred_fat([_finding("fat")], []) or []
+def test_a_finding_is_carried_only_when_a_line_lists_it_whole() -> None:
+    again = deferred_fat([_finding("fat", file="")], []) or []
     assert again
-    assert not_carried(again, initiative_review.fat_left(rows)) == []
+    assert not_carried(again, ["p1: fat A8: a test per branch (src/a.py)"]) == again
+    assert not_carried(again, ["p1: fat A1: x (y.py); fat A8: a test per branch"]) == []
+
+
+def test_a_recorded_reason_alone_is_not_carried_until_an_intake_is_filed() -> None:
+    rows = [{"phase": "p1", "round": 2, "verdict": "approve", "reason": f"{FAT_LEFT}fat A8: a test per branch (src/a.py)"}]
+    lines = initiative_review.fat_left(rows)
+    title = initiative_review.cleanup_title("p1", "demo")
+    assert initiative_review.carried_lines(lines, set(), "demo") == []
+    assert initiative_review.carried_lines(lines, {title}, "demo") == lines
+    assert initiative_review.carried_lines(lines, {initiative_review.cleanup_title("p1", "other")}, "demo") == []
+    again = deferred_fat([_finding("fat")], []) or []
+    assert not_carried(again, initiative_review.carried_lines(lines, set(), "demo")) == again
+    assert not_carried(again, initiative_review.carried_lines(lines, {title}, "demo")) == []
 
 
 def test_the_initiative_review_lists_the_fat_a_phase_was_approved_with_at_its_cap() -> None:
