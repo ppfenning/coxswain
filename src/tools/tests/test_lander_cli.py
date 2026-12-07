@@ -57,6 +57,38 @@ def test_status_shows_live_initiatives_by_derived_state_and_the_open_queue_with_
     assert lander_cli.status_lines({"initiatives": [], "unreadable": [], "queue": []}) == ["no initiative is in flight", "", "the land queue is empty"]
 
 
+def _land_item(state: str, kind: str = "initiative_land", error: str = "") -> dict:
+    return {"id": f"{kind}:demo", "kind": kind, "state": state, "queued_at": "2026-11-12T09:55:00Z", "attempts": 1,
+            "claimed_by": "lander-a" if state == "claimed" else "", "last_error": error, "reason": ""}
+
+
+def test_a_failed_land_row_shows_its_error_and_how_it_is_retried() -> None:
+    conflict = "merging main into init/demo conflicted in README.md"
+    status = lander_cli.status_rows([], [_land_item("failed", error=conflict)], {}, NOW)
+    [row] = status["queue"]
+    assert row["last_error"] == conflict
+    assert row["retry"] == lander_cli._LAND_RETRY
+    assert "next lander pass (`cox lander once`)" in row["retry"] and "merges its parent cleanly" in row["retry"]
+    assert "A push that still conflicts is not retried" in row["retry"]
+    assert "push the initiative branch" not in row["retry"]
+    assert "at once" not in row["retry"]
+    assert lander_cli.status_lines(status)[-2] == f"initiative_land:demo: failed, waiting 2h05m, 1 attempt(s): {conflict}"
+
+
+def test_a_failed_land_row_that_no_conflict_ended_shows_no_retry_line() -> None:
+    status = lander_cli.status_rows([], [_land_item("failed", error="checks failed: pytest")], {}, NOW)
+    [row] = status["queue"]
+    assert row["retry"] is None
+    assert not [line for line in lander_cli.status_lines(status) if line.startswith("  ")]
+
+
+def test_queued_claimed_and_failed_phase_merge_rows_show_no_retry_line() -> None:
+    items = [_land_item("queued"), _land_item("claimed"), _land_item("failed", kind="phase_merge", error="conflict")]
+    status = lander_cli.status_rows([], items, {}, NOW)
+    assert [q["retry"] for q in status["queue"]] == [None, None, None]
+    assert not [line for line in lander_cli.status_lines(status) if line.startswith("  ")]
+
+
 def test_the_lander_group_is_in_the_command_table_with_its_commands() -> None:
     group, rows = cli._table_entry("lander")
     assert group.name == "lander"
