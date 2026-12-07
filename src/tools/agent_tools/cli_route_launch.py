@@ -63,6 +63,7 @@ from agent_tools.cli_runs import _leader_heartbeat_minutes, _waiting_lines
 from agent_tools.cli_runs_fetch import _holder_label, _lane_host_candidates, _profile_lane_hosts, _remote_edge
 from agent_tools.cli_stats import _resolve_profile_or_refuse
 from agent_tools.cli_usage import _usage_assessment
+from core.landing_record import INTEGRATE_PHASE
 
 if TYPE_CHECKING:  # the chair modules stay unloaded for `cox route chair status` (test_cli_startup)
     from agent_tools import chair_kinds
@@ -76,6 +77,21 @@ def _recorded_chair_model(runs_dir: Path) -> str:
         return ""
     model = record.get("model") if isinstance(record, dict) else None
     return model if isinstance(model, str) else ""
+
+
+def phase_launchable(phase: str | None, landing_state: str | None) -> bool:
+    """Whether a phase outside the decomposed ones may launch: `integrate`, which the lander files, for a conflicted initiative."""
+    return phase == INTEGRATE_PHASE and landing_state == "conflicted"
+
+
+def _initiative_landing_state(runs_dir: Path, initiative_id: str) -> str | None:
+    """Edge. The state of the initiative's landing record, None when it has none or the store does not read. Its one
+    row is read, read-only, and only for a phase the decomposed ones do not name. Landing records live only in the
+    store, whatever the work-state mode: the lander writes nowhere else."""
+    from agent_tools import lander_ports
+
+    states = [str(r.get("state")) for r in lander_ports.read_records(runs_dir, initiative=initiative_id)]
+    return states[0] if states else None
 
 
 def _leader_launched_by(record: dict | None, pid_alive_: bool, now: datetime.datetime, host: str, heartbeat_minutes: int) -> str | None:
@@ -278,7 +294,9 @@ def _route_launch(a: argparse.Namespace) -> int:
         from harness import initiative_review
 
         reviewing = lane_worker is not None and phase == initiative_review.QUEUE_PHASE
-        if phase is not None and phase not in known_phases and not reviewing:
+        unknown = phase is not None and phase not in known_phases and not reviewing
+        landing_state = _initiative_landing_state(runs_dir, initiative_id) if unknown else None
+        if unknown and not phase_launchable(phase, landing_state):
             print(f"routing: {initiative_id} has no phase {phase}; phases: {', '.join(known_phases) or 'none'}")
             return 2
         # Only --include-blocked lifts this guard; --force never does.
