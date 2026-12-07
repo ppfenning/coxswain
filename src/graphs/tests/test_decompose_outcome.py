@@ -52,10 +52,10 @@ def stored(store: Store) -> dict:
     return json_load(store.conn.query_one(f"SELECT record_json FROM runs WHERE run_id = {mark}", ("r1",))[0])
 
 
-def exit_code(store: Store | None, run, monkeypatch) -> int:
+def exit_code(store: Store | None, run, monkeypatch, tmp_path) -> int:
     """Drive the real `_run_graph` arm that every non-epic, non-cos graph shares, with `run` as the graph."""
-    monkeypatch.setattr(cli, "_materialise", lambda spec, args, parser: {})
-    spec = SimpleNamespace(graph_name=GRAPH_NAME, run=lambda graph_args, runner: run())
+    monkeypatch.chdir(tmp_path)
+    spec = SimpleNamespace(graph_name=GRAPH_NAME, needs=(), run=lambda graph_args, runner: run())
     args = SimpleNamespace(graph=GRAPH_NAME, date="2026-10-06")
     return cli._run_graph(
         specs={GRAPH_NAME: spec},
@@ -83,31 +83,31 @@ def test_first_problem_line_is_the_first_line_with_text_stripped() -> None:
     assert first_problem_line(["", "   "]) is None
 
 
-def test_a_refusal_with_several_problem_lines_stores_only_the_first(store, monkeypatch) -> None:
+def test_a_refusal_with_several_problem_lines_stores_only_the_first(store, monkeypatch, tmp_path) -> None:
     text = "\n  t1: reach — one (fix one)  \nt2: coupling — two (fix two)\nt3: reach — three (fix three)"
-    assert exit_code(store, refuse(text), monkeypatch) == 1
+    assert exit_code(store, refuse(text), monkeypatch, tmp_path) == 1
     assert stored(store) == {**RUN, "outcome": {"refused": "t1: reach — one (fix one)"}}
 
 
-def test_the_exit_code_is_unchanged_when_the_store_write_raises(store, monkeypatch, capsys) -> None:
+def test_the_exit_code_is_unchanged_when_the_store_write_raises(store, monkeypatch, tmp_path, capsys) -> None:
     def boom(self, run_id, outcome):
         raise RuntimeError("store down")
 
     monkeypatch.setattr(Store, "record_outcome", boom)
-    assert exit_code(store, refuse("t1: reach — one (fix one)"), monkeypatch) == 1
+    assert exit_code(store, refuse("t1: reach — one (fix one)"), monkeypatch, tmp_path) == 1
     err = capsys.readouterr().err
     assert "store down" in err and f"{GRAPH_NAME} failed: t1: reach" in err
 
 
-def test_a_run_with_no_store_still_exits_non_zero(monkeypatch) -> None:
-    assert exit_code(None, refuse("t1: reach — one (fix one)"), monkeypatch) == 1
+def test_a_run_with_no_store_still_exits_non_zero(monkeypatch, tmp_path) -> None:
+    assert exit_code(None, refuse("t1: reach — one (fix one)"), monkeypatch, tmp_path) == 1
 
 
-def test_a_refusal_that_is_not_lint_stores_no_outcome(store, monkeypatch) -> None:
+def test_a_refusal_that_is_not_lint_stores_no_outcome(store, monkeypatch, tmp_path) -> None:
     def run():
         raise ContractViolation("decompose returned no tasks")
 
-    assert exit_code(store, run, monkeypatch) == 1
+    assert exit_code(store, run, monkeypatch, tmp_path) == 1
     assert "outcome" not in stored(store)
 
 
@@ -119,7 +119,9 @@ def test_a_successful_decompose_stores_no_refused(cart, store) -> None:
     assert "outcome" not in stored(store)
 
 
-def test_the_real_lint_step_refuses_a_reach_problem_and_the_run_gains_refused(cart, store, monkeypatch) -> None:
+def test_the_real_lint_step_refuses_a_reach_problem_and_the_run_gains_refused(
+    cart, store, monkeypatch, tmp_path
+) -> None:
     """No stub of the lint: an idea that is only a path outside the repo is the one lint that still stops a decompose,
     before any model call, and the cli handler stores its first line. Any other reach hit only rides as a note."""
     runner = ScriptedRunner({"decompose": REACH})
@@ -130,7 +132,10 @@ def test_the_real_lint_step_refuses_a_reach_problem_and_the_run_gains_refused(ca
     assert "reach" in first and runner.calls == []
 
     assert (
-        exit_code(store, lambda: initiative_decompose.run(args, ScriptedRunner({"decompose": REACH})), monkeypatch) == 1
+        exit_code(
+            store, lambda: initiative_decompose.run(args, ScriptedRunner({"decompose": REACH})), monkeypatch, tmp_path
+        )
+        == 1
     )
     assert stored(store) == {**RUN, "outcome": {"refused": first}}
 

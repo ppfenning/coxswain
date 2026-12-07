@@ -6,6 +6,7 @@ import argparse
 import faulthandler
 import hashlib
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -54,6 +55,8 @@ from runner.protocol import RunnerError
 
 if TYPE_CHECKING:
     from harness.epic import PoolSetting
+
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_POOL_KEEP = 4
@@ -451,6 +454,76 @@ def _decompose_repo_trees(
         is_checkout=ports.is_checkout,
         listing=repo_listing,
     )
+
+
+def _open_initiative_rows(
+    initiatives: Sequence[tuple[str, str, Sequence[Mapping[str, Any]]]],
+) -> list[dict[str, Any]]:
+    """Rows `{id, title, tasks}` for each `(id, title, items)`; shaping only.
+
+    The decompose graph owns the filters: it drops closed tasks, empty initiatives and its own initiative.
+    """
+    return [
+        {
+            "id": ident,
+            "title": title,
+            "tasks": [
+                {
+                    "id": str(t["id"]),
+                    "phase": str(t.get("phase") or ""),
+                    "state": str(t.get("state") or ""),
+                    "surfaces": [str(s) for s in t.get("surfaces") or []],
+                }
+                for t in items
+            ],
+        }
+        for ident, title, items in initiatives
+    ]
+
+
+def _read_item_or_skip(path: Path) -> workstore.WorkItem | None:
+    try:
+        return workstore.read_item(path)
+    except workstore.WorkStoreError as exc:
+        logger.warning("skipping unreadable work item %s: %s", path, exc)
+        return None
+
+
+def _initiative_identity(directory: Path) -> tuple[str, str]:
+    """`(id, title)` from the directory's `initiative.md`; the directory name stands for whatever is missing or unreadable."""
+    overview = directory / "initiative.md"
+    if not overview.is_file():
+        return directory.name, directory.name
+    try:
+        meta, _ = workstore.split_frontmatter(overview.read_text(encoding="utf-8"), overview)
+    except (OSError, UnicodeDecodeError, workstore.WorkStoreError) as exc:
+        logger.warning("skipping unreadable work item %s: %s", overview, exc)
+        return directory.name, directory.name
+    return str(meta.get("id") or directory.name), str(meta.get("title") or directory.name)
+
+
+def _work_store_initiatives(store_root: Path) -> list[tuple[str, str, list[Any]]]:
+    """Edge: every initiative directory under the work store as `(id, title, items)`, unreadable files skipped."""
+    return [
+        (
+            *_initiative_identity(directory),
+            [
+                item
+                for item in map(_read_item_or_skip, sorted(directory.glob("*/*.md")))
+                if item is not None
+            ],
+        )
+        for directory in sorted(p for p in store_root.glob("*") if p.is_dir())
+    ]
+
+
+def _decompose_open_initiatives(cartridge: Mapping[str, Any], workspace: Path) -> list[dict[str, Any]]:
+    """Edge: the initiatives under the cartridge's planned landing in `workspace`; empty when it routes none."""
+    try:
+        landing = landing_for(cartridge, "planned")
+    except ContractViolation:
+        return []
+    return _open_initiative_rows(_work_store_initiatives(workspace / landing))
 
 
 def _file_decompose_follow_ups(
@@ -1079,6 +1152,11 @@ def _run_graph(
             )
             if trees:
                 graph_args["repo_trees"] = trees
+            # an explicit --open-initiatives file wins; otherwise the work store says what else is in flight
+            if "open_initiatives" not in graph_args:
+                others = _decompose_open_initiatives(cartridge, Path(getattr(runner, "cwd", None) or Path.cwd()))
+                if others:
+                    graph_args["open_initiatives"] = others
         try:
             result = spec.run(graph_args, runner)
         except LintRefusal as exc:

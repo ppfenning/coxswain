@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import NamedTuple
 
+from core.jsontypes import is_list, is_mapping
 from graphs.delivery.repo_layout import foreign_repo
 
 _NEW_MARKER = "(new)"
@@ -38,6 +40,13 @@ def missing_paths(named: Iterable[str], tree: Collection[str]) -> tuple[str, ...
     return tuple(
         sorted({p for p in named if p not in tree and not any(t.startswith(f"{p.rstrip('/')}/") for t in tree)})
     )
+
+
+def split_by_default(missing: Iterable[str], default_tree: Collection[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The missing paths split, sorted, as (the default branch has them, it lacks them too). A directory counts as held by a path under it."""
+    wanted = tuple(missing)
+    absent = missing_paths(wanted, default_tree)
+    return tuple(sorted(set(wanted) - set(absent))), absent
 
 
 def is_patch_empty(failure: str) -> bool:
@@ -93,3 +102,122 @@ def wrong_repository(missing: Iterable[str], own_key: str | None) -> str | None:
 def wrong_repository_reason(task: str, missing: Iterable[str], repo: str) -> str:
     """The quarantine reason for a ticket whose missing files all live in another repository: the ticket's fault."""
     return f"{WRONG_REPOSITORY_PREFIX} {task} names {', '.join(sorted(set(missing)))}, which belong to {repo}, not this repository"
+
+
+# The CLI a ticket's backticked commands start with.
+_PROGRAM = "cox"
+_BACKTICKED = re.compile(r"`([^`\n]+)`")
+_COMMAND_WORD = re.compile(r"[a-z][a-z0-9_-]*")
+
+
+def command_phrases(body: str) -> tuple[str, ...]:
+    """Backticked phrases of two or more lowercase words that start with the program name, sorted and unique."""
+    found = {
+        " ".join(words)
+        for words in (m.group(1).split() for m in _BACKTICKED.finditer(body))
+        if len(words) >= 2 and words[0] == _PROGRAM and all(_COMMAND_WORD.fullmatch(w) for w in words)
+    }
+    return tuple(sorted(found))
+
+
+# A sentence that opens a command with one of these words, or a `(new)` after it, adds the command: the base lacks it by design.
+_ADDING = re.compile(r"\b(?:add|adds|adding|create|creates|creating|introduce|introduces|implement|implements|new)\b", re.I)
+_SENTENCE_END = re.compile(r"[.!?;\n]\s")
+
+
+def _is_added(body: str, match: re.Match[str]) -> bool:
+    lead = _SENTENCE_END.split(body[: match.start()])[-1]
+    return bool(_ADDING.search(lead)) or body[match.end() :].startswith(" (new)")
+
+
+def used_commands(body: str) -> tuple[str, ...]:
+    """The command phrases the task uses: those with an occurrence no adding verb or `(new)` marker covers.
+
+    A phrase the ticket only adds ("Add `cox x y` to the installer") is absent from its base on purpose, so it is
+    not a missing target; a phrase the ticket relies on is.
+    """
+    phrases = set(command_phrases(body))
+    used = {
+        phrase
+        for m in _BACKTICKED.finditer(body)
+        if (phrase := " ".join(m.group(1).split())) in phrases and not _is_added(body, m)
+    }
+    return tuple(sorted(used))
+
+
+class TableRow(NamedTuple):
+    """One row of a CLI's command table: its name, the group it is filed under, and the rows nested under it.
+
+    A nested row's `group` names the root group, not the row above it (the `epic` row of `cox route launch epic`
+    reads group `route`), so nesting is read from `subcommands` alone, never from `group`.
+    """
+
+    name: str
+    group: str
+    subcommands: tuple[TableRow, ...] = ()
+
+
+# (group name, the group's rows) pairs, in table order: `agent_tools.cli.COMMAND_TABLE` as plain data.
+CommandTable = tuple[tuple[str, tuple[TableRow, ...]], ...]
+
+
+def command_in_table(table: CommandTable, words: Sequence[str]) -> bool:
+    """True when `words` (the phrase after the program name) is a path of the table: a group, then a row of that
+    group, then a row nested in that row's `subcommands`, level by level."""
+    if not words:
+        return False
+    rows: tuple[TableRow, ...] | None = None
+    for name, group_rows in table:
+        if name == words[0]:
+            rows = (*(rows or ()), *group_rows)
+    if rows is None:
+        return False
+    for word in words[1:]:
+        row = next((r for r in rows if r.name == word), None)
+        if row is None:
+            return False
+        rows = row.subcommands
+    return True
+
+
+def absent_from_table(phrases: Iterable[str], table: CommandTable) -> tuple[str, ...]:
+    """The phrases whose words after the program name are no path of `table`, sorted and unique."""
+    return tuple(sorted({p for p in phrases if not command_in_table(table, p.split()[1:])}))
+
+
+def _table_row(raw: object) -> TableRow | None:
+    if not is_mapping(raw):
+        return None
+    name, group, nested = raw.get("name"), raw.get("group"), raw.get("subcommands", [])
+    if not isinstance(name, str) or not isinstance(group, str) or not is_list(nested):
+        return None
+    children = tuple(_table_row(n) for n in nested)
+    kept = tuple(c for c in children if c is not None)
+    return TableRow(name, group, kept) if len(kept) == len(children) else None
+
+
+def parse_command_table(raw: object) -> CommandTable | None:
+    """The table from its JSON form, `[[group, [{"name", "group", "subcommands": [...]}, ...]], ...]`; None when
+    any part has another shape."""
+    if not is_list(raw):
+        return None
+    table: list[tuple[str, tuple[TableRow, ...]]] = []
+    for entry in raw:
+        if not is_list(entry) or len(entry) != 2 or not isinstance(entry[0], str) or not is_list(entry[1]):
+            return None
+        rows = tuple(_table_row(r) for r in entry[1])
+        kept = tuple(r for r in rows if r is not None)
+        if len(kept) != len(rows):
+            return None
+        table.append((entry[0], kept))
+    return tuple(table)
+
+
+# Must equal `harness.cause_rule._MISSING_TARGET_PREFIX`, which imports nothing from here.
+MISSING_TARGET_PREFIX = "missing target:"
+
+
+def missing_target_reason(task: str, paths: Iterable[str], commands: Iterable[str]) -> str:
+    """The quarantine reason for a ticket that names files or commands the base lacks: the ticket's fault."""
+    named = (*sorted(set(paths)), *sorted(set(commands)))
+    return f"{MISSING_TARGET_PREFIX} {task} names {', '.join(named)}, which the build base does not have"
