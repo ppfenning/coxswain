@@ -55,6 +55,33 @@ def test_an_intake_takes_the_place_of_the_idea_frontmatter() -> None:
     assert _carry(args, {"epic": "e1", "target_branch": "main"}, VALIDATORS) == {"epic": "e2"}
 
 
+def test_a_kind_is_written_after_the_target_branch() -> None:
+    frontmatter = _text(epic="e1", target_branch="release/x", kind="hotfix").split("---\n")[1]
+    assert frontmatter.endswith("target_branch: release/x\nkind: hotfix\n")
+
+
+def test_an_intake_kind_is_carried_into_the_frontmatter() -> None:
+    carried = _carry({"intake": {"frontmatter": {"kind": "hotfix"}}}, {}, VALIDATORS)
+    assert carried == {"kind": "hotfix"}
+    assert "kind: hotfix\n" in _text(**carried).split("---\n")[1]
+
+
+def test_an_intake_without_a_kind_carries_and_writes_none() -> None:
+    assert _carry({"intake": {"frontmatter": {"epic": "e2"}}}, {}, VALIDATORS) == {"epic": "e2"}
+    assert "kind:" not in _text()
+
+
+def test_a_kind_that_is_not_a_lowercase_word_is_refused_naming_the_key() -> None:
+    with pytest.raises(LintRefusal, match="^kind: "):
+        _carry({"intake": {"frontmatter": {"kind": "Not A Word"}}}, {}, VALIDATORS)
+
+
+def test_a_kind_needs_no_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "core.epics", None)
+    monkeypatch.setitem(sys.modules, "core.landing", None)
+    assert _carry({}, {"kind": "hotfix"}) == {"kind": "hotfix"}
+
+
 def test_neither_key_set_needs_no_core(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "core.epics", None)
     monkeypatch.setitem(sys.modules, "core.landing", None)
