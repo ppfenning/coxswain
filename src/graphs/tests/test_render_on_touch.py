@@ -94,19 +94,12 @@ def test_a_failing_command_comes_back_as_a_row_and_does_not_raise(tmp_path: Path
     assert rows[0]["passed"] is False
 
 
-RENDER_COMMAND = 'PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render'
-COMMITTED_RULES_TEXT = (Path(__file__).resolve().parents[3] / ".agent-render").read_text(encoding="utf-8")
-
-
-def test_the_committed_rule_runs_when_a_patch_changes_a_cli_parser(tmp_path: Path):
-    rules_text = COMMITTED_RULES_TEXT.replace(RENDER_COMMAND, "echo rendered > rendered.txt")
-    repo = repo_with_change(tmp_path, rules_text, "src/tools/agent_tools/x_cli.py")
-    rows = render_for_patch(repo, "base", {"PATH": "/usr/bin:/bin"})
-    assert [row["name"] for row in rows] == ["echo rendered > rendered.txt"]
-    assert (repo / "rendered.txt").read_text(encoding="utf-8") == "rendered\n"
-
-
 REPO_ROOT = Path(__file__).resolve().parents[3]
+OLD_HELP = "usage stats and cost for one run"
+NEW_HELP = "usage stats and cost for one run, as the clone's parser words it"
+RENDER_COMMAND = (
+    'PYTHONPATH="$PWD/src/tools:$PWD/src/graphs:$PWD/src/cartridges:$PWD" uv run --frozen python -m devtools commands render'
+)
 
 
 def test_the_real_render_command_rewrites_a_stale_readme_block_in_a_linked_clone(tmp_path: Path):
@@ -116,6 +109,7 @@ def test_the_real_render_command_rewrites_a_stale_readme_block_in_a_linked_clone
     clone = tmp_path / "clone"
     subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(REPO_ROOT), str(clone)], check=True, capture_output=True)
     (clone / ".venv").symlink_to(REPO_ROOT / ".venv")
+    shutil.copyfile(REPO_ROOT / ".agent-render", clone / ".agent-render")  # the rules under test, committed or not
     readme = clone / "src" / "tools" / "README.md"
     committed = readme.read_text(encoding="utf-8")
     begin = committed.index("commands:begin")
@@ -124,12 +118,13 @@ def test_the_real_render_command_rewrites_a_stale_readme_block_in_a_linked_clone
     git(clone, "commit", "-qam", "stale readme")
     git(clone, "tag", "base")
     parser = clone / "src" / "tools" / "agent_tools" / "cli.py"
-    parser.write_text(parser.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    git(clone, "commit", "-qam", "touch the parser")
+    parser.write_text(parser.read_text(encoding="utf-8").replace(OLD_HELP, NEW_HELP, 1), encoding="utf-8")
+    git(clone, "commit", "-qam", "change a help string in the parser")
     env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
 
     rows = render_for_patch(clone, "base", env)
 
     assert [row["name"] for row in rows] == [RENDER_COMMAND]
     assert rows[0]["passed"] is True, rows[0]
-    assert readme.read_text(encoding="utf-8") == committed
+    # The new text exists only in the clone's parser, so the table came from the clone and not from REPO_ROOT's install.
+    assert readme.read_text(encoding="utf-8") == committed.replace(OLD_HELP, NEW_HELP, 1)
