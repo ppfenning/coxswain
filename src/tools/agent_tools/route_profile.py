@@ -702,6 +702,7 @@ def pull_plan(
     pull_map: PullMap | None = None,
     known_epics: Collection[str] = frozenset(),
     default_stage: str = "ready",
+    only_label: str = "",
 ) -> tuple[list[dict], list[str], list[str]]:
     """Intake files, PR links to review, and refusals; an unmapped repo is refused, never guessed, and a second candidate on one path is refused, never dropped.
 
@@ -710,10 +711,12 @@ def pull_plan(
     and milestone: the draft label files a draft, the ready label files it ready, and with neither it takes
     `default_stage` (ready, or the profile's `intake_stage`). An epic not in `known_epics` is refused with the valid choices, and
     nothing is written for it. With none (a source that carries no labels), the file has no stage line and reads as ready.
+    With `only_label`, an issue lacking that label is dropped before any refusal is computed, and every file is a draft.
     """
-    reviews = [c.link for c in candidates if c.kind == "pr"]
-    held = [c for c, _ in held_candidates(candidates, known_issues)]
-    fresh = [c for c in candidates if c.kind != "pr" and c.link not in taken_links and c not in held]
+    kept = [c for c in candidates if c.kind == "pr" or not only_label or only_label in c.labels]
+    reviews = [c.link for c in kept if c.kind == "pr"]
+    held = [c for c, _ in held_candidates(kept, known_issues)]
+    fresh = [c for c in kept if c.kind != "pr" and c.link not in taken_links and c not in held]
     valid_repos = f"valid repos: {', '.join(sorted(profile_repos)) or 'none mapped'}"
     unmapped = [
         _pull_refusal(c, f"repo {c.repo} has no mapping in the profile; {valid_repos}")
@@ -734,7 +737,7 @@ def pull_plan(
             c,
             intake_file(
                 c.title, c.body, profile_repos[c.repo], date, source=source, link=c.link, ids=ids,
-                stage=f["stage"], epic=f["epic"], priority="" if f["priority"] is None else f["priority"],
+                stage="draft" if only_label else f["stage"], epic=f["epic"], priority="" if f["priority"] is None else f["priority"],
                 target_release=f["target_release"],
             ),
         )
