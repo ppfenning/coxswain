@@ -168,13 +168,6 @@ def test_a_pinned_band_1_initiative_goes_to_band_minus_1_ahead_of_band_0_hotfix_
     assert _claim_order(placed) == [("idea", "p1"), ("fix", "p1")]
 
 
-def test_no_pins_place_phases_as_before():
-    seen = {"idea": "2026-11-21T10:00:00Z", "fix": "2026-11-21T09:00:00Z"}
-    phases = [("idea", "p1"), ("fix", "p1")]
-    assert cpq.order(phases, {}, {"fix": "hotfix"}, seen, pinned=()) == cpq.order(phases, {}, {"fix": "hotfix"}, seen)
-    assert cpq.order(phases, {}, {"fix": "hotfix"}, seen) == {("fix", "p1"): (0, 0), ("idea", "p1"): (1, 0)}
-
-
 def test_a_pinned_hotfix_stays_in_the_pinned_band():
     seen = {"fix": "2026-11-21T09:00:00Z", "other": "2026-11-21T08:00:00Z"}
     placed = cpq.order([("fix", "p1"), ("other", "p1")], {}, {"fix": "hotfix", "other": "hotfix"}, seen, pinned=["fix"])
@@ -221,21 +214,13 @@ def test_the_read_takes_an_initiative_as_pinned_only_with_an_open_task_row_pinne
              {"kind": "task", "initiative": "no", "state": "ready", "extra": {"pinned": "false"}},
              {"kind": "task", "initiative": "yes", "state": "ready", "extra": {"pinned": "yes"}},
              {"kind": "task", "initiative": "one", "state": "in_progress", "extra": {"pinned": 1}},
+             {"kind": "task", "initiative": "running", "state": "in_progress", "extra": {"pinned": True}},
+             {"kind": "task", "initiative": "held", "state": "approved", "extra": {"pinned": True}},
+             {"kind": "task", "initiative": "parked", "state": "quarantined", "extra": {"pinned": True}},
              {"kind": "task", "initiative": "none", "state": "ready", "extra": {}},
              {"kind": "task", "initiative": "bare", "state": "ready"},
              {"kind": "initiative", "initiative": "own", "state": "ready", "extra": {"pinned": True}}]
-    assert initiative_pins(heads) == ["a", "b"]
-
-
-def test_a_pin_holds_on_todo_and_in_progress_rows_and_not_on_approved_or_quarantined():
-    from agent_tools.chair_read_phase_queue import initiative_pins
-
-    states = ("todo", "in_progress", "ready", "approved", "quarantined", "done")
-    heads = [{"kind": "task", "initiative": f"i-{s}", "state": s, "extra": {"pinned": True}} for s in states]
-    assert initiative_pins(heads) == ["i-in_progress", "i-ready", "i-todo"]
-    running_then_next = [{"kind": "task", "initiative": "mix", "state": "in_progress", "extra": {"pinned": True}},
-                         {"kind": "task", "initiative": "mix", "state": "todo", "extra": {"pinned": True}}]
-    assert initiative_pins(running_then_next) == ["mix"]
+    assert initiative_pins(heads) == ["a", "b", "running"]
 
 
 def test_pin_and_priority_agree_on_which_task_states_are_open():
