@@ -26,6 +26,22 @@ def test_a_no_work_that_hit_the_budget_limit_is_harness():
     assert classify_cause("no_work", reason) == "harness"
 
 
+def test_a_no_work_that_hit_the_node_cap_is_harness():
+    reason = "node 'build' failed in claude: error_spend_cap"
+    assert classify_cause("no_work", reason) == "harness"
+
+
+def test_an_unverified_that_hit_the_node_cap_is_harness():
+    reason = "node 'build' failed in claude: error_spend_cap"
+    assert classify_cause("unverified", reason) == "harness"
+
+
+def test_the_node_cap_classifies_as_the_budget_limit_does():
+    cap = "node 'build' failed in claude: error_spend_cap"
+    ceiling = "node 'build' failed in claude: error_max_budget_usd"
+    assert classify_cause("unverified", cap) == classify_cause("unverified", ceiling)
+
+
 def test_a_no_work_that_failed_to_authenticate_is_harness():
     reason = (
         "node 'build' failed in claude: Failed to authenticate. API Error: 401 "
