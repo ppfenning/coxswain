@@ -145,3 +145,20 @@ def test_a_remote_phase_runs_files_reserve_its_dotted_id(tmp_path):
 
 def test_launch_argv_phase_is_still_the_last_pair():
     assert launch_argv("i", "r", "l", "p1")[-2:] == ["--phase", "p1"]
+
+
+def test_the_integrate_phase_launches_only_while_the_initiatives_landing_record_is_conflicted(tmp_path, capsys):
+    from agent_tools import lander_ports
+    from core import landing_record as lr
+    from harness import landing_store as ls
+
+    ws, _, argv = _setup(tmp_path)
+    assert _dry_local(argv, "--phase", "integrate") == 2
+    assert "routing: demo has no phase integrate" in capsys.readouterr().out
+    conn = lander_ports.connect(ws / "runs")
+    record = lr.new_record("demo", repo="r", branch="init/demo", parent="main", base_sha="b" * 40, now="2026-12-06T00:00:00Z")
+    ls.put_record(conn, lr.with_state(record, "conflicted", "2026-12-06T00:00:01Z", error="conflict in a.txt",
+                                      conflict_cause="conflict"))
+    assert _dry_local(argv, "--phase", "integrate") == 0, capsys.readouterr().out
+    words = next(l for l in capsys.readouterr().out.splitlines() if l.startswith("dry-run: ")).split()
+    assert words[words.index("--phase") + 1] == "integrate"
