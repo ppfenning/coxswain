@@ -3,7 +3,7 @@ The loop itself is glue, proven against a real store by smoke/test_worker_claims
 
 import pytest
 
-from agent_tools import run_store, worker, worker_cli, worker_ports
+from agent_tools import run_store, worker, worker_cli, worker_ports, worker_restart
 from harness import phase_pick
 
 NOW = "2026-11-20T10:00:00Z"
@@ -80,10 +80,12 @@ def test_status_shows_a_draining_worker_with_the_live_lanes_left_on_its_host():
     ]
     hosts = [{"name": "host-a", "state": "draining"}, {"name": "host-b", "state": "active"}]
     lanes = [run_store.Lane("r1", "host-a", "t", "t"), run_store.Lane("r2", "host-a", "t", "t"), run_store.Lane("r3", "host-b", "t", "t")]
-    draining = worker_cli.draining_claims(workers, hosts, lanes, "host-c")
+    draining = worker_cli.draining_claims(workers, worker_restart.Reading(hosts, lanes, []), "host-c", NOW)
     assert draining == {"host-a": 2}
+    assert worker_cli.draining_claims(workers, None, "host-c", NOW) == {}
+    assert worker_cli.status_lines([], workers, NOW, {"host-a": None})[-2].startswith("worker host-a: draining, claims unknown,")
     assert worker_cli.status_lines([], workers, NOW, draining)[-2:] == [
-        f"worker host-a: draining, 2 lane(s) left, [], beat {NOW}",
+        f"worker host-a: draining, 2 claim(s) left, [], beat {NOW}",
         f"worker host-b: up, 2 lane(s), [], beat {NOW}",
     ]
 

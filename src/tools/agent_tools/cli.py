@@ -1144,6 +1144,7 @@ WORKER_COMMANDS = [
     ),
     commands.Command(
         "restart", "worker", "drain this host, wait for its lanes to end, restart the worker, then activate the host", (
+            commands.Arg(("name",), {"nargs": "?", "default": None, "help": "the host to drain and restart (default: this machine's)"}),
             commands.Arg(("--unit",), {"required": True, "help": "the worker's service: the systemd user unit (without .service) or the launchd label"}),
             commands.Arg(("--when-idle",), {"action": "store_true", "help": "required: a plain restart kills the lanes"}),
             commands.Arg(("--timeout",), {"type": int, "default": 3600, "metavar": "SECONDS", "help": "give up waiting after this long (default: 3600)"}),

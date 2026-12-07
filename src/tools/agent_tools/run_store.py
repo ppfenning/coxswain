@@ -416,6 +416,32 @@ def live_lanes(runs_dir: Path, now: str) -> list[Lane]:
     return _joined_lanes(runs_dir, live)
 
 
+def host_leases(runs_dir: Path, now: str) -> tuple[list[dict[str, object]], list[Lane]] | None:
+    """Edge. The `hosts` rows and every `runs:` lease live at `now`, read fresh in one connection; None when the store cannot say.
+
+    Unlike `hosts` and `live_lanes`, an unreadable store is not an empty answer and nothing is cached. A lease with
+    no run row yet is kept as a Lane with no host and an empty `launched_at`: its lane has been claimed and not launched."""
+    try:
+        opened = open_store(runs_dir)
+    except (*db_error_types(), RuntimeError):
+        return None
+    if opened is None:
+        return None
+    conn, token = opened
+    try:
+        host_rows = [dict(r) for r in conn.execute("SELECT * FROM hosts ORDER BY name").fetchall()]
+        leases = conn.execute("SELECT name, heartbeat_at, expires_at FROM leases").fetchall()
+        live = sorted((r["name"], r["heartbeat_at"]) for r in leases if r["name"].startswith("runs:") and r["expires_at"] > now)
+        host_expr = "host" if "host" in runs_columns(conn, token) else "NULL AS host"
+        joined = [(name, _newest_run(conn, token, name, host_expr), beat) for name, beat in live]
+    except db_error_types():
+        return None
+    finally:
+        conn.close()
+    lanes = [Lane(r["run_id"], r["host"], r["launched_at"], beat) if r is not None else Lane(name.removeprefix("runs:"), None, "", beat) for name, r, beat in joined]
+    return host_rows, lanes
+
+
 def lost_lanes(runs_dir: Path, now: str) -> list[Lane]:
     """Edge. Every `runs:` lease that lapsed without a release: `expires_at` is at or before `now` but later than its `heartbeat_at`.
 

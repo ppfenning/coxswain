@@ -37,13 +37,13 @@ def _sql(url: str, statement: str, *args: str) -> None:
         conn.execute(statement, args)
 
 
-def _stand_in(sandbox, tmp_path: Path):
+def _stand_in(sandbox, tmp_path: Path, exit_code: int = 0):
     """The sandbox with a `systemctl` and a `launchctl` first on PATH that append their argv to a file, and that file."""
     bin_dir, record = tmp_path / "stand-in-bin", tmp_path / "service-manager.log"
     bin_dir.mkdir()
     for tool in ("systemctl", "launchctl"):
         script = bin_dir / tool
-        script.write_text(f'#!/bin/sh\necho "{tool} $*" >> \'{record}\'\n', encoding="utf-8")
+        script.write_text(f'#!/bin/sh\necho "{tool} $*" >> \'{record}\'\nexit {exit_code}\n', encoding="utf-8")
         script.chmod(script.stat().st_mode | stat.S_IXUSR)
     env = {**sandbox.env, "PATH": f"{bin_dir}:{sandbox.env['PATH']}"}
     return replace(sandbox, env=env), record
@@ -123,4 +123,35 @@ def test_worker_status_shows_a_drained_host_as_draining_with_its_live_lane(sandb
         HOST, LATER, LATER,
     )
     done = _ok(machine.cox("worker", "status"))
-    assert f"worker {HOST}: draining, 1 lane(s) left" in done.stdout, done.stdout
+    assert f"worker {HOST}: draining, 1 claim(s) left" in done.stdout, done.stdout
+
+
+def test_restart_that_fails_leaves_the_host_active_and_exits_one(sandbox, tmp_path):
+    machine, record = _stand_in(sandbox, tmp_path, exit_code=3)
+    _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))
+    done = machine.cox("worker", "restart", "--unit", UNIT, "--when-idle", "--timeout", "10")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert f"restart {HOST}: failed with exit 3" in done.stdout, done.stdout
+    assert done.stdout.splitlines()[-1] == f"activate {HOST}: active again", done.stdout
+    assert len(record.read_text(encoding="utf-8").splitlines()) == 1
+    assert _rows(sandbox)[HOST]["state"] == "active"
+
+
+def test_a_lease_with_no_run_row_yet_holds_the_restart_until_it_ends(sandbox, tmp_path):
+    machine, record = _stand_in(sandbox, tmp_path)
+    _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))
+    _sql(
+        sandbox.store_url,
+        "INSERT INTO leases (name, holder, epoch, heartbeat_at, expires_at) VALUES (%s, 'lane', 1, '2026-12-01T00:00:00Z', %s)",
+        "runs:fresh", LATER,
+    )
+    ender = threading.Timer(1.5, _end_lane, (sandbox, "fresh"))
+    ender.start()
+    try:
+        done = machine.cox("worker", "restart", "--unit", UNIT, "--when-idle", "--timeout", "60")
+    finally:
+        ender.join()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"wait {HOST}: 1 claim left" in done.stdout, done.stdout
+    assert done.stdout.splitlines()[-3] == f"wait {HOST}: no claims left", done.stdout
+    assert len(record.read_text(encoding="utf-8").splitlines()) == 1
