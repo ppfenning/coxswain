@@ -81,6 +81,20 @@ def test_the_ports_read_the_workspace(ws: Path, ports) -> None:
     assert ports.repo({"initiative": "unknown", "repo": "/recorded/path"}) == Path("/recorded/path")
 
 
+def test_head_issue_reads_the_initiatives_own_row_and_only_a_number() -> None:
+    task = {"kind": "task", "extra": {"issue": "5"}}
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {"issue": 41}}]) == "41"
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {}}]) is None
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {"issue": "TBD"}}]) is None
+    assert lander_ports.head_issue([task]) is None
+
+
+def test_the_sync_port_runs_nothing_when_no_tracker_is_configured(ws: Path, ports) -> None:
+    before = sorted(p.name for p in ws.rglob("*") if p.is_file())
+    assert ports.sync_issue("demo") is None
+    assert sorted(p.name for p in ws.rglob("*") if p.is_file()) == before, "no file was written"
+
+
 def test_the_landing_tables_exist_after_connecting(ports) -> None:
     from harness import landing_store
 

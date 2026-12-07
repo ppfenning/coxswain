@@ -1026,6 +1026,25 @@ def _filed_epic(ports: Ports, found: lr.Unreadable) -> str | None:
     return str(epic) if epic else None
 
 
+def meta_with_issue(meta: LandMeta, issue: str | None) -> LandMeta:
+    """Pure. `meta` with the initiative's own `issue` set, so the pull request's reference reads `Closes #n`. None leaves it as is."""
+    if issue is None:
+        return meta
+    return {**meta, "initiative": {**(meta.get("initiative") or {}), "issue": issue}}
+
+
+def _synced_meta(ports: Ports, initiative: str, meta: LandMeta) -> LandMeta:
+    """`meta` carrying the issue the sync port finds, asked only when the initiative has none. A failed sync is logged and never blocks the pull request."""
+    if (meta.get("initiative") or {}).get("issue"):
+        return meta
+    try:
+        found = ports.sync_issue(initiative)
+    except Exception as exc:
+        ports.log(f"lander: {initiative}: its issue was not synced: {type(exc).__name__}: {exc}")
+        return meta
+    return meta_with_issue(meta, found)
+
+
 def _open_pr(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], meta: LandMeta, repo: Path,
              branch: str, parent: str, note: str = "", approved: str = "") -> tuple[lr.LandingRecord, list[str]] | Outcome:
     """Refresh onto the parent, run the gate checks, push, and open the one pull request (or find the one already open).
@@ -1040,6 +1059,7 @@ def _open_pr(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], meta:
                        tuple(_send_back_initiative(ports, record, "conflict", refreshed.detail, refreshed.paths)))
     if not refreshed.ok:
         return Outcome("failed", ident, refreshed.detail)
+    meta = _synced_meta(ports, initiative, meta)
     if approved:
         held = store_lease.acquire(ports.conn, ops.branch_lease(initiative), ports.worker, ports.now(), LAND_CLAIM_SECONDS)
         if not held.ok:
