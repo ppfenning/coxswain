@@ -37,6 +37,19 @@ def _land(sandbox) -> list:
     return _owner(sandbox, "SELECT state, reason FROM land_queue WHERE id = %s", args=(LAND,))[0]
 
 
+def _merges(sandbox) -> list:
+    return _owner(sandbox, "SELECT state, reason FROM land_queue WHERE kind = 'phase_merge' AND initiative = %s",
+                  args=(INITIATIVE,))[0]
+
+
+def _enqueue(sandbox, kind: str, phase: str = "") -> None:
+    """Queue one land-queue item through the lander's own store connection, as the chair or a lane would."""
+    sandbox.python_json(
+        "import json; from pathlib import Path; from agent_tools import lander_ports; from harness import landing_store as ls; "
+        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); "
+        f"print(json.dumps(ls.enqueue(conn, {kind!r}, {INITIATIVE!r}, repo='', now=lander_ports.now_stamp(), phase={phase!r})))")
+
+
 def _task_ids(sandbox) -> list:
     return _owner(sandbox, "SELECT task_id FROM work_items WHERE initiative = %s AND kind = 'task' ORDER BY task_id",
                   args=(INITIATIVE,))[0]
@@ -77,10 +90,8 @@ def _launched(launchable, clone) -> None:
                                   "quarantined", "--by", "smoke")
     assert quarantined.returncode == 0, quarantined.stdout + quarantined.stderr
     _lander(sandbox)  # the lander's pass reads the quarantine and stores p1 blocked
-    sandbox.python_json(
-        "import json; from pathlib import Path; from agent_tools import lander_ports; from harness import landing_store as ls; "
-        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); "
-        f"print(json.dumps(ls.enqueue(conn, ls.INITIATIVE_LAND, {INITIATIVE!r}, repo='', now=lander_ports.now_stamp())))")
+    _enqueue(sandbox, "initiative_land")
+    _enqueue(sandbox, "phase_merge", "p1")  # a built phase whose merge is queued when a later task is quarantined
 
 
 def test_an_operator_retires_a_blocked_initiative_and_the_lander_lists_it_apart(launchable, repo):
@@ -88,13 +99,15 @@ def test_an_operator_retires_a_blocked_initiative_and_the_lander_lists_it_apart(
     _launched(launchable, repo.path)
     blocked = _status(sandbox)
     assert [(i["initiative"], i["state"]) for i in blocked["initiatives"]] == [(INITIATIVE, "blocked")], blocked
-    assert _land(sandbox) == [["queued", ""]]
+    assert _land(sandbox) == [["queued", ""]] and _merges(sandbox) == [["queued", ""]]
     removed = sandbox.cox("route", "remove", INITIATIVE, "--reason", REASON)
     assert removed.returncode == 2 and "past ready" in removed.stdout, removed.stdout + removed.stderr
 
     dry = sandbox.cox("route", "retire", INITIATIVE, "--reason", REASON, "--by", "operator", "--dry-run")
     assert dry.returncode == 0 and "retire: would drop land item" in dry.stdout, dry.stdout + dry.stderr
-    assert _land(sandbox) == [["queued", ""]] and _record(sandbox, INITIATIVE)["state"] != "retired"
+    assert "retire: would drop phase merge item" in dry.stdout, dry.stdout
+    assert _land(sandbox) == [["queued", ""]] and _merges(sandbox) == [["queued", ""]]
+    assert _record(sandbox, INITIATIVE)["state"] != "retired"
 
     done = sandbox.cox("route", "retire", INITIATIVE, "--reason", REASON, "--by", "operator")
 
@@ -104,6 +117,7 @@ def test_an_operator_retires_a_blocked_initiative_and_the_lander_lists_it_apart(
     assert rows and not any(state in ("waiting", "ready", "claimed") for state, *_ in rows.values()), rows
     assert all(outcome == "retired" for state, outcome, _ in rows.values() if state == "finished"), rows
     assert _land(sandbox) == [["done", f"retired by operator: {REASON}"]]
+    assert _merges(sandbox) == [["done", f"retired by operator: {REASON}"]]
     record = _record(sandbox, INITIATIVE)
     assert record["state"] == "retired", record
     assert (record["retired"]["reason"], record["retired"]["by"]) == (REASON, "operator"), record
@@ -117,6 +131,15 @@ def test_an_operator_retires_a_blocked_initiative_and_the_lander_lists_it_apart(
     before = (_rows(sandbox), _task_ids(sandbox))
     _tick(sandbox)
     assert (_rows(sandbox), _task_ids(sandbox)) == before, "a retired initiative's review row triggers no fix task"
+
+    # A phase merge queued after the retire is never worked: the init branch and the record stay as they are.
+    tip, rows = _origin_tip(sandbox, repo.path, INIT), _rows(sandbox)
+    _enqueue(sandbox, "phase_merge", "p1")
+    assert _merges(sandbox) == [["queued", ""]]
+    _lander(sandbox)
+    assert _merges(sandbox) == [["queued", ""]], "the lander did not claim a retired initiative's phase merge"
+    assert _origin_tip(sandbox, repo.path, INIT) == tip, "the init branch did not move"
+    assert (_record(sandbox, INITIATIVE), _rows(sandbox)) == (record, rows), "the lander wrote nothing of the retired initiative"
 
     status = _status(sandbox)
     assert status["initiatives"] == [], status

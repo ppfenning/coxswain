@@ -19,11 +19,12 @@ OPEN_PHASE_STATES = ("waiting", "ready")
 @dataclass(frozen=True)
 class Plan:
     """The writes of one retire: the phases whose rows finish `retired`, the land item dropped (None when there is no
-    queued one), and the record as it is written."""
+    queued one), the queued phase merges dropped, and the record as it is written."""
 
     initiative: str
     phases: tuple[str, ...]
     land: str | None
+    merges: tuple[str, ...]
     record: lr.LandingRecord
     reason: str
 
@@ -31,9 +32,10 @@ class Plan:
 def plan(
     initiative: str, tasks: Sequence[Mapping[str, object]], phase_rows: Sequence[Mapping[str, object]],
     live_runs: Collection[str], record: lr.LandingRecord | None, land: Mapping[str, object] | None,
-    reason: str, by: str, at: str,
+    reason: str, by: str, at: str, merges: Sequence[Mapping[str, object]] = (),
 ) -> Plan | route_guard.Refusal:
-    """Pure. `phase_rows` and `land` are the initiative's own; `at` is the record's time stamp."""
+    """Pure. `phase_rows`, `land` and `merges` (its phase-merge items) are the initiative's own; `at` is the record's
+    time stamp."""
     if not reason.strip():
         return route_guard.Refusal("reason", initiative, "a retire needs a reason")
     if not tasks and record is None:
@@ -56,6 +58,7 @@ def plan(
         initiative,
         tuple(str(r.get("phase")) for r in phase_rows if r.get("state") in OPEN_PHASE_STATES),
         str(land["id"]) if land is not None and land.get("state") == "queued" else None,
+        tuple(str(m["id"]) for m in merges if m.get("state") == "queued"),
         lr.with_state(record, "retired", at, retired={"reason": said, "by": by, "at": at}),
         f"retired by {by}: {said}",
     )
@@ -66,6 +69,7 @@ def plan_lines(found: Plan) -> list[str]:
     return [
         *(f"finish phase {phase} as retired" for phase in found.phases),
         *([f"drop land item {found.land}"] if found.land else []),
+        *(f"drop phase merge item {item}" for item in found.merges),
         f"record {found.initiative} retired: {found.reason}",
         f"keep {found.record.get('branch') or 'its branch'}, its phase branches, tickets and work files",
     ]
@@ -83,7 +87,9 @@ def retire(
             return _refuse(f"the landing record of {initiative} cannot be read: {found.why}")
         rows = [r for r in store_phases.list_rows(conn) if r.get("initiative") == initiative]
         land = landing_store.get_item(conn, landing_store.item_id(landing_store.INITIATIVE_LAND, initiative))
-        planned = plan(initiative, tasks, rows, live_runs, found, land, reason, by, at)
+        merges = [i for i in landing_store.list_items(conn)
+                  if i["initiative"] == initiative and i["kind"] == landing_store.PHASE_MERGE]
+        planned = plan(initiative, tasks, rows, live_runs, found, land, reason, by, at, merges)
         if isinstance(planned, route_guard.Refusal):
             return _refuse(planned.reason)
         for line in plan_lines(planned):
@@ -95,6 +101,8 @@ def retire(
         )
         if planned.land is not None:
             landing_store.drop_queued(conn, planned.land, now=at, reason=planned.reason)
+        for item in planned.merges:
+            landing_store.drop_queued(conn, item, now=at, reason=planned.reason)
         landing_store.put_record(conn, planned.record)
     print(f"retire: {initiative} retired")
     return route_guard.DONE

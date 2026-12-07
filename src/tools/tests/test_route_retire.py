@@ -58,11 +58,18 @@ def test_a_retire_refuses(over: dict, kind: str, says: str) -> None:
     assert isinstance(found, route_guard.Refusal) and found.kind == kind and found.reason.startswith(says), found
 
 
+def test_only_the_queued_phase_merges_are_dropped() -> None:
+    merges = [{"id": "phase_merge:ship:p1", "state": "queued"}, {"id": "phase_merge:ship:p2", "state": "done"}]
+    found = _plan(merges=merges)
+    assert isinstance(found, route_retire.Plan) and found.merges == ("phase_merge:ship:p1",)
+
+
 def test_the_plan_lines_name_every_write_and_what_is_kept() -> None:
-    found = _plan()
+    found = _plan(merges=[{"id": "phase_merge:ship:p1", "state": "queued"}])
     assert isinstance(found, route_retire.Plan)
     assert route_retire.plan_lines(found) == [
         "finish phase p2 as retired", "finish phase p3 as retired", "drop land item initiative_land:ship",
+        "drop phase merge item phase_merge:ship:p1",
         "record ship retired: retired by pat: superseded",
         "keep init/ship, its phase branches, tickets and work files",
     ]
@@ -75,6 +82,7 @@ def test_the_edge_writes_the_rows_the_land_and_the_record_and_a_repeat_writes_no
     store_phases.apply_changes(conn, [{"op": "insert", "initiative": "ship", "phase": p, "seq": n}
                                       for n, p in enumerate(("p1", "p2"))], "chair-loop")
     ls.enqueue(conn, ls.INITIATIVE_LAND, "ship", repo="", now=AT)
+    ls.enqueue(conn, ls.PHASE_MERGE, "ship", repo="", now=AT, phase="p1")
 
     assert route_retire.retire(conn, "ship", "superseded", "pat", AT, TASKS, (), dry_run=True) == route_guard.DONE
     assert ls.get_record(conn, "ship")["state"] == "building"  # a dry run writes nothing
@@ -84,6 +92,8 @@ def test_the_edge_writes_the_rows_the_land_and_the_record_and_a_repeat_writes_no
     assert rows == {"p1": ("finished", "retired"), "p2": ("finished", "retired")}
     assert store_phases.claim_next(conn, "w1", [], 1) is None
     assert ls.get_item(conn, "initiative_land:ship")["state"] == "done"
+    assert [i["state"] for i in ls.list_items(conn) if i["kind"] == ls.PHASE_MERGE] == ["done"]
+    assert ls.claimable(ls.list_items(conn), AT) == []
     record = ls.get_record(conn, "ship")
     assert record is not None and record["retired"] == {"reason": "superseded", "by": "pat", "at": AT}
     assert not lander.live(record)
