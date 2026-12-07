@@ -92,6 +92,46 @@ def test_concurrent_fetches_of_one_checkout_that_must_update_refs_all_succeed(tm
     assert (clone / ".git" / git_fetch_lock.LOCK_NAME).exists()
 
 
+def clone_behind_a_ref_lock(tmp_path: Path) -> tuple[Path, Path]:
+    """A clone whose remote is ahead and whose origin/main ref is locked, so a fetch prints 'cannot lock ref'."""
+    clone = clone_with_origin(tmp_path)
+    push_new_work(tmp_path, branches=0)
+    lock = clone / ".git" / "refs" / "remotes" / "origin" / "main.lock"
+    lock.touch()
+    return clone, lock
+
+
+def test_a_persistent_ref_lock_is_retried_with_backoff_then_returned(tmp_path: Path) -> None:
+    clone, _lock = clone_behind_a_ref_lock(tmp_path)
+    sleeps: list[float] = []
+    code, out = git_fetch_lock.fetch_origin(str(clone), base_branch.run_git, sleep=sleeps.append)
+    assert code != 0, out
+    assert git_fetch_lock.is_ref_lock_failure(out), out
+    assert sleeps == [0.2, 0.4, 0.8]
+
+
+def test_a_ref_lock_that_clears_during_the_backoff_lets_the_retry_succeed(tmp_path: Path) -> None:
+    clone, lock = clone_behind_a_ref_lock(tmp_path)
+    sleeps: list[float] = []
+
+    def clear(wait: float) -> None:
+        sleeps.append(wait)
+        lock.unlink(missing_ok=True)
+
+    code, out = git_fetch_lock.fetch_origin(str(clone), base_branch.run_git, sleep=clear)
+    assert code == 0, out
+    assert len(sleeps) == 1
+
+
+def test_a_failure_that_is_not_a_ref_lock_is_not_retried(tmp_path: Path) -> None:
+    clone = clone_with_origin(tmp_path)
+    git(clone, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    sleeps: list[float] = []
+    code, out = git_fetch_lock.fetch_origin(str(clone), base_branch.run_git, sleep=sleeps.append)
+    assert code != 0, out
+    assert sleeps == []
+
+
 def test_a_held_lock_makes_the_caller_wait_then_succeed(tmp_path: Path) -> None:
     clone = clone_with_origin(tmp_path)
     results: list[tuple[int, str]] = []
