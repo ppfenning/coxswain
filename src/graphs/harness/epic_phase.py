@@ -697,9 +697,6 @@ def run_phase_tasks(
                     prior_results[str(task["id"])] = saved
     record["reused_tasks"] = [str(r.get("ticket")) for r in reused]
 
-    # A task's `budget_usd` is a guide, not a cap: `policy.build_budget_usd_max` no longer refuses a build.
-    within_budget = to_run
-
     # A surface naming a file the task creates but lacking `(new)` is healed, not
     # refused: the marker and a lint note are added, written back so a relaunch
     # does not heal again, and the build goes on with the healed task. Only a
@@ -708,7 +705,7 @@ def run_phase_tasks(
     # `quarantine_task`, and no model call is made.
     # Judged against the fetched default branch, not the checkout, which may be stale.
     surface_paths = frozenset[str]()
-    if any(task.get("surfaces") for task in within_budget):
+    if any(task.get("surfaces") for task in to_run):
         listed = default_branch_paths(ctx)
         surface_paths = listed if listed is not None else working_tree_paths(ctx.repo)
     refused_ids: set[str] = set()
@@ -719,7 +716,7 @@ def run_phase_tasks(
     # quarantines: when the commit cannot be read, the check raises, is logged, and the task builds unchanged.
     commit = default_branch_commit(ctx) if surface_paths else ""
     defined, search = ticket_lookups(str(ctx.repo), commit, git_stdout)
-    for task in (t for t in within_budget if t.get("surfaces")):
+    for task in (t for t in to_run if t.get("surfaces")):
         task_id = str(task["id"])
         bad = malformed_surfaces([str(s) for s in as_list(task["surfaces"])])
         if bad:
@@ -757,7 +754,7 @@ def run_phase_tasks(
         label = "ticket check" if checked != prepared else "surfaces"
         extra = f", {len(corrections)} correction(s)" if corrections else ""
         print(f"  {label}: {task_id} healed ({', '.join(changed) or 'surfaces unchanged'}){extra}")
-    runnable = [healed_by_id.get(str(t["id"]), t) for t in within_budget if str(t["id"]) not in refused_ids]
+    runnable = [healed_by_id.get(str(t["id"]), t) for t in to_run if str(t["id"]) not in refused_ids]
 
     # A task the driver quarantined before carries its reasons — and, when one
     # was saved, its last patch — into the ticket body, so the planner and the

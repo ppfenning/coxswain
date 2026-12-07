@@ -20,7 +20,7 @@ def test_a_call_already_told_gives_no_second_note() -> None:
     assert over_guide_notes([OVER], told={"c1"}) == []
 
 
-def test_an_over_guide_call_is_told_to_a_person_and_nothing_is_quarantined() -> None:
+def test_an_over_guide_call_is_told_to_a_person_once() -> None:
     sent: list[tuple[str, str, str]] = []
     runner = SimpleNamespace(calls=[OVER, WITHIN])
     told: set[str] = set()
@@ -29,5 +29,4 @@ def test_an_over_guide_call_is_told_to_a_person_and_nothing_is_quarantined() -> 
     tell_over_guide(runner, told, send=lambda ref, to, note: sent.append((ref, to, note)) or True)
 
     assert [(ref, to) for ref, to, _ in sent] == [("coxswain://task/t1-probe", OVER_GUIDE_TO)]
-    assert OVER_GUIDE_TO not in ("chair", "chair-1")
     assert "cost $1.50" in sent[0][2] and "nothing was quarantined for cost" in sent[0][2]

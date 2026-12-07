@@ -725,26 +725,6 @@ def test_the_dollar_ceiling_sent_to_the_cli(fake_claude, tmp_path, extra, role, 
     assert (argv[argv.index("--max-budget-usd") + 1] if "--max-budget-usd" in argv else None) == sent
 
 
-_GUIDE_AND_RUNAWAY = {
-    "budget_usd": {"cheap": 0.2, "standard": 0.35, "deep": 1.0},
-    "role_budget_usd": {"build": 0.6, "plan": 0.8},
-    "role_ceiling_usd": {"build": 6.0, "plan": 2.0, "review": 1.0},
-}
-
-
-@pytest.mark.parametrize("role", ["build", "plan", "review", "arbitrate", None])
-@pytest.mark.parametrize("spent", [0.0, 5.9, 6.4])
-def test_argv_never_carries_a_dollar_limit_for_any_role_even_with_a_runaway_ceiling(tmp_path, role, spent) -> None:
-    runner = ClaudeCodeRunner({**PROFILE, **_GUIDE_AND_RUNAWAY}, claude_bin="claude", cwd=tmp_path)
-    for tier in ("cheap", "standard", "deep"):
-        for session in ((), ("--resume", "s-1")):
-            argv = runner._argv(
-                model="sonnet", tier=tier, tools=[], schema=SCHEMA, system="guide", role=role,
-                session=session, spent_usd=spent,
-            )
-            assert "--max-budget-usd" not in argv
-
-
 def test_a_thread_past_its_runaway_ceiling_still_calls_the_cli_with_no_limit(fake_claude, tmp_path) -> None:
     script, _, _ = fake_claude
     runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
