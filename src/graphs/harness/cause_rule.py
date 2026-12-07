@@ -52,6 +52,10 @@ _OUTSIDE_SURFACES_WHY = "tests outside surfaces"
 # repository is the ticket's, not the base's.
 _WRONG_REPOSITORY_PREFIX = "wrong repository:"
 
+# Must equal `harness.stale_base.MISSING_TARGET_PREFIX`: a stale base whose ticket names a missing file or command is
+# the ticket's, not the base's. A file the default branch has but the base lacks is not missing: it stays `harness`.
+_MISSING_TARGET_PREFIX = "missing target:"
+
 
 # Substrings of the reason that classify it, matched case-sensitively. The builder's patch_empty excerpt
 # (runner/claude_code_runner.py) must never carry one: tests/test_excerpt_markers.py holds the two lists together.
@@ -70,7 +74,7 @@ def is_auth_failure(reason: str) -> bool:
 
 
 def classify_cause(kind: str, reason: str) -> Cause | None:
-    """An empty build whose own check fails as ticket before any marker is read, then an authentication failure, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository as ticket, any other stale base as harness, ticket; None when no rule matches."""
+    """An empty build whose own check fails as ticket before any marker is read, then an authentication failure, then a budget, turn or session limit stop, then a transient OAuth refresh collision, then harness, an outside-surfaces check failure as ticket, code, a stale base whose files all live in another repository or whose ticket names a missing file or command as ticket, any other stale base, including a file the default branch has, as harness, ticket; None when no rule matches."""
     if reason.startswith(_EMPTY_BUILD_PREFIX):
         return "ticket"
     if is_auth_failure(reason):
@@ -89,7 +93,7 @@ def classify_cause(kind: str, reason: str) -> Cause | None:
         return "ticket"
     if any(text in reason for text in CHECK_FAILED_SUBSTRINGS):
         return "code"
-    if kind == "stale_base" and reason.startswith(_WRONG_REPOSITORY_PREFIX):
+    if kind == "stale_base" and reason.startswith((_WRONG_REPOSITORY_PREFIX, _MISSING_TARGET_PREFIX)):
         return "ticket"
     if kind == "stale_base":
         return "harness"
