@@ -51,7 +51,7 @@ MARKERS = (
     "postgres: reads a test Postgres; the extras jobs run it serially (harness/extras_tests.py)",
 )
 # The reason `linux_only` skips with. Not an extras skip: it holds none of the `_SKIP_PHRASES`.
-LINUX_ONLY_REASON = "the test reads the proc filesystem, which this platform lacks"
+LINUX_ONLY_REASON = "the test needs a Linux facility (the proc filesystem, systemd), which this platform lacks"
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason=LINUX_ONLY_REASON)
 GUARD_FAILED = 1
 GUARD_ENV = "COX_EXTRAS_GUARD"
@@ -62,14 +62,12 @@ ALLOWED_SKIPS = (
     ("rsync", ("rsync is required", "rsync is not installed", "rsync and git are required"),
      "the remote-fetch tests copy with rsync; a host without it cannot run them"),
     ("git", ("needs git", "no git on PATH"), "the test drives a real git; a host without git cannot run it"),
-    ("setsid", ("needs util-linux setsid to escape the group",),
-     "the test leaves its process group with util-linux setsid, which is Linux only"),
     ("root", ("root can write to any directory", "root reads files regardless of mode",
               "running as a user that ignores file modes", "root reads a mode-000 directory"),
      "a file-mode refusal does not hold for root"),
     ("win32", ("needs /bin/sh", "POSIX shells and process groups"), "POSIX-only behaviour, skipped on Windows"),
     ("ripgrep", ("ripgrep not installed",), "the digest test shells out to rg, which the CI image does not carry"),
-    ("linux", (LINUX_ONLY_REASON,), "the test reads the proc filesystem, which macOS lacks"),
+    ("linux", (LINUX_ONLY_REASON,), "the test reads the proc filesystem or drives systemd, which macOS lacks"),
     ("sqlite dialect", ("the trigger statement is sqlite's; the exemption rule itself is dialect-free",),
      "a sqlite-only statement, skipped on a dialect test's postgres param"),
 )

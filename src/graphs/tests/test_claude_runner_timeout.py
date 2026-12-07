@@ -35,10 +35,8 @@ def _stand_in(tmp_path: Path, tool: str) -> tuple[Path, Path]:
     return script, pidfile
 
 
-def _stat_says_gone(stat_line: str | None) -> bool:
-    """No stat line, or state Z after the last `)`, is gone: a zombie still has a readable entry."""
-    if stat_line is None:
-        return True
+def _stat_says_gone(stat_line: str) -> bool:
+    """State Z after the last `)` is gone: a zombie still has a readable entry."""
     return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
 
 
@@ -47,24 +45,17 @@ def _gone(pid: int) -> bool:
     try:
         stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
     except (FileNotFoundError, ProcessLookupError):
-        return _stat_says_gone(None)
+        return True
     return _stat_says_gone(stat_line)
 
 
-def test_no_stat_line_counts_as_gone() -> None:
-    assert _stat_says_gone(None)
-
-
-def test_a_zombie_state_counts_as_gone() -> None:
-    assert _stat_says_gone("123 (sleep) Z 1 123")
-
-
-def test_a_sleeping_state_is_not_gone() -> None:
-    assert not _stat_says_gone("123 (sleep) S 1 123")
-
-
-def test_a_command_name_holding_a_close_paren_is_split_at_the_last_one() -> None:
-    assert _stat_says_gone("123 (a b)) Z 1")
+@pytest.mark.parametrize(
+    ("stat_line", "gone"),
+    [("123 (sleep) Z 1 123", True), ("123 (sleep) S 1 123", False), ("123 (a b)) Z 1", True)],
+    ids=["zombie", "sleeping", "close-paren-in-name"],
+)
+def test_a_stat_line_is_gone_in_state_z_after_the_last_paren(stat_line: str, gone: bool) -> None:
+    assert _stat_says_gone(stat_line) is gone
 
 
 def _gone_within(pid: int, seconds: float) -> bool:
