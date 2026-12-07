@@ -18,6 +18,7 @@ from agent_tools.chair_land_backoff import LandRefusal
 from agent_tools.chair_land_conflict import LandConflict
 from agent_tools.chair_no_progress import NoProgress
 from agent_tools.chair_stall_alarm import HeldItem, StallFacts
+from agent_tools.intake_pull_policy import PullPolicy
 from core.jsontypes import conform
 
 EASTERN = ZoneInfo("America/New_York")  # every time the chair prints for an operator is shown in this zone
@@ -715,6 +716,7 @@ class Facts(TypedDict):
     # Each initiative's newest waiting row as `<phase>|<quarantined>|<awaiting_land>`, until a later launch of it.
     waiting_reported: NotRequired[dict[str, str]]  # absent means {}
     pull_age_s: NotRequired[float | None]  # seconds since the newest `pull` chair action; None or absent means no pull yet
+    pull_policy: NotRequired[PullPolicy]  # the team cartridge's `intake.pull` and `intake.pull_label`; absent means on
     stranded: NotRequired[list[StrandedPhase]]  # phases with approved work not landed; absent means none
     phase_branches: NotRequired[list[PhaseBranch]]  # phase branches against main; absent means none
     idle_stall: IdleStallInputs  # idle-lanes stall inputs; a later task fills it
@@ -940,6 +942,7 @@ class Action(TypedDict, total=False):
     evidence: dict[str, object]  # a tune_lanes carries the stats and meter figures that justify the change
     proposals: list[dict[str, object]]  # a propose_tiers lists one entry per role
     body: str  # a propose_tiers carries the rendered inbox text
+    pull_label: str  # a pull under the cartridge's explicit mode names the label; `argv_for` passes it as --label
     pr: int | str  # a revert_land names the number of the pull request whose land turned main red; a close_merged_task names the merged PR's url
     commit: str  # a revert_land names the new main commit of that land
     additions: list[str]  # a widen_ticket names the addition for each path, same order and length as paths

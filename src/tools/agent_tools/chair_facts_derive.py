@@ -1352,6 +1352,7 @@ def gather_facts(
         },
         "waiting_reported": waiting_reported_from_actions(selected(index, "waiting", *sorted(LAUNCH_KINDS))),
         "pull_age_s": pull_age_s(selected(index, "pull"), now),
+        "pull_policy": deps.pull_policy(),
         "stranded": stranded_facts(approved, list(deps.run_commits()), list(deps.phase_state())),
         "phase_branches": phase_branch_facts(list(deps.branch_counts())),
         "landing": list(deps.landing()) if deps.landing is not None else [],
