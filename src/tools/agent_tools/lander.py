@@ -383,11 +383,12 @@ def ended_in_conflict(item: Row) -> bool:
 
 
 def conflict_requeue(record: lr.LandingRecord, current_tip: str | None, parent_in_tip: bool = False, cleared: bool = False) -> bool:
-    """Pure. A land that a conflict ended is tried again once its branch has moved since the conflict.
+    """Pure. A land that a conflict ended is tried again once the conflict is gone, not on any push.
 
-    Moved is a tip other than the record's `conflict_tip`; a record without one (a conflict from before it was kept)
-    counts as moved when the branch now holds the parent (`parent_in_tip`). A branch that cannot be read has not moved.
-    A conflict the trial merge no longer finds (`cleared`) is tried again whatever the tip."""
+    A conflict the trial merge no longer finds (`cleared`) is tried again whatever the tip. A push that still conflicts
+    does not requeue: `_rederive_conflict` stores its tip as `conflict_tip` first, so it compares equal here. A tip other
+    than `conflict_tip` requeues only when no re-derive ran for the record; a record without a `conflict_tip` (a conflict
+    from before it was kept) requeues when the branch now holds the parent (`parent_in_tip`). An unreadable branch never does."""
     if cleared:
         return True
     if not current_tip:
@@ -1328,8 +1329,8 @@ def sweep(ports: Ports, initiatives: Collection[str] | None = None) -> list[str]
 
 
 def _requeue_conflict_land(ports: Ports, record: lr.LandingRecord, cleared: bool = False) -> list[str]:
-    """Edge. Queue a failed conflict land again, from nothing (`retry`), once its initiative branch has moved or the
-    trial merge of its parent no longer conflicts (`cleared`)."""
+    """Edge. Queue a failed conflict land again, from nothing (`retry`), once the trial merge of its parent no longer
+    conflicts (`cleared`). A push that still conflicts is not retried; see `conflict_requeue`."""
     initiative, branch, parent = record_text(record, "initiative"), record_text(record, "branch"), record_text(record, "parent")
     item = ls.get_item(ports.conn, ls.item_id(ls.INITIATIVE_LAND, initiative))
     if item is None or not ended_in_conflict(item):

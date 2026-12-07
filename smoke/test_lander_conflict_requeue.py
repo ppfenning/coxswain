@@ -97,7 +97,8 @@ def test_a_push_that_still_conflicts_costs_no_second_land_and_keeps_the_integrat
     tip = _git(sandbox, repo, "rev-parse", "init/ship")
     _integrate_task(sandbox, "ready")
     sandbox.python_json(SEED.format(runs=str(sandbox.workspace / "runs"), tip=tip, error=CONFLICT))
-    # A push that does not take main in: README.md still differs on both sides.
+    # A push that does not take main in: README.md still differs on both sides. The land is not retried, which is
+    # what the `cox lander status` hint says: only a branch that merges its parent cleanly is queued again.
     (repo / "README.md").write_text("ship went its own way, again\n", encoding="utf-8")
     _git(sandbox, repo, "commit", "--quiet", "-am", "ship: edit the readme again")
     _git(sandbox, repo, "push", "--quiet", "origin", "init/ship")

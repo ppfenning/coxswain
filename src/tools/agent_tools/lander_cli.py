@@ -109,8 +109,9 @@ class _Status(TypedDict):
     queue: list[_QueueStatus]
 
 
-_LAND_RETRY = ("push the initiative branch, or merge its parent into it; "
-               "the next lander pass (`cox lander once`) queues this land again")
+_LAND_RETRY = ("merge its parent into the initiative branch and push it; once the branch merges its parent cleanly, "
+               "the next lander pass (`cox lander once`) queues this land again. "
+               "A push that still conflicts is not retried")
 
 
 def retry_text(item: lander.Row) -> str | None:
