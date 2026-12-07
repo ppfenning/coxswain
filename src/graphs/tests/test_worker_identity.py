@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from harness import worker_identity as wi
+from harness.extras_tests import linux_only
 
 NOW = "2026-11-21T10:00:00Z"
 FRESH = "2026-11-21T09:59:30Z"
@@ -107,6 +108,7 @@ def test_with_no_machine_id_the_workspace_keeps_one_of_its_own(tmp_path: Path):
     assert wi.machine_id(tmp_path / "elsewhere", platform="plan9") != first
 
 
+@linux_only
 @pytest.mark.skipif(not Path("/etc/machine-id").is_file(), reason="this machine has no /etc/machine-id")
 def test_on_linux_the_machine_id_is_systemd_s(tmp_path: Path):
     assert wi.machine_id(tmp_path, platform="linux") == Path("/etc/machine-id").read_text().strip()
