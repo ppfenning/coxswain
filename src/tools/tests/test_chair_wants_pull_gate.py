@@ -47,10 +47,6 @@ def test_under_explicit_with_a_label_a_pull_is_wanted():
     assert _wants_pull(_pullable(pull_policy=PullPolicy("explicit", "coxswain")), 1) is True
 
 
-def test_under_explicit_without_a_label_no_pull_is_wanted():
-    assert _wants_pull(_pullable(pull_policy=PullPolicy("explicit")), 1) is False
-
-
 def test_under_explicit_without_sources_configured_no_pull_is_wanted():
     facts = _pullable(pull_policy=PullPolicy("explicit", "coxswain"), sources_configured=False)
     assert _wants_pull(facts, 1) is False

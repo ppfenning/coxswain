@@ -706,7 +706,7 @@ def _pull_source(a: argparse.Namespace, profile: dict, source: str, *, named: bo
     only = getattr(a, "label", "") or ""
     considered = route.labelled_only(tuple(found.values()), only)
     plan, reviews, refusals = route.pull_plan(
-        tuple(found.values()),
+        considered,
         taken,
         repo_map,
         date=date,

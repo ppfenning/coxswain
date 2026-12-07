@@ -685,8 +685,8 @@ def row_issue_key(row: Mapping, repo_map: Mapping[str, str]) -> tuple[str, str] 
 
 
 def labelled_only(candidates: Sequence, label: str) -> tuple:
-    """The candidates a `--label` pull considers: every one when `label` is empty, else the PRs and the issues carrying it."""
-    return tuple(c for c in candidates if not label or c.kind == "pr" or label in c.labels)
+    """The candidates a `--label` pull considers: every one when `label` is empty, else only those carrying it, PRs included."""
+    return tuple(c for c in candidates if not label or label in c.labels)
 
 
 def held_candidates(candidates: Sequence, known_issues: Mapping[tuple[str, str], str]) -> list[tuple]:
@@ -716,12 +716,11 @@ def pull_plan(
     and milestone: the draft label files a draft, the ready label files it ready, and with neither it takes
     `default_stage` (ready, or the profile's `intake_stage`). An epic not in `known_epics` is refused with the valid choices, and
     nothing is written for it. With none (a source that carries no labels), the file has no stage line and reads as ready.
-    With `only_label`, an issue lacking that label is dropped before any refusal is computed, and every file is a draft.
+    With `only_label`, every file is a draft; the caller has already narrowed `candidates` through `labelled_only`.
     """
-    kept = labelled_only(candidates, only_label)
-    reviews = [c.link for c in kept if c.kind == "pr"]
-    held = [c for c, _ in held_candidates(kept, known_issues)]
-    fresh = [c for c in kept if c.kind != "pr" and c.link not in taken_links and c not in held]
+    reviews = [c.link for c in candidates if c.kind == "pr"]
+    held = [c for c, _ in held_candidates(candidates, known_issues)]
+    fresh = [c for c in candidates if c.kind != "pr" and c.link not in taken_links and c not in held]
     valid_repos = f"valid repos: {', '.join(sorted(profile_repos)) or 'none mapped'}"
     unmapped = [
         _pull_refusal(c, f"repo {c.repo} has no mapping in the profile; {valid_repos}")

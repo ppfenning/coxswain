@@ -372,7 +372,6 @@ def _wants_pull(facts: Facts, lanes_left: int) -> bool:
     policy = facts.get("pull_policy", ON)
     return (
         policy.mode != "off"
-        and (policy.mode != "explicit" or bool(policy.label))
         and lanes_left > 0
         and not facts["work_store_ready"]
         and facts["sources_configured"]

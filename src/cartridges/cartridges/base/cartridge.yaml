@@ -108,6 +108,7 @@ epic_threshold:
 # covers the area; otherwise route per ticket_routing.
 
 # intake.pull: `on` is today's behaviour, `explicit` needs `pull_label`, and `repo_map` alone never enables pulling. Quote it: YAML reads a bare on/off as a boolean.
+# Under `explicit` the chair's pull considers only the items carrying `pull_label`, issues and PRs alike (an unlabelled PR is not routed to review), and files the issues as drafts.
 intake: {pull: "on"}
 
 # ── Write-kind taxonomy ─────────────────────────────────────────────────────
