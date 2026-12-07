@@ -109,6 +109,7 @@ def test_with_no_machine_id_the_workspace_keeps_one_of_its_own(tmp_path: Path):
 
 
 @linux_only
+@pytest.mark.skipif(not Path("/etc/machine-id").is_file(), reason="this machine has no /etc/machine-id")
 def test_on_linux_the_machine_id_is_systemd_s(tmp_path: Path):
     assert wi.machine_id(tmp_path, platform="linux") == Path("/etc/machine-id").read_text().strip()
     assert not (tmp_path / wi.FALLBACK_FILE).exists()

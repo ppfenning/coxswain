@@ -68,6 +68,7 @@ ALLOWED_SKIPS = (
     ("win32", ("needs /bin/sh", "POSIX shells and process groups"), "POSIX-only behaviour, skipped on Windows"),
     ("ripgrep", ("ripgrep not installed",), "the digest test shells out to rg, which the CI image does not carry"),
     ("linux", (LINUX_ONLY_REASON,), "the test reads the proc filesystem or drives systemd, which macOS lacks"),
+    ("machine id", ("this machine has no /etc/machine-id",), "the test reads systemd's /etc/machine-id, which macOS lacks"),
     ("sqlite dialect", ("the trigger statement is sqlite's; the exemption rule itself is dialect-free",),
      "a sqlite-only statement, skipped on a dialect test's postgres param"),
 )
