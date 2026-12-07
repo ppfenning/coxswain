@@ -1164,11 +1164,10 @@ def merge_caused(cause: object) -> bool:
     return cause in (None, "", "conflict")
 
 
-def recheck_decision(cause: object, paths: Sequence[str] | None) -> Literal["clear", "keep"]:
-    """Pure. Whether a conflicted record is cleared. `cause` is the record's `conflict_cause`; `paths` is the fresh
-    merge of the parent into the initiative tip: empty when it merged clean, the conflicting paths when it did not,
-    None when it could not be tried."""
-    return "clear" if merge_caused(cause) and paths is not None and len(paths) == 0 else "keep"
+def recheck_decision(paths: Sequence[str] | None) -> Literal["clear", "keep"]:
+    """Pure. Whether a conflicted record is cleared. `paths` is empty when the merge was clean, the conflicting paths
+    when it was not, None when it could not be tried."""
+    return "clear" if paths is not None and len(paths) == 0 else "keep"
 
 
 def _probe_merge(repo: Path, tip: str, parent_ref: str) -> tuple[str, ...] | None:
@@ -1189,8 +1188,7 @@ def recheck_conflicted(ports: Ports, initiative: str) -> list[str]:
     record = ls.get_record(ports.conn, initiative)
     if record is None or not live(record) or record.get("state") != "conflicted":
         return []
-    cause = record.get("conflict_cause")
-    if not merge_caused(cause):
+    if not merge_caused(record.get("conflict_cause")):
         return []
     try:
         repo = ports_repo(ports, record)
@@ -1200,7 +1198,7 @@ def recheck_conflicted(ports: Ports, initiative: str) -> list[str]:
     tip = lg.branch_ref(repo, branch)
     if tip is None:
         return []
-    if recheck_decision(cause, _probe_merge(repo, tip, parent_ref_of(repo, parent))) == "keep":
+    if recheck_decision(_probe_merge(repo, tip, parent_ref_of(repo, parent))) == "keep":
         return []
     current = ls.get_record(ports.conn, initiative) or record
     if current.get("state") != "conflicted" or not lr.initiative_move_allowed("conflicted", "building"):

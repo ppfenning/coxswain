@@ -367,17 +367,24 @@ def test_a_conflict_with_the_parent_goes_back_to_build_in_an_integrate_phase_and
     assert world.record("i")["state"] == "landed" and world.forge.kinds().count("pr_create") == 1
 
 
-@pytest.mark.parametrize(("cause", "paths", "expected"), [
-    ("conflict", (), "clear"),
-    ("conflict", ("shared.txt",), "keep"),
-    ("conflict", None, "keep"),
-    ("checks", (), "keep"),
-    (None, (), "clear"),
-    (None, ("shared.txt",), "keep"),
+@pytest.mark.parametrize(("paths", "expected"), [
+    ((), "clear"),
+    (("shared.txt",), "keep"),
+    (None, "keep"),
 ])
-def test_a_conflicted_record_is_cleared_only_when_its_parents_merge_caused_it_and_the_fresh_merge_is_clean(
-        cause: str | None, paths: tuple[str, ...] | None, expected: str) -> None:
-    assert lander.recheck_decision(cause, paths) == expected
+def test_a_conflicted_record_is_cleared_only_when_the_fresh_merge_is_clean(
+        paths: tuple[str, ...] | None, expected: str) -> None:
+    assert lander.recheck_decision(paths) == expected
+
+
+@pytest.mark.parametrize(("cause", "expected"), [
+    ("conflict", True),
+    (None, True),
+    ("", True),
+    ("checks", False),
+])
+def test_merge_caused_reads_a_missing_cause_as_the_parents_merge(cause: str | None, expected: bool) -> None:
+    assert lander.merge_caused(cause) is expected
 
 
 def _conflicted_world(world: World) -> None:
