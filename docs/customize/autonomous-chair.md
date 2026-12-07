@@ -414,8 +414,8 @@ from that directory, whatever was published since. A phase queued without a
 sha, an older row or one queued with nothing published, falls back to the
 latest published snapshot and says so. Its workspace `cartridges/` directory is neither read nor
 written, so a stale copy is not used and an uncommitted edit there, on the
-chair's own machine or any other, is kept and never built with. A decompose
-launch on a worker does not fetch and uses the workspace copy. When nothing
+chair's own machine or any other, is kept and never built with. A phase
+worker only launches epic graphs. When nothing
 is published, the worker builds with the workspace copy. When the fetch
 fails, the launch is refused with the reason and the phase waits.
 
@@ -439,14 +439,7 @@ carries the full sha as `cartridge_sha`. A worker that has not built with a
 snapshot shows none. A local edit to the worker's cartridges does not change
 that value. `cox host list` shows something else. It ends each host
 line with `cartridges` and the first 12 characters of the sha of the
-cartridges the host built with. A phase worker's epic launch, local or
-remote, builds from `runs/cartridge-snapshots/<sha12>` when the chair has
-published a snapshot, and never touches its workspace `cartridges/`. A
-remote launch that published, decompose or epic, builds from that snapshot
-too. A decompose launch run locally on a worker, or a launch with nothing
-published, uses no snapshot: it builds with the cartridges its launch profile
-names, and a remote one first has the chair's workspace `cartridges/` copied
-to the host. The `lane host
+cartridges the host built with. The `lane host
 cartridges` row of `cox setup doctor` compares two shas with the latest
 published sha: the one the host built with, and the one of the host's own
 workspace `cartridges`. It warns and names the host when either differs. A
