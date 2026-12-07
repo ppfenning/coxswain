@@ -152,6 +152,25 @@ def test_a_launch_that_exits_on_a_network_error_is_a_refunded_retry_that_sets_no
     assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
 
 
+REF_LOCK_EXIT = "routing: git fetch origin in the checkout exited 1: error: cannot lock ref refs/remotes/origin/main\n"
+
+
+def test_a_launch_that_exits_on_a_ref_lock_is_a_refunded_retry_that_sets_no_repository_aside():
+    found, refusal = worker.launch_verdict(2, REF_LOCK_EXIT, 2)
+    gate, _ = worker.launch_verdict(2, "routing: usage stop: weekly ceiling", 2)
+    assert refusal is None
+    assert found.kind == "retry" and found.refund is True, found
+    assert found.reason == f"the launch hit a ref-lock fault: {REF_LOCK_EXIT.strip()} [machine refusals refunded: 1]", found
+    assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
+
+
+def test_a_fetch_that_failed_on_the_network_keeps_the_network_reason_and_any_other_exit_still_counts():
+    down, _ = worker.launch_verdict(2, NETWORK_EXIT, 2)
+    other, _ = worker.launch_verdict(2, "routing: git fetch origin in the checkout exited 1: fatal: bad object", 2)
+    assert down.reason.startswith("the launch hit a network error:"), down
+    assert (other.kind, other.refund) == ("retry", False), other
+
+
 QUIET = "the phase smoke failed: check 'smoke' failed: exit 1"  # no marker on its last line; its tails reported the outage
 
 
@@ -220,6 +239,12 @@ def _network_rounds(verdict_of) -> list[tuple[str, bool, int]]:
 
 def test_a_launch_that_always_hits_a_network_error_is_refunded_three_times_then_fails_at_max_attempts():
     seen = _network_rounds(lambda attempts, prior: worker.launch_verdict(2, NETWORK_EXIT, attempts, prior)[0])
+    assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
+        ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
+
+
+def test_a_launch_that_always_hits_a_ref_lock_shares_the_episodes_cap_then_fails_at_max_attempts():
+    seen = _network_rounds(lambda attempts, prior: worker.launch_verdict(2, REF_LOCK_EXIT, attempts, prior)[0])
     assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
         ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
 
