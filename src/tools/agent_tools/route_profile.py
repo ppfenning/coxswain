@@ -58,7 +58,7 @@ INTAKE_STAGES = ("draft", "ready")
 _JSON_KEYS = {"sources", "repo_map", "intake_map"}
 
 TRACKER_SCOPES = ("all", "epics", "initiatives")
-_PROJECT_SHAPE = re.compile(r"[^/\s]+/\d+")  # `<org>/<number>`, the board `tracker_project` names
+PROJECT_SHAPE = re.compile(r"[^/\s]+/\d+")  # `<org>/<number>`, the board `tracker_project` names
 
 _SPEND_KEYS = {"window_ceiling_usd", "weekly_ceiling_usd", "node_cap_usd", "monthly_budget_usd"}
 _SPEND_TEXT_KEYS = {"weekly_reset", "budget_timezone"}  # `Sun 04:00 America/New_York`, parsed by usage_window.parse_weekly_reset; an IANA zone name
@@ -305,7 +305,7 @@ def _parse_profile(text: str) -> tuple[dict, list[tuple[str, int]]]:
             result[key] = items
         elif key == "tracker_scope" and value not in TRACKER_SCOPES:
             raise ProfileError(f"line {lineno}: {raw_line} (tracker_scope is one of {', '.join(TRACKER_SCOPES)})")
-        elif key == "tracker_project" and not _PROJECT_SHAPE.fullmatch(value):
+        elif key == "tracker_project" and not PROJECT_SHAPE.fullmatch(value):
             raise ProfileError(f"line {lineno}: {raw_line} (tracker_project is <org>/<number>)")
         elif key == "tracker_backfill" and value not in ("true", "false"):
             raise ProfileError(f"line {lineno}: {raw_line} (tracker_backfill is true or false)")

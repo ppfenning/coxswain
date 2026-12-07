@@ -8,6 +8,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from agent_tools.route_profile import PROJECT_SHAPE
+
 _RELEASE_LINE = re.compile(r"^Target release:[ \t]*(\d+(?:\.\d+)*)\.?[ \t]*$", re.MULTILINE)
 
 _STATE_LABEL = {
@@ -377,7 +379,7 @@ def resolve_project(profile_value: str | None, cartridge: Mapping[str, Any]) -> 
     named = (cartridge.get("policy") or {}).get("tracker_project") or profile_value
     if named is None:
         return None
-    if not isinstance(named, str) or not re.fullmatch(r"[^/\s]+/\d+", named):
+    if not isinstance(named, str) or not PROJECT_SHAPE.fullmatch(named):
         raise ValueError(f"tracker_project {named!r} is not <org>/<number>")
     return named
 
