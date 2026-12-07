@@ -85,10 +85,12 @@ def phase_launchable(phase: str | None, landing_state: str | None) -> bool:
 
 
 def _initiative_landing_state(runs_dir: Path, initiative_id: str) -> str | None:
-    """Edge. The state of the initiative's landing record, None when it has none or the store does not read."""
+    """Edge. The state of the initiative's landing record, None when it has none or the store does not read. Its one
+    row is read, read-only, and only for a phase the decomposed ones do not name. Landing records live only in the
+    store, whatever the work-state mode: the lander writes nowhere else."""
     from agent_tools import lander_ports
 
-    states = [str(r.get("state")) for r in lander_ports.read_records(runs_dir) if r.get("initiative") == initiative_id]
+    states = [str(r.get("state")) for r in lander_ports.read_records(runs_dir, initiative=initiative_id)]
     return states[0] if states else None
 
 

@@ -1152,13 +1152,21 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
     current = ls.get_record(ports.conn, initiative) or record.copy()
     stored = str(current.get("state") or "building")
     if lr.initiative_move_allowed(stored, "conflicted"):
-        ls.put_record(ports.conn, lr.with_state(current, "conflicted", ports.now(), error=detail))
+        ls.put_record(ports.conn, lr.with_state(current, "conflicted", ports.now(), error=detail, conflict_cause=cause))
     return [f"{initiative} sent back to build: integrate task {task}"]
 
 
+def merge_caused(cause: object) -> bool:
+    """Pure. Whether a `conflicted` record's cause (`conflict_cause`) is its parent's merge, the only cause a fresh
+    merge can clear. One sent back for its gate checks merges cleanly all along: it stays until its integrate task
+    settles. A record stored before the cause was recorded has none, and is taken as merge-caused: the stale merge
+    conflicts of 2026-12-06 are the records this re-check exists for."""
+    return cause in (None, "", "conflict")
+
+
 def recheck_decision(paths: Sequence[str] | None) -> Literal["clear", "keep"]:
-    """Pure. Whether a conflicted record is cleared. `paths` is the fresh merge of the parent into the initiative tip:
-    empty when it merged clean, the conflicting paths when it did not, None when it could not be tried."""
+    """Pure. Whether a conflicted record is cleared. `paths` is empty when the merge was clean, the conflicting paths
+    when it was not, None when it could not be tried."""
     return "clear" if paths is not None and len(paths) == 0 else "keep"
 
 
@@ -1173,11 +1181,14 @@ def _probe_merge(repo: Path, tip: str, parent_ref: str) -> tuple[str, ...] | Non
 
 
 def recheck_conflicted(ports: Ports, initiative: str) -> list[str]:
-    """Edge. A record sent back as `conflicted` is tried against the parent afresh each pass. Once the parent merges
-    cleanly into the initiative tip the record leaves `conflicted`. While it still conflicts nothing is filed: the
-    integrate task from the first conflict stands."""
+    """Edge. A record sent back as `conflicted` by a merge of its parent is tried against the parent afresh each pass.
+    Once the parent merges cleanly into the initiative tip the record leaves `conflicted`. While it still conflicts
+    nothing is filed: the integrate task from the first conflict stands. One sent back for its gate checks is not
+    tried at all (`merge_caused`)."""
     record = ls.get_record(ports.conn, initiative)
     if record is None or not live(record) or record.get("state") != "conflicted":
+        return []
+    if not merge_caused(record.get("conflict_cause")):
         return []
     try:
         repo = ports_repo(ports, record)
