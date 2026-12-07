@@ -296,11 +296,14 @@ required with no fallback, and the run is replayable. A driver calling the runne
 directly would have put the two judgments the phase boundary rests on outside
 every rule the rest of the system is held to.
 
-A budget stop (`error_max_budget_usd`) is a shape signal, not a ceiling to
-raise: the answer is to split the task into one file and one behaviour, on
-the order of two hundred lines, not to buy the build a bigger number. When a
-`lifecycle-propose` fix-loop retry hits it, the loop keeps the last reviewed
-build on the record rather than lose it to the exception, and marks
+Being over a guide is the shape signal now, not a stop: a build that runs past
+its `budget_usd` guide finishes, is marked over-guide, and the operator is told.
+The answer to repeated over-guide notes is to split the task into one file and
+one behaviour, on the order of two hundred lines, not to buy the build a bigger
+number. No guide is ever sent as a limit; the one dollar stop left is the
+operator's own node cap (`error_spend_cap`), and only when the operator set one.
+When a `lifecycle-propose` fix-loop retry hits that cap, the loop keeps the last
+reviewed build on the record rather than lose it to the exception, and marks
 `fix_loop.stopped == "budget"`. That record is not resumed automatically —
 a budget-stopped result's patch is kept on the record for whoever picks the
 task up next, but `harness/resume.py`'s `reusable` requires an approved

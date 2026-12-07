@@ -41,17 +41,21 @@ effort:
   standard:  high
   deep:      high
 
-# Dollar ceilings per node session, by tier, with per-role exceptions. Measured
+# Dollar guides per node session, by tier, with per-role exceptions. Measured
 # on the run that prompted this: builds ran 79–101 turns at $1.1–$1.8 each and
 # failed anyway; a plan node that finishes cheaply does so in ~10 turns for
-# under $0.10. The ceiling turns an unbounded session into a quarantined task
-# with a named reason (`error_max_budget_usd`).
+# under $0.10. `budget_usd` and `role_budget_usd` are guides, never limits: each
+# is told to the model and recorded in the ledger, and neither is sent as
+# `--max-budget-usd`. A call past its guide finishes, and the operator is told
+# (an over-guide note). Nothing is quarantined for cost. The only dollar limit
+# ever sent is the operator's own `node_cap_usd`, when set; its stop is
+# `error_spend_cap`. The weekly usage percentage is what governs spend.
 #
-# A budget stop is a shape constraint, not a price. When a node hits its
-# ceiling the documented response is to split the task — one file, one
+# Being over a guide is a shape signal, not a price. When the same role keeps
+# drawing over-guide notes the response is to split the task — one file, one
 # behaviour, roughly 200 lines — never to raise the number here. Raising it
-# buys the same unbounded session at a higher price; splitting buys two
-# sessions that each finish.
+# only quiets the note on the same mis-shaped session; splitting buys two
+# sessions that each finish near their guide.
 budget_usd:
   cheap:     0.15
   standard:  0.35

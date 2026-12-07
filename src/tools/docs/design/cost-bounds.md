@@ -32,16 +32,18 @@ every session prints "window is unmeasured".
   ```yaml
   spend:
     window_ceiling_usd: 300     # the 5-hour window the operator will tolerate
-    node_cap_usd: 2.00          # no single node session past this, whatever its shape ceiling
+    node_cap_usd: 2.00          # no single node session past this, whatever its shape guide
   ```
   Both optional. `agent_tools/cli.py` (`cox route context`, ~line 1923) and `agent_tools/home_screen.py`
   (~line 54) pass `ceiling_usd=spend.window_ceiling_usd` to `usage_window.gather`, so `pacing.assess`
   reports the measured window and its stop rule instead of "unmeasured".
 - `cox route launch *` passes `--node-cap-usd <node_cap>` to the harness when set. `harness/cli.py`
-  accepts it; the runner's effective per-node limit is `min(shape_ceiling, node_cap)`.
-- A stop at the shape ceiling stays `error_max_budget_usd` ("split the task"). A stop at the node cap is
-  `error_spend_cap` ("the operator's limit"), recorded on the task record and in the quarantine reason
-  with both numbers. The two are never conflated in a message.
+  accepts it, and the node cap is the only dollar limit the runner ever sends (`--max-budget-usd`). A shape
+  ceiling is a guide: it is told to the model and recorded in the ledger, and it is never sent.
+- A stop at the node cap is `error_spend_cap` ("the operator's limit"), recorded on the task record and in
+  the quarantine reason with the cap and the guide. A call past its shape guide is not stopped: it finishes,
+  is marked over-guide, and the operator is notified. Nothing is quarantined for cost. (The
+  `error_max_budget_usd` stops in §0 are history: the shape ceiling raised them while it was still sent.)
 - `pacing.assess` hard-stops once `spent_usd` reaches 99% of `window_ceiling_usd` (`Policy.hard_stop_fraction`),
   ahead of any pace-ladder or headroom check. `cox setup install --window-ceiling-usd N` writes that ceiling
   into the profile's `spend:` block for you.
@@ -50,21 +52,23 @@ every session prints "window is unmeasured".
 
 `cox stats bounds [--json] [--level strict|moderate|liberal]`, reading `stats.db`, per `(role, model)`:
 `n`, `p50`, `p95`, `max`, the declared ceiling from the resolved provider profile, `censored` (true when
-`max >= 0.95 * ceiling` or any call of that pair ended `error_max_budget_usd`), and the three candidate
+`max >= 0.95 * ceiling` or any recorded call of that pair ended `error_max_budget_usd`, a stop only older
+records carry), and the three candidate
 bounds: `strict = p50`, `moderate = p95`, `liberal = 3 * p95`. A pair with `n < 20` prints `insufficient`
 and no candidates. `--write PATH` writes the table as JSON `{generated, db, rows: [...]}`; nothing else in
 the tool edits a profile — bounds reach the profile through a PR, on purpose.
 
-## 3. Levels say what a stop means  (cartridges, graphs)
+## 3. Levels say what being over a guide means  (cartridges, graphs)
 
 - `cartridges/base/cartridge.yaml` gains `policy.cost: {level: moderate, bounds: null}` with the meaning
-  table beside it: `strict` — a stop means mis-shaped, split it; `moderate` — unusual, look at it;
+  table beside it: `strict` — over the guide means mis-shaped, split it; `moderate` — unusual, look at it;
   `liberal` — something is wrong. `bounds` names a JSON file written by §2 (path relative to the cartridge
   dir), or null.
-- The harness resolves a node's shape ceiling as: the bounds file's `<level>` figure for `(role, model)`
+- The harness resolves a node's shape guide as: the bounds file's `<level>` figure for `(role, model)`
   when the file exists and that pair has `n >= 20`; otherwise the provider profile's `role_budget_usd` /
-  `budget_usd` (the unmeasured default, which is deliberately generous). The resolved ceiling and its
-  source (`bounds:<level>` or `profile`) are recorded on the call record, so a stop can be read back.
+  `budget_usd` (the unmeasured default, which is deliberately generous). The resolved figure is a guide,
+  not a ceiling: it is told to the model and never sent as a limit. It and its source (`bounds:<level>` or
+  `profile`) are recorded on the call record, so an over-guide note can be read back.
 - `core/cartridge.py` validates `policy.cost.level` against the three names. The project layer may set
   `policy.cost.level` under the existing tighten-only rule (strict < moderate < liberal).
 
@@ -83,8 +87,8 @@ pasted in); per-ticket `budget_usd` (already exists, an uncapped guide); the rou
 ## 6. Rules, one literal test each
 
 1. `gather` receives `window_ceiling_usd` from the profile at both call sites; absent block -> `None`.
-2. `min(shape, node_cap)` is the effective limit; a stop at the cap is `error_spend_cap`, at the shape
-   ceiling `error_max_budget_usd`; the message carries both numbers.
+2. `node_cap` is the only limit sent, and a stop at it is `error_spend_cap`, its message carrying the cap
+   and the guide; a shape guide is never sent, and a call past it finishes and is marked over-guide.
 3. `bounds` marks `censored` when max is within 5% of the ceiling, and when any call budget-stopped.
 4. `bounds` prints `insufficient` and no candidates for `n < 20`.
 5. `strict/moderate/liberal` equal `p50 / p95 / 3*p95` on a literal distribution.
