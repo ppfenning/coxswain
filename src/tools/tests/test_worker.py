@@ -152,6 +152,25 @@ def test_a_launch_that_exits_on_a_network_error_is_a_refunded_retry_that_sets_no
     assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
 
 
+REF_LOCK_EXIT = "routing: git fetch origin in the checkout exited 1: error: cannot lock ref refs/remotes/origin/main\n"
+
+
+def test_a_launch_that_exits_on_a_ref_lock_is_a_refunded_retry_that_sets_no_repository_aside():
+    found, refusal = worker.launch_verdict(2, REF_LOCK_EXIT, 2)
+    gate, _ = worker.launch_verdict(2, "routing: usage stop: weekly ceiling", 2)
+    assert refusal is None
+    assert found.kind == "retry" and found.refund is True, found
+    assert found.reason == f"the launch hit a ref-lock fault: {REF_LOCK_EXIT.strip()} [machine refusals refunded: 1]", found
+    assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
+
+
+def test_a_fetch_that_failed_on_the_network_keeps_the_network_reason_and_any_other_exit_still_counts():
+    down, _ = worker.launch_verdict(2, NETWORK_EXIT, 2)
+    other, _ = worker.launch_verdict(2, "routing: git fetch origin in the checkout exited 1: fatal: bad object", 2)
+    assert down.reason.startswith("the launch hit a network error:"), down
+    assert (other.kind, other.refund) == ("retry", False), other
+
+
 QUIET = "the phase smoke failed: check 'smoke' failed: exit 1"  # no marker on its last line; its tails reported the outage
 
 
@@ -222,6 +241,40 @@ def test_a_launch_that_always_hits_a_network_error_is_refunded_three_times_then_
     seen = _network_rounds(lambda attempts, prior: worker.launch_verdict(2, NETWORK_EXIT, attempts, prior)[0])
     assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
         ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
+
+
+def test_a_launch_that_always_hits_a_ref_lock_shares_the_episodes_cap_then_fails_at_max_attempts():
+    seen = _network_rounds(lambda attempts, prior: worker.launch_verdict(2, REF_LOCK_EXIT, attempts, prior)[0])
+    assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
+        ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
+
+
+def _ref_lock_ports(releases: list, finishes: list, asides: list) -> worker.Ports:
+    """Ports over lists that record what `settle` writes; a launch that ended with the ref-lock text."""
+    return worker.Ports(
+        name="w1", capabilities=lambda: [], capacity=lambda: 1, old_runs=lambda: 0, claim=lambda _c, _n: None,
+        set_run=lambda _c, _r: True,
+        finish=lambda claim, outcome, reason: finishes.append((outcome, reason)) or True,
+        release=lambda claim, reason, wait_s, refund: releases.append((reason, wait_s, refund)) or True,
+        lane_facts=lambda _c, _r: worker.LaneFacts((), (), None, None), lane_mark=lambda _r: "",
+        launch=lambda _c, _s: "", launched=lambda _s: (2, REF_LOCK_EXIT), alive=lambda _r: False, stop=lambda _r: True,
+        heartbeats=lambda _l: (lambda: None), unregister=lambda: None, monotonic=lambda: 0.0, sleep=lambda _s: None,
+        log=lambda _m: None, set_aside=lambda claim, refusal: asides.append(refusal))
+
+
+def test_a_worker_launch_that_fails_on_a_ref_lock_refunds_its_attempt_and_leaves_the_phase_claimable():
+    releases: list = []
+    finishes: list = []
+    asides: list = []
+    claim = _claim_attempts(2)
+    leases = worker.Leases()
+    leases.add(claim, 0.0, worker.Started("ship.p1-1", 1))
+    worker.reap(_ref_lock_ports(releases, finishes, asides), leases)
+    assert finishes == [] and asides == []  # the phase is not ended failed and no repository is set aside
+    assert [(refund, reason.startswith("the launch hit a ref-lock fault:")) for reason, _w, refund in releases] == [(True, True)]
+    assert leases.snapshot() == []
+    again = _released(claim, worker.launch_verdict(2, REF_LOCK_EXIT, 2)[0], 2)
+    assert worker.attempts_of(again) == 2  # the claim's attempt went back: the next claim reads the same count
 
 
 def test_a_smoke_that_always_hits_a_network_error_is_refunded_three_times_then_fails_at_max_attempts():
