@@ -1,0 +1,144 @@
+# Provider profile — headless Antigravity CLI (`agy -p`) as the runner.
+#
+# The manifest knows this provider as `gemini`; that alias lives in the
+# manifest, not here. The runner drives `agy`, not the Gemini CLI: the owner
+# is logged in with `agy` and the Gemini CLI has no usable login. Every node is
+# one `agy -p ... --output-format json` session on that login, so there is no
+# API key and the subscription pays.
+#
+# Same role table as claude-code.yaml: every role named there is named here.
+# Roles that read the world get read tools only; the apply arms and builders
+# get their write grants, which the runner refuses until the sandbox phase.
+# Tool names stay the claude-code vocabulary. unknown: the names `agy` itself
+# uses for its tools; the runner maps the grants when it is built.
+#
+# Changing anything here resets autonomy streaks (see base policy): a track
+# record earned on one runner is not a track record on another.
+profile: antigravity
+description: Headless Antigravity CLI (`agy -p`) on the local login; per-role tool grants
+runner: antigravity_cli_runner
+command: agy               # the binary; must be on PATH and logged in
+
+# UNVERIFIED: names written without the CLI. The build seat could not run
+# `agy models`. The setup doctor, built in a later task, checks every id in
+# this block, in `classes` below and in catalog.yaml against that listing.
+# Which family is cheaper or stronger is a guess until then.
+tiers:
+  cheap:     gemini-4-neon-medium       # bulk classification, enumeration
+  standard:  gemini-4-carbon-medium     # most nodes
+  deep:      gemini-4-hydrogen-medium   # verification, adversarial review, arbitration
+
+# Capability classes -> ordered catalog ids, first entry preferred. Same
+# UNVERIFIED caveat as the tiers block.
+classes:
+  extract:  [gemini-4-neon-medium]
+  reason:   [gemini-4-carbon-medium]
+  judge:    [gemini-4-hydrogen-medium]
+  frontier: [gemini-4-hydrogen-medium]
+
+# What the runner really has. `agy --json-schema` returns a `structured_output`
+# field with the same contract as `claude --json-schema`. There is no session
+# resume. `agy --output-format stream-json` gives a trace. unknown: max_context,
+# which `agy` does not report.
+capabilities:
+  structured_output: true
+  tool_use: true
+  resume: false
+  streaming: true
+  max_context: null
+
+# Effort per tier, as `agy --effort` takes it (low, medium, high, xhigh, max).
+# Carried over from claude-code. unknown: how this combines with an effort
+# suffix in a model id.
+effort:
+  cheap:     low
+  standard:  high
+  deep:      high
+
+# Dollar ceilings per node session. Carried over from claude-code and
+# unmeasured on this runner. A subscription meters no dollars, so these act as
+# shape ceilings: a session that reaches one is a task to split, not a number
+# to raise. The long measurement history is in claude-code.yaml.
+budget_usd:
+  cheap:     0.15
+  standard:  0.35
+  deep:      0.80
+role_budget_usd:
+  review_charter:   1.20
+  review_adversary: 1.20
+  review_phase:     1.50
+  triage:           0.80
+  build:            1.50
+  plan:             1.00
+  plan_alternative: 0.50
+  plan_arbitrate:   1.20
+  plan_adversary:   1.20
+  validate_phase:   1.00
+  decompose:        2.00
+  work_item_arm:    0.80
+  work_state_arm:   0.80
+  docs_apply_arm:   0.80
+  style_pass:       1.20
+  merge_tasks:      1.20
+  sweep_plan:       1.50
+  sweep_build:      2.00
+
+# A runaway failsafe per role, capping cumulative spend across slices.
+role_ceiling_usd:
+  build: 6.0
+
+tier_overrides:
+  build: standard
+  scope_epic: cheap
+
+defaults:
+  plan:            reason
+  build:           reason
+  review_charter:  reason
+  review_adversary: reason
+  arbitrate:       judge
+  triage_classify: extract
+  evidence_verify: judge
+  plan_alternative: reason
+  plan_arbitrate:  judge
+  plan_adversary:  judge
+  style_pass:      reason
+  sweep_plan:      judge
+  sweep_build:     reason
+  decompose:       reason
+  dispatch:        reason
+  handoff:         reason
+  reconcile:       reason
+  retro:           judge
+  scope_epic:      reason
+  triage:          judge
+  validate_chunk:  reason
+  validate_phase:  judge
+  review_phase:    reason
+  merge_tasks:     reason
+
+tools:
+  # Read the world, change nothing. Reviewers run with `--mode plan`.
+  decompose:        [Read, Grep, Glob]
+  plan:             [Read, Grep, Glob]
+  plan_alternative: [Read, Grep, Glob]
+  plan_arbitrate:   [Read, Grep, Glob]
+  plan_adversary:   [Read, Grep, Glob]
+  sweep_plan:       [Read, Grep, Glob]
+  review_charter:   [Read, Grep, Glob]
+  review_phase:     [Read, Grep, Glob]
+  review_adversary: [Read, Grep, Glob]
+  arbitrate:        [Read, Grep, Glob]
+  evidence_verify:  [Read, Grep, Glob]
+  reconcile:        [Read, Grep, Glob]
+  retro:            [Read, Grep, Glob]
+  merge_tasks:      [Read, Grep, Glob]
+  # The builders write in a scratch worktree. The runner refuses these grants
+  # until the sandbox phase; the harness still applies every patch itself.
+  build:            [Read, Write, Edit, Grep, Glob, Bash]
+  sweep_build:      [Read, Write, Edit, Grep, Glob, Bash]
+  style_pass:       [Read, Write, Edit, Grep, Glob]
+  # The arms write into the work store and nowhere else; same refusal applies.
+  work_item_arm:    [Read, Write, Edit, Glob, Grep]
+  work_state_arm:   [Read, Edit, Glob, Grep]
+  docs_apply_arm:   [Read, Write, Edit, Glob, Grep]

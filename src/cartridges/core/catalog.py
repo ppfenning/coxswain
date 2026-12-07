@@ -80,7 +80,14 @@ def _str_list(v: object) -> list[str] | None:
     return cast("list[str]", list(v)) if is_list(v) and all(isinstance(s, str) for s in v) else None
 
 
+def _unpriced(price: object) -> bool:
+    """A subscription meters no dollars: every price field null (or no price) reads as zero."""
+    return price is None or (is_dict(price) and all(price.get(k) is None for k in _PRICE_KEYS))
+
+
 def _price_errors(label: str, price: object) -> list[str]:
+    if _unpriced(price):
+        return []
     if not is_dict(price):
         return [f"{label}: price must be a mapping"]
     return [
@@ -138,12 +145,12 @@ def _collision_errors(entries: list[dict[str, object]]) -> list[str]:
 
 
 def _build(e: dict[str, object]) -> ModelEntry:
-    price = cast("dict[str, float]", e["price"])
+    price = {} if _unpriced(e.get("price")) else cast("dict[str, float]", e["price"])
     return ModelEntry(
         id=cast("str", e["id"]),
         aliases=tuple(cast("list[str]", e.get("aliases", []))),
         provider=cast("str", e["provider"]),
-        price=Price(**{k: float(price[k]) for k in _PRICE_KEYS}),
+        price=Price(**{k: float(price.get(k, 0.0)) for k in _PRICE_KEYS}),
         effort=tuple(cast("list[str]", e["effort"])),
         classes=tuple(cast("list[str]", e["classes"])),
         context_window=cast("int | None", e.get("context_window")),

@@ -56,6 +56,18 @@ def test_a_null_context_window_means_unknown():
     assert parse_catalog(raw).entries[0].context_window is None
 
 
+def test_an_all_null_price_reads_as_unpriced_zero():
+    null_price = {"input": None, "output": None, "cache_write": None, "cache_read": None}
+    got = parse_catalog(_catalog(_model("m-a", price=null_price)))
+    assert got.entries[0].price == Price(0.0, 0.0, 0.0, 0.0)
+
+
+def test_a_partly_null_price_still_fails():
+    price = {"input": 1, "output": None, "cache_write": 1, "cache_read": 1}
+    got = parse_catalog(_catalog(_model("m-a", price=price)))
+    assert got == ["models[0] (m-a): price.output must be a positive number"]
+
+
 def test_duplicate_ids_fail():
     got = parse_catalog(_catalog(_model("m-a"), _model("m-a", aliases=("b",))))
     assert got == ["duplicate id 'm-a'"]
@@ -132,8 +144,12 @@ def test_load_catalog_reads_the_shipped_catalog():
         "claude-sonnet-5-5",
         "claude-sonnet-5",
         "claude-haiku-4-5-20251001",
+        "gemini-4-neon-medium",
+        "gemini-4-carbon-medium",
+        "gemini-4-hydrogen-medium",
     ]
     assert [e.id for e in entries_for_class(got, "extract")] == [
+        "gemini-4-neon-medium",
         "claude-haiku-4-5-20251001",
         "claude-sonnet-5",
         "claude-sonnet-5-5",
@@ -201,4 +217,8 @@ def test_local_oss_defaults_name_capability_classes():
 
 
 def test_the_profile_glob_found_the_profiles_it_is_meant_to_check():
-    assert [p.name for p in _PROFILES] == ["anthropic-default.yaml", "claude-code.yaml"]
+    assert [p.name for p in _PROFILES] == [
+        "anthropic-default.yaml",
+        "antigravity.yaml",
+        "claude-code.yaml",
+    ]
