@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
+from agent_tools.cartridge_snapshot import read_snapshot_record
 from agent_tools.checkout_env import (
     CHECKOUT_ENV_KEY,
     LOCKFILE_NAME,
@@ -88,6 +89,19 @@ def local_workspace_dir(rows: Sequence[Row], local: str, profile_workspace_dir: 
 def shadowed(profile_hosts: Sequence[LaneHost], table_names: Sequence[str]) -> list[str]:
     """Profile lane hosts that stop being lane hosts because the table has rows and does not name them."""
     return [h.name for h in profile_hosts if h.name not in set(table_names)]
+
+
+def cartridge_snapshot_of(row: Row | None) -> dict[str, str | None]:
+    """The `{on_disk, local}` shas of the snapshot a host last built with and of its own workspace cartridges, as its beat recorded them; None for any it never recorded."""
+    raw = _versions(row).get("cartridge_snapshot") if row is not None else None
+    held = raw if isinstance(raw, Mapping) else {}
+    return {key: held[key] if isinstance(held.get(key), str) else None for key in ("on_disk", "local")}
+
+
+def snapshot_label(row: Row | None) -> str:
+    """The first 12 characters of the snapshot the host last built with, `none recorded` when its beat has no record."""
+    held = cartridge_snapshot_of(row)["on_disk"]
+    return held[:12] if held else "none recorded"
 
 
 def recorded_repos(row: Row | None) -> list[str]:
@@ -166,9 +180,10 @@ def host_line(row: Row, now: datetime.datetime, live_by_host: Mapping[str, int] 
     state = _display_state(row, live_by_host or {})
     age = _age(row.get("beat_at"), now)
     # Failed unreachable checks do not stamp beat_at, so it is the last time the host itself was seen.
+    cartridges = f"cartridges {snapshot_label(row)}"
     if state == "unreachable":
-        return f"{row['name']}  unreachable  cap {row['capacity']}  last seen {age}  login {_login(row)}"
-    return f"{row['name']}  {state}  cap {row['capacity']}  beat {age}  login {_login(row)}"
+        return f"{row['name']}  unreachable  cap {row['capacity']}  last seen {age}  login {_login(row)}  {cartridges}"
+    return f"{row['name']}  {state}  cap {row['capacity']}  beat {age}  login {_login(row)}  {cartridges}"
 
 
 def env_rows(row: Row) -> list[str]:
@@ -468,10 +483,11 @@ def _checkout_env(run: Run, repo: str) -> tuple[str, CheckoutEnvEntry]:
 def beat_versions(
     run: Run, package_version: str | None, harness_dir: str | None, cartridges_dir: str | None,
     workspace_dir: str | None = None, repos: Sequence[str] = (),
+    runs_dir: str | Path | None = None,
 ) -> dict:
     """This machine's versions, plus its workspace_dir, checkout paths, host facts, live host load, load record, per-checkout branch
-    and commits-behind-main, per-checkout lock and synced hashes, and per-checkout corrupt ref paths. `cox --version` text if it answers,
-    else the package version."""
+    and commits-behind-main, per-checkout lock and synced hashes, per-checkout corrupt ref paths, and the cartridge snapshot last
+    last built with: the sha its marker names beside the sha of that snapshot directory's files. `cox --version` text if it answers, else the package version."""
     def tag(directory: str | None) -> str | None:
         return _out(run, ["git", "-C", directory, "describe", "--tags"]) if directory else None
 
@@ -484,6 +500,9 @@ def beat_versions(
         "host_facts": _host_facts(), "host_load": _host_load(), LOAD_KEY: _load_record(), "checkouts": _checkouts(run, repos),
         CHECKOUT_ENV_KEY: dict(_checkout_env(run, repo) for repo in repos),
         "ref_faults": _ref_faults(repos),
+        "cartridge_snapshot": (
+            read_snapshot_record(Path(runs_dir)) if runs_dir else {"on_disk": None, "local": None}
+        ),
     }
 
 

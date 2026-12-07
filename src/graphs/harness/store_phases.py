@@ -45,6 +45,7 @@ __all__ = [
     "live_claims",
     "plan_removal",
     "put_steps_fenced",
+    "record_cartridges",
     "register",
     "release",
     "removal_plan",
@@ -62,11 +63,11 @@ __all__ = [
 PHASE_COLUMNS: tuple[str, ...] = (
     "initiative", "phase", "kind", "repo", "base_ref", "branch", "requires_json", "state", "outcome", "reason", "band",
     "seq", "budget_usd", "queued_at", "ready_at", "claimed_by", "claim_epoch", "run_id", "claimed_at", "heartbeat_at",
-    "lease_until", "attempts", "updated_at", "updated_by",
+    "lease_until", "attempts", "updated_at", "updated_by", "cartridge_sha",
 )
 WORKER_COLUMNS: tuple[str, ...] = (
     "name", "capabilities_json", "lanes", "threads", "state", "version", "doctor_json", "doctor_at", "started_at", "beat_at",
-    "machine_id",
+    "machine_id", "cartridge_sha",
 )
 _JSON_COLUMNS = frozenset({"requires_json", "capabilities_json", "doctor_json"})
 _MAX_PAGES = 64  # pages of candidates one claim reads before it gives up: 1024 claimable rows ahead of the first it meets
@@ -123,7 +124,7 @@ def _new_row(change: Mapping[str, object], by: str, now: str) -> tuple[object, .
         "outcome": "", "reason": change.get("reason") or "", "band": change.get("band", 1), "seq": change.get("seq", 0),
         "budget_usd": change.get("budget_usd", 0.0), "queued_at": now, "ready_at": now, "claimed_by": "",
         "claim_epoch": 0, "run_id": "", "claimed_at": "", "heartbeat_at": "", "lease_until": "", "attempts": 0,
-        "updated_at": now, "updated_by": by,
+        "updated_at": now, "updated_by": by, "cartridge_sha": change.get("cartridge_sha") or "",
     }
     return tuple(values[c] for c in PHASE_COLUMNS)
 
@@ -152,7 +153,9 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     A `reopen` of the initiative review's row (`phase_pick.REVIEW_PHASE`) leaves it `waiting`, not ready, while a row of
     its initiative holds it (`phase_pick.review_held`), a task with no queue row yet included; `release` makes a
     `waiting` row ready once nothing does.
-    Each is conditional on the state it moves from, so a repeat changes nothing."""
+    Each is conditional on the state it moves from, so a repeat changes nothing. `insert`, `reopen`, `review` and
+    `rereview` stamp the `cartridge_sha` the change carries, so a phase queued again builds with the snapshot
+    published for that queue; a change with none leaves the row's sha as it was."""
     p = conn.dialect.placeholder
     op, initiative, phase = change["op"], change["initiative"], change["phase"]
     requires = json_text(list(cast("Sequence[str]", change.get("requires") or [])))
@@ -166,6 +169,8 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             f"updated_by = {p} WHERE initiative = {p} AND phase = {p} AND state IN ('waiting', 'ready')",
             (requires, change.get("band", 1), change.get("seq", 0), change.get("repo") or "", now, by, initiative, phase),
         ) == 1
+    sha = str(change.get("cartridge_sha") or "")  # a re-queue that carries one restamps the row; none keeps its own
+    pin_sql, pin_args = (f", cartridge_sha = {p}", (sha,)) if sha else ("", ())
     if op == "reopen":
         held = phase_pick.review_held(
             {"phase": phase, "initiative": initiative}, _siblings_of(conn, [str(initiative)]),
@@ -176,9 +181,9 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
         def reopen_from(state: str) -> bool:
             return conn.execute(
                 f"UPDATE phase_queue SET state = {p}, outcome = '', reason = {p}, requires_json = {p}, band = {p}, "
-                f"seq = {p}, ready_at = {p}, attempts = 0, updated_at = {p}, updated_by = {p} "
+                f"seq = {p}, ready_at = {p}, attempts = 0, updated_at = {p}, updated_by = {p}{pin_sql} "
                 f"WHERE initiative = {p} AND phase = {p} AND state = {p} AND claim_epoch = {p}",
-                (reopened, reason, requires, change.get("band", 1), change.get("seq", 0), now, now, by,
+                (reopened, reason, requires, change.get("band", 1), change.get("seq", 0), now, now, by, *pin_args,
                  initiative, phase, state, change.get("epoch", 0)),
             ) == 1
 
@@ -190,17 +195,17 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
         placed = "band" in change and "seq" in change  # the chair's order pass placed it (C5); else it keeps its place
         return conn.execute(
             f"UPDATE phase_queue SET state = 'ready', reason = {p}, ready_at = {p}, attempts = attempts + 1, "
-            f"{f'band = {p}, seq = {p}, ' if placed else ''}updated_at = {p}, updated_by = {p} "
+            f"{f'band = {p}, seq = {p}, ' if placed else ''}updated_at = {p}, updated_by = {p}{pin_sql} "
             f"WHERE initiative = {p} AND phase = {p} AND state = 'built' AND claim_epoch = {p}",
-            (reason, now, *((change["band"], change["seq"]) if placed else ()), now, by, initiative, phase,
+            (reason, now, *((change["band"], change["seq"]) if placed else ()), now, by, *pin_args, initiative, phase,
              change.get("epoch", 0)),
         ) == 1
     if op == initiative_review.REREVIEW_OP:
         return conn.execute(
             f"UPDATE phase_queue SET state = 'ready', outcome = '', reason = {p}, ready_at = {p}, attempts = 0, "
-            f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} AND state = 'finished' "
+            f"updated_at = {p}, updated_by = {p}{pin_sql} WHERE initiative = {p} AND phase = {p} AND state = 'finished' "
             f"AND outcome = 'revised' AND claim_epoch = {p}",
-            (reason, now, now, by, initiative, phase, change.get("epoch", 0)),
+            (reason, now, now, by, *pin_args, initiative, phase, change.get("epoch", 0)),
         ) == 1
     if op == "release":
         return conn.execute(
@@ -654,7 +659,7 @@ def register(conn: Connection, name: str, capabilities: Sequence[str], lanes: in
                 "name": name, "capabilities_json": sorted(set(capabilities)), "lanes": lanes, "threads": 0,
                 "state": state, "version": version, "doctor_json": doctor, "doctor_at": now,
                 "started_at": str(prior["started_at"]) if kept and prior is not None else now, "beat_at": now,
-                "machine_id": machine_id,
+                "machine_id": machine_id, "cartridge_sha": str(prior["cartridge_sha"]) if prior is not None else "",
             }
             values = [json_text(row[c]) if c in _JSON_COLUMNS else row[c] for c in WORKER_COLUMNS]
             if prior is None:
@@ -700,11 +705,13 @@ class Reopened:
     after: Row | None
 
 
-def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: str, *, dry_run: bool = False) -> Reopened:
+def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: str, *, dry_run: bool = False,
+                 cartridge_sha: str | None = None) -> Reopened:
     """Edge. `cox worker reopen`: put a phase that finished failed back to ready with its attempts at
     0, through the chair's own `reopen` write (`_apply`), which ends its last review episode; `by` and `why` become
     the row's `updated_by` and reason (`phase_reopen.reason`). Decided on the row as read, locked until the write
-    commits (`phase_reopen.verdict`): nothing is written for any other verdict, nor with `dry_run`."""
+    commits (`phase_reopen.verdict`): nothing is written for any other verdict, nor with `dry_run`. A `cartridge_sha`
+    is stamped on the row, so the reopened phase builds with that snapshot; None keeps the row's own."""
     p = conn.dialect.placeholder
     lock = " FOR UPDATE" if conn.dialect.name == "postgres" else ""
     with conn.transaction():
@@ -715,7 +722,7 @@ def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: st
         verdict = phase_reopen.verdict(prior)
         if verdict != "reopen" or prior is None or dry_run:
             return Reopened(verdict, prior, prior)
-        if not _apply(conn, phase_reopen.change(prior, by, why), by, now):
+        if not _apply(conn, {**phase_reopen.change(prior, by, why), "cartridge_sha": cartridge_sha}, by, now):
             raise RuntimeError(f"the reopen of {initiative}/{phase} matched no row under its own lock")
         return Reopened(verdict, prior, get_row(conn, initiative, phase))
 
@@ -729,6 +736,14 @@ def beat_worker(conn: Connection, name: str, machine_id: str) -> bool:
         now = store_now(conn)
         return conn.execute(f"UPDATE workers SET beat_at = {p} WHERE name = {p} AND machine_id = {p}",
                             (now, name, machine_id)) == 1
+
+
+def record_cartridges(conn: Connection, name: str, sha: str) -> bool:
+    """Edge. The snapshot worker `name`'s launch builds with, on its own row, for `cox worker status`. False when no
+    worker of that name is registered."""
+    p = conn.dialect.placeholder
+    with conn.transaction():
+        return conn.execute(f"UPDATE workers SET cartridge_sha = {p} WHERE name = {p}", (sha, name)) == 1
 
 
 def list_workers(conn: Connection) -> list[Row]:
