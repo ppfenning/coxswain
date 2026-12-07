@@ -137,9 +137,6 @@ class Ctx:
     # The initiative's one branch, from its landing record: set once the run has started the record. Every phase is
     # cut from it, each phase merges back into it when built, and its tip is what the one pull request opens from.
     initiative_branch: str | None = None
-    # Why the initiative branch does not hold its parent's current tip, when a run that needs it asked and could
-    # not have it (a conflict, a held lease). None when it holds it, or when nothing in the initiative needs it.
-    parent_behind: str | None = None
     # The run's runner before any phase took its view of it. A rebuild from a last attempt takes a view on that
     # attempt's tree, and a view is never stacked on another phase's view.
     shared_runner: Any = None

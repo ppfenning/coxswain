@@ -297,6 +297,26 @@ def test_a_phase_claimed_after_the_parent_moved_builds_on_a_base_that_holds_it(r
     assert git("rev-list", "--merges", "-n", "1", INIT, cwd=repo), "the parent was merged forward, not rebased"
 
 
+def test_a_phase_claimed_in_a_run_that_retries_a_failed_check_builds_on_a_base_that_holds_the_parent_fix(repo, cart, tmp_path) -> None:  # noqa: F811
+    """A check failure quarantines the task; its retry is a later run's claim, the one path that reaches the take-forward."""
+    bare = _with_origin(repo, tmp_path)
+    store = _store()
+    broken = {**PATCHES, "t1-probe": new_file_patch("t1-probe.txt", "broken")}
+    first, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", runner=Resolves(repo, broken))
+    assert [q["id"] for q in first["quarantined"]] == ["t1-probe"]
+
+    one = initiative()
+    t1, t2, t3 = one["items"]
+    retry = {**one, "items": [{**t1, "state": "ready"}, {**t2, "state": "approved", "merged": True}, t3]}
+    runner = ParentMoves(repo, PATCHES, _lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
+
+    result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", runner=runner, work=retry)
+
+    assert runner.moved and result["quarantined"] == []
+    assert [p["status"] for p in result["phases"]] == ["complete", "complete"], [p.get("reason") for p in result["phases"]]
+    assert is_ancestor(repo, "origin/main", P2) and git("show", f"{P2}:moved.md", cwd=repo) == "moved"
+
+
 def test_a_phase_claimed_after_the_parent_moved_into_a_conflict_is_held_and_files_the_integrate_task(repo, cart, tmp_path) -> None:  # noqa: F811
     bare = _with_origin(repo, tmp_path)
     runner = ParentMoves(repo, PATCHES, _lands_on_origin(bare, tmp_path, "t1-probe.txt", "main wrote this too\n"))
