@@ -25,9 +25,6 @@ tiers:
   standard:  anthropic/claude-standard
   deep:      anthropic/claude-deep
 
-# Dollar ceilings per node session; the runner still sends each as a hard
-# `--max-budget-usd` slice. Making them guides is the target of the initiative
-# no-node-call-is-killed-at-a-dollar-cap-budgets and lands with the runner change.
 budget_usd:
   cheap:     0.05
   standard:  0.35

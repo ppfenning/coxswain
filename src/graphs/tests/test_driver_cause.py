@@ -106,6 +106,13 @@ def classifier_calls(runner) -> list[dict]:
     return [call for call in runner.calls if call["role"] == "cause_classify"]
 
 
+def test_a_needs_you_stop_keeps_its_patch_and_names_its_cost(tmp_path):
+    entry = quarantine(ctx(tmp_path, None, StubRunner()), kind="needs_you", reason="needs you: spent $3.41, guide $2.00")
+    assert entry["kind"] == "needs_you"
+    assert "$3.41" in entry["reason"]
+    assert entry["patch_kept"] is True
+
+
 def test_a_deterministic_kind_never_invokes_the_runner(tmp_path, store_conn):
     runner = StubRunner()
     quarantine(ctx(tmp_path, Store(store_conn), runner), kind="infra", reason="apply arm raised")

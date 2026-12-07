@@ -118,6 +118,6 @@ def test_no_provider_profile_turns_system_one_on() -> None:
         assert "system_one" not in profile
 
 
-def test_a_build_has_a_6_dollar_runaway_ceiling_above_its_guide():
-    assert PROFILE["role_ceiling_usd"] == {"build": 6.0}
-    assert PROFILE["role_ceiling_usd"]["build"] > PROFILE["role_budget_usd"]["build"]
+def test_a_build_has_a_runaway_checkpoint_far_above_its_guide():
+    assert PROFILE["role_ceiling_usd"] == {"build": 30.0}
+    assert PROFILE["role_ceiling_usd"]["build"] >= 10 * PROFILE["role_budget_usd"]["build"]

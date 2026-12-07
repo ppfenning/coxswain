@@ -1267,6 +1267,23 @@ def test_an_untracked_scratch_probe_outside_surfaces_is_dropped_not_flagged(tmp_
     assert (line["files_outside_surfaces"], line["scratch_ignored"]) == ([], ["_debug_probe.py"])
 
 
+def test_a_checkpoint_no_go_stops_between_turns_with_the_partial_patch_kept(tmp_path) -> None:
+    """A checkpoint `Revise` makes no further call and loses nothing: the stop's patch comes back on the stop."""
+    repo = _git_repo_with_tracked_debug_py(tmp_path)
+    patch = "--- a/README.md\n+++ b/README.md\n+x\n--- a/docs/new.md\n+++ b/docs/new.md\n+y\n"
+
+    class NoCalls:
+        def run(self, **_kw):
+            raise AssertionError("a no-go must not make another call")
+
+    build, continuations, reason, stop, _, checkpoint_reason = lifecycle_checkpoints._resume_build(
+        NoCalls(), context=[], ticket="TICKET-1", budget_usd=1.0, surfaces=["README.md"],
+        stop=_checkpoint_stop(patch), continuations=0, checkpoint=_checkpoint_ctx(tmp_path, repo, "run-nogo"),
+    )
+    assert build is None and checkpoint_reason and "docs/new.md" in checkpoint_reason
+    assert stop.partial_patch == patch
+
+
 def test_an_untracked_non_scratch_file_outside_surfaces_still_flags(tmp_path) -> None:
     repo = _git_repo_with_tracked_debug_py(tmp_path)
     patch = "--- a/README.md\n+++ b/README.md\n+x\n--- a/docs/new.md\n+++ b/docs/new.md\n+y\n"

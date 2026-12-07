@@ -50,6 +50,7 @@ from runner.claude_cost import (
     _load_bounds,
     _trace_path,
     call_summary,
+    guide_sentence,
     next_spent,
     self_reported_commands,
     thread_priced,
@@ -870,12 +871,6 @@ class ClaudeCodeRunner:
             limit, _ = _effective_limit(max(target - spent_usd, 0.0), self.node_cap_usd)
         else:
             limit = None if effective is None else spent_usd + effective
-        hard, _ = self._hard_ceiling(role, thread)
-        if hard is not None:
-            # --max-budget-usd bounds one invocation, not the session, so the runaway ceiling sends what is left of
-            # it: on 2026-09-28 a resumed build spent $16.39 over four calls that were each sent $6.
-            remaining = max(hard - spent_usd, 0.0)
-            limit = remaining if limit is None else min(limit, remaining)
         if limit is not None:
             argv += ["--max-budget-usd", f"{limit:.4f}"]
         if system:
@@ -975,8 +970,12 @@ class ClaudeCodeRunner:
         checkpoint_fractions: tuple[float, ...] | None = None, checkpoint_index: int = 0, thread: str | None = None,
         attempt: int = 1, task: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        guide, _ = self._shape_ceiling(role, tier, model, budget_usd)
         system = "\n\n".join(
-            part for part in (self._read_context(packs), self._workspace(scratch, patches=patches, role=role), self.extra_system)
+            part for part in (
+                self._read_context(packs), self._workspace(scratch, patches=patches, role=role), self.extra_system,
+                guide_sentence(guide),
+            )
             if part
         )
         if role in _PATCH_ROLES and scratch is not None and self.repo_dir:
@@ -1288,16 +1287,6 @@ class ClaudeCodeRunner:
             if cap_stop:
                 detail["subtype"] = "error_spend_cap"
             message = f"node '{role}' failed in claude: {json.dumps(detail)[:800]}"
-            hard, label = self._hard_ceiling(role, thread)
-            session_total = reported_now if thread else float(payload.get("total_cost_usd") or 0.0)
-            runaway_stop = (
-                not cap_stop and hard is not None and detail.get("subtype") == "error_max_budget_usd" and session_total >= hard
-            )
-            if runaway_stop:
-                message += (
-                    f" (runaway ceiling ${hard:.2f} reached)" if label == "runaway"
-                    else f" ({label} budget reached (${hard:.2f} = 1.5 x budget): split the task)"
-                )
             if cap_stop:
                 ceiling_txt = f"${shape_ceiling:.4f}" if shape_ceiling is not None else "none"
                 message += f" (cap ${self.node_cap_usd:.4f} < shape ceiling {ceiling_txt})"
@@ -1336,7 +1325,7 @@ class ClaudeCodeRunner:
                         # stop at the node cap, or at a role's runaway ceiling
                         # sitting below the target, crossed no checkpoint —
                         # cumulative spend never reached `fractions[i]*guide`.
-                        if target is not None and not cap_stop and not runaway_stop:
+                        if target is not None and not cap_stop:
                             stopped_index = state["checkpoint_index"]
                             state["checkpoint_index"] = stopped_index + 1
                     raise BudgetStop(

@@ -364,6 +364,30 @@ def test_usage_is_recorded_per_call_and_summarised(fake_claude, tmp_path) -> Non
     assert set(summary["by_model"]) == {"sonnet", "opus"}
 
 
+def test_a_build_call_at_two_dollars_is_given_its_guide_in_the_system_prompt(fake_claude, tmp_path) -> None:
+    from runner.claude_cost import guide_sentence
+
+    assert guide_sentence(2.0) == (
+        "Budget guide for this call: $2.00. It is guidance, not a limit: finish the work and keep turns few."
+    )
+    assert guide_sentence(None) == ""
+    runner_for(fake_claude, tmp_path).run(role="build", schema=SCHEMA, prompt="go", budget_usd=2.0)
+    argv = recorded(fake_claude)["argv"]
+    system = argv[argv.index("--system-prompt") + 1]
+    assert "$2.00" in system and "guide" in system
+
+
+def test_a_finished_call_costing_more_than_its_guide_is_ledgered_over_guide_and_ok(fake_claude, tmp_path, conn) -> None:
+    from runner.claude_cost import over_guide
+
+    assert over_guide(0.01, 0.005) is True and over_guide(0.01, 0.5) is False and over_guide(0.01, None) is False
+    runner = runner_for(fake_claude, tmp_path, runs_dir=tmp_path / "runs", run_id="r1", store=Store(conn))
+    result = runner.run(role="build", schema=SCHEMA, prompt="go", budget_usd=0.005)
+    assert result["ok"] is True
+    (row,) = _ledger_lines(conn, "r1")
+    assert row["ok"] is True and row["over_guide"] is True and row["cost_usd"] == 0.01
+
+
 def test_a_shadow_tagged_decision_reaches_the_ledger(fake_claude, tmp_path, conn) -> None:
     from harness.runners import _DelegatingFastPath
     from runner.system_one import Answer, Noul, RoleSetting, RoleSpec
@@ -710,7 +734,7 @@ _RUNAWAY = {"role_ceiling_usd": {"build": 6.0}}
         pytest.param({}, "plan", {}, None, None, id="no-budget-no-ceiling"),
         pytest.param(_TIER_AND_ROLE, "build", {"budget_usd": 2.5}, None, "2.5000", id="call-budget-overrides-role"),
         pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, "build", {}, None, "0.6000", id="slice-stops-at-guide-under-runaway"),
-        pytest.param(_RUNAWAY, "build", {}, None, "6.0000", id="runaway-only-stops-there"),
+        pytest.param(_RUNAWAY, "build", {}, None, None, id="runaway-ceiling-sends-no-limit"),
         pytest.param({"budget_usd": {"standard": 0.35}, **_RUNAWAY}, "plan", {}, None, "0.3500", id="tier-budget-when-role-has-no-runaway"),
         pytest.param(_RUNAWAY, "build", {}, 2.0, "2.0000", id="operator-cap-below-ceiling-binds"),
         pytest.param({"budget_usd": {"standard": 0.35}}, "plan", {}, 2.0, "0.3500", id="operator-cap-above-ceiling-leaves-it"),
@@ -728,9 +752,7 @@ def test_the_dollar_ceiling_sent_to_the_cli(fake_claude, tmp_path, extra, role, 
 @pytest.mark.parametrize(
     ("extra", "thread_ceiling", "spent", "argv_kwargs", "left"),
     [
-        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, None, 5.8, {}, "0.2000", id="resumed-slice-never-passes-runaway"),
-        pytest.param(_RUNAWAY, None, 6.4, {}, "0.0000", id="past-runaway-sends-nothing-left"),
-        pytest.param(_RUNAWAY, {"T-1": (2.40, "task")}, 0.9, {"thread": "T-1"}, "1.5000", id="thread-ceiling-sends-what-is-left"),
+        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, None, 5.8, {}, "6.4000", id="resumed-slice-is-spent-plus-the-guide"),
         pytest.param(
             {"budget_usd": {"standard": 1.6}}, None, 0.6, {"checkpoint_fractions": (1.0,), "checkpoint_index": 0}, "1.0000",
             id="checkpoint-target-sends-what-is-left",
@@ -1812,7 +1834,7 @@ def test_a_stop_past_the_last_checkpoint_is_the_plain_final_ceiling_stop(sequenc
     assert past.value.num_turns == 24
 
 
-def test_a_role_ceiling_between_two_checkpoints_is_not_counted_as_a_crossing(sequenced_claude, tmp_path) -> None:
+def test_a_role_ceiling_does_not_clamp_the_next_checkpoint_or_turn_it_into_a_kill(sequenced_claude, tmp_path) -> None:
     script, set_sequence, _ = sequenced_claude
     argv_log = tmp_path / "argvs.jsonl"
     set_sequence({**REFUSED, "total_cost_usd": 1.0}, {**REFUSED, "total_cost_usd": 1.5})
@@ -1826,11 +1848,12 @@ def test_a_role_ceiling_between_two_checkpoints_is_not_counted_as_a_crossing(seq
     with pytest.raises(BudgetStop) as second:
         runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T", checkpoint_fractions=(1.0, 2.0))
 
-    assert first.value.checkpoint_index == 0, "1.0x the guide sits below the 1.5 role ceiling"
+    assert first.value.checkpoint_index == 0
     calls_argv = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines()]
-    assert calls_argv[1][calls_argv[1].index("--max-budget-usd") + 1] == "0.5000", \
-        "clamped to what is left of the role ceiling after the first call's $1.00, short of 2.0x the guide"
-    assert second.value.checkpoint_index is None, "spend never reached the second checkpoint"
+    assert calls_argv[1][calls_argv[1].index("--max-budget-usd") + 1] == "1.0000", \
+        "what is left of 2.0x the guide after the first call's $1.00, whatever the role ceiling says"
+    assert second.value.checkpoint_index == 1, "a stop at a checkpoint target is a checkpoint, not a runaway kill"
+    assert "runaway ceiling" not in second.value.detail
 
 
 _GUIDE_ROW = {"role": "build", "model": "sonnet", "strict": 0.5, "moderate": 0.5, "liberal": 0.5}

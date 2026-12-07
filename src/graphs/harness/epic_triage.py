@@ -658,10 +658,18 @@ def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> tupl
     return missing_paths(named, listing.splitlines())
 
 
-def invoke_failure_kind(failure: str) -> Literal["infra", "no_work"]:
-    """`infra` for a transient OAuth refresh collision, which spends no attempt; `no_work` otherwise."""
+def invoke_failure_kind(failure: str) -> Literal["infra", "needs_you", "no_work"]:
+    """`infra` for a transient OAuth refresh collision, which spends no attempt; `needs_you` for a stop at a
+    budget checkpoint, whose cost and kept patch the operator reads; `no_work` otherwise."""
     lowered = failure.lower()
-    return "infra" if any(marker in lowered for marker in TRANSIENT_AUTH) else "no_work"
+    if any(marker in lowered for marker in TRANSIENT_AUTH):
+        return "infra"
+    return "needs_you" if "error_max_budget_usd" in lowered or "runaway ceiling" in lowered else "no_work"
+
+
+def needs_you_reason(failure: str) -> str:
+    """The failure text led by the words that make it a needs-you item, with the cost it carries."""
+    return f"needs you: stopped at a budget checkpoint, work kept. {failure}"
 
 
 def buildable(

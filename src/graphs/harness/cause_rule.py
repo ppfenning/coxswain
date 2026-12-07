@@ -16,6 +16,7 @@ CAUSES: tuple[str, ...] = get_args(Cause)
 # last two are the banner text `LimitStop` carries (runner/claude_code_runner.py).
 _LIMIT_MARKERS: tuple[str, ...] = (
     "error_max_budget_usd",
+    "runaway ceiling",
     "error_max_turns",
     "reached maximum budget",
     "you've hit your session limit",

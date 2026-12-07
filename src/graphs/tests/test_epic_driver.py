@@ -367,6 +367,33 @@ class LimitStopBuild(Runner):
         )
 
 
+class BudgetStopBuild(Runner):
+    """Like `Runner`, but the `build` node is stopped at a dollar figure and carries a partial patch."""
+
+    def run(
+        self, *, role, tier=None, hints=None, schema, prompt, context=(), thread=None, budget_usd=None, task=None,
+        wait_if_paused=None,
+    ):
+        if role == "build" and task == "t1-probe":
+            raise BudgetStop(
+                role="build", thread=thread, session="s1", spent_usd=3.41, partial_patch="partial",
+                detail="node 'build' failed in claude: error_max_budget_usd (spent $3.41, guide $2.00)",
+            )
+        return super().run(
+            role=role, tier=tier, schema=schema, prompt=prompt, context=context, thread=thread, budget_usd=budget_usd
+        )
+
+
+def test_a_build_stopped_at_a_dollar_figure_is_needs_you_with_its_cost_not_no_work(repo, cart, tmp_path) -> None:
+    runner = BudgetStopBuild({t: new_file_patch(f"{t}.txt") for t in TASK_IDS})
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
+    entry = next(q for q in result["quarantined"] if q["id"] == "t1-probe")
+    assert entry["kind"] == "needs_you"
+    assert "$3.41" in entry["reason"]
+    assert entry["patch_kept"] is True
+    assert not any(q["kind"] == "no_work" for q in result["quarantined"])
+
+
 STORE_OPENED_AT = "2026-09-01T00:00:00+00:00"
 
 SPECS = {
@@ -1384,6 +1411,15 @@ def test_invoke_failure_kind_matches_the_collision_text_case_insensitively() -> 
     assert invoke_failure_kind("t1: provider-side safeguard error") == "no_work"
 
 
+def test_a_budget_stop_is_needs_you_with_its_cost_and_its_patch_kept(repo, cart, tmp_path) -> None:
+    from harness.epic_triage import needs_you_reason
+
+    stop = "t1: node 'build' failed in claude: {\"subtype\": \"error_max_budget_usd\"} (spent $3.41, guide $2.00)"
+    assert invoke_failure_kind(stop) == "needs_you"
+    assert "$3.41" in needs_you_reason(stop)
+    assert "work kept" in needs_you_reason(stop)
+
+
 def test_two_infra_attempts_do_not_trip_the_attempt_cap(repo, cart, tmp_path) -> None:
     """`ATTEMPT_CAP` is 2: two real failures refuse a third run. Two `infra` ones must not."""
     work = initiative(two_phases=False)
@@ -1806,14 +1842,14 @@ def test_a_build_budget_under_the_cap_reaches_the_build_call(repo, cart, tmp_pat
     assert not any(q["id"] == "t1-probe" for q in result["quarantined"])
 
 
-def test_a_build_budget_over_the_cap_is_quarantined_and_the_sibling_still_lands(repo, cart, tmp_path) -> None:
+def test_a_build_budget_over_the_cap_is_built_and_nothing_is_quarantined_for_cost_alone(repo, cart, tmp_path) -> None:
     cart["policy"]["build_budget_usd_max"] = 3.0
     work = initiative(two_phases=False)
     next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
     result, runner = drive(repo, cart, tmp_path, work=work)
-    reason = next(q["reason"] for q in result["quarantined"] if q["id"] == "t1-probe")
-    assert "budget_usd 5.0 exceeds the cartridge cap build_budget_usd_max 3.0" in reason
-    assert not any(c["role"] == "build" and "t1-probe" in c["prompt"] for c in runner.calls)
+    build_calls = [c for c in runner.calls if c["role"] == "build" and "t1-probe" in c["prompt"]]
+    assert build_calls and build_calls[0]["budget_usd"] == 5.0
+    assert not any(q["id"] == "t1-probe" and q["kind"] == "no_work" for q in result["quarantined"])
     assert is_ancestor(repo, "epic/demo-initiative/p1-foundations--t2-bench", "epic/demo-initiative/p1-foundations")
 
 

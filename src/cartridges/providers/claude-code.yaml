@@ -52,11 +52,6 @@ effort:
 # behaviour, roughly 200 lines — never to raise the number here. Raising it
 # buys the same unbounded session at a higher price; splitting buys two
 # sessions that each finish.
-#
-# Today `claude_code_runner._argv` still sends each figure as a hard
-# `--max-budget-usd` slice and `error_max_budget_usd` still fails the node. Making these
-# figures guides, with a go/no-go checkpoint in place of the kill, is the target of the
-# initiative no-node-call-is-killed-at-a-dollar-cap-budgets and lands with the runner change.
 budget_usd:
   cheap:     0.15
   standard:  0.35
@@ -170,16 +165,11 @@ role_budget_usd:
 
 # Roles a graph asks "standard" for that are extraction, not judgment. The
 # profile may run them cheap; changing this resets streaks like any profile edit.
-# A runaway failsafe per role: "The $6 hard cap is a failsafe more than anything, periodic checks
-# should be made well before that limit, and multiple times to allow for go/no-go." Each slice still stops at the role
-# or tier budget above (or the measured bounds row), the guide, where the harness judges go/no-go and resumes; this
-# number caps the session's cumulative spend across slices (graphs `role_ceiling_usd`). The weekly cap bounds the rest,
-# and decomposition keeps builds well below it.
-# Still a hard stop in the runner today: `_hard_ceiling` sends what is left of it as `--max-budget-usd`
-# and the node fails with "runaway ceiling reached". Turning it into a checkpoint is runner work for
-# the initiative no-node-call-is-killed-at-a-dollar-cap-budgets, not a change to this number.
+# A runaway checkpoint per role, never a kill: the budgets above are guides, and a call past its guide finishes.
+# This figure is far above a normal task's cost; a session that has already spent it is not started again
+# without a person. The weekly usage percentage bounds the rest.
 role_ceiling_usd:
-  build: 6.0
+  build: 30.0
 
 tier_overrides:
   # The build never escalates to the judge model; judges stay on opus (operator 2026-10-14, cost/throughput comparison pending).

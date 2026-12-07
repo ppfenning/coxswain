@@ -157,6 +157,18 @@ def _trace_path(trace_dir: Path, role: str, n: int) -> Path:
     return trace_dir / f"{role}-{n}.jsonl"
 
 
+def over_guide(cost_usd: float | None, guide_usd: float | None) -> bool:
+    """A finished call that cost more than its guide. No cost or no guide is never over."""
+    return cost_usd is not None and guide_usd is not None and cost_usd > guide_usd
+
+
+def guide_sentence(guide_usd: float | None) -> str:
+    """The one prompt sentence that gives a call its guide in dollars; empty when there is none."""
+    if guide_usd is None:
+        return ""
+    return f"Budget guide for this call: ${guide_usd:.2f}. It is guidance, not a limit: finish the work and keep turns few."
+
+
 def _call_fields(
     role: str,
     tier: str,
@@ -182,6 +194,7 @@ def _call_fields(
         "cost_usd": payload.get("total_cost_usd"),
         "ceiling_usd": ceiling_usd,
         "ceiling_source": ceiling_source,
+        "over_guide": over_guide(payload.get("total_cost_usd"), ceiling_usd),
         **({"hard_ceiling_usd": hard_ceiling_usd} if hard_ceiling_usd is not None else {}),
         "checkpoint_fractions": list(checkpoint_fractions) if checkpoint_fractions else None,
         "checkpoint_source": checkpoint_source,

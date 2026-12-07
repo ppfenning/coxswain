@@ -52,7 +52,7 @@ def quarantine_task(
     phase: str,
     task: str,
     reason: str,
-    kind: Literal["refused", "no_work", "unverified", "infra", "rescue_failed", "stale_base"],
+    kind: Literal["refused", "no_work", "unverified", "infra", "needs_you", "rescue_failed", "stale_base"],
     detail: str | None = None,
     result: Mapping[str, object] | None = None,
     cause: tuple[str, str] | None = None,
@@ -109,7 +109,7 @@ def quarantine_task(
         return {"id": task, "phase": phase, "grain": "task", "reason": f"run terminated by signal; not recorded: {reason}", "kind": "no_work"}
     # Before any write, so a `LimitStop` from the classifier leaves nothing half recorded.
     judged = (cause or _cause_of(ctx.runner, kind, reason, result, task)) if ctx.store is not None else None
-    patch_kept = kind in ("unverified", "infra")
+    patch_kept = kind in ("unverified", "infra", "needs_you")
     entry: Quarantine = {"id": task, "phase": phase, "grain": "task", "reason": reason, "kind": kind}
     if patch_kept:
         entry["patch_kept"] = True

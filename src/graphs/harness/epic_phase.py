@@ -131,6 +131,7 @@ from harness.epic_triage import (
     hold_task,
     invoke_failure_kind,
     is_append_only,
+    needs_you_reason,
     newest_attempt_text,
     quarantine_missing_merges,
     read_queue_rows,
@@ -705,32 +706,12 @@ def run_phase_tasks(
                     prior_results[str(task["id"])] = saved
     record["reused_tasks"] = [str(r.get("ticket")) for r in reused]
 
-    # A task whose item asks for a build budget above the cartridge's cap
-    # never reaches the model at all — refused outright, plainly, the same
-    # way the attempt cap above is: never through `quarantine_task`, because
-    # this is not an attempt either and must not grow the count that gates it.
+    # `build_budget_usd_max` is a guide: a task asking for more is noted, never refused.
     cap = as_mapping(ctx.cartridge.get("policy")).get("build_budget_usd_max")
-    # Item order, not set iteration order: a set's order comes from the
-    # string hash seed, which is process environment, not a declared input,
-    # so two runs over the same items could otherwise record and print the
-    # refusals in a different order each time.
-    over_budget = [
-        task for task in to_run
-        if (budget := task.get("budget_usd")) is not None and cap is not None and over_build_cap(budget, cap)
-    ]
-    for task in over_budget:
-        task_id = str(task["id"])
-        quarantined.append({
-            "id": task_id, "phase": phase, "grain": "task", "kind": "no_work",
-            "reason": (
-                f"budget_usd {task.get('budget_usd')} exceeds the cartridge cap "
-                f"build_budget_usd_max {cap} (a per build call ceiling)"
-            ),
-        })
-        quarantine_row(ctx, phase, task_id)
-        print(f"  build budget: {task_id} refused (budget_usd {task.get('budget_usd')} > cap {cap})")
-    over_budget_ids = {str(task["id"]) for task in over_budget}
-    within_budget = [task for task in to_run if str(task["id"]) not in over_budget_ids]
+    for task in to_run:
+        if (budget := task.get("budget_usd")) is not None and cap is not None and over_build_cap(budget, cap):
+            print(f"  build budget: {task['id']} budget_usd {budget} is above the guide {cap}; building anyway")
+    within_budget = list(to_run)
 
     # A surface naming a file the task creates but lacking `(new)` is healed, not
     # refused: the marker and a lint note are added, written back so a relaunch
@@ -903,11 +884,12 @@ def run_phase_tasks(
             stale_reason = (
                 wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
             )
+            kind = "stale_base" if missing else invoke_failure_kind(failure)
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
-                    reason=stale_reason if missing else failure,
-                    kind="stale_base" if missing else invoke_failure_kind(failure),
+                    reason=stale_reason if missing else needs_you_reason(failure) if kind == "needs_you" else failure,
+                    kind=kind,
                 )
             )
         # A lapsed login fails every task in every later phase the same way.
