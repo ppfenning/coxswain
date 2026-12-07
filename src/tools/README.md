@@ -137,6 +137,7 @@ cox route decline INITIATIVE --reason REASON [--by BY] [--profile PROFILE]   dec
 cox route edit ID [--title TITLE] [--body BODY] [--body-file BODY_FILE] [--note NOTE] [--repo REPO] [--initiative INITIATIVE] [--surfaces SURFACES] [--state STATE] [--pr PR] [--rebuild] [--force] [--link LINK] [--after AFTER] [--epic EPIC] [--dry-run] [--profile PROFILE]   change a queued intake, an initiative or a task ticket
 cox route epic ACTION ID [--title TITLE] [--target-branch TARGET_BRANCH] [--dry-run] [--profile PROFILE]   create an epic definition file: `route epic new <id>`
 cox route remove [ID...] [--match GLOB] --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   remove queued intakes or initiatives that have no live run
+cox route retire INITIATIVE --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   retire a launched initiative: close its queued phases and land, keep its branches
 cox route hold ID --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   hold a queued intake or an initiative so the chair skips it until released; for an intake, an alias for draft with a reason
 cox route release ID [--dry-run] [--profile PROFILE]   release a held intake or initiative back to the queue; an intake moves to ready
 cox route ready ID [--dry-run] [--profile PROFILE]   move a queued intake to ready so the chair can pick it up

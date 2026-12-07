@@ -53,6 +53,7 @@ from agent_tools.cli_lazy import (
     route_import,
     route_remove,
     route_requeue,
+    route_retire,
     run_store,
     store_cli,
     work_state,
@@ -563,6 +564,25 @@ def _route_remove(a: argparse.Namespace) -> int:
             if done.is_file() and not (ws / "intake" / f"{task_id}.md").exists():
                 _record_intake_done(runs_dir, done)
     return rc
+
+
+def _route_retire(a: argparse.Namespace) -> int:
+    from agent_tools import lander_ports
+
+    runs_dir, reason = _runs_dir_for_land(a)
+    if runs_dir is None:
+        print(f"route: {reason}")
+        return 2
+    initiative = _initiative_token(runs_dir, a.initiative)
+    now = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    live = _live_runs(runs_dir, now)
+    on_target = _live_runs_on(live, initiative, _recorded_initiatives(runs_dir, live))
+    conn = lander_ports.connect(runs_dir)
+    try:
+        return route_retire.retire(conn, initiative, a.reason, a.by or getpass.getuser(), now,
+                                   run_store.work_items(runs_dir, initiative), on_target, dry_run=a.dry_run)
+    finally:
+        conn.close()
 
 
 def _route_hold(a: argparse.Namespace) -> int:
