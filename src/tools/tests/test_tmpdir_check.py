@@ -128,8 +128,13 @@ def test_an_environ_blob_gives_its_tmpdir_or_tmp_without_one():
 
 def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one(tmp_path):
     known = str(tmp_path / "scratch")
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"], env={**os.environ, "TMPDIR": known})
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; print('up', flush=True); time.sleep(5)"],
+        env={**os.environ, "TMPDIR": known}, stdout=subprocess.PIPE, text=True,
+    )
     try:
+        # Until the child has exec'd, /proc/<pid>/environ is still the parent's; its first line means it has.
+        assert child.stdout is not None and child.stdout.readline().strip() == "up"
         try:
             raw = Path(f"/proc/{child.pid}/environ").read_bytes()
         except OSError:  # macOS lane hosts have no /proc; the pure byte cases are their own test
