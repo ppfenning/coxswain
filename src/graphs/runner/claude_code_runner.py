@@ -142,6 +142,7 @@ _REVIEW_ROLES = frozenset({"review_charter", "review_adversary", "arbitrate", "e
 _EXCERPT_LIMIT = 300
 _EXCERPT_CUT_MARKERS: tuple[str, ...] = (
     "error_max_budget_usd",
+    "error_spend_cap",
     "error_max_turns",
     "reached maximum budget",
     "you've hit your session limit",
