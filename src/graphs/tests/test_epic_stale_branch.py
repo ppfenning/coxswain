@@ -235,3 +235,107 @@ def test_an_integrate_branch_that_will_not_take_the_initiative_tip_files_no_task
     assert f"no integrate task could be filed ({INTEGRATE} could not be brought up to {INIT}: conflict in t1-probe.txt)" in reason
     assert not [r for r in store_queue.read(store.conn, INITIATIVE) if r["phase"] == "integrate"]
     assert git("rev-parse", INTEGRATE, cwd=repo) == stale and _builds(runner) == []
+
+
+# ── the parent moves after the run began: a claimed phase takes it forward before its worktree opens ──
+
+P2 = f"epic/{INITIATIVE}/p2-rollout"
+PATCHES = {t: new_file_patch(f"{t}.txt") for t in ("t1-probe", "t2-bench", "t3-cutover")}
+
+
+def _with_origin(repo: Path, tmp_path: Path) -> Path:  # noqa: F811
+    """A bare origin that already holds main, as a deployment's clone has."""
+    bare = tmp_path / "origin.git"
+    git("init", "-q", "--bare", "-b", "main", str(bare), cwd=tmp_path)
+    git("remote", "add", "origin", str(bare), cwd=repo)
+    git("push", "-q", "origin", "main", cwd=repo)
+    return bare
+
+
+def _lands_on_origin(bare: Path, scratch: Path, name: str, text: str):
+    """What another initiative does: land a commit on origin's main, from a clone of its own."""
+
+    def land() -> None:
+        other = scratch / "other-clone"
+        git("clone", "-q", str(bare), str(other), cwd=scratch)
+        (other / name).write_text(text, encoding="utf-8")
+        git("add", "-A", cwd=other)
+        git("commit", "-qm", f"another initiative lands {name}", cwd=other)
+        git("push", "-q", "origin", "main", cwd=other)
+
+    return land
+
+
+class ParentMoves(Resolves):
+    """Scripted as `Resolves`, and while p1's t1-probe builds, `during` runs: the run is already under way."""
+
+    def __init__(self, repo: Path, patches: dict[str, str], during) -> None:  # noqa: F811
+        super().__init__(repo, patches)
+        self.during = during
+        self.moved = False
+
+    def run(self, *, role, tier=None, hints=None, schema, prompt, context=(), thread=None, budget_usd=None, task=None,
+            wait_if_paused=None):
+        if role == "build" and task == "t1-probe" and not self.moved:
+            self.moved = True
+            self.during()
+        return super().run(role=role, tier=tier, schema=schema, prompt=prompt, context=context, thread=thread,
+                           budget_usd=budget_usd, task=task, wait_if_paused=wait_if_paused)
+
+
+def test_a_phase_claimed_after_the_parent_moved_builds_on_a_base_that_holds_it(repo, cart, tmp_path) -> None:  # noqa: F811
+    bare = _with_origin(repo, tmp_path)
+    runner = ParentMoves(repo, PATCHES, _lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
+
+    result, _ = drive(repo, cart, tmp_path, store=_store(), run_id=f"{INITIATIVE}-1", runner=runner)
+
+    assert runner.moved and result["quarantined"] == []
+    assert [p["status"] for p in result["phases"]] == ["complete", "complete"], [p.get("reason") for p in result["phases"]]
+    assert not is_ancestor(repo, "origin/main", P1), "p1 was claimed before the parent moved"
+    assert is_ancestor(repo, "origin/main", INIT) and is_ancestor(repo, "origin/main", P2)
+    assert git("show", f"{P2}:moved.md", cwd=repo) == "moved"
+    assert git("rev-list", "--merges", "-n", "1", INIT, cwd=repo), "the parent was merged forward, not rebased"
+
+
+def test_a_phase_claimed_after_the_parent_moved_into_a_conflict_is_held_and_files_the_integrate_task(repo, cart, tmp_path) -> None:  # noqa: F811
+    bare = _with_origin(repo, tmp_path)
+    runner = ParentMoves(repo, PATCHES, _lands_on_origin(bare, tmp_path, "t1-probe.txt", "main wrote this too\n"))
+    store = _store()
+
+    result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", runner=runner)
+
+    by = {p["phase"]: p for p in result["phases"]}
+    assert by["p2-rollout"]["status"] == "blocked" and by["p2-rollout"]["reason"] == (
+        f"phase p2-rollout waits: {INIT} is behind main, and merging main into it conflicts in t1-probe.txt; "
+        f"integrate task {RECTIFY} resolves it first, so no phase builds on the old base"
+    )
+    assert result["quarantined"] == [] and git("rev-parse", "--verify", INTEGRATE, cwd=repo)
+    assert not is_ancestor(repo, "origin/main", INIT) and git("show", f"{INIT}:t1-probe.txt", cwd=repo) == "ok", (
+        "the conflicted merge left the initiative branch where it was"
+    )
+    assert not [c for c in _builds(runner) if "t3-cutover" in c["prompt"]], "t3-cutover did not build on the old base"
+    assert [r["task_id"] for r in store_queue.read(store.conn, INITIATIVE) if r["phase"] == "integrate"] == [RECTIFY]
+
+
+def test_a_phase_claimed_when_origin_cannot_be_fetched_is_held_and_quarantines_nothing(repo, cart, tmp_path) -> None:  # noqa: F811
+    bare = _with_origin(repo, tmp_path)
+
+    def origin_goes_away() -> None:
+        git("config", "remote.origin.pushurl", str(bare), cwd=repo)  # pushes still land; only the fetch finds nothing
+        git("remote", "set-url", "origin", str(tmp_path / "no-such-origin.git"), cwd=repo)
+
+    runner = ParentMoves(repo, PATCHES, origin_goes_away)
+
+    result, _ = drive(repo, cart, tmp_path, store=_store(), run_id=f"{INITIATIVE}-1", runner=runner)
+
+    p2 = next(p for p in result["phases"] if p["phase"] == "p2-rollout")
+    assert p2["status"] == "blocked" and result["quarantined"] == []
+    assert p2["reason"].startswith("phase p2-rollout waits: git fetch origin failed, so main cannot be taken forward: ")
+    assert p2["reason"].endswith("; no phase builds on the old base")
+
+
+def test_fetch_failure_reason_names_the_parent_and_what_git_said_on_one_line() -> None:
+    assert epic.fetch_failure_reason("main", "fatal: no repo\nfatal: could not read") == (
+        "git fetch origin failed, so main cannot be taken forward: fatal: no repo fatal: could not read; "
+        "no phase builds on the old base"
+    )

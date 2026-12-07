@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
 
-import harness.epic as epic
 from tests.test_epic_driver import cart, drive, git, repo  # noqa: F401 -- cart and repo are fixtures
 
 PHASE = "epic/demo-initiative/p1-foundations"
@@ -66,17 +64,11 @@ def test_a_branch_left_only_locally_by_an_earlier_run_is_published_on_reuse(repo
     assert _origin_heads(bare)[PHASE] == git("rev-parse", PHASE, cwd=repo)
 
 
-def test_a_failed_phase_push_is_a_warning_but_the_phase_is_not_recorded_merged_until_origin_takes_it(repo, cart, tmp_path, origin, monkeypatch) -> None:  # noqa: F811
+def test_a_failed_phase_push_is_a_warning_but_the_phase_is_not_recorded_merged_until_origin_takes_it(repo, cart, tmp_path, origin) -> None:  # noqa: F811
     """The phase branch's push is a warning and the phase builds. Its merge into the initiative branch is pushed
-    before it is recorded: with origin gone the merge is unwound, nothing is recorded, and the lander merges it later."""
-    fetch_then_vanish = epic.resolve_default_ref
-
-    def resolve_then_remove_origin(*args, **kwargs):
-        resolved = fetch_then_vanish(*args, **kwargs)
-        shutil.rmtree(origin)  # the start-up fetch needs origin; every push after it does not get one
-        return resolved
-
-    monkeypatch.setattr(epic, "resolve_default_ref", resolve_then_remove_origin)
+    before it is recorded: with every push refused the merge is unwound, nothing is recorded, and the lander merges it later."""
+    # Fetches still read origin, as the claim-time fetch needs; only pushes go to a path that holds no repository.
+    git("config", "remote.origin.pushurl", str(tmp_path / "no-such-origin.git"), cwd=repo)
     main = git("rev-parse", "main", cwd=repo)
 
     result, _ = drive(repo, cart, tmp_path)

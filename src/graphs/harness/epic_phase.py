@@ -47,6 +47,7 @@ from harness.epic_branches import (
     phase_branches_to_fetch,
     previous_objection_block,
     resume_body,
+    take_parent_forward_at_claim,
 )
 from harness.epic_build import (
     body_stamp,
@@ -272,10 +273,11 @@ def run_phase_tasks(
                 return missing_branch_phase(record, missing, reason)
             record.update(status="blocked", reason=reason)
             return record
-        if ctx.parent_behind and phase != INTEGRATE_PHASE:
-            # The branch could not take its parent forward: building now would build on the old base. Nothing is
-            # quarantined, and the integrate phase, which resolves a conflict, builds.
-            record.update(status="blocked", reason=f"phase {phase} waits: {ctx.parent_behind}")
+        # The parent is taken forward now, at the claim, not only at run start: it may have moved since. If it cannot be
+        # the branch builds on the old base, so nothing is quarantined, and the integrate phase, which resolves a
+        # conflict, builds.
+        if phase != INTEGRATE_PHASE and (behind := take_parent_forward_at_claim(ctx, items)):
+            record.update(status="blocked", reason=f"phase {phase} waits: {behind}")
             return record
 
     opened = open_phase_worktree(ctx, phase, cut_ref, parents, cut_from)

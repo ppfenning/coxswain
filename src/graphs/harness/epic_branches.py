@@ -357,6 +357,11 @@ def behind_parent(
     return f"{parent} was not merged into {branch}: {detail or status}; no phase builds on the old base"
 
 
+def fetch_failure_reason(parent: str, detail: str) -> str:
+    """Pure. Why a phase waits when origin could not be fetched at its claim: the parent's tip is unknown."""
+    return f"git fetch origin failed, so {parent} cannot be taken forward: {' '.join(detail.split())[:200]}; no phase builds on the old base"
+
+
 def _integrate_path(items: Sequence[Mapping[str, object]], task: str) -> Path | None:
     """The work file for a new integrate task, beside the initiative's others (`<work>/<initiative>/<phase>/<task>.md`);
     None when no task of it has a file."""
@@ -431,6 +436,34 @@ def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
     elif merged.status == "busy":
         print(f"  {parent} not taken forward this run: {merged.detail}; the next run takes it forward")
     return reason
+
+
+def take_parent_forward_at_claim(ctx: Ctx, items: list[EpicItem]) -> str | None:
+    """Edge. Fetch origin, then take the parent forward as `bring_forward` does; why the claimed phase waits, else None.
+
+    The run-start take-forward ran before this phase was claimed, and the parent may have moved since. A fetch that
+    fails holds the phase: the parent's tip is unknown, so a merge would be of a stale ref. No origin remote, no fetch."""
+    if ctx.store is None or ctx.initiative_branch is None:
+        return None
+    remotes_ok, remotes = git_in("-C", str(ctx.repo), "remote")
+    if remotes_ok and "origin" in remotes.split():
+        fetched, detail = git_in("-C", str(ctx.repo), "fetch", "origin")
+        if not fetched:
+            reason = fetch_failure_reason(ctx.default_ref.removeprefix("origin/"), detail)
+            print(f"  {reason}")
+            return reason
+    # The run's phase graph was fixed at its start, so a rectify task filed now goes to the store and the work file for
+    # the next run, and is not added to this run's items. Open ones already in the store still count, so no second is filed.
+    from harness import store_queue  # not module level: see `mirror_read`
+
+    with ctx.items_lock:
+        seen = list(items)
+    seen += [
+        cast(EpicItem, {"id": r["task_id"], "phase": r["phase"], "state": r["state"]})
+        for r in store_queue.read(ctx_store(ctx).conn, ctx.initiative_id)
+        if r["phase"] == INTEGRATE_PHASE
+    ]
+    return bring_forward(ctx, seen)
 
 
 def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
