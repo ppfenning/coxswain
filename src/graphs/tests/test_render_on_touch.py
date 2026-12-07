@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from harness.render_on_touch import parse_render_rules, render_for_patch, triggered
 
@@ -116,3 +120,32 @@ def test_the_committed_rule_runs_when_a_patch_changes_a_cli_parser(tmp_path: Pat
     rows = render_for_patch(repo, "base", {"PATH": "/usr/bin:/bin"})
     assert [row["name"] for row in rows] == ["echo rendered > rendered.txt"]
     assert (repo / "rendered.txt").read_text(encoding="utf-8") == "rendered\n"
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_the_real_render_command_rewrites_a_stale_readme_block_in_a_linked_clone(tmp_path: Path):
+    """The committed rule's real command, under a linked `.venv` like a lane worktree, restores a stale Commands block."""
+    if shutil.which("uv") is None or not (REPO_ROOT / ".venv").is_dir():
+        pytest.skip("needs uv and the checkout's .venv, as a lane worktree has")
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(REPO_ROOT), str(clone)], check=True, capture_output=True)
+    (clone / ".venv").symlink_to(REPO_ROOT / ".venv")
+    readme = clone / "src" / "tools" / "README.md"
+    committed = readme.read_text(encoding="utf-8")
+    begin = committed.index("commands:begin")
+    readme.write_text(committed[:begin] + committed[begin:].replace("\ncox ", "\ncox STALE ", 1), encoding="utf-8")
+    assert readme.read_text(encoding="utf-8") != committed
+    git(clone, "commit", "-qam", "stale readme")
+    git(clone, "tag", "base")
+    parser = clone / "src" / "tools" / "agent_tools" / "cli.py"
+    parser.write_text(parser.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    git(clone, "commit", "-qam", "touch the parser")
+    env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
+
+    rows = render_for_patch(clone, "base", env)
+
+    assert [row["name"] for row in rows] == [RENDER_COMMAND]
+    assert rows[0]["passed"] is True, rows[0]
+    assert readme.read_text(encoding="utf-8") == committed
