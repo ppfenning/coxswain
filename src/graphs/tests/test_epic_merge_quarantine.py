@@ -168,7 +168,7 @@ def test_a_budget_over_the_old_cap_does_not_quarantine_the_row(repo, cart, tmp_p
     next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
     result, states = _drive_store(repo, cart, tmp_path, store_conn, work)
     assert not any(q["id"] == "t1-probe" for q in result["quarantined"])
-    assert states["t1-probe"] != "quarantined"
+    assert states["t1-probe"] == "approved"
 
 
 # A triage that failed is held, not quarantined: tests/test_epic_triage_classes.py drives it through the real graph.

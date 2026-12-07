@@ -1129,6 +1129,10 @@ class ClaudeCodeRunner:
                 target = _checkpoint_target(
                     resolved_fractions, reached_index, self._shape_ceiling(role, tier, used_model, budget_usd)[0]
                 )
+                # A checkpoint is judged only here, at a call boundary, before a resumed `run()` starts. One CLI
+                # invocation spans many turns and is never interrupted, so a one-call build that overspends its
+                # guide reaches no checkpoint and is marked `over_guide` afterwards. A call that fails with
+                # `RunnerError` past its guide is not marked.
                 if target is not None and spent_so_far >= target:
                     # The CLI overshoots what it is sent, so a target already passed is a stop here, not a
                     # $0.00 call: the stop crosses this checkpoint exactly as one the CLI raised would.

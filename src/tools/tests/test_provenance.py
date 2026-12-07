@@ -43,7 +43,7 @@ def test_a_fragment_label_ending_in_edited_yaml_is_reported_as_edited():
 def test_a_key_never_set_in_any_layer_is_absent_from_the_result():
     layers = [("base", {"policy": {"review_tier": "1"}})]
     result = attribute(layers)
-    assert "policy.plan_competition.min_tier" not in result
+    assert "policy.build_budget_usd_max" not in result
     assert "policy.review_tier" in result
 
 

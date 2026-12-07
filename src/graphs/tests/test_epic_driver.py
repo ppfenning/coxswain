@@ -1796,15 +1796,6 @@ def test_a_failing_repo_declared_check_quarantines_naming_it(repo, cart, tmp_pat
     assert "configured check failed" in reason and "false" in reason
 
 
-def test_a_build_budget_under_the_cap_reaches_the_build_call(repo, cart, tmp_path) -> None:
-    work = initiative(two_phases=False)
-    next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 2.0
-    result, runner = drive(repo, cart, tmp_path, work=work)
-    build_calls = [c for c in runner.calls if c["role"] == "build" and "t1-probe" in c["prompt"]]
-    assert build_calls and build_calls[0]["budget_usd"] == 2.0
-    assert not any(q["id"] == "t1-probe" for q in result["quarantined"])
-
-
 def test_a_build_budget_over_the_old_cap_is_a_guide_and_is_not_quarantined(repo, cart, tmp_path) -> None:
     work = initiative(two_phases=False)
     next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
