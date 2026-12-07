@@ -351,6 +351,24 @@ def _branch_head(ctx: Ctx, branch: str) -> str:
     return out if ok else ""
 
 
+def _take_initiative_forward(
+    ctx: Ctx, phase: str, onto: str, recorded: Iterable[str]
+) -> tuple[str | None, str, str, str | None]:
+    """Edge. Merge `onto` into the phase branch and publish it if it moved: (failure reason, head before, head after, push warning).
+
+    A branch that already holds `onto` is not touched. A failure writes nothing; each caller reports it its own way."""
+    branch = ctx.phase_branch(phase)
+    before = _branch_head(ctx, branch)
+    if _branch_has(ctx, onto, branch):
+        return None, before, before, None
+    merged = guarded_refresh(ctx.phase_worktree(phase), branch, onto, recorded)
+    if not merged.ok:
+        return merged.reason, before, before, None
+    after = _branch_head(ctx, branch)
+    # The branch was published before it moved: origin gets the refreshed tip, or another host builds on the old one.
+    return None, before, after, publish_branch(ctx, branch) if after != before else None
+
+
 def refresh_level(
     ctx: Ctx, record: PhaseRecord, phase: str, recorded: Iterable[str] = ()
 ) -> PhaseRecord | None:
@@ -363,24 +381,37 @@ def refresh_level(
     if ctx.initiative_branch is None or not record.get("reused_branch"):
         return None
     branch, onto = ctx.phase_branch(phase), ctx.initiative_branch
-    if _branch_has(ctx, onto, branch):
-        return None
-    before = _branch_head(ctx, branch)
-    merged = guarded_refresh(ctx.phase_worktree(phase), branch, onto, recorded)
-    if not merged.ok:
+    reason, before, after, warning = _take_initiative_forward(ctx, phase, onto, recorded)
+    if reason is not None:
         record["status"] = "blocked"
-        record["reason"] = merged.reason
-        quarantine: Quarantine = {"id": phase, "phase": phase, "grain": "phase", "reason": merged.reason}
+        record["reason"] = reason
+        quarantine: Quarantine = {"id": phase, "phase": phase, "grain": "phase", "reason": reason}
         record.setdefault("quarantined", []).append(quarantine)
         git_in("-C", str(ctx.phase_worktree(phase)), "checkout", "--detach", "-q")
         return record
-    after = _branch_head(ctx, branch)
     if after != before:
         record["refreshed"] = refresh_record(branch, onto, before, after)
         print(f"  {branch} brought up to {onto}")
-        # The branch was published before it moved: origin gets the refreshed tip, or another host builds on the old one.
-        note_push_failure(record, publish_branch(ctx, branch))
+        note_push_failure(record, warning)
     return None
+
+
+def refresh_for_retry(ctx: Ctx, phase: str, recorded: Iterable[str] = ()) -> str | None:
+    """Edge. Merge the initiative branch into the phase branch before a check-failure retry builds; why not, else None.
+
+    The step after the parent was taken into the initiative branch. A merge, never a rebase or a recreate: a merge that
+    would drop one of `recorded` is refused, and a conflict aborts and leaves the branch where it was. A branch that
+    already holds the initiative tip is not touched, and a moved one is published. Without an initiative branch
+    (land_at task) there is nothing to merge."""
+    if ctx.initiative_branch is None:
+        return None
+    branch, onto = ctx.phase_branch(phase), ctx.initiative_branch
+    reason, before, after, warning = _take_initiative_forward(ctx, phase, onto, recorded)
+    if reason is None and after != before:
+        print(f"  {branch} brought up to {onto} before its retry builds")
+        if warning:
+            print(f"  {warning}")
+    return reason
 
 
 # ── one task's build, applied and measured in a worktree the harness owns ────

@@ -9,10 +9,11 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from core import workstore
 from core.jsontypes import is_dict, is_mapping
+from core.landing_record import INTEGRATE_PHASE
 from graphs.delivery.budget_estimate import estimate_budget
 from graphs.delivery.lifecycle_propose import DEFAULT_FIX_ATTEMPTS
 from harness import pool_edge, warm_pool
@@ -45,11 +46,12 @@ from harness.epic_branches import (
     permit_outside_surfaces,
     resume_body,
     scratch_dir,
+    take_parent_forward_at_claim,
 )
 from harness.epic_context import Ctx, git_in
-from harness.epic_phase_branch import trace_evidence
+from harness.epic_phase_branch import locked_merges, refresh_for_retry, trace_evidence
 from harness.epic_records import epic_log, record_steps, save_task_result, wait_if_paused_here
-from harness.epic_types import BuildRecord, PhaseRecord, as_list, as_mapping
+from harness.epic_types import BuildRecord, EpicItem, PhaseRecord, as_list, as_mapping
 from harness.escalate import touched_paths
 from harness.integration_scope import scope_integration
 from harness.invoke import Invocation, invoke_graphs
@@ -641,6 +643,17 @@ def refix_task(
             spent += 1
             routes.append("style_pass")
             continue
+        # A fix that landed on the parent since the phase was claimed must reach the retry, or it fails the same check again.
+        # Not the integrate phase: its rectify task is what resolves the conflict with the parent, so a take-forward here
+        # conflicts again, finds that same task open and holds it on itself, and it is never retried.
+        with ctx.items_lock:
+            rows = [cast(EpicItem, {**as_mapping(row), "id": ident}) for ident, row in by_id.items()]
+        forward = None if phase == INTEGRATE_PHASE else take_parent_forward_at_claim(ctx, rows)
+        merge = None if forward else refresh_for_retry(ctx, phase, locked_merges(ctx, by_id.values(), phase))
+        # A held re-entry names the first reason given and spends no attempt.
+        if held := forward or merge:
+            build["evidence"].append({"check": "fix loop re-entry", "output": f"held, not re-entered: {held}"})
+            break
         failed = {
             "run": ctx.run_id,
             "phase": phase,
