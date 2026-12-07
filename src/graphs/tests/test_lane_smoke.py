@@ -45,8 +45,10 @@ def test_the_row_result_names_the_tip_the_commands_the_host_and_each_check():
     assert result == {
         "tip": "abc", "cmds": ["pytest -q smoke", "./wired.sh"], "host": "host-a", "reason": smoke.reason,
         "harness_fault": False, "network_fault": False, "reusable": False,
-        "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0},
-                   {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1}],
+        "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0,
+                    "counts": {"passed": 12, "skipped": 2}},
+                   {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1,
+                    "output_tail": "notes/t3.txt names no wiring"}],
     }
     reused = lane_smoke.result_json("abc", [], "host-a", lane_smoke.Smoke(True, "reused"), [], reused_from="ship.p1-1")
     assert reused["reused_from"] == "ship.p1-1" and reused["checks"] == [] and reused["reusable"] is False

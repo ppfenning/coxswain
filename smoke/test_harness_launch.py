@@ -13,44 +13,25 @@ harness's entry point directly, with the `--scripted` flag, for the generic sing
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-import time
 
 import pytest
 
 from smoke import plan
-from smoke.conftest import TEAM
+from smoke.conftest import TEAM, wait_exit
 
-psycopg = pytest.importorskip("psycopg")
+pytest.importorskip("psycopg")
 
 INITIATIVE, TASK, NOTE = "ship", "t1", plan.SMOKE_NOTE
-EXIT_WAIT_S = 120
 SUMMARY = "epic {run}: 1 phase(s) complete, 0 partial, 0 blocked, 0 awaiting land, 0 task(s) quarantined"
 
 
 def _filed(sandbox) -> None:
-    """Initiative `ship`, one ready task `t1` in phase p1, imported into the store as `cox route import` does."""
-    sandbox.write(f"work/{INITIATIVE}/initiative.md",
-                  plan.work_item_text({"id": INITIATIVE, "title": "Ship", "repo": "~/src/app"}, "Ship the note."))
-    sandbox.write(f"work/{INITIATIVE}/p1/{TASK}.md", plan.work_item_text(
-        {"id": TASK, "title": "Add the note", "state": "ready", "phase": "p1", "repo": "app"}, f"Add {NOTE} holding ok."))
-    imported = sandbox.cox("route", "import")
-    assert imported.returncode == 0, imported.stdout + imported.stderr
+    sandbox.file_initiative(INITIATIVE, TASK, "Ship the note.", "Add the note", f"Add {NOTE} holding ok.")
 
 
 def _responses(launchable):
     return launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(NOTE, "ok"), [NOTE]))
-
-
-def _run_row(sandbox, run_id: str) -> dict | None:
-    with psycopg.connect(sandbox.store_url, connect_timeout=10) as conn:
-        row = conn.execute("SELECT status, ended_at, cartridge_team, record_json FROM runs WHERE run_id = %s",
-                           (run_id,)).fetchone()
-    if row is None:
-        return None
-    record = row[3] if isinstance(row[3], dict) else json.loads(row[3] or "{}")
-    return {"status": row[0], "ended_at": row[1], "team": row[2], "runner": record.get("runner")}
 
 
 def _steps(sandbox, run_id: str) -> list[dict]:
@@ -93,28 +74,12 @@ def _registered_worktrees(sandbox, repo) -> list[str]:
     return [line.removeprefix("worktree ") for line in listing.splitlines() if line.startswith("worktree ")]
 
 
-def _wait_exit(pid: int) -> bool:
-    deadline = time.monotonic() + EXIT_WAIT_S
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        time.sleep(0.2)
-    return False
-
-
 def _launched(sandbox, run_id: str) -> str:
     """`cox route launch epic` from the workspace; waits for the detached harness to exit and returns its log."""
-    launch = sandbox.cox("route", "launch", "epic", "--initiative", f"work/{INITIATIVE}", "--repo", "~/src/app",
-                         cwd=sandbox.workspace)
-    assert launch.returncode == 0, launch.stdout + launch.stderr
+    launch, log = sandbox.launch_epic(INITIATIVE, run_id)
     assert f"run {run_id}" in launch.stdout.splitlines(), launch.stdout
-    runs = sandbox.workspace / "runs"
-    pid = int((runs / f"{run_id}.pid").read_text(encoding="utf-8"))
-    assert json.loads((runs / f"{run_id}.launched.json").read_text(encoding="utf-8"))["initiative"] == INITIATIVE
-    assert _wait_exit(pid), f"the harness (pid {pid}) was still running after {EXIT_WAIT_S}s"
-    log = (runs / f"{run_id}.log").read_text(encoding="utf-8")
+    launched = sandbox.workspace / "runs" / f"{run_id}.launched.json"
+    assert json.loads(launched.read_text(encoding="utf-8"))["initiative"] == INITIATIVE
     assert log.startswith(f"graph started: {run_id}\n"), log[:2000]
     return log
 
@@ -140,7 +105,7 @@ def test_cox_route_launch_runs_an_epic_offline_and_its_phase_lands_on_main(launc
     assert _registered_worktrees(sandbox, repo) == [str(repo.path)]
     row = sandbox.store_row(INITIATIVE, TASK)
     assert (row["state"], row["updated_by"]) == ("approved", "epic-driver:ship-1")
-    run = _run_row(sandbox, "ship-1")
+    run = sandbox.run_row("ship-1")
     assert run is not None and (run["status"], run["team"], run["runner"]) == ("ok", "smoke", "scripted"), run
     assert run["ended_at"], run
 
@@ -216,12 +181,12 @@ def test_a_run_whose_runner_cannot_be_built_ends_in_error_and_frees_its_lease(la
     assert launch.returncode in (0, 1), launch.stdout + launch.stderr
     runs = sandbox.workspace / "runs"
     if launch.returncode == 0:
-        assert _wait_exit(int((runs / "ship-1.pid").read_text(encoding="utf-8")))
+        assert wait_exit(int((runs / "ship-1.pid").read_text(encoding="utf-8")))
     else:
         assert "routing: launch failed: FileNotFoundError" in launch.stdout, launch.stdout
     log = (runs / "ship-1.log").read_text(encoding="utf-8")
     assert log.startswith("graph started: ship-1\n") and str(launchable.answers) in log, log[-2000:]
-    ended = _run_row(sandbox, "ship-1")
+    ended = sandbox.run_row("ship-1")
     assert ended is not None and ended["status"] == "error" and ended["ended_at"], ended
     # the dead run released `runs:ship`: the next launch is not refused, and runs to completion
     _responses(launchable)
@@ -247,5 +212,5 @@ def test_a_single_graph_checks_its_patch_in_a_worktree_of_the_repo_and_records_t
     assert [p["kind"] for p in record["proposals"]] == ["draft_pr_create"]
     assert not (launchable.worktrees / "life-1").exists()
     assert _registered_worktrees(sandbox, repo) == [str(repo.path)]
-    run = _run_row(sandbox, "life-1")
+    run = sandbox.run_row("life-1")
     assert run is not None and (run["status"], run["runner"]) == ("ok", "scripted") and run["ended_at"], run
