@@ -419,8 +419,9 @@ def live_lanes(runs_dir: Path, now: str) -> list[Lane]:
 def host_leases(runs_dir: Path, now: str) -> tuple[list[dict[str, object]], list[Lane]] | None:
     """Edge. The `hosts` rows and every `runs:` lease live at `now`, read fresh in one connection; None when the store cannot say.
 
-    Unlike `hosts` and `live_lanes`, an unreadable store is not an empty answer and nothing is cached. A lease with
-    no run row yet is kept as a Lane with no host and an empty `launched_at`: its lane has been claimed and not launched."""
+    Unlike `hosts` and `live_lanes`, an unreadable store is not an empty answer and nothing is cached. The join is
+    `_join_runs`, as in `live_lanes`; a lease with no run row yet is kept as a Lane with no host and an empty
+    `launched_at`: its lane has been claimed and not launched."""
     try:
         opened = open_store(runs_dir)
     except (*db_error_types(), RuntimeError):
@@ -431,15 +432,13 @@ def host_leases(runs_dir: Path, now: str) -> tuple[list[dict[str, object]], list
     try:
         host_rows = [dict(r) for r in conn.execute("SELECT * FROM hosts ORDER BY name").fetchall()]
         leases = conn.execute("SELECT name, heartbeat_at, expires_at FROM leases").fetchall()
-        live = sorted((r["name"], r["heartbeat_at"]) for r in leases if r["name"].startswith("runs:") and r["expires_at"] > now)
-        host_expr = "host" if "host" in runs_columns(conn, token) else "NULL AS host"
-        joined = [(name, _newest_run(conn, token, name, host_expr), beat) for name, beat in live]
+        live = sorted((r["name"], r["heartbeat_at"], 1) for r in leases if r["name"].startswith("runs:") and r["expires_at"] > now)
+        joined = _join_runs(conn, token, live)
     except db_error_types():
         return None
     finally:
         conn.close()
-    lanes = [Lane(r["run_id"], r["host"], r["launched_at"], beat) if r is not None else Lane(name.removeprefix("runs:"), None, "", beat) for name, r, beat in joined]
-    return host_rows, lanes
+    return host_rows, [_lane_of(name, row, beat, phases) for name, row, beat, phases in joined]
 
 
 def lost_lanes(runs_dir: Path, now: str) -> list[Lane]:
@@ -452,6 +451,19 @@ def lost_lanes(runs_dir: Path, now: str) -> list[Lane]:
     return _joined_lanes(runs_dir, lapsed)
 
 
+def _join_runs(conn: Any, token: str, live: list[tuple[str, str, int]]) -> list[tuple[str, Any | None, str, int]]:
+    """Edge. Each (lease name, heartbeat, phases) with its prefix's newest run row, or None when the prefix has no run."""
+    host_expr = "host" if "host" in runs_columns(conn, token) else "NULL AS host"
+    return [(name, _newest_run(conn, token, name, host_expr), beat, phases) for name, beat, phases in live]
+
+
+def _lane_of(name: str, row: Any | None, beat: str, phases: int) -> Lane:
+    """Pure. The Lane of a joined lease; with no run row, one named for the lease with no host and an empty `launched_at`."""
+    if row is None:
+        return Lane(name.removeprefix("runs:"), None, "", beat, phases)
+    return Lane(row["run_id"], row["host"], row["launched_at"], beat, phases)
+
+
 def _joined_lanes(runs_dir: Path, live: list[tuple[str, str, int]]) -> list[Lane]:
     """Edge. Each (lease name, heartbeat, phases) joined to its prefix's newest run row; a lease with no run row is skipped."""
     opened = open_store(runs_dir) if live else None
@@ -459,13 +471,12 @@ def _joined_lanes(runs_dir: Path, live: list[tuple[str, str, int]]) -> list[Lane
         return []
     conn, token = opened
     try:
-        host_expr = "host" if "host" in runs_columns(conn, token) else "NULL AS host"
-        joined = [(_newest_run(conn, token, name, host_expr), beat, phases) for name, beat, phases in live]
+        joined = _join_runs(conn, token, live)
     except db_error_types():
         return []
     finally:
         conn.close()
-    return [Lane(r["run_id"], r["host"], r["launched_at"], beat, phases) for r, beat, phases in joined if r is not None]
+    return [_lane_of(name, row, beat, phases) for name, row, beat, phases in joined if row is not None]
 
 
 def newest_run_hosts(runs_dir: Path, initiatives: Collection[str]) -> dict[str, str]:

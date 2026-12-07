@@ -21,7 +21,6 @@ from pathlib import Path
 from typing import cast
 
 from agent_tools import worker, worker_ports, worker_restart
-from agent_tools.cli_common import _now_iso
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
 
 
@@ -55,12 +54,15 @@ def _held(row: Mapping[str, object], now: str) -> str:
 
 
 def draining_claims(
-    workers: Sequence[Mapping[str, object]], reading: worker_restart.Reading | None, local: str, now: str,
+    workers: Sequence[Mapping[str, object]], reading: worker_restart.Reading | None, local: str, machine: str,
 ) -> dict[str, int | None]:
-    """Pure. For each worker whose host row is `draining`, the claims left on that host (`worker_restart.claims_held`); None when unknown."""
+    """Pure. For each worker whose host row is `draining`, the claims left on that host (`worker_restart.claims_held`); None when unknown.
+
+    A worker's host is its own name, except a worker registered by this machine (`machine` is its id): that is `local`,
+    whatever `--name` it was started with."""
     states = {str(h.get("name")): h.get("state") for h in (reading.hosts if reading else [])}
-    names = [str(w.get("name")) for w in workers]
-    return {n: worker_restart.claims_held(n, local, reading, now) for n in names if states.get(n) == "draining"}
+    hosts = {str(w.get("name")): local if machine and w.get("machine_id") == machine else str(w.get("name")) for w in workers}
+    return {n: worker_restart.claims_held(h, local, reading) for n, h in hosts.items() if states.get(h) == "draining"}
 
 
 def status_lines(
@@ -175,7 +177,7 @@ def cmd_status(a: argparse.Namespace) -> int:
         print(json.dumps({"now": now, "phases": shown, "workers": workers}, indent=2, default=str))
     else:
         runs_dir = ws / "runs"
-        draining = draining_claims(workers, worker_ports.read_claims(runs_dir, _now_iso()), socket.gethostname(), _now_iso())
+        draining = draining_claims(workers, worker_ports.read_claims(runs_dir), socket.gethostname(), worker_identity.machine_id(ws))
         print("\n".join(status_lines(phases, workers, now, draining)))
     return 0
 

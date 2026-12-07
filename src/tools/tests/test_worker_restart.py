@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import cli_worker, run_store, store_cli, worker_restart
+from agent_tools import cli_worker, run_store, store_cli, worker_ports, worker_restart
 
 LANE = run_store.Lane
 HOST = socket.gethostname()  # `cox worker restart` always drains this machine's own host
@@ -21,42 +21,53 @@ LATER_T, EARLIER_T = "2026-12-06T01:00:00Z", "2026-12-05T00:00:00Z"
 HOSTS = [{"name": "host-a"}, {"name": "host-b"}, {"name": "host-c"}]
 
 
-def _read(lanes=(), phases=()) -> worker_restart.Reading:
-    return worker_restart.Reading(HOSTS, list(lanes), list(phases))
+def _read(lanes=(), phases=(), now: str = NOW) -> worker_restart.Reading:
+    return worker_restart.Reading(HOSTS, list(lanes), list(phases), now)
 
 
 def test_claims_count_the_live_lanes_on_the_host_and_not_a_lane_on_another_host() -> None:
     reading = _read([LANE("r1", "host-a", "t", "t"), LANE("r2", "host-a", "t", "t"), LANE("r3", "host-b", "t", "t")])
-    assert worker_restart.claims_held("host-a", "host-c", reading, NOW) == 2
-    assert worker_restart.claims_held("host-b", "host-c", reading, NOW) == 1
+    assert worker_restart.claims_held("host-a", "host-c", reading) == 2
+    assert worker_restart.claims_held("host-b", "host-c", reading) == 1
 
 
 def test_a_lane_with_no_host_belongs_to_the_local_host_only() -> None:
     reading = _read([LANE("r1", None, "t", "t"), LANE("r2", "host-a", "t", "t")])
-    assert worker_restart.claims_held("host-c", "host-c", reading, NOW) == 1
-    assert worker_restart.claims_held("host-a", "host-c", reading, NOW) == 1
+    assert worker_restart.claims_held("host-c", "host-c", reading) == 1
+    assert worker_restart.claims_held("host-a", "host-c", reading) == 1
 
 
 def test_a_lease_with_no_run_row_yet_is_a_claim_on_the_local_host() -> None:
-    assert worker_restart.claims_held("host-c", "host-c", _read([LANE("fresh", None, "", "t")]), NOW) == 1
+    assert worker_restart.claims_held("host-c", "host-c", _read([LANE("fresh", None, "", "t")])) == 1
 
 
 def test_a_phase_claimed_and_not_yet_launched_is_a_claim_but_one_with_a_live_lane_counts_once() -> None:
     held = {"state": "claimed", "claimed_by": "host-a", "lease_until": LATER_T, "run_id": ""}
     running = {**held, "run_id": "r1"}
-    assert worker_restart.claims_held("host-a", "host-c", _read(phases=[held]), NOW) == 1
-    assert worker_restart.claims_held("host-a", "host-c", _read([LANE("r1", "host-a", "t", "t")], [running]), NOW) == 1
+    assert worker_restart.claims_held("host-a", "host-c", _read(phases=[held])) == 1
+    assert worker_restart.claims_held("host-a", "host-c", _read([LANE("r1", "host-a", "t", "t")], [running])) == 1
 
 
 def test_a_lapsed_a_ready_and_another_worker_s_phase_claim_hold_nothing() -> None:
     base = {"state": "claimed", "claimed_by": "host-a", "lease_until": LATER_T, "run_id": ""}
     phases = [{**base, "lease_until": EARLIER_T}, {**base, "state": "ready"}, {**base, "claimed_by": "host-b"}]
-    assert worker_restart.claims_held("host-a", "host-c", _read(phases=phases), NOW) == 0
+    assert worker_restart.claims_held("host-a", "host-c", _read(phases=phases)) == 0
+
+
+def test_a_phase_lease_is_judged_by_the_reading_s_store_time_not_another_clock() -> None:
+    held = {"state": "claimed", "claimed_by": "host-a", "lease_until": NOW, "run_id": ""}
+    assert worker_restart.claims_held("host-a", "host-c", _read(phases=[held], now=EARLIER_T)) == 1
+    assert worker_restart.claims_held("host-a", "host-c", _read(phases=[held], now=LATER_T)) == 0
 
 
 def test_an_unreadable_store_or_a_missing_host_row_is_unknown_not_zero() -> None:
-    assert worker_restart.claims_held("host-a", "host-c", None, NOW) is None
-    assert worker_restart.claims_held("host-z", "host-c", _read(), NOW) is None
+    assert worker_restart.claims_held("host-a", "host-c", None) is None
+    assert worker_restart.claims_held("host-z", "host-c", _read()) is None
+
+
+def test_a_name_that_is_not_this_machine_is_refused_in_one_line() -> None:
+    line = worker_restart.mismatch_line("host-a", "host-c")
+    assert line.startswith("refused: host-a is not this machine (host-c)")
 
 
 @pytest.mark.parametrize(
@@ -199,6 +210,60 @@ def test_a_restart_that_exits_non_zero_activates_the_host_again_and_exits_non_ze
     assert lines[3] == f"restart {HOST}: failed with exit 3"
     assert machine.ran[0][:3] == ["launchctl", "kickstart", "-k"]
     assert _state(runs) == "active"
+
+
+class _InterruptedWait(Machine):
+    """Ctrl-C, a dropped session or SIGTERM (a KeyboardInterrupt here) arrives during the second sleep of the wait."""
+
+    def sleep(self, seconds: float) -> None:
+        super().sleep(seconds)
+        if self.sleeps == 2:
+            raise KeyboardInterrupt
+
+
+class _InterruptedRestart(Machine):
+    def run(self, argv: list[str]) -> int:
+        raise KeyboardInterrupt
+
+
+def test_an_interrupt_during_the_wait_activates_the_host_again_and_restarts_nothing(tmp_path, monkeypatch, capsys):
+    args, runs = _store(tmp_path, monkeypatch, ("ship",))
+    machine = _InterruptedWait(runs, {})
+    with pytest.raises(KeyboardInterrupt):
+        _drive(args, machine)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-2:] == [f"interrupted {HOST}: activating again", f"activate {HOST}: active again"]
+    assert machine.states == ["draining", "draining"]
+    assert machine.ran == []
+    assert _state(runs) == "active"
+
+
+def test_an_interrupt_during_the_restart_activates_the_host_again(tmp_path, monkeypatch, capsys):
+    args, runs = _store(tmp_path, monkeypatch, ())
+    with pytest.raises(KeyboardInterrupt):
+        _drive(args, _InterruptedRestart(runs, {}))
+    assert capsys.readouterr().out.splitlines()[-1] == f"activate {HOST}: active again"
+    assert _state(runs) == "active"
+
+
+def test_a_host_name_that_is_not_this_machine_is_refused_before_anything_is_drained(tmp_path, monkeypatch, capsys):
+    args, runs = _store(tmp_path, monkeypatch, ())
+    machine = Machine(runs, {})
+    assert _drive(argparse.Namespace(**{**vars(args), "name": "other-host"}), machine) == 1
+    assert capsys.readouterr().out == worker_restart.mismatch_line("other-host", HOST) + "\n"
+    assert machine.ran == []
+    assert next(r["updated_by"] for r in run_store.hosts(runs)) == "setup"
+    assert _state(runs) == "active"
+
+
+def test_the_claims_reading_carries_the_store_s_time_and_counts_a_lease_live_by_it(tmp_path, monkeypatch):
+    _, runs = _store(tmp_path, monkeypatch, ("ship",))
+    reading = worker_ports.read_claims(runs)
+    assert reading is not None
+    assert reading.now < "2099-01-01T00:00:00Z"
+    assert worker_restart.claims_held(HOST, HOST, reading) == 1
+    # a clock far ahead of the store's would call that lease lapsed; the reading is not built from one
+    assert run_store.host_leases(runs, "2999-01-01T00:00:00Z")[1] == []
 
 
 def test_a_restart_without_when_idle_refuses_and_writes_nothing(tmp_path, monkeypatch, capsys):

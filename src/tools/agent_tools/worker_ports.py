@@ -502,16 +502,17 @@ def status(conn: Connection) -> tuple[list[dict[str, object]], list[dict[str, ob
     return store_phases.list_rows(conn), store_phases.list_workers(conn), store_phases.store_now(conn)
 
 
-def read_claims(runs_dir: Path, now: str) -> worker_restart.Reading | None:
-    """Edge. The hosts, live lanes and worker phase queue as one reading; None when any of them could not be read."""
-    leased = run_store.host_leases(runs_dir, now)
-    if leased is None:
-        return None
+def read_claims(runs_dir: Path) -> worker_restart.Reading | None:
+    """Edge. The hosts, live lanes and worker phase queue as one reading judged by the store's clock, never this machine's;
+    None when any of them could not be read."""
     store = Store(runs_dir)
     try:
-        phases = store.call(store_phases.list_rows)
+        phases, now = store.call(lambda c: (store_phases.list_rows(c), store_phases.store_now(c)))
     except Exception:  # an unreachable or unmigrated store is "unknown", never "no claims"
         return None
     finally:
         store.close()
-    return worker_restart.Reading(leased[0], leased[1], phases)
+    leased = run_store.host_leases(runs_dir, now)
+    if leased is None:
+        return None
+    return worker_restart.Reading(leased[0], leased[1], phases, now)

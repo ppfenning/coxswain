@@ -22,15 +22,17 @@ class _Lane(Protocol):
 
 @dataclass(frozen=True)
 class Reading:
-    """What one successful store read said: the hosts rows, the live lanes, and the worker phase queue rows."""
+    """What one successful store read said: the hosts rows, the live lanes, the worker phase queue rows, and the store's
+    own clock (`now`) that the lanes and phases were judged live against."""
 
     hosts: Sequence[Mapping[str, object]]
     lanes: Sequence[_Lane]
     phases: Sequence[Mapping[str, object]]
+    now: str
 
 
-def claims_held(name: str, local: str, reading: Reading | None, now: str) -> int | None:
-    """Claims on host `name` as of `now`, or None when that cannot be known: the store was unreadable or the host row is gone.
+def claims_held(name: str, local: str, reading: Reading | None) -> int | None:
+    """Claims on host `name` as of the reading's store time, or None when that cannot be known: the store was unreadable or the host row is gone.
 
     A claim is a live lane (a lane with no host belongs to `local`, as in `cox host remove`; a lease with no run row
     yet is such a lane) or a phase `name` holds with an unexpired lease and no live lane of its run, so a phase claimed
@@ -41,7 +43,7 @@ def claims_held(name: str, local: str, reading: Reading | None, now: str) -> int
     running = {lane.run for lane in reading.lanes}
     unlaunched = [
         p for p in reading.phases
-        if p.get("state") == "claimed" and p.get("claimed_by") == name and str(p.get("lease_until") or "") > now
+        if p.get("state") == "claimed" and p.get("claimed_by") == name and str(p.get("lease_until") or "") > reading.now
         and str(p.get("run_id") or "") not in running
     ]
     return len(lanes) + len(unlaunched)
@@ -87,6 +89,11 @@ def wait_line(host: str, remaining: int | None) -> str:
 def timeout_line(host: str, remaining: int | None, timeout_s: float) -> str:
     held = "claims unknown (the store could not be read)" if remaining is None else f"{_count(remaining)} still held"
     return f"timeout {host}: {held} after {timeout_s:g}s; not restarted"
+
+
+def mismatch_line(name: str, local: str) -> str:
+    return (f"refused: {name} is not this machine ({local}); the restart runs this machine's own service unit, "
+            f"so only {local} can be drained and restarted from here")
 
 
 def unsupported_line(platform: str) -> str:
