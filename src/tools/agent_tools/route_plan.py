@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import cast
@@ -520,10 +521,19 @@ def plan_writes(
 _TASK_FIELDS = ("id", "phase", "title", "body", "needs", "surfaces")
 
 
-def plan_from_result(result: Mapping, initiative_id: str, title: str, body: str, *, repo: str = "") -> dict:
+def intake_kind(value: object) -> str | None:
+    """`value` when it is a lowercase word of letters, digits and hyphens, the `kind:` an intake may carry; else None.
+    The decompose graph already refused an intake whose kind is not such a word, so None here is an absent kind."""
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z0-9-]+", value) else None
+
+
+def plan_from_result(
+    result: Mapping, initiative_id: str, title: str, body: str, *, repo: str = "", kind: object = None,
+) -> dict:
     """The plan `decompose_into_rows` wants, from a decompose graph result; no tasks gives an empty tasks list.
 
-    `repo` is the intake's repo, carried as `plan["repo"]`; empty when the caller has none.
+    `repo` is the intake's repo, carried as `plan["repo"]`; empty when the caller has none. `kind` is the intake's
+    `kind:`, carried as `plan["kind"]` when it is a lowercase word (`intake_kind`) and absent otherwise.
     """
     tasks = [
         {k: (list(t[k]) if k in ("needs", "surfaces") else t[k]) for k in _TASK_FIELDS if k in t}
@@ -537,6 +547,7 @@ def plan_from_result(result: Mapping, initiative_id: str, title: str, body: str,
         "tasks": tasks,
         "lint": list(result.get("lint") or []),
         "repo": repo,
+        **({"kind": checked} if (checked := intake_kind(kind)) is not None else {}),
     }
 
 
