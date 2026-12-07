@@ -273,9 +273,9 @@ def run_phase_tasks(
                 return missing_branch_phase(record, missing, reason)
             record.update(status="blocked", reason=reason)
             return record
-        # The parent is taken forward now, at the claim, not only at run start: it may have moved since. If it cannot be
-        # the branch builds on the old base, so nothing is quarantined, and the integrate phase, which resolves a
-        # conflict, builds.
+        # The parent is taken forward now, at the claim, not only at run start: it may have moved since. When it cannot
+        # be taken forward the branch would build on the old base, so the phase waits. Nothing is quarantined, and the
+        # integrate phase, which resolves a conflict, builds.
         if phase != INTEGRATE_PHASE and (behind := take_parent_forward_at_claim(ctx, items)):
             record.update(status="blocked", reason=f"phase {phase} waits: {behind}")
             return record
