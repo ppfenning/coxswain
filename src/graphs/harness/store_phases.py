@@ -292,22 +292,31 @@ def plan_removal(conn: Connection, initiative: str) -> tuple[list[Key], list[tup
     return removal_plan(list_rows(conn), initiative, store_now(conn))
 
 
+def _finish_unheld_row(conn: Connection, initiative: str, phase: str, by: str, reason: str, now: str) -> int:
+    """Edge. Finish one phase row nobody holds with outcome `removed`; the rows finished (0 or 1). The UPDATE names the
+    states it moves from, so a row a worker holds with a live lease is left alone. The caller owns the transaction."""
+    p = conn.dialect.placeholder
+    return conn.execute(
+        f"UPDATE phase_queue SET state = 'finished', outcome = 'removed', reason = {p}, lease_until = '', "
+        f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} "
+        f"AND (state IN ('waiting', 'ready', 'built') OR (state = 'claimed' AND lease_until < {p}))",
+        (reason, now, by, initiative, phase, now),
+    )
+
+
+def finish_unheld_phase(conn: Connection, initiative: str, phase: str, by: str, reason: str) -> int:
+    """Edge. Finish one phase's unheld row with outcome `removed` and `reason`; the rows finished (0 or 1)."""
+    with conn.transaction():
+        return _finish_unheld_row(conn, initiative, phase, by, reason, store_now(conn))
+
+
 def finish_removed(conn: Connection, initiative: str, by: str, reason: str) -> int:
     """Edge. Finish the initiative's unheld rows with outcome `removed` and the operator's reason, in one transaction; the rows
     finished. Each UPDATE names the state it moves from, so a row a worker claimed meanwhile is left alone."""
-    p = conn.dialect.placeholder
     with conn.transaction():
         now = store_now(conn)
         free, _live = removal_plan(list_rows(conn), initiative, now)
-        return sum(
-            conn.execute(
-                f"UPDATE phase_queue SET state = 'finished', outcome = 'removed', reason = {p}, lease_until = '', "
-                f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} "
-                f"AND (state IN ('waiting', 'ready', 'built') OR (state = 'claimed' AND lease_until < {p}))",
-                (reason, now, by, i, ph, now),
-            )
-            for i, ph in free
-        )
+        return sum(_finish_unheld_row(conn, i, ph, by, reason, now) for i, ph in free)
 
 
 # -- the worker's side --------------------------------------------------------------------------------------------
