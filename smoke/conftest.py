@@ -417,6 +417,51 @@ class Sandbox:
     def store_row(self, initiative: str, task_id: str) -> dict:
         return next(r for r in self.store_rows() if (r["initiative"], r["task_id"]) == (initiative, task_id))
 
+    def file_initiative(self, initiative: str, task: str, goal: str, title: str, body: str) -> None:
+        """Initiative `initiative` and one ready task `task` in phase p1, imported into the store as `cox route import` does."""
+        self.write(f"work/{initiative}/initiative.md",
+                   plan.work_item_text({"id": initiative, "title": initiative.title(), "repo": "~/src/app"}, goal))
+        self.write(f"work/{initiative}/p1/{task}.md", plan.work_item_text(
+            {"id": task, "title": title, "state": "ready", "phase": "p1", "repo": "app"}, body))
+        imported = self.cox("route", "import")
+        assert imported.returncode == 0, imported.stdout + imported.stderr
+
+    def launch_epic(self, initiative: str, run_id: str) -> tuple[subprocess.CompletedProcess[str], str]:
+        """`cox route launch epic` from the workspace; waits for the detached harness to exit. Returns cox's output and the harness log."""
+        launch = self.cox("route", "launch", "epic", "--initiative", f"work/{initiative}", "--repo", "~/src/app",
+                          cwd=self.workspace)
+        assert launch.returncode == 0, launch.stdout + launch.stderr
+        runs = self.workspace / "runs"
+        pid = int((runs / f"{run_id}.pid").read_text(encoding="utf-8"))
+        assert wait_exit(pid), f"the harness (pid {pid}) was still running after {EXIT_WAIT_S}s"
+        return launch, (runs / f"{run_id}.log").read_text(encoding="utf-8")
+
+    def run_row(self, run_id: str) -> dict | None:
+        """The run's status, end time, cartridge team and runner, read from the store's runs table."""
+        psycopg = pytest.importorskip("psycopg")
+        with psycopg.connect(self.store_url, connect_timeout=10) as conn:
+            row = conn.execute("SELECT status, ended_at, cartridge_team, record_json FROM runs WHERE run_id = %s",
+                               (run_id,)).fetchone()
+        if row is None:
+            return None
+        record = row[3] if isinstance(row[3], dict) else json.loads(row[3] or "{}")
+        return {"status": row[0], "ended_at": row[1], "team": row[2], "runner": record.get("runner")}
+
+
+EXIT_WAIT_S = 120
+
+
+def wait_exit(pid: int, timeout_s: float = EXIT_WAIT_S) -> bool:
+    """True once process `pid` has exited, False if it is still running after `timeout_s`."""
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.2)
+    return False
+
 
 def register_worker(
     sandbox: Sandbox, name: str, lanes: int, age_s: int, machine_id: str, capabilities: Sequence[str] = ()
