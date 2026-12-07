@@ -964,6 +964,9 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     with lane.store_lock:
         fat = (initiative_review.fat_left(store_phases.phase_rounds(lane.conn, c.initiative))
                if c.phase == initiative_review.QUEUE_PHASE else [])
+        filed = store_phases.intake_titles(
+            lane.conn, [initiative_review.cleanup_title(line.partition(": ")[0], c.initiative) for line in fat])
+    carried = initiative_review.carried_lines(fat, filed, c.initiative)
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
                        _smoke_at(lane, tip, number), held, fat)
     try:
@@ -997,12 +1000,11 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     lane.log(f"lane: review round {number} at {tip[:12]}: {verdict}" + (f": {' '.join(reason.split())[:300]}" if reason else "")
              + ("" if written else "; not written, the claim is gone"))
     # A cap approval over fat: the fat is filed as an intake, the `left` that built the approval's reason. The
-    # initiative review files its own too, minus the fat its phases already left (`fat`), which they filed.
-    # The round is written before the intake: a lane that dies between the two leaves an approve and no intake,
-    # and the reason string, which `initiative_review.fat_left` reads, is then the only record. That is tolerable;
-    # a filing that fails never touches the approval.
-    if written and left is not None and (filed := file_phase_fat_follow_up(ctx, c.phase, not_carried(left, fat))):
-        lane.log(f"lane: filed the fat the review left at the cap: {filed}")
+    # initiative review files its own too, minus the fat whose phase has a filed intake (`carried`). A recorded
+    # reason alone is not carried: a phase whose filing failed, or whose lane died after the round, is filed here.
+    # The round is written before the intake, and a filing that fails never touches the approval.
+    if written and left is not None and (path := file_phase_fat_follow_up(ctx, c.phase, not_carried(left, carried))):
+        lane.log(f"lane: filed the fat the review left at the cap: {path}")
     return written
 
 

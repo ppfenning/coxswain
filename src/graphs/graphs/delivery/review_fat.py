@@ -32,8 +32,13 @@ def deferred_fat(findings: Sequence[Mapping[str, Any]], objections: Sequence[Map
 
 
 def not_carried(deferred: Sequence[Mapping[str, str]], carried: Sequence[str]) -> list[Mapping[str, str]]:
-    """The deferred findings no `carried` line (the fat earlier phases left) already lists, so each is filed once."""
-    return [item for item in deferred if not any(deferred_fat_text([item]) in line for line in carried)]
+    """The deferred findings no `carried` line (`<phase>: <finding>; <finding>`) already lists whole, so each is filed once."""
+    return [item for item in deferred if not any(_lists(line, deferred_fat_text([item])) for line in carried)]
+
+
+def _lists(line: str, finding: str) -> bool:
+    """Whether `line`, after its `<phase>: ` prefix, holds `finding` as one whole `; `-separated entry."""
+    return f"; {finding}; " in f"; {line.partition(': ')[2]}; "
 
 
 def deferred_fat_text(deferred: Sequence[Mapping[str, str]]) -> str:

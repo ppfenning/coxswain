@@ -538,6 +538,17 @@ def phase_rounds(conn: Connection, initiative: str) -> list[Row]:
     return [dict(zip(columns, r, strict=True)) for r in rows]
 
 
+def intake_titles(conn: Connection, titles: Sequence[str]) -> set[str]:
+    """Edge. Which of `titles` a filed intake row (`work_items.kind = 'intake'`) already carries."""
+    if not titles:
+        return set()
+    p = conn.dialect.placeholder
+    rows = conn.query_all(
+        f"SELECT title FROM work_items WHERE kind = 'intake' AND title IN ({', '.join(p for _ in titles)})", tuple(titles)
+    )
+    return {str(r[0]) for r in rows}
+
+
 def task_commits(conn: Connection, initiatives: Sequence[str]) -> list[Row]:
     """Edge. The task rows of the named initiatives as the chair's approvals read them: {initiative, task_id, phase,
     state, merged_commit ('' for none)}."""

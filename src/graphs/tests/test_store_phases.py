@@ -836,3 +836,14 @@ def test_a_ready_initiative_review_is_not_claimed_beside_a_ready_fix_task_with_n
     conn.execute(f"UPDATE work_items SET state = 'approved' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
     claim = store_phases.claim_next(conn, "w1", [], 1)
     assert claim is not None and claim.phase == "initiative"
+
+
+def test_intake_titles_names_only_the_titles_a_filed_intake_row_carries(conn):
+    p = conn.dialect.placeholder
+    upsert_work_item(conn, "ship", "intake-1", "", "ready", [], AT, "chair-loop")
+    conn.execute(f"UPDATE work_items SET kind = 'intake', title = {p} WHERE task_id = {p}",
+                 ("Cleanup after phase p1 of ship", "intake-1"))
+    upsert_work_item(conn, "ship", "t-other", "p1", "ready", [], AT, "chair-loop")
+    both = ["Cleanup after phase p1 of ship", "Cleanup after phase p2 of ship"]
+    assert store_phases.intake_titles(conn, both) == {"Cleanup after phase p1 of ship"}
+    assert store_phases.intake_titles(conn, []) == set()

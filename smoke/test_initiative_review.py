@@ -258,10 +258,11 @@ def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_fil
                          "build@revise-1": _build("fix", "notes/fix.txt"), "build@revise-2": _build("more", "notes/more.txt")})
     _phases_built_and_merged(sandbox, env, name, clone)
     _two_revisions_then_the_cap_round(sandbox, env, name)
-    intakes = sorted((sandbox.workspace / "intake").glob("*cleanup-after-phase*.md"))
+    intakes = sorted((sandbox.workspace / "intake").glob("*cleanup-after-initiative-review*.md"))
     assert len(intakes) == 1, intakes
     text = intakes[0].read_text(encoding="utf-8")
     assert f"after: [{INITIATIVE}]" in text and "- fat in notes/a.txt: A8: delete notes/a.txt" in text, text
+    assert f"Cleanup after initiative review of {INITIATIVE}" in text and "after phase" not in text, text
 
 
 def _two_revisions_then_the_cap_round(sandbox, env: dict[str, str], name: str) -> None:
@@ -305,7 +306,7 @@ def test_fat_a_phase_left_at_its_cap_and_the_initiative_review_lists_again_is_fi
     assert p1_reason == "revision budget spent, only fat left: fat A8: delete notes/a.txt (notes/a.txt)", p1_reason
     _two_revisions_then_the_cap_round(sandbox, env, name)
     # The initiative review was shown p1's fat and listed the same fat: the one intake is the phase's, not a second.
-    intakes = sorted(p.name for p in (sandbox.workspace / "intake").glob("*cleanup-after-phase*.md"))
+    intakes = sorted(p.name for p in (sandbox.workspace / "intake").glob("*cleanup-after-*.md"))
     assert len(intakes) == 1 and "phase-p1" in intakes[0], intakes
 
 

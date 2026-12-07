@@ -13,6 +13,7 @@ from pathlib import Path
 
 from harness.epic_context import Ctx
 from harness.epic_types import as_list, as_mapping
+from harness.initiative_review import QUEUE_PHASE, cleanup_title
 
 
 def _finding_line(finding: Mapping[str, object]) -> str:
@@ -30,14 +31,14 @@ def fat_follow_up(phase: str, initiative_id: str, repo: str, deferred_fat: objec
     if not findings:
         return None
     lines = "\n".join(_finding_line(found) for found in findings)
+    review = phase == QUEUE_PHASE
+    what = "the review of the whole initiative" if review else f"the review of phase {phase}"
+    done = f"Initiative {initiative_id}" if review else f"Phase {phase} of initiative {initiative_id}"
     return {
-        "title": f"Cleanup after phase {phase}",
+        "title": cleanup_title(phase, initiative_id),
         "repo": repo,
-        "lint": f"Fix the fat and style findings the review of phase {phase} left standing at the revision cap.",
-        "body": (
-            f"Phase {phase} of initiative {initiative_id} was approved at the round cap on these "
-            f"findings alone:\n\n{lines}\n"
-        ),
+        "lint": f"Fix the fat and style findings {what} left standing at the revision cap.",
+        "body": f"{done} was approved at the round cap on these findings alone:\n\n{lines}\n",
     }
 
 

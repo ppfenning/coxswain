@@ -81,6 +81,19 @@ def fat_left(rows: Sequence[Mapping[str, object]]) -> list[str]:
     ]
 
 
+def cleanup_title(phase: str, initiative: str) -> str:
+    """Pure. The title of the intake a cap approval files for its left fat. It carries the initiative id, because the
+    intake's path is made from the title and date and two initiatives must not share one file."""
+    if phase == QUEUE_PHASE:
+        return f"Cleanup after initiative review of {initiative}"
+    return f"Cleanup after phase {phase} of {initiative}"
+
+
+def carried_lines(lines: Sequence[str], filed_titles: Collection[str], initiative: str) -> list[str]:
+    """Pure. The `fat_left` lines whose phase has a filed cleanup intake: a recorded reason alone proves none exists."""
+    return [line for line in lines if cleanup_title(line.partition(": ")[0], initiative) in filed_titles]
+
+
 def initiative_goal(initiative: Mapping[str, object]) -> str:
     """Pure. What the initiative review judges against: the initiative's own title and prose, as `epic_context.
     phase_goal` gives a phase with no recorded goal its initiative's, never the task list."""
