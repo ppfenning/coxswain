@@ -25,6 +25,7 @@ _NO_RUNS = "all lanes clear"
 _CHAIR_START = "cox chair run"  # spelled as the `chair` group's epilog in cli.py spells it
 _CHAIR_DEAD = f"; no chair is running: `{_CHAIR_START}`"  # short, and kept whole by `_cut_chair` on a narrow terminal
 STALL_S = 90  # a live run whose lease heartbeat is this many seconds old reads as stalled
+MACHINE_CAP = 24  # the widest the MACHINE cell grows, so a long host name cannot push CEIL past the terminal width
 
 UNSET = object()  # `render`'s "no chair argument given" default, distinct from a real `None` (no lock file).
 
@@ -196,9 +197,14 @@ def _has_lease_data(rows: Sequence[Row]) -> bool:
     return any(r.lease_state not in ("", "none") or r.heartbeat_age is not None or r.elapsed_s is not None for r in rows)
 
 
+def _machine_cell(host: str) -> str:
+    """A host name longer than MACHINE_CAP is cut to MACHINE_CAP characters ending in an ellipsis."""
+    return host if len(host) <= MACHINE_CAP else host[: MACHINE_CAP - 1] + "…"
+
+
 def _cells(r: Row, lease: bool = False) -> tuple[str, ...]:
     extra = (_lease_cell(r), _age_cell(r.heartbeat_age), _age_cell(r.elapsed_s)) if lease else ()
-    return (label(r), r.host or "?", r.phase, r.node, str(r.attempt), str(r.turns), f"${r.cost_usd:.2f}", r.verdict, r.status,
+    return (label(r), _machine_cell(r.host) if r.host else "?", r.phase, r.node, str(r.attempt), str(r.turns), f"${r.cost_usd:.2f}", r.verdict, r.status,
             *extra, r.ceiling, r.launched_by)
 
 

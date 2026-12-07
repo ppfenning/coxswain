@@ -132,6 +132,33 @@ def test_render_shows_ceil_column_for_a_row_that_carries_one():
     assert "standard/high" in lines[1]
 
 
+def test_a_60_character_host_is_capped_and_the_ceil_cell_stays_inside_120_columns():
+    host = "h" * 60
+    rows = [Row("run-1", True, "build", "build", 1, 1, 1, "", "running", "standard/high", host=host)]
+    line = render(rows, 120)[1]
+    assert "standard/high" in line
+    assert len(line) <= 120
+    assert "h" * 23 + "…" in line
+    assert "h" * 24 not in line
+
+
+def test_a_host_at_or_under_the_cap_renders_whole():
+    at_cap = "a" * 24
+    rows = [
+        Row("run-1", True, "build", "build", 1, 1, 1, "", "running", "standard/high", host=at_cap),
+        Row("run-2", True, "build", "build", 1, 1, 1, "", "running", "standard/high", host="host-a"),
+    ]
+    lines = render(rows, 120)
+    assert at_cap in lines[1]
+    assert "host-a" in lines[2]
+    assert "…" not in "".join(lines)
+
+
+def test_a_row_with_no_host_still_shows_the_question_mark():
+    rows = [Row("run-1", True, "build", "build", 1, 1, 1, "", "running", "standard/high")]
+    assert "?" in render(rows, 120)[1].split()
+
+
 def test_column_widths_on_rows_of_unequal_width():
     rows = [
         Row("r1", True, "build", "review_charter", 1, 3, 500, "", "running"),
