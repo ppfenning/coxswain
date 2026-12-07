@@ -157,6 +157,9 @@ def _trace_path(trace_dir: Path, role: str, n: int) -> Path:
     return trace_dir / f"{role}-{n}.jsonl"
 
 
+CLAUDE_CODE_PROVIDER = "claude-code"
+
+
 def _call_fields(
     role: str,
     tier: str,
@@ -175,6 +178,7 @@ def _call_fields(
     usage: Mapping[str, Any] = cast("Mapping[str, Any]", payload.get("usage")) if isinstance(payload.get("usage"), Mapping) else {}
     return {
         "role": role,
+        "provider": CLAUDE_CODE_PROVIDER,
         "task_id": task_id,
         "tier": tier,
         "model": model,
