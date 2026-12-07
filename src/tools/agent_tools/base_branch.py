@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from agent_tools import bounded_run
+from agent_tools import bounded_run, git_fetch_lock
 
 Run = Callable[[list[str]], tuple[int, str]]
 
@@ -90,7 +90,7 @@ def base_ref(repo: str, flag: str | None = None, configured: str | None = None, 
     name = base_name(repo, flag, configured, run)
     if not has_origin(repo, run):
         return name
-    code, out = run(["git", "-C", repo, "fetch", "origin"])
+    code, out = git_fetch_lock.fetch_origin(repo, run)
     if code != 0:
         raise BaseError(f"git fetch origin in {repo} exited {code}: {out.strip()[:120]}")
     ref = f"origin/{name}"
