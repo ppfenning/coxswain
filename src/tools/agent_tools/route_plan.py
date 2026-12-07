@@ -677,7 +677,7 @@ def _row_priority(row: Mapping) -> int:
     return _int_or_zero(top if top is not None else extra.get("priority") if isinstance(extra, Mapping) else None)
 
 
-def priority_rows(stored: Sequence[Mapping]) -> list[open_queue_priority.Row]:
+def priority_rows(stored: Sequence[Mapping[str, object]]) -> list[open_queue_priority.Row]:
     """Pure: one core `Row` per stored task or intake row, with its `_row_priority` and whether `extra.pinned` is true."""
     return [
         open_queue_priority.Row(

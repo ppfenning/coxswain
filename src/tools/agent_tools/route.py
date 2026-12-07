@@ -30,7 +30,6 @@ from agent_tools.route_plan import launch_input as launch_input
 from agent_tools.route_plan import list_open_queue as list_open_queue
 from agent_tools.route_plan import next_priority as next_priority
 from agent_tools.route_plan import overlay as overlay
-from agent_tools.route_plan import pin_text as pin_text
 from agent_tools.route_plan import priority_rows as priority_rows
 from agent_tools.route_plan import priority_target as priority_target
 from agent_tools.route_plan import priority_text as priority_text
@@ -119,7 +118,6 @@ __all__ = [
     "parse_pid",
     "parse_profile",
     "phase_lane_initiatives",
-    "pin_text",
     "priority_rows",
     "priority_target",
     "priority_text",

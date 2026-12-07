@@ -12,8 +12,9 @@ initiative closed, or the hard stop on spend. Its requirements are the union of 
 (`policy.dispatch.lane_prereqs`, on by default), since every phase runs the smoke suite; a worker advertises `docker`
 only when the doctor's lane checks pass.
 
-Order is `order`'s (C5), and a worker claims by it (`phase_pick.choices`, lowest `(band, seq)` first): band 0 for an
-initiative whose intake `kind` is a hotfix or a bug, else band 1; inside a band, explicit priority first (the docket's,
+Order is `order`'s (C5), and a worker claims by it (`phase_pick.choices`, lowest `(band, seq)` first): band -1 for an
+initiative the operator pinned (`cox route priority --pin`, the queue fact `pinned`), ahead of both other bands; band 0
+for an initiative whose intake `kind` is a hotfix or a bug, else band 1; inside a band, explicit priority first (the docket's,
 which `cox route priority` sets), then first in first out by the first time any phase of the initiative was queued
 (its rows' `queued_at`, the store's clock); the initiatives of a band that share a `target_release` placed together at
 the first one's position; and every ready phase its own row, so nothing waits behind another repository's work. Each

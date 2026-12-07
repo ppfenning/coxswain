@@ -109,6 +109,36 @@ def test_the_queue_reads_the_hotfix_first_then_a_releases_work_together_and_a_wo
     assert sandbox.python_json(CLAIM.format(url=sandbox.store_url)) == ["b", "a", "c", "d"], why
 
 
+def test_an_initiative_pinned_with_the_cli_is_queued_at_band_minus_1_ahead_of_a_hotfix(launchable):
+    sandbox = launchable.sandbox
+    _cartridge(launchable, lane_model="phase", lane_prereqs=False)
+    _queue(_profile(sandbox), "launch")
+    _file_phase_initiative(sandbox, "b", kind="hotfix")
+    _file_phase_initiative(sandbox, "d")
+    pinned = sandbox.cox("route", "priority", "d", "--pin")
+    assert pinned.returncode == 0, pinned.stdout + pinned.stderr
+    done = _launch_pass(sandbox)
+    assert "queue_phases done" in done.stdout, done.stdout + done.stderr
+    rows = _queued_rows(sandbox.store_url)
+    assert [(r[0], r[1]) for r in rows] == [("d", -1), ("b", 0)], json.dumps(rows, default=str)
+    assert sandbox.python_json(CLAIM.format(url=sandbox.store_url)) == ["d", "b"]
+
+
+def test_unpinning_with_the_cli_puts_the_initiative_back_in_band_1_behind_the_hotfix(launchable):
+    sandbox = launchable.sandbox
+    _cartridge(launchable, lane_model="phase", lane_prereqs=False)
+    _queue(_profile(sandbox), "launch")
+    _file_phase_initiative(sandbox, "b", kind="hotfix")
+    _file_phase_initiative(sandbox, "d")
+    for flag in ("--pin", "--unpin"):
+        changed = sandbox.cox("route", "priority", "d", flag)
+        assert changed.returncode == 0, changed.stdout + changed.stderr
+        _launch_pass(sandbox)
+        rows = _queued_rows(sandbox.store_url)
+        want = [("d", -1), ("b", 0)] if flag == "--pin" else [("b", 0), ("d", 1)]
+        assert [(r[0], r[1]) for r in rows] == want, json.dumps(rows, default=str)
+
+
 # -- the last lane ---------------------------------------------------------------------------------------------------
 
 DECOMPOSE_SKILLS = {**plan.SMOKE_SKILLS, "decompose": "smoke-skills:decompose", "review_adversary": "smoke-skills:review-adversary"}

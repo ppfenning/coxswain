@@ -40,15 +40,15 @@ def initiative_priorities(heads: Sequence[Mapping[str, object]]) -> dict[str, in
     return out
 
 
-def _pinned(row: Mapping[str, object]) -> bool:
-    return open_queue_priority.is_pinned(row.get("extra"))
-
-
 def initiative_pins(heads: Sequence[Mapping[str, object]]) -> list[str]:
-    """Pure. The initiatives with an open task row whose `extra.pinned` is true (the boolean or the string `true`).
-    Any other value is unpinned, and an initiative with no open task row, landed or dropped, holds no pin."""
-    return sorted({str(r.get("initiative")) for r in heads
-                   if r.get("kind") == "task" and r.get("state") in _OPEN and _pinned(r)})
+    """Pure. The initiatives with a task row in the queue's `_OPEN` states (todo, ready, in_progress, as `initiative_priorities` reads) whose `extra.pinned` is true."""
+    # Not `open_queue_priority.pinned_ids`: the listing's OPEN_TASK_STATES (ready, approved, quarantined) is a different set,
+    # and a pinned initiative whose open phases are todo or in_progress must stay pinned for the claim order.
+    return sorted({
+        str(row.get("initiative"))
+        for row in heads
+        if row.get("kind") == "task" and row.get("state") in _OPEN and open_queue_priority.is_pinned(row.get("extra"))
+    })
 
 
 def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: Sequence[Mapping[str, object]]) -> PhaseQueueFacts:
