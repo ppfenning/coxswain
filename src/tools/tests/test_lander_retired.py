@@ -15,8 +15,8 @@ QUARANTINED = [task("a", "p1", "quarantined")]
 
 
 def _record(state: str, **extra: object) -> lr.LandingRecord:
-    return {"initiative": "i", "state": state, "branch": "init/i", "parent": "main",
-            "phases": {"p1": {"state": "blocked"}}, **extra}  # type: ignore[typeddict-item]
+    return lr.record_from_store({"initiative": "i", "state": state, "branch": "init/i", "parent": "main",
+                                 "phases": {"p1": {"state": "blocked"}}, **extra})
 
 
 def test_a_retired_record_reads_retired_over_a_quarantined_task() -> None:

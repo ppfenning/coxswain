@@ -308,6 +308,24 @@ ROUTE_COMMANDS = [
         "agent_tools.cli:_route_remove", False, (), defaults={"runs_dir": None},
     ),
     commands.Command(
+        "retire", "route", "retire a launched initiative: close its queued phases and land, keep its branches",
+        (
+            commands.Arg(("initiative",), {"help": "a launched initiative"}),
+            commands.Arg(("--reason",), {"required": True}),
+            commands.Arg(("--by",), {"help": "who retires; default the OS user"}),
+            commands.Arg(("--dry-run",), {"action": "store_true", "help": "print the plan and write nothing"}),
+            commands.Arg(("--profile",)),
+        ),
+        "agent_tools.cli:_route_retire", False, (), defaults={"runs_dir": None},
+        description=(
+            "Ends an initiative that was launched and cannot go on, such as one blocked by a quarantined task. Its "
+            "waiting and ready phases finish as retired, its queued land is dropped, and its landing record is marked "
+            "retired with the reason, who and when, so `cox lander status` lists it apart from blocked.\nIts init/ "
+            "and epic/ branches, task tickets and work files are kept. It refuses while a run is live on it or a phase "
+            "is claimed, and when it has no landing record (use `cox route remove`) or is already retired or landed."
+        ),
+    ),
+    commands.Command(
         "hold", "route", "hold a queued intake or an initiative so the chair skips it until released; for an intake, an alias for draft with a reason",
         (
             commands.Arg(("id",), {"help": "a queued intake or an initiative"}),

@@ -167,6 +167,7 @@ class StateFields(TypedDict, total=False):
     pr: PullRequest | None
     error: str
     landed_pr: str
+    retired: Retirement
 
 
 def record_from_store(raw: object) -> LandingRecord:

@@ -216,6 +216,18 @@ def fail(conn: Connection, ident: str, worker: str, *, now: str, error: str) -> 
     return _close(conn, ident, worker, "failed", error, now)
 
 
+def drop_queued(conn: Connection, ident: str, *, now: str, reason: str) -> bool:
+    """Close an item nobody holds as `done`, with `reason`, so no worker takes it: only while it is still `queued`.
+    False when it is not (claimed meanwhile, or already closed). `cox route retire` drops its initiative's land so."""
+    p = conn.dialect.placeholder
+    changed = conn.execute(
+        f"UPDATE land_queue SET state = 'done', reason = {p}, lease_until = '', updated_at = {p} "
+        f"WHERE id = {p} AND state = 'queued'",
+        (reason, now, ident),
+    )
+    return changed == 1
+
+
 def release(conn: Connection, ident: str, worker: str, *, now: str, error: str = "") -> bool:
     """Hand a claimed item back to `queued` without closing it: the worker could not start it (a lease was busy)."""
     p = conn.dialect.placeholder
