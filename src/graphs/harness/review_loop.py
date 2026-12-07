@@ -21,6 +21,10 @@ A revise whose revision the budget cannot buy is not a revision: the lane record
 reads it as every other round's. A revise the budget stops buying only after it was written (the revision's own
 cost spent the rest, or the budget or cap was lowered) gets a quarantine round of its own (`unwritten`), for the same
 reason.
+
+The exception is a revise whose findings are all fat or style: only the review's `kind` on each finding tells them
+from a correctness or goal finding. Such a revise the budget cannot buy is recorded as an approval, its reason listing
+the fat left, so a phase that meets its goal is not quarantined over a deletion.
 """
 
 from __future__ import annotations
@@ -29,9 +33,12 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
+from graphs.delivery.review_fat import deferred_fat, deferred_fat_text
+
 __all__ = [
     "BUDGET_SPENT",
     "CAP",
+    "FAT_LEFT",
     "QUARANTINE_TASK",
     "REOPENED",
     "REVIEW_CAUSE",
@@ -50,6 +57,7 @@ __all__ = [
 CAP = 3  # review rounds an episode may hold
 REOPENED = "reopened"  # the chair's row that closes an episode when it reopens the phase
 BUDGET_SPENT = "revision budget spent"
+FAT_LEFT = f"{BUDGET_SPENT}, only fat left: "  # the reason an approve at the cap starts with; the initiative review reads it
 # The chair's reaction to a quarantined phase: one `queue_phases` change per task (`store_api.phase_changes_on`), whose
 # quarantine carries the cause triage reads, the review's.
 QUARANTINE_TASK = "quarantine_task"
@@ -159,13 +167,23 @@ def unwritten(rounds: Sequence[Round], step: Step) -> Round | None:
 
 
 def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, progress: Progress, cap: int = CAP,
-             spent: float = 0.0, budget: float = 0.0) -> tuple[str, str]:
-    """The (verdict, reason) the lane writes for round `number`, whose review said `verdict`: as it said, except a
-    revise the budget cannot buy (`next` would finish it), which is written as the quarantine it comes to."""
+             spent: float = 0.0, budget: float = 0.0, output: Mapping[str, object] | None = None
+             ) -> tuple[str, str, list[dict[str, str]] | None]:
+    """The (verdict, reason, left) the lane writes for round `number`, whose review (`output`, the `phase-review`
+    result) said `verdict`: as it said, except a revise the budget cannot buy (`next` would finish it). That is
+    written as the quarantine it comes to, unless every ask the round would revise is fat or style (`deferred_fat`:
+    the findings that say something, and the objections the arbiter upheld): then the phase is approved and the reason
+    lists the fat left, which the next review reads as a previous round's. `left` is that fat, the one source of the
+    reason and of the follow-up; None for any other round."""
     if verdict != "revise":
-        return verdict, reason
+        return verdict, reason, None
     step = next([*rounds, Round(number, "revise", reason)], progress, cap, spent, budget)
-    return ("quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT) if step.action == "finish" else (verdict, reason)
+    if step.action != "finish":
+        return verdict, reason, None
+    left = deferred_fat(_findings(output or {}), _upheld_objections(output or {}))
+    if left is not None:
+        return "approve", f"{FAT_LEFT}{deferred_fat_text(left)}", left
+    return "quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT, None
 
 
 def revision_id(phase: str, number: int) -> str:
@@ -199,29 +217,34 @@ def _findings(output: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [f for f in _items(_part(output, "review").get("findings")) if _text(f.get("detail"))]
 
 
-def _asks(output: Mapping[str, object]) -> list[str]:
-    """What the reviewers asked to change, one line each: the reviewer's findings, then, when the arbiter sided with
-    the adversary or no arbiter ran, the adversary's objections."""
+def _upheld_objections(output: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The adversary's objections that stand: none unless it asked for a change, and none when the arbiter sided with
+    the reviewer. Both the revision's asks and the cap's fat are read from this list."""
     adversary = _part(output, "adversary")
     sided = _text(_part(output, "arbitration").get("sided_with"))
-    lines = [f"{_text(f.get('file')) or '(no file)'}: {_text(f.get('detail'))}"
-             + (f" [{_text(f.get('charter_principle'))}]" if _text(f.get("charter_principle")) else "")
-             for f in _findings(output)]
-    if adversary.get("verdict") not in (None, "approve") and sided in ("", "adversary"):
-        lines += [f"{_text(o.get('claim'))}: {_text(o.get('why_wrong'))}"
-                  for o in _items(adversary.get("objections")) if _text(o.get("why_wrong"))]
-    return lines
+    if adversary.get("verdict") in (None, "approve") or sided not in ("", "adversary"):
+        return []
+    return [o for o in _items(adversary.get("objections")) if _text(o.get("why_wrong"))]
 
 
-def _files(output: Mapping[str, object]) -> list[str]:
-    return sorted({_text(f.get("file")) for f in _findings(output) if _text(f.get("file"))})
+def _asks(output: Mapping[str, object]) -> list[str]:
+    """What the reviewers asked to change, one line each: the reviewer's findings, then the upheld objections."""
+    return [f"{_text(f.get('file')) or '(no file)'}: {_text(f.get('detail'))}"
+            + (f" [{_text(f.get('charter_principle'))}]" if _text(f.get("charter_principle")) else "")
+            for f in _findings(output)] + [f"{_text(o.get('claim'))}: {_text(o.get('why_wrong'))}"
+                                           for o in _upheld_objections(output)]
+
+
 
 
 def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:
     """The one revision task review round `number` asks for, from the `phase-review` graph's result (its `phase`,
     `goal`, `reason`, and the reviewers' answers): a work item the lane builds like any task of the phase, whose
     roll-up is the round's revision commit (`Cox-Kind: revision`, `Cox-Round`). Its body carries what the reviewers
-    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task."""
+    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. It declares no
+    surfaces: the files the reviewers named are where they looked, not a fence, and a revision across the phase that
+    touched another file was stopped at its first build checkpoint ("outside the task's surfaces") with its checks
+    passing. The next review round judges whether it went beyond what was asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
     asks = _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
@@ -233,6 +256,13 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
     ])
     return {
         "id": revision_id(phase, number), "title": f"Revise {phase} after review round {number}", "phase": phase,
-        "state": "ready", "kind": "revision", "round": number, "needs": [], "surfaces": _files(reviewer_output),
-        "body": body,
+        "state": "ready", "kind": "revision", "round": number, "needs": [], "surfaces": [],
+        "body": body, "ordered": asks,
     }
+
+
+def ordered_of(revision: Mapping[str, object]) -> list[str]:
+    """The ordered edits a stored round's revision task carries as `ordered`, the asks its body was written from;
+    empty when it has none (a row stored before the key existed)."""
+    ordered = revision.get("ordered")
+    return [str(ask) for ask in cast("list[object]", ordered)] if isinstance(ordered, list) else []

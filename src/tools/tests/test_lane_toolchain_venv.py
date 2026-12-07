@@ -129,7 +129,7 @@ def test_placement_probes_a_remote_candidate_against_the_epic_repo(monkeypatch, 
     monkeypatch.setattr(cli, "_profile_path", lambda a: "profile.yaml")
     monkeypatch.setattr(cli, "_profile_lane_hosts", lambda text: ())
     monkeypatch.setattr(cli, "_lane_host_candidates", lambda text, rows, local="": (FAR,))
-    monkeypatch.setattr(cli, "_dropped_ceilings", lambda a: ())
+    monkeypatch.setattr(cli, "_dropped_options", lambda a: ())
     monkeypatch.setattr(cli, "_epic_repo", lambda a, profile: REPO)
     monkeypatch.setattr(cli, "_repo_check_tools", lambda repo: CheckTools(("python",), ()))
     host, code = cli._place_or_refuse(argparse.Namespace(graph="epic", force=False), {"workspace_dir": "/ws"}, False)

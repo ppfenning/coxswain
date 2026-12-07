@@ -144,6 +144,9 @@ class LandingRecord(TypedDict, total=False):
     created_at: str
     updated_at: str
     error: str
+    # Why the record was last sent back `conflicted`: `conflict` (the parent did not merge) or `checks` (the gate
+    # failed). Read only while the state is `conflicted`; a record stored before the field has none.
+    conflict_cause: str
     landed_pr: str
     held: Hold | None  # set by the lander's reconcile; absent or None means not held
     retried: Hold | None  # a merge hold the sweep lifted to try again: its count, which the next hold counts on
@@ -156,6 +159,7 @@ class StateFields(TypedDict, total=False):
 
     pr: PullRequest | None
     error: str
+    conflict_cause: str
     landed_pr: str
 
 

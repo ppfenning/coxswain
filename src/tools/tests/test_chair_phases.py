@@ -2,7 +2,7 @@
 
 import pytest
 
-from agent_tools.chair_phases import _phase_parents, launchable_phases
+from agent_tools.chair_phases import _phase_parents, launchable_phases, states_by_id
 
 
 def row(id, phase, state, needs=(), merged=False):
@@ -51,6 +51,25 @@ def test_phase_whose_only_ready_task_has_an_unmet_need_is_omitted():
 
 def test_need_naming_no_row_is_unmet():
     assert launchable_phases([row("a1", "p1", "ready", ["gone"])], "task") == {}
+
+
+@pytest.mark.parametrize(
+    ("foreign", "met"),
+    [
+        ({"x-t1": "done"}, True),
+        ({"x-t1": "dropped"}, False),
+        ({"x-t1": "in_progress"}, False),
+        ({"x-t1": "ready"}, False),
+        ({}, True),  # no row left: archived or purged after landing
+    ],
+)
+def test_a_foreign_need_is_met_only_by_a_done_task_or_one_with_no_row(foreign, met):
+    items = [row("a1", "p1", "ready", ["x-t1"])]
+    assert launchable_phases(items, "task", foreign) == ({"p1": ["a1"]} if met else {})
+
+
+def test_states_by_id_maps_each_id_to_its_state_as_text():
+    assert states_by_id([row("a1", "p1", "ready"), {"id": 7, "state": "done"}]) == {"a1": "ready", "7": "done"}
 
 
 def test_phase_with_no_ready_task_is_omitted():

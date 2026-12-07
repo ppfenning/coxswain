@@ -42,6 +42,7 @@ __all__ = [
     "TEMPLATE_NAME",
     "Step",
     "UnitInputs",
+    "agent_plist_text",
     "install_refusal",
     "install_steps",
     "instance_name",
@@ -134,32 +135,43 @@ def template_text(inputs: UnitInputs) -> str:
     return "\n".join(lines) + "\n"
 
 
-def plist_text(inputs: UnitInputs, kind: str) -> str:
-    """One kind's launchd agent, in the tick agent's shape (`chair_service.chair_plist_text`): KeepAlive restarts it on
-    any exit, every interpolated value is XML-escaped, and the agent sources the env file at each launch."""
-    arguments = program_arguments(inputs.env_file, _worker_argv(inputs, kind))
+def agent_plist_text(
+    label: str, program: Sequence[str], workspace_dir: str, path: str, tmpdir: str | None,
+    extra_integer_keys: Sequence[tuple[str, int]] = (),
+) -> str:
+    """A keep-alive launchd agent: runs at load, restarts on any exit, every string is XML-escaped. `extra_integer_keys`
+    are written, in order, just before WorkingDirectory."""
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
         '<plist version="1.0">',
         "<dict>",
         "  <key>Label</key>",
-        f"  <string>{escape(plist_label(kind))}</string>",
+        f"  <string>{escape(label)}</string>",
         "  <key>ProgramArguments</key>",
         "  <array>",
-        *(f"    <string>{escape(argument)}</string>" for argument in arguments),
+        *(f"    <string>{escape(argument)}</string>" for argument in program),
         "  </array>",
         "  <key>RunAtLoad</key>",
         "  <true/>",
         "  <key>KeepAlive</key>",
         "  <true/>",
+        *(line for key, value in extra_integer_keys
+          for line in (f"  <key>{escape(key)}</key>", f"  <integer>{value}</integer>")),
         "  <key>WorkingDirectory</key>",
-        f"  <string>{escape(inputs.workspace_dir)}</string>",
-        *environment_variable_lines(inputs.path, inputs.tmpdir),
+        f"  <string>{escape(workspace_dir)}</string>",
+        *environment_variable_lines(path, tmpdir),
         "</dict>",
         "</plist>",
     ]
     return "\n".join(lines) + "\n"
+
+
+def plist_text(inputs: UnitInputs, kind: str) -> str:
+    """One kind's launchd agent, in the tick agent's shape (`chair_service.chair_plist_text`): KeepAlive restarts it on
+    any exit, every interpolated value is XML-escaped, and the agent sources the env file at each launch."""
+    program = program_arguments(inputs.env_file, _worker_argv(inputs, kind))
+    return agent_plist_text(plist_label(kind), program, inputs.workspace_dir, inputs.path, inputs.tmpdir)
 
 
 def queue_files[Home: PurePath](platform: str, home: Home, inputs: UnitInputs) -> list[tuple[Home, str]]:

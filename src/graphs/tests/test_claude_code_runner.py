@@ -20,6 +20,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from harness.cause_rule import classify_cause, is_auth_failure
+from harness.stale_base import is_patch_empty
 from harness.store_migrate import open_store
 from harness.store_read import calls as store_calls
 from harness.store_write import Store
@@ -32,6 +34,7 @@ from runner.claude_code_runner import (
     _parse_version,
     _trace_cost,
     _version_violations,
+    builder_reason_excerpt,
     is_safeguard_refusal,
 )
 from runner.claude_cost import call_cost, call_summary, next_spent, self_reported_commands, trace_commands
@@ -651,6 +654,75 @@ def test_a_reported_patch_that_does_not_apply_is_patch_outside_scratch_and_is_no
         runner.run(role="build", schema=SCHEMA, prompt="go", task="t1")
     assert [row["ok"] for row in _ledger_lines(conn, "r1")] == [False]
     assert not marker.exists()
+
+
+@pytest.mark.parametrize(
+    ("text", "excerpt"),
+    [
+        ("", ""),
+        ("the foo\n API\tis not there", "the foo API is not there"),
+        ("x" * 1000, "x" * 300),
+        ("no such API. See patch_outside_scratch for more", "no such API. See"),
+    ],
+)
+def test_builder_reason_excerpt_is_bounded_cut_at_a_classifier_marker_and_empty_without_text(text, excerpt) -> None:
+    assert builder_reason_excerpt(text) == excerpt
+
+
+def _final_text_claude(tmp_path: Path, payload: dict) -> Path:
+    """A stand-in that edits nothing and answers with `payload`."""
+    output = tmp_path / "output.json"
+    output.write_text(json.dumps({"is_error": False, "total_cost_usd": 0.01, "num_turns": 1, **payload}), encoding="utf-8")
+    script = tmp_path / "claude"
+    script.write_text(f"#!/bin/sh\ncat {output}\n", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    return script
+
+
+def _empty_build_failure(tmp_path: Path, repo: Path, payload: dict) -> str:
+    runner = ClaudeCodeRunner(PROFILE, claude_bin=str(_final_text_claude(tmp_path, payload)), cwd=tmp_path, repo_dir=repo)
+    with pytest.raises(RunnerError) as raised:
+        runner.run(role="build", schema=SCHEMA, prompt="go")
+    return str(raised.value)
+
+
+NO_CHANGES = "node 'build' patch_empty: the scratch tree has no changes to show for it"
+
+
+def test_a_patch_empty_build_carries_what_the_builder_said_from_the_result_text(tmp_path, repo) -> None:
+    said = "The frobnicate API does not exist in this repository."
+    text = _empty_build_failure(tmp_path, repo, {"result": said, "structured_output": {"summary": "other"}})
+    assert text.startswith(NO_CHANGES) and said in text and "other" not in text
+
+
+def test_a_patch_empty_build_falls_back_to_the_summary_when_the_result_text_is_empty(tmp_path, repo) -> None:
+    said = "The frobnicate API does not exist in this repository."
+    text = _empty_build_failure(tmp_path, repo, {"result": "", "structured_output": {"summary": said}})
+    assert "patch_empty" in text and said in text
+    assert is_patch_empty(text)
+
+
+def test_a_patch_empty_build_with_no_final_text_raises_the_message_it_always_did(tmp_path, repo) -> None:
+    assert _empty_build_failure(tmp_path, repo, {"result": "", "structured_output": {"ok": True}}) == NO_CHANGES
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Failed to authenticate with the registry.",
+        "The worktree could not be updated.",
+        "The patch did not apply.",
+        "The configured check failed.",
+        "The configured checks failed.",
+    ],
+)
+def test_a_final_message_with_a_classifier_string_cannot_change_the_failure_class(tmp_path, repo, phrase) -> None:
+    said = f"The frobnicate API does not exist. {phrase}"
+    text = _empty_build_failure(tmp_path, repo, {"result": said, "structured_output": {"ok": True}})
+    assert "The frobnicate API does not exist." in text
+    assert not is_auth_failure(text)
+    assert classify_cause("no_work", text) == "ticket"
+    assert is_patch_empty(text)
 
 
 def test_apply_reported_patch_applies_a_valid_diff_and_refuses_a_bad_one(repo) -> None:
@@ -1390,6 +1462,7 @@ def test_permitted_prefixes_drop_the_bash_wrapping(fake_claude, tmp_path, repo) 
         "git status",
         "git diff",
         "git add",
+        "git rm",
     ]
 
 
@@ -1448,9 +1521,11 @@ def test_bash_is_pre_approved_for_the_checks_and_git_and_nothing_else(fake_claud
         "Bash(git status:*)",
         "Bash(git diff:*)",
         "Bash(git add:*)",
+        "Bash(git rm:*)",
         f"Bash(git -C {scratch} status:*)",
         f"Bash(git -C {scratch} diff:*)",
         f"Bash(git -C {scratch} add:*)",
+        f"Bash(git -C {scratch} rm:*)",
     ]
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits", "edits are still accepted up front"
 
@@ -2379,9 +2454,11 @@ def test_the_permitted_list_is_the_list_that_is_enforced(fake_claude, tmp_path, 
         "Bash(git status:*)",
         "Bash(git diff:*)",
         "Bash(git add:*)",
+        "Bash(git rm:*)",
         f"Bash(git -C {scratch} status:*)",
         f"Bash(git -C {scratch} diff:*)",
         f"Bash(git -C {scratch} add:*)",
+        f"Bash(git -C {scratch} rm:*)",
     ]
     for name in enforced:
         assert f"`{name[len('Bash('):-len(':*)')]}`" in system

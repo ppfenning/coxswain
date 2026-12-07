@@ -117,9 +117,14 @@ _CHAIR_PID_ARG = commands.Arg(("--pid",), {"type": int, "help": "the durable pid
 _LAUNCH_SHARED_ARGS = (
     commands.Arg(("--tier-ceiling",), {"choices": ("cheap", "standard", "deep")}),
     commands.Arg(("--effort-ceiling",), {"choices": ("low", "high")}),
+    commands.Arg(("--fit-ceilings",), {"action": "store_true", "help": "lower a ceiling above the provider profile's top to it, and drop one on an axis it does not declare, instead of refusing"}),
     commands.Arg(("--force",), {"action": "store_true", "help": "launch despite a usage stop, a foreign live leader or a full local host"}),
     commands.Arg(("--no-claim",), {"action": "store_true", "help": "launch without taking an unheld or stale loop"}),
     commands.Arg(("--label",)),
+)
+# Only a lane host's epic and decompose launches are handed a snapshot directory (`remote_argv`); rescue and cos never are.
+_CARTRIDGES_DIR_ARG = commands.Arg(
+    ("--cartridges-dir",), {"metavar": "PATH", "help": "build with the cartridges in this directory, not the profile's cartridges_dir"},
 )
 ROUTE_COMMANDS = [
     commands.Command(
@@ -150,6 +155,7 @@ ROUTE_COMMANDS = [
             commands.Arg(("--priority",), {"default": None, "help": "with --intake: a whole number; higher runs first"}),
             commands.Arg(("--target-release",), {"default": None, "help": "with --intake: the release it ships in, a dotted version such as 2026.11.6"}),
             commands.Arg(("--kind",), {"default": None, "help": "with --intake: what it is, one of idea, feature, bug or hotfix; a hotfix or bug is queued first"}),
+            commands.Arg(("--placeholder-names",), {"action": "store_true", "help": "file with each name the COXSWAIN_CLEAN_DENY pattern refuses replaced by a placeholder such as host-qzx; a name takes the same placeholder every time, whatever its case, unless two names in one filing collide and one is lengthened; not with --from-intake"}),
         ),
         "agent_tools.cli:_route_file", False, (),
     ),
@@ -280,6 +286,7 @@ ROUTE_COMMANDS = [
             commands.Arg(("--link",), {"default": None, "help": "queued intake only: set the issue url; an empty value clears the link"}),
             commands.Arg(("--after",), {"action": "append", "default": None, "help": "queued intake only: ids it waits on, repeated or comma-separated; an empty value clears the list"}),
             commands.Arg(("--epic",), {"default": None, "help": "initiative only: join the epic with this id, or none to leave it"}),
+            commands.Arg(("--placeholder-names",), {"action": "store_true", "help": "replace each name the COXSWAIN_CLEAN_DENY pattern refuses in the title, body and note with a placeholder such as host-qzx, the same for a name every time whatever its case unless two names in one edit collide and one is lengthened, instead of refusing the edit"}),
             commands.Arg(("--dry-run",), {"action": "store_true", "help": "print the diff and write nothing"}),
             commands.Arg(("--profile",)),
         ),
@@ -484,7 +491,8 @@ ROUTE_COMMANDS = [
                     commands.Arg(("--phase",), {"action": "append", "default": None, "help": "run only the named phases of the initiative; repeat to start one run per phase, each on its own lane"}),
                     commands.Arg(("--lane-worker",), {"help": "run the phase as the phase lane of this worker's phase_queue claim (with --claim-epoch; `cox worker` passes both)"}),
                     commands.Arg(("--claim-epoch",), {"type": int, "default": None, "help": "the claim's epoch, which every write of the phase lane is fenced on"}),
-                    *_LAUNCH_SHARED_ARGS,
+                    commands.Arg(("--cartridge-sha",), {"default": None, "help": "the cartridge snapshot the chair published when it queued the phase (`cox worker` passes it); without it the latest published snapshot is used"}),
+                    *_LAUNCH_SHARED_ARGS, _CARTRIDGES_DIR_ARG,
                 ),
                 "agent_tools.cli:_route_launch", False, (), defaults={"graph": "epic"},
             ),
@@ -503,7 +511,7 @@ ROUTE_COMMANDS = [
                     commands.Arg(("--queue-holder",), {"help": "the holder of --queue-lease"}),
                     commands.Arg(("--queue-epoch",), {"type": int, "default": None, "help": "the epoch of --queue-lease"}),
                     commands.Arg(("--run-id",), {"help": "use this run id instead of the next free one; refused when taken"}),
-                    *_LAUNCH_SHARED_ARGS,
+                    *_LAUNCH_SHARED_ARGS, _CARTRIDGES_DIR_ARG,
                 ),
                 "agent_tools.cli:_route_launch", False, (), defaults={"graph": "decompose"},
             ),

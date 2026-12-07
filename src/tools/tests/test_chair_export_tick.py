@@ -11,7 +11,7 @@ from agent_tools.chair_run import RunDeps, changed_row_ids, tick
 NOW = datetime(2026, 9, 26, 18, 5, tzinfo=UTC)
 FACTS = {
     "lease": {"holder": "me", "host": "box", "epoch": 3, "mine": True, "released": False, "stale": False},
-    "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False},
+    "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2},
     "dispatch": {"max_in_flight": 4, "live_runs": 0, "hosts": []},
     "initiatives": [],
 }

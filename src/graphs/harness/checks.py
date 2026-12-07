@@ -27,9 +27,11 @@ from typing import Any
 from graphs.delivery.clean_gate import clean_checks, clean_refusal
 from harness.check_scope import TOUCHED_ONLY
 from harness.lane_workers import XDIST_VAR
+from harness.network_fault import is_network_error
 from harness.worktree import linked_venv_bin, shared_venv_env
 
 __all__ = [
+    "DEFAULT_CHECK_TIMEOUT_S",
     "HARNESS_FAULT_PREFIX",
     "LEVELS",
     "NEW_MODEL_ONLY",
@@ -41,6 +43,7 @@ __all__ = [
     "checks_evidence",
     "collected_ids",
     "coverage_floor_holds",
+    "failed_on_network",
     "failed_test_files",
     "failed_test_ids",
     "failures_outside",
@@ -49,6 +52,7 @@ __all__ = [
     "for_level",
     "is_harness_fault",
     "old_model_checks",
+    "outage_in_output",
     "output_excerpt",
     "outside_surface_files",
     "quarantine_reason",
@@ -59,6 +63,7 @@ __all__ = [
 ]
 
 HARNESS_FAULT_PREFIX = "harness fault:"
+DEFAULT_CHECK_TIMEOUT_S = 600  # a check without its own `# timeout:` gets this many seconds
 _OUTSIDE_SURFACES_PREFIX = "configured check failed outside surfaces: "
 _FAILED_LINE_RE = re.compile(r"^FAILED (\S+?)::", re.MULTILINE)
 _SUMMARY_HEADER = "short test summary info"
@@ -74,6 +79,11 @@ _TAIL_LINES = 20
 _EXCERPT_LINES = 40
 _PYTEST_FAILURE_RE = re.compile(r"^(FAILED|ERROR) ", re.MULTILINE)
 _PYTEST_NODE_RE = re.compile(r"^(FAILED|ERROR) \S+::", re.MULTILINE)
+_FAILED_NODE_RE = re.compile(r"^FAILED \S+::", re.MULTILINE)
+_ERROR_NODE_RE = re.compile(r"^ERROR \S", re.MULTILINE)
+# A pytest section heading (`____ title ____` or `==== title ====`) and the title of an error's own section.
+_SECTION_RE = re.compile(r"^(?:_+|=+) (.+?) (?:_+|=+)$", re.MULTILINE)
+_ERROR_TITLE_RE = re.compile(r"ERROR (?:at (?:setup|teardown) of|collecting)\b")
 # A pytest progress line: dots and letters with an optional file name and percentage, or the percentage alone.
 _PROGRESS_RE = re.compile(r"^(\S+\.py\s+)?[.FEsxXR]+\s*(\[\s*\d+%\])?$|^\[\s*\d+%\]$")
 _TRUNCATION_MARKER = f"... [truncated to last {_TAIL_LINES} lines]"
@@ -493,7 +503,7 @@ def run_checks(
     worktree: Path,
     checks: Sequence[Mapping[str, Any]],
     *,
-    timeout: int = 600,
+    timeout: int = DEFAULT_CHECK_TIMEOUT_S,
     env: Mapping[str, str] | None = None,
     log_dir: Path | None = None,
     log_prefix: str = "",
@@ -613,6 +623,7 @@ def run_checks(
                 **({"flaky": flaky, "note": flaky_note(flaky)} if flaky else {}),
                 "counts": _parse_counts(combined),
                 "output_tail": combined[-_TAIL_CHARS:],
+                "network_outage": outage_in_output(combined),
                 "excerpt": output_excerpt(combined),
                 **_write_log(log_dir, log_prefix, number, combined),
                 # The first run only: a flaky serial rerun is not added in.
@@ -776,6 +787,43 @@ def _reason_detail(excerpt: str, exit_code: Any) -> str:
     if meaningful:
         return meaningful[-1]
     return f"exit {exit_code}" if lines and exit_code is not None else ""
+
+
+def _first_line(text: str, start: int) -> str:
+    return text[start:].split("\n", 1)[0]
+
+
+def outage_in_output(output: str) -> bool:
+    """Whether a check's output reports a network outage and nothing else that failed.
+
+    It needs a network marker. A FAILED node line is an assertion that failed, the work's failure, unless its own line
+    carries a marker. An ERROR at setup, teardown or collection is explained only by a marker inside its own pytest
+    section, since the node line is cut to the terminal width and the marker sits in the captured stderr below it; a
+    stray marker in a log line or another test's output does not excuse an ImportError. An ERROR node line without a
+    marker of its own needs one such marked section. Read the whole output: the stored tail is the last 2000 characters,
+    which a run with hundreds of errors fills with cut summary lines."""
+    if not is_network_error(output):
+        return False
+    heads = list(_SECTION_RE.finditer(output))
+    ends = [h.start() for h in heads[1:]] + [len(output)]
+    errors = [output[h.end():end] for h, end in zip(heads, ends) if _ERROR_TITLE_RE.match(h.group(1))]
+    marked = sum(is_network_error(body) for body in errors)
+    unmarked = sum(not is_network_error(_first_line(output, m.start())) for m in _ERROR_NODE_RE.finditer(output))
+    failed_clean = all(is_network_error(_first_line(output, m.start())) for m in _FAILED_NODE_RE.finditer(output))
+    return failed_clean and marked == len(errors) and marked >= unmarked
+
+
+def failed_on_network(results: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether every failing check that ran (not an unrunnable or timed-out one) reports a network outage.
+
+    A result's `network_outage` is `outage_in_output` of its whole output, taken when the check ran; one without it
+    (a hand-built result, an older record) is judged by its `output_tail`. A pytest FAILED node line without a network
+    marker is a test that failed: the work's failure."""
+    ran = [r for r in results if not r.get("passed") and r.get("outcome") not in ("unrunnable", "timed_out")]
+    return bool(ran) and all(
+        bool(r["network_outage"]) if "network_outage" in r else outage_in_output(str(r.get("output_tail") or ""))
+        for r in ran
+    )
 
 
 def quarantine_reason(
