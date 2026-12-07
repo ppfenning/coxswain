@@ -117,6 +117,7 @@ from harness.epic_records import (
     write_healed_surfaces,
 )
 from harness.epic_triage import (
+    StaleBaseMissing,
     amend_in_store,
     amended_body,
     apply_amend_directly,
@@ -152,6 +153,7 @@ from harness.resume import load_result, reusable
 from harness.stale_base import (
     failing_check_reason,
     is_patch_empty,
+    missing_target_reason,
     no_verify_reason,
     settle_verdict,
     settled_reason,
@@ -955,17 +957,26 @@ def run_phase_tasks(
             failed = failure.split(":", 1)[0]
             # An empty patch from a base that lacks the ticket's own files is the base's fault, not the ticket's.
             empty = is_patch_empty(failure) and failed in by_id
-            missing = stale_base_missing(ctx, phase, by_id[failed]) if empty else ()
-            # Files that all live in one other repository are the ticket's fault: its cause is `ticket`, no free retry.
-            elsewhere = wrong_repository(missing, repo_key(str(ctx.repo)))
-            stale_reason = (
-                wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
-            )
+            missing = stale_base_missing(ctx, phase, by_id[failed]) if empty else StaleBaseMissing()
+            # Files that all live in one other repository, a file the default branch lacks too, or a named command the
+            # base lacks are the ticket's fault: cause `ticket`, no free retry. A file only the base lacks is the
+            # base's fault: cause `harness`, and a rebuild on a fresh base fixes it.
+            absent = (*missing.paths, *missing.absent_upstream)
+            elsewhere = wrong_repository(absent, repo_key(str(ctx.repo)))
+            if elsewhere:
+                stale_reason = wrong_repository_reason(failed, absent, elsewhere)
+            elif missing.commands or missing.absent_upstream:
+                stale_reason = missing_target_reason(failed, missing.absent_upstream, missing.commands)
+            elif missing.paths:
+                stale_reason = stale_base_reason(failed, missing.paths)
+            else:
+                stale_reason = None
             # A build with nothing to change whose own checks pass on the phase branch is settled, not quarantined.
             # A check that timed out or could not run is the host's fault: it is quarantined as a harness fault.
             # A task with no verify command is quarantined naming that, not as a bare `patch_empty`.
-            verify = verify_of(by_id, failed) if empty and not missing else []
-            check_reason: str | None = no_verify_reason(failed, failure) if empty and not missing and not verify else None
+            settle = empty and stale_reason is None
+            verify = verify_of(by_id, failed) if settle else []
+            check_reason: str | None = no_verify_reason(failed, failure) if settle and not verify else None
             if verify:
                 _, rows = task_checks(
                     ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
@@ -989,8 +1000,8 @@ def run_phase_tasks(
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
-                    reason=check_reason or (stale_reason if missing else failure),
-                    kind="stale_base" if missing else invoke_failure_kind(failure),
+                    reason=check_reason or stale_reason or failure,
+                    kind="stale_base" if stale_reason else invoke_failure_kind(failure),
                 )
             )
         # A lapsed login fails every task in every later phase the same way.
