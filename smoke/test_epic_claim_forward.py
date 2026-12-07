@@ -7,13 +7,9 @@ so p2's branch holds `moved.md`. Only the model is scripted; git, the cartridge'
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
-from smoke import plan
-from smoke.conftest import TEAM
-from smoke.test_harness_launch import INITIATIVE, _launched
+from smoke.test_harness_launch import INITIATIVE, _launched, _scripted_epic
 
 pytest.importorskip("psycopg")
 
@@ -29,28 +25,8 @@ LAND_ON_MAIN = (
 def test_a_phase_claimed_after_origin_main_moved_builds_on_it(launchable, repo):
     sandbox = launchable.sandbox
     marker = sandbox.home / "moved-main"
-    cartridge_path = launchable.cartridges / TEAM / "cartridge.yaml"
-    cartridge = json.loads(cartridge_path.read_text(encoding="utf-8"))
-    cartridge["landing_areas"]["checks"] = [
-        {"name": "lane-probe", "cmd": f"command -v {plan.LANE_PROBE}"},
-        {"name": "main-moves", "cmd": LAND_ON_MAIN.format(marker=marker, origin=repo.origin, scratch=sandbox.home / "other-clone", moved=MOVED)},
-    ]
-    cartridge_path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
-
-    sandbox.write(f"work/{INITIATIVE}/initiative.md",
-                  plan.work_item_text({"id": INITIATIVE, "title": "Ship", "repo": "~/src/app"}, "Ship two notes."))
-    for task, phase, needs in (("t1", "p1", ""), ("t2", "p2", "[t1]")):
-        fields = {"id": task, "title": f"Add note {task}", "state": "ready", "phase": phase, "repo": "app",
-                  **({"needs": needs} if needs else {})}
-        sandbox.write(f"work/{INITIATIVE}/{phase}/{task}.md", plan.work_item_text(fields, f"Add notes/{task}.txt."))
-    imported = sandbox.cox("route", "import")
-    assert imported.returncode == 0, imported.stdout + imported.stderr
-
-    answers = plan.scripted_epic_responses(plan.new_file_patch("notes/t1.txt", "ok"), ["notes/t1.txt"])
-    for task in ("t1", "t2"):
-        patch = plan.new_file_patch(f"notes/{task}.txt", "ok")
-        answers[f"build@{task}"] = {"patch": patch, "summary": "built", "files_touched": [f"notes/{task}.txt"], "commands_run": []}
-    launchable.scripted(answers)
+    land = LAND_ON_MAIN.format(marker=marker, origin=repo.origin, scratch=sandbox.home / "other-clone", moved=MOVED)
+    _scripted_epic(launchable, land, ("t1", "t2"))
 
     log = _launched(sandbox, "ship-1")
 

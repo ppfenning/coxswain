@@ -9,13 +9,9 @@ are real.
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
-from smoke import plan
-from smoke.conftest import TEAM
-from smoke.test_harness_launch import INITIATIVE, _launched
+from smoke.test_harness_launch import INITIATIVE, _launched, _scripted_epic
 
 pytest.importorskip("psycopg")
 
@@ -30,27 +26,10 @@ FAIL_AFTER_MAIN_MOVES = (
 
 def _epic(launchable, repo, landed_path: str, landed_text: str, *, failing: str, tasks: tuple[str, ...]) -> None:
     """One task per phase, each needing the one before; only `failing`'s first check run lands the file and fails."""
-    sandbox = launchable.sandbox
-    cartridge_path = launchable.cartridges / TEAM / "cartridge.yaml"
-    cartridge = json.loads(cartridge_path.read_text(encoding="utf-8"))
-    gate = FAIL_AFTER_MAIN_MOVES.format(failing=failing, marker=sandbox.home / "main-moved", origin=repo.origin,
-                                        scratch=sandbox.home / "other-clone", path=landed_path, text=landed_text)
-    cartridge["landing_areas"]["checks"] = [{"name": "lane-probe", "cmd": f"command -v {plan.LANE_PROBE}"},
-                                            {"name": "main-moves", "cmd": gate}]
-    cartridge_path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
-    sandbox.write(f"work/{INITIATIVE}/initiative.md",
-                  plan.work_item_text({"id": INITIATIVE, "title": "Ship", "repo": "~/src/app"}, "Ship the notes."))
-    for n, (earlier, task) in enumerate(zip(("", *tasks), tasks, strict=False), start=1):
-        fields = {"id": task, "title": f"Add note {task}", "state": "ready", "phase": f"p{n}", "repo": "app",
-                  **({"needs": f"[{earlier}]"} if earlier else {})}
-        sandbox.write(f"work/{INITIATIVE}/p{n}/{task}.md", plan.work_item_text(fields, f"Add notes/{task}.txt."))
-    imported = sandbox.cox("route", "import")
-    assert imported.returncode == 0, imported.stdout + imported.stderr
-    answers = plan.scripted_epic_responses(plan.new_file_patch("notes/t1.txt", "ok"), ["notes/t1.txt"])
-    for task in tasks:
-        patch = plan.new_file_patch(f"notes/{task}.txt", "ok")
-        answers[f"build@{task}"] = {"patch": patch, "summary": "built", "files_touched": [f"notes/{task}.txt"], "commands_run": []}
-    launchable.scripted(answers)
+    home = launchable.sandbox.home
+    gate = FAIL_AFTER_MAIN_MOVES.format(failing=failing, marker=home / "main-moved", origin=repo.origin,
+                                        scratch=home / "other-clone", path=landed_path, text=landed_text)
+    _scripted_epic(launchable, gate, tasks)
 
 
 def test_a_retry_after_origin_main_gained_a_file_builds_on_a_phase_branch_that_holds_it(launchable, repo):

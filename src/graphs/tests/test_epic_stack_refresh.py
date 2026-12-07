@@ -24,7 +24,14 @@ from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
     new_file_patch,
     repo,
 )
-from tests.test_epic_stale_branch import Resolves, _commit_on_main, _first_then, _lands_on_origin, _with_origin
+from tests.test_epic_stale_branch import (
+    ParentMoves,
+    Resolves,
+    _commit_on_main,
+    _first_then,
+    _lands_on_origin,
+    _with_origin,
+)
 from tests.test_epic_stale_branch import _builds as builds_of
 from tests.test_epic_waves import Gated
 
@@ -158,7 +165,7 @@ RECTIFY = "integrate-rectify"
 LINT = [{"name": "lint", "cmd": f"{sys.executable} check.py"}]
 
 
-class Retried(Runner):
+class Retried(ParentMoves):
     """Builds t1-probe broken, then good once the ticket carries its failed check; `during` runs while it first builds.
 
     Each t1-probe build records the phase branch head and, for the retry, what its tree held for `moved.md`: a
@@ -166,9 +173,9 @@ class Retried(Runner):
 
     repo_dir = None
 
-    def __init__(self, repo: Path, patches: dict[str, str], during=None) -> None:  # noqa: F811
-        super().__init__(patches)
-        self.repo, self.during, self.moved, self.seen = repo, during, False, []
+    def __init__(self, repo: Path, patches: dict[str, str], during=lambda: None) -> None:  # noqa: F811
+        super().__init__(repo, patches, during)
+        self.seen = []
 
     def run(self, *, role, tier=None, hints=None, schema, prompt, context=(), thread=None, budget_usd=None, task=None,
             wait_if_paused=None):
@@ -180,13 +187,10 @@ class Retried(Runner):
             patch = new_file_patch("t1-probe.txt")
             return {"patch": patch, "summary": "fixed", "files_touched": ["t1-probe.txt"], "commands_run": []}
         if role == "build" and task == "t1-probe" and not self.moved:
-            self.moved = True
             with self.lock:
                 self.seen.append({"head": git("rev-parse", P1, cwd=self.repo), "saw": None})
-            if self.during is not None:
-                self.during()
         return super().run(role=role, tier=tier, schema=schema, prompt=prompt, context=context, thread=thread,
-                           budget_usd=budget_usd, task=task)
+                           budget_usd=budget_usd, task=task, wait_if_paused=wait_if_paused)
 
 
 BROKEN = {"t1-probe": new_file_patch("t1-probe.txt", "broken"), "t2-bench": new_file_patch("t2-bench.txt")}
