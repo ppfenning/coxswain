@@ -605,9 +605,14 @@ def _core_validators() -> dict[str, Callable[[Any], str]]:
     Imported here, and only when a key is set, because a graph does not otherwise import `core`:
     a run that carries neither key must work where `core.epics` is absent."""
     from core.epics import valid_epic_id
-    from core.landing import valid_branch
+    from core.landing import is_kind_word, valid_branch
 
-    return {"epic": valid_epic_id, "target_branch": lambda value: valid_branch(value, "initiative")}
+    def valid_kind(value: Any) -> str:
+        if is_kind_word(value):
+            return str(value)
+        raise ValueError("must be a lowercase word of letters, digits and hyphens")
+
+    return {"epic": valid_epic_id, "target_branch": lambda value: valid_branch(value, "initiative"), "kind": valid_kind}
 
 
 def _carry(
@@ -617,25 +622,13 @@ def _carry(
 ) -> dict[str, str]:
     """The valid `epic`, `target_branch` and `kind` the intake's frontmatter names, else the idea's own; unset keys are absent.
 
-    Raises LintRefusal naming the key when a value is set but invalid. `validators` default to core's;
-    `kind` is always checked by `_valid_kind`."""
+    Raises LintRefusal naming the key when a value is set but invalid. `validators` default to core's."""
     intake = args.get("intake")
     source = intake.get("frontmatter") if isinstance(intake, Mapping) else idea_frontmatter
     found = source if isinstance(source, Mapping) else {}
     keys = [key for key in ("epic", "target_branch", "kind") if found.get(key) is not None]
-    core_keys = [key for key in keys if key != "kind"]
-    checks = {
-        **((validators or _core_validators()) if core_keys else {}),
-        "kind": _valid_kind,
-    }
+    checks = (validators or _core_validators()) if keys else {}
     return {key: _checked(key, checks[key], found[key]) for key in keys}
-
-
-def _valid_kind(value: Any) -> str:
-    """`value` when it is a lowercase word of letters, digits and hyphens; ValueError otherwise."""
-    if isinstance(value, str) and re.fullmatch(r"[a-z0-9-]+", value):
-        return value
-    raise ValueError("must be a lowercase word of letters, digits and hyphens")
 
 
 def _checked(key: str, check: Callable[[Any], str], value: Any) -> str:

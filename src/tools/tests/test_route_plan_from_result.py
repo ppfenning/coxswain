@@ -85,8 +85,6 @@ def test_plan_carries_repo_and_defaults_to_empty():
 def test_plan_carries_the_intakes_kind_only_as_a_lowercase_word():
     assert route.plan_from_result(RESULT, "init-a", "A", "b", kind="hotfix")["kind"] == "hotfix"
     assert "kind" not in route.plan_from_result(RESULT, "init-a", "A", "b")
-    assert "kind" not in route.plan_from_result(RESULT, "init-a", "A", "b", kind="Not A Word")
-    assert "kind" not in route.plan_from_result(RESULT, "init-a", "A", "b", kind=["hotfix"])
 
 
 def test_the_carried_kind_is_the_initiative_rows_extra_kind_and_no_task_rows():

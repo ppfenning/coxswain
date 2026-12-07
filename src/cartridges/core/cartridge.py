@@ -403,13 +403,6 @@ def _target_branch_problems(value: object) -> list[str]:
     return []
 
 
-def _base_by_kind_overlay_problems(value: object) -> list[str]:
-    """`base_by_kind` must map a lowercase word to a valid branch name."""
-    from core.landing import base_by_kind_problems  # lazy: keeps the import edge one way
-
-    return [f"project layer overlay refuses {problem}" for problem in base_by_kind_problems(value)]
-
-
 _TEST_DATABASE_KEYS = frozenset({"env", "template", "drop", "schema", "create"})
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -481,7 +474,9 @@ def overlay_errors(overlay: Mapping[str, object]) -> list[str]:
             elif allowed_subkey == "target_branch":
                 problems += _target_branch_problems(sub_value)
             elif allowed_subkey == "base_by_kind":
-                problems += _base_by_kind_overlay_problems(sub_value)
+                from core.landing import base_by_kind_problems  # lazy: keeps the import edge one way
+
+                problems += [f"project layer overlay refuses {problem}" for problem in base_by_kind_problems(sub_value)]
             elif allowed_subkey == "test_database":
                 problems += _test_database_problems(sub_value)
             elif allowed_subkey == "cost":

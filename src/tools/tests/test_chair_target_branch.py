@@ -49,24 +49,6 @@ def test_target_for_reads_the_kind_of_the_row() -> None:
     assert chair_exec.target_for("i3", [BARE_ROW], {}, None, BY_KIND) is None
 
 
-def test_a_local_epic_launch_passes_the_resolved_base() -> None:
-    deps = SimpleNamespace(target_branch=lambda initiative: "main")
-    launch = {"kind": "launch_epic", "initiative": "h1"}
-    base = chair_exec.launch_base(deps, launch)  # type: ignore[arg-type]
-    argv = chair_exec.argv_for(launch, base=base)  # type: ignore[arg-type]
-    assert base == "main"
-    assert argv[-2:] == ["--base", "main"]  # type: ignore[index]
-
-
-def test_no_base_is_passed_for_a_remote_launch_or_an_unset_target() -> None:
-    deps = SimpleNamespace(target_branch=lambda initiative: "main")
-    assert chair_exec.launch_base(deps, {"kind": "launch_epic", "initiative": "h1", "host": "host-a"}) == ""  # type: ignore[arg-type]
-    assert chair_exec.launch_base(deps, {"kind": "land", "initiative": "h1"}) == ""  # type: ignore[arg-type]
-    unset = SimpleNamespace(target_branch=lambda initiative: None)
-    assert chair_exec.launch_base(unset, {"kind": "launch_epic", "initiative": "h1"}) == ""  # type: ignore[arg-type]
-    assert "--base" not in chair_exec.argv_for({"kind": "launch_epic", "initiative": "h1"})  # type: ignore[operator]
-
-
 def store(tmp_path: Path, monkeypatch, rows: list[dict], epics: dict[str, str]) -> None:
     (tmp_path / "epics").mkdir()
     for name, text in epics.items():
@@ -110,6 +92,21 @@ def test_an_initiative_file_with_no_row_refuses_but_no_file_means_no_target(tmp_
     (tmp_path / "work" / "i4" / "initiative.md").write_text("---\n---\n", encoding="utf-8")
     with pytest.raises(chair_exec.TargetUnreadable):
         edge(tmp_path, "i4")
+
+
+def test_a_hotfix_launch_passes_its_base_and_a_remote_or_unset_one_passes_none(tmp_path: Path, monkeypatch) -> None:
+    store(tmp_path, monkeypatch, [HOTFIX_ROW, BARE_ROW], {})
+    deps = chair_exec.edge_deps(
+        tmp_path, tmp_path, "s", 1, lambda a: "r", lambda a: str(tmp_path), lambda a: None, "h", "python", base_by_kind=BY_KIND
+    )
+    launch = {"kind": "launch_epic", "initiative": "h1"}
+    base = chair_exec.launch_base(deps, launch)
+    assert base == "main"
+    assert chair_exec.argv_for(launch, base=base)[-2:] == ["--base", "main"]
+    assert chair_exec.launch_base(deps, {**launch, "host": "host-a"}) == ""
+    assert chair_exec.launch_base(deps, {"kind": "land", "initiative": "h1"}) == ""
+    assert chair_exec.launch_base(deps, {"kind": "launch_epic", "initiative": "i3"}) == ""
+    assert "--base" not in chair_exec.argv_for({"kind": "launch_epic", "initiative": "i3"})
 
 
 def test_a_stub_with_no_target_branch_has_none() -> None:

@@ -19,7 +19,13 @@ def _no_dots(value: str) -> str:
     return value
 
 
-VALIDATORS = {"epic": _no_dashes, "target_branch": _no_dots}
+def _lowercase_word(value: str) -> str:
+    if not value.isalnum() or not value.islower():
+        raise ValueError("must be a lowercase word of letters, digits and hyphens")
+    return value
+
+
+VALIDATORS = {"epic": _no_dashes, "target_branch": _no_dots, "kind": _lowercase_word}
 
 
 def _text(**kwargs: str) -> str:
@@ -74,23 +80,15 @@ def test_a_kind_that_is_not_a_lowercase_word_is_refused_naming_the_key() -> None
         _carry({"intake": {"frontmatter": {"kind": "Not A Word"}}}, {}, VALIDATORS)
 
 
-def _never_called(value: object) -> str:
-    raise AssertionError("a core validator ran")
+def test_no_key_set_carries_nothing() -> None:
+    assert _carry({}, {"title": "t"}, VALIDATORS) == {}
 
 
-UNUSED = {"epic": _never_called, "target_branch": _never_called}
-
-
-def test_a_kind_alone_runs_no_core_validator() -> None:
-    assert _carry({}, {"kind": "hotfix"}, UNUSED) == {"kind": "hotfix"}
-
-
-def test_neither_key_set_runs_no_core_validator() -> None:
-    assert _carry({}, {"title": "t"}, UNUSED) == {}
-
-
-def test_the_core_validators_refuse_a_bad_epic_and_branch() -> None:
+def test_the_core_validators_refuse_a_bad_epic_branch_and_kind() -> None:
     with pytest.raises(LintRefusal, match="^epic:"):
         _carry({}, {"epic": "Bad Epic"})
     with pytest.raises(LintRefusal, match="^target_branch:"):
         _carry({}, {"target_branch": "a..b"})
+    with pytest.raises(LintRefusal, match="^kind:"):
+        _carry({}, {"kind": "Not A Word"})
+    assert _carry({}, {"kind": "hotfix"}) == {"kind": "hotfix"}

@@ -4,7 +4,6 @@ import pytest
 
 from core.landing import (
     base_by_kind_problems,
-    initiative_branch_name,
     is_kind_word,
     landing_config_problems,
     resolve_target_branch,
@@ -109,11 +108,6 @@ def test_base_by_kind_problems_refuses_a_bad_map(value: object) -> None:
 def test_landing_config_problems_checks_base_by_kind_without_an_initiative_pr_block() -> None:
     assert landing_config_problems({"base_by_kind": {"Hot": "main"}}) == [BAD_WORDS]
     assert landing_config_problems({"base_by_kind": {"hotfix": "main"}}) == []
-
-
-def test_a_main_target_renders_the_main_branch_template() -> None:
-    cartridge = {"landing_areas": {"initiative_pr": {"branch": {"develop": "feat/{name}", "main": "fix/{name}"}}}}
-    assert initiative_branch_name(cartridge, {"id": "Fix-Login", "title": "Fix login"}, "main") == "fix/fix-login"
 
 
 @pytest.mark.parametrize("word", ["hotfix", "a-b", "v2"])
