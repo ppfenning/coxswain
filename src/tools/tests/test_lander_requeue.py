@@ -30,6 +30,11 @@ def test_a_land_is_left_while_the_branch_is_where_the_conflict_saw_it():
     assert conflict_requeue(_record(conflict_tip=OLD), OLD) is False
 
 
+def test_a_land_is_requeued_when_the_trial_merge_stopped_conflicting_with_the_branch_unmoved():
+    assert conflict_requeue(_record(conflict_tip=OLD), OLD, cleared=True) is True
+    assert conflict_requeue(_record(conflict_tip=OLD), OLD, cleared=False) is False
+
+
 def test_a_conflict_from_before_the_tip_was_kept_is_requeued_once_the_branch_holds_the_parent():
     assert conflict_requeue(_record(), NEW, parent_in_tip=True) is True
     assert conflict_requeue(_record(), NEW, parent_in_tip=False) is False

@@ -109,13 +109,13 @@ class _Status(TypedDict):
     queue: list[_QueueStatus]
 
 
-_LAND_RETRY = ("the lander retries this land on its next pass once the initiative branch moves; "
-               "run `cox lander once` to retry at once")
+_LAND_RETRY = ("push the initiative branch, or merge its parent into it; "
+               "the next lander pass (`cox lander once`) queues this land again")
 
 
-def retry_text(kind: object, state: object) -> str | None:
-    """Pure. How a failed initiative land is retried; None for any other row, a failed phase merge included."""
-    return _LAND_RETRY if kind == "initiative_land" and state == "failed" else None
+def retry_text(item: lander.Row) -> str | None:
+    """Pure. How a land that a merge conflict failed is retried; None for any other row, a failed gate check included."""
+    return _LAND_RETRY if lander.ended_in_conflict(item) else None
 
 
 def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row], tasks: Mapping[str, Sequence[lander.Row]],
@@ -139,7 +139,7 @@ def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row]
     queue: list[_QueueStatus] = [
         {"id": i["id"], "kind": i["kind"], "state": i["state"], "waiting": age(str(i.get("queued_at") or ""), now),
          "attempts": i.get("attempts"), "claimed_by": i.get("claimed_by") or None, "last_error": i.get("last_error") or None,
-         "reason": i.get("reason") or None, "retry": retry_text(i["kind"], i["state"])}
+         "reason": i.get("reason") or None, "retry": retry_text(i)}
         for i in items if i["state"] in ("queued", "claimed", "failed")
     ]
     return {"initiatives": initiatives, "unreadable": [{"initiative": u.initiative, "why": u.why} for u in unreadable],
