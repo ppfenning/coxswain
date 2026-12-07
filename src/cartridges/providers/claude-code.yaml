@@ -49,7 +49,10 @@ effort:
 # `--max-budget-usd`. A call past its guide finishes, and the operator is told
 # (an over-guide note). Nothing is quarantined for cost. The only dollar limit
 # ever sent is the operator's own `node_cap_usd`, when set; its stop is
-# `error_spend_cap`. The weekly usage percentage is what governs spend.
+# `error_spend_cap`. Until the between-turn checkpoint lands, the role's runaway
+# ceiling (`role_ceiling_usd`) is also sent, as a backstop: what is left of it
+# for the session, or the node cap when that is lower; its stop is
+# `error_runaway_ceiling`. The weekly usage percentage is what governs spend.
 #
 # Being over a guide is a shape signal, not a price. When the same role keeps
 # drawing over-guide notes the response is to split the task — one file, one

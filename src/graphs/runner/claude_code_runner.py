@@ -98,6 +98,16 @@ _log = logging.getLogger(__name__)
 DEFAULT_TIER = "standard"
 
 
+# The subtype a runaway-backstop stop carries in place of the CLI's `error_max_budget_usd`, as the node cap's
+# carries `error_spend_cap`: a limit stop (harness/cause_rule.py), never read as a guide or a cap.
+_RUNAWAY_SUBTYPE = "error_runaway_ceiling"
+
+
+def _runaway_reached(ceiling: float) -> str:
+    """The stop wording for the runaway backstop; "runaway ceiling" is what the chair's recovery matches."""
+    return f"runaway ceiling ${ceiling:.2f} reached: the runaway backstop, kept until the between-turn checkpoint lands"
+
+
 def _guide_sentence(guide: float | None) -> str:
     """The system-prompt sentence that states the per-role guide; empty when there is none."""
     if guide is None:
@@ -382,12 +392,13 @@ class ClaudeCodeRunner:
         # as a limit. A call that finishes above its guide is marked `over_guide`.
         self.budget_usd = {str(k): float(v) for k, v in (self.profile.get("budget_usd") or {}).items()}
         self.role_budget_usd = {str(k): float(v) for k, v in (self.profile.get("role_budget_usd") or {}).items()}
-        # A runaway ceiling per role, recorded on the ledger as `hard_ceiling_usd`. It is never sent
-        # to the CLI and the runner never stops on it; the weekly percentage governs spend.
+        # A runaway ceiling per role, recorded on the ledger as `hard_ceiling_usd`. It is a stopgap
+        # backstop on the session's cumulative spend until the between-turn checkpoint (p2) replaces
+        # it: what is left of it is sent as --max-budget-usd, and a session that reaches it stops.
         self.role_ceiling_usd = {str(k): float(v) for k, v in (self.profile.get("role_ceiling_usd") or {}).items()}
         # The operator's per-node spend cap (docs/design/cost-bounds.md §1), set
-        # by the harness after construction, like `runs_dir`/`run_id`. It is the
-        # only dollar figure ever sent to the CLI; unset, no limit is sent.
+        # by the harness after construction, like `runs_dir`/`run_id`. Apart from
+        # the runaway backstop above it is the only dollar figure sent to the CLI.
         self.node_cap_usd: float | None = None
         # The bounds file `cox stats bounds --write` produces, and the level
         # column to read from it (docs/design/cost-bounds.md §2/§3/§6). Set by
@@ -827,6 +838,21 @@ class ClaudeCodeRunner:
         lines.append("</workspace>")
         return "\n".join(lines)
 
+    def _sent_limit(self, role: str | None, spent_usd: float) -> tuple[float | None, str]:
+        """The --max-budget-usd to send and what binds it: "runaway", "cap", or "" when nothing is sent.
+
+        The runaway backstop sends what is left of the role's ceiling for the session; the operator's
+        node cap sends `spent + cap`. The lower one is sent; a cap equal to the backstop leaves it runaway.
+        """
+        runaway = self.role_ceiling_usd.get(role) if role is not None else None
+        remaining = None if runaway is None else max(runaway - spent_usd, 0.0)
+        capped = None if self.node_cap_usd is None else spent_usd + self.node_cap_usd
+        if capped is not None and (remaining is None or capped < remaining):
+            return capped, "cap"
+        if remaining is not None:
+            return remaining, "runaway"
+        return None, ""
+
     def _argv(self, *, model: str, tier: str, tools: Sequence[str], schema: Mapping[str, Any], system: str, scratch: Path | None = None, role: str | None = None, session: Sequence[str] = (), spent_usd: float = 0.0, effort: str | None = None) -> list[str]:
         argv = [
             self.claude_bin,
@@ -843,10 +869,13 @@ class ClaudeCodeRunner:
             json.dumps(dict(schema)),
             *_ISOLATION,
         ]
-        # No guide, checkpoint or runaway ceiling is ever sent as --max-budget-usd: the guide is
-        # guidance in the system prompt, and checkpoints are judged between calls. The operator's
-        # own node cap is the one limit sent, and only when the operator set it.
-        limit = None if self.node_cap_usd is None else spent_usd + self.node_cap_usd
+        # Guides are never sent as --max-budget-usd: a guide is guidance in the system prompt, and
+        # checkpoints are judged between calls. The role's runaway ceiling is a stopgap backstop until
+        # the between-turn checkpoint (p2) replaces it, so what is left of it for the session is sent,
+        # as --max-budget-usd bounds one invocation, not the session: on 2026-09-28 a resumed build
+        # spent $16.39 over four calls that were each sent $6. The operator's node cap, when set, is
+        # sent too, and the lower of the two wins.
+        limit, _ = self._sent_limit(role, spent_usd)
         if limit is not None:
             argv += ["--max-budget-usd", f"{limit:.4f}"]
         if system:
@@ -1121,10 +1150,25 @@ class ClaudeCodeRunner:
                 checkpoint_source=checkpoint_source, retry_extra=retry_extra,
             )
 
+            spent_before = 0.0  # the session's spend when this call starts; `_sent_limit` reads it after the call
             if thread:
                 state = self._thread(thread, role)
                 session = ["--session-id", state["session"]] if state["calls"] == 0 else ["--resume", state["session"]]
-                spent_so_far = state.get("spent_usd", 0.0)
+                spent_so_far = spent_before = state.get("spent_usd", 0.0)
+                runaway = self.role_ceiling_usd.get(role)
+                if runaway is not None and spent_so_far >= runaway:
+                    # The session already spent its runaway backstop: no call is made, and the stop names the
+                    # backstop exactly as the post-call stop below does.
+                    raise BudgetStop(
+                        role=role,
+                        thread=thread,
+                        session=state["session"],
+                        spent_usd=spent_so_far,
+                        detail=f"node '{role}' not started: {_RUNAWAY_SUBTYPE}: the session has spent "
+                        f"${spent_so_far:.2f} ({_runaway_reached(runaway)})",
+                        partial_patch=_capture_diff(state["scratch"]) if state.get("scratch") else "",
+                        checkpoint_index=None,
+                    )
                 reached_index = state.get("checkpoint_index", 0)
                 target = _checkpoint_target(
                     resolved_fractions, reached_index, self._shape_ceiling(role, tier, used_model, budget_usd)[0]
@@ -1236,12 +1280,19 @@ class ClaudeCodeRunner:
             # the whole diagnosis of a build failure once; never again.
             detail = {k: payload.get(k) for k in ("subtype", "result", "errors", "num_turns", "duration_ms") if payload.get(k) is not None}
             shape_ceiling, ceiling_source = self._shape_ceiling(role, tier, used_model, budget_usd)
-            # The node cap is the only limit ever sent, so a budget stop is the cap's when one is set.
+            # A budget stop is the limit `_argv` sent for this call: the operator's node cap, or the
+            # runaway backstop. Each gets its own subtype so neither reads as the other.
             budget_stop = detail.get("subtype") == "error_max_budget_usd"
-            cap_stop = budget_stop and self.node_cap_usd is not None
+            _, binding = self._sent_limit(role, spent_before)
+            cap_stop = budget_stop and binding == "cap"
+            runaway_stop = budget_stop and binding == "runaway"
             if cap_stop:
                 detail["subtype"] = "error_spend_cap"
+            if runaway_stop:
+                detail["subtype"] = _RUNAWAY_SUBTYPE
             message = f"node '{role}' failed in claude: {json.dumps(detail)[:800]}"
+            if runaway_stop:
+                message += f" ({_runaway_reached(self.role_ceiling_usd[role])})"
             if cap_stop:
                 ceiling_txt = f"${shape_ceiling:.4f}" if shape_ceiling is not None else "none"
                 message += f" (cap ${self.node_cap_usd:.4f}, guide {ceiling_txt})"

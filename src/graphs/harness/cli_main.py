@@ -115,8 +115,9 @@ def _build_parser(specs: dict[str, GraphSpec]) -> argparse.ArgumentParser:
         type=float,
         default=None,
         help=(
-            "operator's per-node spend cap, off unless set. It is the only dollar figure sent to the "
-            "CLI as a hard limit; guides and role ceilings are never sent. A stop at the cap is error_spend_cap"
+            "operator's per-node spend cap, off unless set. Guides are never sent; until the between-turn "
+            "checkpoint lands, the role's runaway ceiling is sent as a backstop and the lower of the two wins. "
+            "A stop at the cap is error_spend_cap"
         ),
     )
     parser.add_argument(

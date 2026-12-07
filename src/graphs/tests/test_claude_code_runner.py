@@ -709,8 +709,8 @@ _RUNAWAY = {"role_ceiling_usd": {"build": 6.0}}
         pytest.param(_TIER_AND_ROLE, "build", {}, None, None, id="role-guide-is-not-sent"),
         pytest.param({}, "plan", {}, None, None, id="no-budget-no-limit"),
         pytest.param(_TIER_AND_ROLE, "build", {"budget_usd": 2.5}, None, None, id="call-budget-is-not-sent"),
-        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, "build", {}, None, None, id="no-runaway-is-sent-under-a-guide"),
-        pytest.param(_RUNAWAY, "build", {}, None, None, id="runaway-alone-sends-no-limit"),
+        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, "build", {}, None, "6.0000", id="runaway-backstop-is-sent-not-the-guide"),
+        pytest.param(_RUNAWAY, "build", {}, None, "6.0000", id="runaway-backstop-alone-is-sent"),
         pytest.param({"budget_usd": {"standard": 0.35}, **_RUNAWAY}, "plan", {}, None, None, id="tier-guide-is-not-sent"),
         pytest.param(_RUNAWAY, "build", {}, 2.0, "2.0000", id="operator-cap-below-runaway-binds"),
         pytest.param({"budget_usd": {"standard": 0.35}}, "plan", {}, 2.0, "2.0000", id="operator-cap-is-sent-whatever-the-guide"),
@@ -725,14 +725,67 @@ def test_the_dollar_ceiling_sent_to_the_cli(fake_claude, tmp_path, extra, role, 
     assert (argv[argv.index("--max-budget-usd") + 1] if "--max-budget-usd" in argv else None) == sent
 
 
-def test_a_thread_past_its_runaway_ceiling_still_calls_the_cli_with_no_limit(fake_claude, tmp_path) -> None:
+def test_no_guide_is_ever_in_the_argv_only_the_runaway_backstop(fake_claude, tmp_path) -> None:
     script, _, _ = fake_claude
+    runner = ClaudeCodeRunner({**PROFILE, **_TIER_AND_ROLE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
+    runner.run(role="build", schema=SCHEMA, prompt="go", budget_usd=2.5)
+    argv = recorded(fake_claude)["argv"]
+    assert argv.count("--max-budget-usd") == 1
+    assert argv[argv.index("--max-budget-usd") + 1] == "6.0000"
+    assert not {"0.3500", "0.6000", "2.5000"} & set(argv), "the tier, role and call guides are never sent"
+
+
+@pytest.mark.parametrize(
+    ("extra", "spent", "node_cap", "sent"),
+    [
+        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, 5.8, None, "0.2000", id="what-is-left-of-the-backstop"),
+        pytest.param(_RUNAWAY, 0.0, None, "6.0000", id="a-fresh-session-gets-the-whole-backstop"),
+        pytest.param(_RUNAWAY, 6.4, None, "0.0000", id="past-the-backstop-nothing-is-left"),
+        pytest.param(_RUNAWAY, 1.0, 2.0, "3.0000", id="node-cap-below-the-backstop-wins"),
+        pytest.param(_RUNAWAY, 5.0, 2.0, "1.0000", id="backstop-below-the-node-cap-wins"),
+        pytest.param({"role_budget_usd": {"build": 0.6}}, 5.8, None, None, id="no-backstop-sends-nothing"),
+    ],
+)
+def test_the_runaway_backstop_is_sent_as_what_is_left_of_the_session(fake_claude, tmp_path, extra, spent, node_cap, sent) -> None:
+    script, _, _ = fake_claude
+    runner = ClaudeCodeRunner({**PROFILE, **extra}, claude_bin=str(script), cwd=tmp_path)
+    runner.node_cap_usd = node_cap
+    argv = runner._argv(model="sonnet", tier="standard", tools=[], schema=SCHEMA, system="", role="build", spent_usd=spent)
+    assert (argv[argv.index("--max-budget-usd") + 1] if "--max-budget-usd" in argv else None) == sent
+
+
+def test_a_thread_at_its_runaway_backstop_stops_without_calling_the_cli_and_names_it(fake_claude, tmp_path) -> None:
+    script, record, _ = fake_claude
     runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
     state = runner._thread("T-1", "build")
     state["calls"], state["reported_usd"], state["spent_usd"] = 3, 6.1, 6.1
 
-    assert dict(runner.run(role="build", schema=SCHEMA, prompt="again", thread="T-1", task="t1")) == {"ok": True}
-    assert "--max-budget-usd" not in recorded(fake_claude)["argv"]
+    with pytest.raises(BudgetStop, match=r"runaway ceiling \$6\.00 reached: the runaway backstop") as stop:
+        runner.run(role="build", schema=SCHEMA, prompt="again", thread="T-1", task="t1")
+    assert not record.exists()
+    assert "error_runaway_ceiling" in stop.value.detail
+    assert stop.value.checkpoint_index is None
+
+
+@pytest.mark.parametrize(
+    ("node_cap", "named", "not_named"),
+    [
+        pytest.param(None, "error_runaway_ceiling", "error_spend_cap", id="the-backstop-binds"),
+        pytest.param(2.0, "error_spend_cap", "error_runaway_ceiling", id="the-node-cap-binds"),
+    ],
+)
+def test_a_budget_stop_names_the_limit_that_was_sent(fake_claude, tmp_path, node_cap, named, not_named) -> None:
+    script, _, set_output = fake_claude
+    set_output({"is_error": True, "subtype": "error_max_budget_usd", "result": None, "total_cost_usd": 6.0})
+    runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
+    runner.node_cap_usd = node_cap
+
+    with pytest.raises(BudgetStop) as stop:
+        runner.run(role="build", schema=SCHEMA, prompt="go")
+    assert named in stop.value.detail
+    assert not_named not in stop.value.detail
+    assert "error_max_budget_usd" not in stop.value.detail
+    assert ("runaway backstop" in stop.value.detail) is (node_cap is None)
 
 
 def test_a_thread_already_past_its_checkpoint_stops_there_without_calling_the_cli(fake_claude, tmp_path) -> None:
