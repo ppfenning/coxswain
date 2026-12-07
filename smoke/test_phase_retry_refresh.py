@@ -16,9 +16,9 @@ from smoke.test_harness_launch import INITIATIVE, _launched, _scripted_epic
 
 pytest.importorskip("psycopg")
 
-# What another initiative does once: land `{path}` on origin's main. `{guard}` and `{then_exit}` are empty to land it on
-# the first check run of any task and pass; otherwise they limit it to one task's check and fail that run.
-FAIL_AFTER_MAIN_MOVES = (
+# What another initiative does once: land `{path}` on origin's main. `{guard}` and `{then_exit}` are both empty to land it
+# on the first check run of any task and pass; both are set to limit it to one task's check and fail that run.
+LAND_ON_MAIN = (
     '{guard}'
     '[ -e "{marker}" ] || {{ touch "{marker}" && git clone -q "{origin}" "{scratch}" && cd "{scratch}" && '
     'mkdir -p $(dirname {path}) && echo {text} > {path} && git add {path} && '
@@ -26,13 +26,13 @@ FAIL_AFTER_MAIN_MOVES = (
 )
 
 
-def _epic(launchable, repo, landed_path: str, landed_text: str, *, failing: str = "", tasks: tuple[str, ...],
-          then_fail: bool = True) -> None:
-    """One task per phase, each needing the one before; the first check run lands the file, failing only if `then_fail`."""
+def _epic(launchable, repo, landed_path: str, landed_text: str, *, tasks: tuple[str, ...],
+          failing: str | None = None) -> None:
+    """One task per phase, each needing the one before; the file lands on the first check run, or on `failing`'s and fails it."""
     home = launchable.sandbox.home
-    gate = FAIL_AFTER_MAIN_MOVES.format(
-        guard=f"[ -e notes/{failing}.txt ] || exit 0; " if then_fail else "",
-        then_exit=" && exit 1" if then_fail else "",
+    gate = LAND_ON_MAIN.format(
+        guard=f"[ -e notes/{failing}.txt ] || exit 0; " if failing else "",
+        then_exit=" && exit 1" if failing else "",
         marker=home / "main-moved", origin=repo.origin, scratch=home / "other-clone", path=landed_path,
         text=landed_text)
     _scripted_epic(launchable, gate, tasks)
@@ -61,7 +61,7 @@ def test_a_retry_whose_parent_gain_collides_with_the_phase_branch_is_held_not_re
 
 
 def test_a_phase_claimed_after_origin_main_moved_builds_on_it(launchable, repo):
-    _epic(launchable, repo, "moved.md", "moved", tasks=("t1", "t2"), then_fail=False)
+    _epic(launchable, repo, "moved.md", "moved", tasks=("t1", "t2"))
 
     log = _launched(launchable.sandbox, "ship-1")
 
