@@ -19,6 +19,13 @@ description: Headless Claude Code (`claude -p`) on the local login; per-role too
 runner: claude-code
 command: claude            # the binary; must be on PATH and logged in
 
+# A role may run on another provider: `role_providers` maps the role to that
+# provider's profile file (a relative one is read beside this file), and every
+# role not named stays here. Off in the shipped profile; antigravity.yaml shows
+# the review roles routed to agy.
+# role_providers:
+#   review_phase: antigravity.yaml
+
 tiers:
   cheap:     haiku          # bulk classification, enumeration
   standard:  sonnet         # most nodes

@@ -244,6 +244,39 @@ def _runner_factory(name: str) -> _RunnerFactory:
     )
 
 
+class _RoleRouted:
+    """One run's runner when the profile routes roles: a routed role runs on its provider's runner, any other on `default`.
+
+    The harness configures its runner after build_runner returns, by `hasattr` then assignment, so a public name reads
+    from the first runner that has it (`default` first) and an assignment reaches every runner that has it. `calls` is
+    every runner's calls, so a run's cost and evidence count the routed roles too.
+    """
+
+    def __init__(self, default: Any, routed: Mapping[str, Any]) -> None:
+        object.__setattr__(self, "_default", default)
+        object.__setattr__(self, "_routed", dict(routed))
+        object.__setattr__(self, "_all", [default, *{id(r): r for r in routed.values() if r is not default}.values()])
+
+    def run(self, *, role: str, **kwargs: Any) -> Any:
+        return self._routed.get(role, self._default).run(role=role, **kwargs)
+
+    @property
+    def calls(self) -> list[dict[str, Any]]:
+        return [call for inner in self._all for call in (getattr(inner, "calls", None) or [])]
+
+    def __getattr__(self, name: str) -> Any:
+        if not name.startswith("_"):
+            for inner in self._all:
+                if hasattr(inner, name):
+                    return getattr(inner, name)
+        raise AttributeError(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        holders = [inner for inner in self._all if hasattr(inner, name)] or [self._default]
+        for inner in holders:
+            setattr(inner, name, value)
+
+
 def runner_name(scripted: str | Path | None, profile: Mapping[str, Any]) -> str:
     """Pure. The runner a run is built with, as `build_runner` picks it: `scripted` for the `--scripted` flag, else the
     profile's `runner:`, else `anthropic`. The run row records it, so a run whose approvals were canned answers
@@ -260,32 +293,25 @@ def build_runner(
     repo: str | Path | None = None,
     notes: Callable[[str], None] = _to_stderr,
 ) -> Any:
-    """A ScriptedRunner from canned responses, or one of the live runners.
-
-    The live imports stay inside their branches: the scripted path must work on
-    a machine with no SDK installed, because that is the whole point of it.
-
-    `role_skills` maps role -> bound skill body path, resolved by the harness.
-    The scripted runner ignores it — canned responses already ARE the node's
-    output — but the live runners prepend the body to the node's system, which
-    is the moment a cartridge binding stops being a validated name and starts
-    being what the node actually knows.
-
-    Which runner is the PROFILE's call (`runner:` names a built-in, claude-code,
-    anthropic, openai-compatible, antigravity_cli_runner or the offline scripted, or a plugin registered under coxswain.runners; no key means
-    anthropic, and an unregistered name refuses), because the
-    vendor axis is the profile's whole job and a CLI flag would be a second copy
-    of it. `workdir` and `repo` matter only to a runner whose nodes can read
-    the world: the work store root the arms write under, and the repository the
-    build and review roles read.
-    """
+    """The `--scripted` replay, else the profile's `runner:` with each role in its `role_providers` on that profile's."""
     if scripted:
         responses = json.loads(Path(scripted).read_text(encoding="utf-8"))
         return ScriptedRunner(responses, repo)
 
+    from core.profile import role_routes
     from runner.anthropic_runner import load_provider_profile
 
     profile = load_provider_profile(provider_profile)
-    factory = _runner_factory(profile.get("runner") or "anthropic")
-    real = factory(profile, role_skills=role_skills or {}, workdir=workdir, repo=repo)
+    routes = role_routes(profile, Path(provider_profile).expanduser().parent)
+    if isinstance(routes, str):
+        raise ValueError(routes)
+
+    def built(chosen: Mapping[str, Any]) -> Any:
+        factory = _runner_factory(chosen.get("runner") or "anthropic")
+        return factory(chosen, role_skills=role_skills or {}, workdir=workdir, repo=repo)
+
+    real = built(profile)
+    if routes:
+        by_file = {path: built(load_provider_profile(path)) for path in dict.fromkeys(routes.values())}
+        real = _RoleRouted(real, {role: by_file[path] for role, path in routes.items()})
     return _with_fast_path(real, profile, notes)

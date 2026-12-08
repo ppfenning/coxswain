@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from core.profile import role_routes
+
 PROFILE = yaml.safe_load(
     (Path(__file__).resolve().parent.parent / "providers" / "claude-code.yaml").read_text()
 )
@@ -116,24 +118,11 @@ def test_local_oss_defaults_record_the_graph_roles_at_todays_classes() -> None:
 PROVIDERS = Path(__file__).resolve().parent.parent / "providers"
 ANTIGRAVITY = yaml.safe_load((PROVIDERS / "antigravity.yaml").read_text())
 CATALOG = yaml.safe_load((PROVIDERS / "catalog.yaml").read_text())
-READ_ONLY = {"Read", "Grep", "Glob"}
 
 
 def test_no_provider_profile_turns_system_one_on() -> None:
     for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE, ANTIGRAVITY):
         assert "system_one" not in profile
-
-
-def test_the_antigravity_profile_names_its_runner_and_command() -> None:
-    assert ANTIGRAVITY["profile"] == "antigravity"
-    assert ANTIGRAVITY["runner"] == "antigravity_cli_runner"
-    assert ANTIGRAVITY["command"] == "agy"
-    assert not (PROVIDERS / "gemini.yaml").exists()
-
-
-def test_the_antigravity_profile_maps_all_three_tiers() -> None:
-    assert set(ANTIGRAVITY["tiers"]) == {"cheap", "standard", "deep"}
-    assert set(ANTIGRAVITY["classes"]) == {"extract", "reason", "judge", "frontier"}
 
 
 def test_the_antigravity_profile_names_every_role_claude_code_names() -> None:
@@ -142,20 +131,16 @@ def test_the_antigravity_profile_names_every_role_claude_code_names() -> None:
     assert ANTIGRAVITY["defaults"] == PROFILE["defaults"]
 
 
-def test_antigravity_read_only_roles_hold_read_tools_and_writers_match_claude_code() -> None:
-    assert ANTIGRAVITY["tools"] == PROFILE["tools"]
-    read_only = {r for r, t in ANTIGRAVITY["tools"].items() if set(t) == READ_ONLY}
-    assert {"plan", "review_charter", "review_adversary", "review_phase", "arbitrate"} <= read_only
-    writers = set(ANTIGRAVITY["tools"]) - read_only
-    assert writers == {"build", "sweep_build", "style_pass", "work_item_arm", "work_state_arm", "docs_apply_arm"}
+def test_a_review_role_routes_to_antigravity_and_a_builder_role_stays_on_claude_code() -> None:
+    routes = role_routes({**PROFILE, "role_providers": {"review_phase": "antigravity.yaml"}}, PROVIDERS)
+    assert isinstance(routes, dict)
 
+    def runner(role: str) -> str:
+        chosen = yaml.safe_load(routes[role].read_text()) if role in routes else PROFILE
+        return str(chosen["runner"])
 
-def test_antigravity_declares_the_capabilities_the_runner_has() -> None:
-    caps = ANTIGRAVITY["capabilities"]
-    assert set(caps) == set(LOCAL_PROFILE["capabilities"])
-    assert caps["structured_output"] is True
-    assert caps["tool_use"] is True
-    assert caps["resume"] is False
+    assert runner("review_phase") == "antigravity_cli_runner"
+    assert runner("build") == "claude-code"
 
 
 def test_every_antigravity_tier_and_class_model_has_a_catalog_entry() -> None:

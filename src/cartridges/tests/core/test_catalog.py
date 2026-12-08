@@ -144,12 +144,12 @@ def test_load_catalog_reads_the_shipped_catalog():
         "claude-sonnet-5-5",
         "claude-sonnet-5",
         "claude-haiku-4-5-20251001",
-        "gemini-4-neon-medium",
-        "gemini-4-carbon-medium",
-        "gemini-4-hydrogen-medium",
+        "gemini-4-neon-low",
+        "gemini-4-carbon-high",
+        "gemini-4-hydrogen-high",
     ]
     assert [e.id for e in entries_for_class(got, "extract")] == [
-        "gemini-4-neon-medium",
+        "gemini-4-neon-low",
         "claude-haiku-4-5-20251001",
         "claude-sonnet-5",
         "claude-sonnet-5-5",

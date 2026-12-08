@@ -44,7 +44,22 @@ __all__ = [
     "parse_merge_queue",
     "resolve_entry",
     "resolve_profile",
+    "role_routes",
 ]
+
+
+ROLE_PROVIDERS = "role_providers"
+
+
+def role_routes(raw: Mapping[str, object], base: Path) -> dict[str, Path] | str:
+    """Pure. The profile's `role_providers` as role -> the provider profile file that runs that role; a relative file
+    is read against `base`, the routing profile's own folder. No block is no routes; a malformed one is the message."""
+    block = raw.get(ROLE_PROVIDERS)
+    if block is None:
+        return {}
+    if not is_mapping(block) or not all(isinstance(v, str) and v for v in block.values()):
+        return f"provider profile '{ROLE_PROVIDERS}' must map a role to a provider profile file"
+    return {str(role): base / Path(str(path)).expanduser() for role, path in block.items()}
 
 
 @dataclass(frozen=True)

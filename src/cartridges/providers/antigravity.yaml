@@ -12,6 +12,18 @@
 # Tool names stay the claude-code vocabulary. unknown: the names `agy` itself
 # uses for its tools; the runner maps the grants when it is built.
 #
+# Review roles on agy, every other role on claude-code: a host's own provider
+# profile (the one the harness is given) names this file per role, and only
+# those roles run here (src/graphs/harness/runners.py, `_RoleRouted`). A
+# relative path is read beside the host's profile:
+#   role_providers:
+#     review_phase:     <checkout>/src/cartridges/providers/antigravity.yaml
+#     review_charter:   <checkout>/src/cartridges/providers/antigravity.yaml
+#     review_adversary: <checkout>/src/cartridges/providers/antigravity.yaml
+#     validate_phase:   <checkout>/src/cartridges/providers/antigravity.yaml
+#     validate_chunk:   <checkout>/src/cartridges/providers/antigravity.yaml
+# The initiative review runs the phase review graph, so review_phase covers it.
+#
 # Changing anything here resets autonomy streaks (see base policy): a track
 # record earned on one runner is not a track record on another.
 profile: antigravity
@@ -19,22 +31,20 @@ description: Headless Antigravity CLI (`agy -p`) on the local login; per-role to
 runner: antigravity_cli_runner
 command: agy               # the binary; must be on PATH and logged in
 
-# UNVERIFIED: names written without the CLI. The build seat could not run
-# `agy models`. The setup doctor, built in a later task, checks every id in
-# this block, in `classes` below and in catalog.yaml against that listing.
-# Which family is cheaper or stronger is a guess until then.
+# Model ids from `agy models` on agy 1.5.25, run by the operator on a lane host
+# (owner ruling 2026-12-07; the build sandbox cannot run agy). The effort is
+# part of the id, and `--effort` below matches it.
 tiers:
-  cheap:     gemini-4-neon-medium       # bulk classification, enumeration
-  standard:  gemini-4-carbon-medium     # most nodes
-  deep:      gemini-4-hydrogen-medium   # verification, adversarial review, arbitration
+  cheap:     gemini-4-neon-low          # bulk classification, enumeration
+  standard:  gemini-4-carbon-high       # most nodes
+  deep:      gemini-4-hydrogen-high     # verification, adversarial review, arbitration
 
-# Capability classes -> ordered catalog ids, first entry preferred. Same
-# UNVERIFIED caveat as the tiers block.
+# Capability classes -> ordered catalog ids, first entry preferred.
 classes:
-  extract:  [gemini-4-neon-medium]
-  reason:   [gemini-4-carbon-medium]
-  judge:    [gemini-4-hydrogen-medium]
-  frontier: [gemini-4-hydrogen-medium]
+  extract:  [gemini-4-neon-low]
+  reason:   [gemini-4-carbon-high]
+  judge:    [gemini-4-hydrogen-high]
+  frontier: [gemini-4-hydrogen-high]
 
 # What the runner really has. `agy --json-schema` returns a `structured_output`
 # field with the same contract as `claude --json-schema`. There is no session
@@ -48,8 +58,7 @@ capabilities:
   max_context: null
 
 # Effort per tier, as `agy --effort` takes it (low, medium, high, xhigh, max).
-# Carried over from claude-code. unknown: how this combines with an effort
-# suffix in a model id.
+# Each value matches the effort suffix of its tier's model id above.
 effort:
   cheap:     low
   standard:  high
