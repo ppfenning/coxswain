@@ -198,6 +198,7 @@ def test_a_revise_whose_revision_phase_was_all_dropped_takes_its_next_round_thou
     step, progress = ir.next_step([R(1, "revise", "dedupe")], merged)
     assert (step.action, step.round, progress.revisions) == ("review", 2, frozenset({1}))
 
+
 def _revise_change(**task):
     return {"op": ir.REVISE_OP, "initiative": "ship", "phase": "revise-1",
             "task": {"task_id": "revise-1", "kind": "task", "phase": "revise-1", "state": "ready", "needs": [],
