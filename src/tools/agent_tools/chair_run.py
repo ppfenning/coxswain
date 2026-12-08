@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import signal
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -47,6 +46,7 @@ from agent_tools.chair_restart_log import with_note
 from agent_tools.chair_types import Action, ActionKind, EpicView, Facts, PlanTick, QueueLeases
 from agent_tools.ci_gate import DEFAULT_QUEUED_BOUND_SECONDS, CiGate, evaluate_gate
 from agent_tools.forge_status import StatusReader
+from agent_tools.interrupt_signals import sigterm_as_interrupt
 from agent_tools.notify_cards import card_events, pending_cards
 from agent_tools.notify_core import Event, NotifyConfig
 from agent_tools.notify_dispatch import dispatch
@@ -139,19 +139,6 @@ def no_gate_change(_gate: CiGate) -> None:
 def no_queued_lands() -> tuple[float, ...]:
     """The queued-since source of a chair with no land worker."""
     return ()
-
-
-def sigterm_as_interrupt() -> Callable[[], object]:
-    """Edge. SIGTERM raises KeyboardInterrupt in the main thread; the callable returned puts the old handler back."""
-
-    def interrupt(_signum: int, _frame: object) -> None:
-        raise KeyboardInterrupt
-
-    try:
-        previous = signal.signal(signal.SIGTERM, interrupt)
-    except ValueError:  # signal handlers can only be set from the main thread
-        return lambda: None
-    return lambda: signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
 
 
 @dataclass

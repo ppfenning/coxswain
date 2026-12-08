@@ -95,6 +95,7 @@ _PARTS = (
     "agent_tools.cli_launcher",
     "agent_tools.cli_views",
     "agent_tools.cli_host",
+    "agent_tools.cli_worker",
     "agent_tools.cli_chair",
     "agent_tools.cli_chair_service",
     "agent_tools.cli_chair_units",
@@ -1140,6 +1141,16 @@ WORKER_COMMANDS = [
         "agent_tools.cli:_worker_checkout", False, (), description=(
             "The mirror is $COX_CACHE_DIR/git, else $XDG_CACHE_HOME/coxswain/git, else ~/.cache/coxswain/git.\n"
             "Deleting it costs only time: a clone never keeps borrowing from it."),
+    ),
+    commands.Command(
+        "restart", "worker", "drain this host, wait for its lanes to end, restart the worker, then activate the host", (
+            commands.Arg(("name",), {"nargs": "?", "default": None, "help": "the host to drain and restart; only this machine's own host name is accepted (default)"}),
+            commands.Arg(("--unit",), {"required": True, "help": "the worker's service: the systemd user unit (without .service) or the launchd label"}),
+            commands.Arg(("--when-idle",), {"action": "store_true", "help": "required: a plain restart kills the lanes"}),
+            commands.Arg(("--timeout",), {"type": int, "default": 3600, "metavar": "SECONDS", "help": "give up waiting after this long (default: 3600)"}),
+            _PROFILE_ARG,
+        ),
+        "agent_tools.cli:_worker_restart", False, (), defaults={"profile": None},
     ),
     WORKER_FORGET,
     WORKER_REOPEN,
