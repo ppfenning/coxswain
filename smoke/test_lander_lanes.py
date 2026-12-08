@@ -23,10 +23,14 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 from smoke import plan
+
+if TYPE_CHECKING:
+    from smoke.conftest import Spawned
 
 PASS_TIMEOUT_S = 120.0
 QUIET_S = 4.0  # passes at a 0.5 s interval: long enough for several of them to run
@@ -131,13 +135,13 @@ def _status(sandbox) -> dict:
     return json.loads(done.stdout)
 
 
-def _until(condition, what: str, lander: subprocess.Popen, log: Path) -> None:
+def _until(condition, what: str, lander: Spawned, log: Path) -> None:
     deadline = time.monotonic() + PASS_TIMEOUT_S
     while time.monotonic() < deadline:
         if condition():
             return
-        if lander.poll() is not None:
-            raise AssertionError(f"the lander exited ({lander.returncode}) before {what}:\n{log.read_text(encoding='utf-8')}")
+        if lander.proc.poll() is not None:
+            raise AssertionError(f"the lander exited ({lander.proc.returncode}) before {what}:\n{log.read_text(encoding='utf-8')}")
         time.sleep(0.5)
     raise AssertionError(f"not within {PASS_TIMEOUT_S:.0f}s: {what}:\n{log.read_text(encoding='utf-8')[-6000:]}")
 
@@ -154,30 +158,27 @@ def test_a_repository_whose_checks_stay_pending_never_holds_another_ones_land(sa
 
     log = tmp_path / "lander.log"
     with log.open("w", encoding="utf-8") as sink:
-        lander = subprocess.Popen([str(sandbox.install.cox), "lander", "run", "--interval", "0.5"], cwd=sandbox.home,
-                                  env={**sandbox.env, "PYTHONUNBUFFERED": "1"}, stdout=sink, stderr=subprocess.STDOUT)
-        try:
-            _until(lambda: _on_origin_main(sandbox, fast_origin, "beta-fast.txt"), "beta-fast landed on fast's origin", lander, log)
-            _until(started.exists, "alpha-slow's checks started", lander, log)
-            assert not _on_origin_main(sandbox, slow_origin, "alpha-slow.txt"), "alpha-slow landed with its checks still pending"
-            assert [i["initiative"] for i in _status(sandbox)["initiatives"]] == ["alpha-slow"]
+        lander = sandbox.spawn([str(sandbox.install.cox), "lander", "run", "--interval", "0.5"],
+                               env={**sandbox.env, "PYTHONUNBUFFERED": "1"}, stdout=sink)
+        _until(lambda: _on_origin_main(sandbox, fast_origin, "beta-fast.txt"), "beta-fast landed on fast's origin", lander, log)
+        _until(started.exists, "alpha-slow's checks started", lander, log)
+        assert not _on_origin_main(sandbox, slow_origin, "alpha-slow.txt"), "alpha-slow landed with its checks still pending"
+        assert [i["initiative"] for i in _status(sandbox)["initiatives"]] == ["alpha-slow"]
 
-            # One writer per record: while its lane is busy, the passes the main thread keeps making do not touch a
-            # record of that repository. A new initiative there, with a quarantined task, is left for its lane.
-            _work_files(sandbox, "slow", "alpha-blocked", "quarantined")
-            adopted = sandbox.cox("lander", "adopt", "--apply", "alpha-blocked")
-            assert adopted.returncode == 0, adopted.stdout + adopted.stderr
-            time.sleep(QUIET_S)
-            untouched = ((_record(sandbox, "alpha-blocked").get("phases") or {}).get("p1") or {}).get("state")
-            assert untouched != "blocked", log.read_text(encoding="utf-8")
+        # One writer per record: while its lane is busy, the passes the main thread keeps making do not touch a
+        # record of that repository. A new initiative there, with a quarantined task, is left for its lane.
+        _work_files(sandbox, "slow", "alpha-blocked", "quarantined")
+        adopted = sandbox.cox("lander", "adopt", "--apply", "alpha-blocked")
+        assert adopted.returncode == 0, adopted.stdout + adopted.stderr
+        time.sleep(QUIET_S)
+        untouched = ((_record(sandbox, "alpha-blocked").get("phases") or {}).get("p1") or {}).get("state")
+        assert untouched != "blocked", log.read_text(encoding="utf-8")
 
-            release.touch()
-            _until(lambda: _on_origin_main(sandbox, slow_origin, "alpha-slow.txt"), "alpha-slow landed once its checks passed", lander, log)
-            _until(lambda: (_record(sandbox, "alpha-blocked").get("phases") or {}).get("p1", {}).get("state") == "blocked",
-                   "alpha-blocked's lane applied on_blocked once the lane was free", lander, log)
-        finally:
-            lander.kill()
-            lander.wait(timeout=30)
+        release.touch()
+        _until(lambda: _on_origin_main(sandbox, slow_origin, "alpha-slow.txt"), "alpha-slow landed once its checks passed", lander, log)
+        _until(lambda: (_record(sandbox, "alpha-blocked").get("phases") or {}).get("p1", {}).get("state") == "blocked",
+               "alpha-blocked's lane applied on_blocked once the lane was free", lander, log)
+        lander.stop()  # the log is complete before it is read; the fixture's teardown covers a failure above
     output = log.read_text(encoding="utf-8")
     assert "beta-fast recorded landed" in output and "alpha-slow recorded landed" in output, output
     assert output.index("beta-fast recorded landed") < output.index("alpha-slow recorded landed"), output
@@ -302,16 +303,16 @@ def test_a_claim_by_a_lander_that_is_gone_is_released_on_the_next_pass_not_when_
     repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _in_flight(sandbox, repo, "app", "ship")
     _in_flight(sandbox, repo, "app", "other")
-    ended = subprocess.Popen(["true"])
-    ended.wait()  # a pid that no process holds now
+    ended = sandbox.spawn(["true"])
+    ended.proc.wait()  # a pid that no process holds now
     ident = "initiative_land:ship"
-    _plant_claim(sandbox, ident, f"lander:{socket.gethostname()}:{ended.pid}")
+    _plant_claim(sandbox, ident, f"lander:{socket.gethostname()}:{ended.proc.pid}")
 
     done = sandbox.cox("lander", "once")
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"{ident}: released its claim: lander:{socket.gethostname()}:{ended.pid} is no longer running" in done.stdout, done.stdout
-    assert _item(sandbox, ident)["claimed_by"] != f"lander:{socket.gethostname()}:{ended.pid}"
+    assert f"{ident}: released its claim: lander:{socket.gethostname()}:{ended.proc.pid} is no longer running" in done.stdout, done.stdout
+    assert _item(sandbox, ident)["claimed_by"] != f"lander:{socket.gethostname()}:{ended.proc.pid}"
     assert "is landing on" not in done.stdout, done.stdout  # the other land does not wait on the dead claim
 
 
@@ -416,25 +417,24 @@ def test_two_landers_on_two_clones_repair_the_branch_once_the_second_waits_on_th
     hook.write_text(f"#!/bin/sh\ntouch '{pushing}'\nwhile [ ! -e '{release}' ]; do sleep 0.2; done\n", encoding="utf-8")
     hook.chmod(0o755)
 
-    lander_a = subprocess.Popen([str(sandbox.install.cox), "lander", "once"], cwd=sandbox.home, env=sandbox.env,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lander_a = sandbox.spawn([str(sandbox.install.cox), "lander", "once"])
     try:
         deadline = time.monotonic() + PASS_TIMEOUT_S
         while not pushing.exists():
-            assert time.monotonic() < deadline and lander_a.poll() is None, "lander A never reached its push"
+            assert time.monotonic() < deadline and lander_a.proc.poll() is None, "lander A never reached its push"
             time.sleep(0.2)
         done_b = subprocess.run([str(sandbox.install.cox), "lander", "once"], cwd=env_b["HOME"], env=env_b,
                                 capture_output=True, text=True, timeout=PASS_TIMEOUT_S)
     finally:
         release.touch()
-        output_a = lander_a.communicate(timeout=PASS_TIMEOUT_S)[0]
+        output_a = lander_a.proc.communicate(timeout=PASS_TIMEOUT_S)[0]
 
     assert done_b.returncode == 0, done_b.stdout + done_b.stderr
     assert "reconcile: ship waits: lander:" in done_b.stdout and "is moving init/ship" in done_b.stdout, done_b.stdout
     b_subjects = subprocess.run(["git", "-C", str(clone_b), "log", "--all", "--format=%s"], env=env_b, capture_output=True,
                                 text=True, timeout=30).stdout
     assert "merge phase p1 again" not in b_subjects, "lander B made a merge commit while A held the lease"
-    assert lander_a.returncode == 0 and "is merged again; init/ship is pushed at" in output_a, output_a
+    assert lander_a.proc.returncode == 0 and "is merged again; init/ship is pushed at" in output_a, output_a
     subjects = _origin_git(sandbox, origin, "log", "--format=%s", "init/ship").stdout.splitlines()
     assert sum("merge phase p1 again" in s for s in subjects) == 1, subjects
     head = _origin_git(sandbox, origin, "rev-parse", "init/ship").stdout.strip()

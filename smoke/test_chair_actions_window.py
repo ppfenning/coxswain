@@ -14,7 +14,6 @@ of the kinds the window keeps at any age, and old rows it leaves out. Then:
 """
 
 import json
-import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -114,27 +113,23 @@ def test_a_quiet_tick_tails_the_window_and_a_late_row_reads_it_whole(sandbox):
     now = datetime.now(UTC)
     assert sandbox.python_json(SEED.format(url=sandbox.store_url, now=_iso(now))) == 34000
     argv = [str(sandbox.install.cox), "chair", "run", "--dry-run", "--as-holder", "--interval", "1", "--max-overruns", "0"]
-    loop = subprocess.Popen(argv, env=sandbox.env, cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    loop = sandbox.spawn(argv).proc
     timings: list[str] = []
     written_after = None
     deadline = time.monotonic() + LOOP_TIMEOUT_S
-    try:
-        assert loop.stdout is not None
-        for line in loop.stdout:
-            if time.monotonic() > deadline:
-                break
-            if not line.startswith("timing:") or "store: read=" not in line:
-                continue
-            timings.append(line.strip())
-            if len(timings) == 2:
-                late = [(_iso(now - timedelta(hours=2)), "late"), (_iso(datetime.now(UTC)), "fresh")]
-                assert sandbox.python_json(WRITE.format(url=sandbox.store_url, rows=late)) is True
-                written_after = len(timings)
-            if len(timings) >= TICKS_WANTED:
-                break
-    finally:
-        loop.kill()  # this test's own child, by its handle
-        loop.wait(timeout=30)
+    assert loop.stdout is not None
+    for line in loop.stdout:
+        if time.monotonic() > deadline:
+            break
+        if not line.startswith("timing:") or "store: read=" not in line:
+            continue
+        timings.append(line.strip())
+        if len(timings) == 2:
+            late = [(_iso(now - timedelta(hours=2)), "late"), (_iso(datetime.now(UTC)), "fresh")]
+            assert sandbox.python_json(WRITE.format(url=sandbox.store_url, rows=late)) is True
+            written_after = len(timings)
+        if len(timings) >= TICKS_WANTED:
+            break
     assert len(timings) >= TICKS_WANTED, timings
     reads = [_read_note(t) for t in timings]
     assert "chair_actions" in reads[0], timings
