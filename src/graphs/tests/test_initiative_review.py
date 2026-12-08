@@ -8,9 +8,11 @@ import pytest
 
 from graphs.delivery import phase_review
 from harness import initiative_review as ir
-from harness import review_loop, store_api, store_phases
+from harness import landing_store, phase_lane, review_loop, store_api, store_phases
 from harness.check_gate import tree_gate_checks
 from harness.checks import NEW_MODEL_ONLY, for_level, old_model_checks, repo_checks
+from harness.epic_context import Ctx
+from harness.phase_lane import Fence, Lane, LaneClaim
 from harness.store_migrate import open_store
 from harness.store_queue import read
 from harness.store_steps import round_row, step_key, step_row
@@ -36,6 +38,16 @@ def test_a_revise_waits_for_its_revision_phase_to_merge_then_the_next_round_revi
     assert ir.next_step(rounds, {"p1", "p2"})[0].action == "build_revision"
     step, progress = ir.next_step(rounds, {"p1", "p2", "revise-1"})
     assert (step.action, step.round, progress.revisions) == ("review", 2, frozenset({1}))
+
+
+def _item(phase: str, state: str) -> dict:
+    return {"id": f"{phase}-{state}", "phase": phase, "state": state}
+
+
+def test_a_phase_of_only_dropped_tasks_is_all_dropped_and_a_phase_with_one_task_left_or_none_is_not():
+    items = [_item("revise-1", "dropped"), _item("p1", "dropped"), {**_item("p1", "ready"), "id": "t2"}, _item("p2", "approved")]
+    assert ir.all_dropped_phases(items) == frozenset({"revise-1"})
+    assert ir.all_dropped_phases([]) == frozenset()
 
 
 def test_an_approve_or_a_quarantine_finishes_and_only_the_current_episode_counts():
@@ -167,6 +179,24 @@ def test_a_revised_review_is_claimable_again_in_the_same_episode_and_a_reopen_cl
     assert [(r["round"], r["verdict"]) for r in store_phases.review_rounds(conn, "ship", "")] == [
         (1, "revise"), (2, review_loop.REOPENED)]
 
+
+def test_a_revise_whose_revision_phase_was_all_dropped_takes_its_next_round_though_the_record_never_merged_it(conn, tmp_path):
+    # The lander records no merge of a phase with nothing to merge: the record holds p1 merged and no revise-1.
+    landing_store.put_record(conn, {"initiative": "ship", "repo": "~/src/app", "branch": "init/ship", "parent": "main",
+                                    "base_sha": "a" * 40, "state": "assembled", "phases": {"p1": {"state": "merged"}},
+                                    "created_at": AT, "updated_at": AT})
+    claim = LaneClaim("ship", ir.QUEUE_PHASE, "w1", 1)
+    ctx = Ctx(repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="r1", date="2026-11-21", max_parallel=1,
+              ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs",
+              worktree_root=tmp_path / "wt", assume=None, fix_attempts=None, initiative_id="ship", default_ref="main")
+    lane = Lane(ctx=ctx, claim=claim, conn=conn, fence=Fence(lambda: conn, claim, print, lambda: None),
+                phase_worktree=tmp_path / "review", branch="init/ship", base_sha="", items={}, log=print,
+                open_conn=lambda: conn, rows_phase=ir.ROUNDS_PHASE,
+                all_dropped=ir.all_dropped_phases([_item("p1", "approved"), _item("revise-1", "dropped")]))
+    merged = phase_lane._merged_phases(lane)
+    assert merged == frozenset({"p1", "revise-1"})
+    step, progress = ir.next_step([R(1, "revise", "dedupe")], merged)
+    assert (step.action, step.round, progress.revisions) == ("review", 2, frozenset({1}))
 
 def _revise_change(**task):
     return {"op": ir.REVISE_OP, "initiative": "ship", "phase": "revise-1",

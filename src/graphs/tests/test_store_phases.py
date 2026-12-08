@@ -742,3 +742,26 @@ def test_reopen_refuses_a_claimed_an_approved_and_an_unqueued_phase_and_a_dry_ru
     assert store_phases.reopen_phase(conn, "ship", "p9", "pat", "x").verdict == "absent"
     assert store_phases.reopen_phase(conn, "ship", "p2", "pat", "x", dry_run=True).verdict == "reopen"
     assert {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")} == before
+
+
+# Every state a row can be in, and whether a settle moves it: the six it finishes approved, the four it leaves alone.
+_SETTLE_ROWS = [
+    ({"state": "waiting"}, True), ({"state": "ready"}, True), ({"state": "cancelled"}, True),
+    ({"state": "finished", "outcome": "failed"}, True), ({"state": "finished", "outcome": "revised"}, True),
+    ({"state": "claimed", "lease_until": PAST}, True),
+    ({"state": "claimed"}, False), ({"state": "built"}, False),
+    ({"state": "finished", "outcome": "quarantined"}, False), ({"state": "finished", "outcome": "approved"}, False)]
+
+
+@pytest.mark.parametrize(("columns", "moves"), _SETTLE_ROWS)
+def test_a_settle_finishes_approved_every_row_but_a_live_claim_or_an_approved_one(conn, columns, moves):
+    reason = "every task of the phase was dropped"
+    store_phases.apply_changes(conn, [_change("p1")], "chair-loop")
+    assert store_phases.claim_next(conn, "w1", [], 1) is not None  # a live claim, on the store's own lease
+    _set(conn, "p1", **{"outcome": "", "reason": "before", **columns})
+    settle = [_change(op="settle", reason=reason)]
+    assert store_phases.apply_changes(conn, settle, "chair-loop") == int(moves)
+    assert store_phases.apply_changes(conn, settle, "chair-loop") == 0
+    row = store_phases.get_row(conn, "ship", "p1")
+    left = (columns["state"], columns.get("outcome", ""), "before")
+    assert (row["state"], row["outcome"], row["reason"]) == (("finished", "approved", reason) if moves else left)

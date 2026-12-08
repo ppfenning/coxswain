@@ -104,6 +104,17 @@ def merged_revisions(rounds: Sequence[review_loop.Round], merged_phases: Collect
                      if r.verdict == "revise" and revision_phase(r.number) in merged_phases)
 
 
+def all_dropped_phases(items: Sequence[Mapping[str, object]]) -> frozenset[str]:
+    """Pure. The phases of `items` (one initiative's tasks, each with `phase` and `state`) that hold a task and only
+    dropped ones. Such a phase has nothing to merge, so the lander never records it `merged`: a revision phase
+    among them counts as merged here, or the review would wait on it for ever."""
+    states: dict[str, set[object]] = {}
+    for item in items:
+        if phase := str(item.get("phase") or ""):
+            states.setdefault(phase, set()).add(item.get("state"))
+    return frozenset(phase for phase, held in states.items() if held == {"dropped"})
+
+
 def next_step(rounds: Sequence[review_loop.Round], merged_phases: Collection[str], spent: float = 0.0,
               budget: float = 0.0) -> tuple[review_loop.Step, review_loop.Progress]:
     """Pure. The initiative lane's next step, `review_loop.next`'s with no smoke before a round (the next round counts

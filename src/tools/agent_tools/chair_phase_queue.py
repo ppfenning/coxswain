@@ -58,7 +58,7 @@ from collections.abc import Collection, Mapping, Sequence
 from itertools import count
 from typing import cast
 
-from agent_tools import chair_initiative_review
+from agent_tools import chair_initiative_review, phase_all_dropped
 from agent_tools.chair_phase_quarantine import MARK_KEY
 from agent_tools.chair_types import Action, ActionKind, Facts, InitiativeFacts
 from agent_tools.lane_prereqs import DOCKER_CAPABILITY
@@ -304,6 +304,19 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
     return out
 
 
+def settles(stored: Sequence[Row], tasks: Sequence[Row]) -> list[dict[str, object]]:
+    """The `settle` changes for each stored row of a phase whose every task was dropped, bar one already approved. A
+    phase with nothing to build is approved, as the worker's launch settles it (`phase_all_dropped.REASON`), so
+    nothing waits on it for ever. Which rows move is the store's conditional UPDATE: it refuses a live claim and a
+    built or quarantined row, as `withdraw` and `exhaust` leave their states to it. `plan` keeps such a row out of
+    `changes`."""
+    by_initiative = {i: [t for t in tasks if str(t.get("initiative")) == i] for i in {str(t.get("initiative")) for t in tasks}}
+    return [{"op": "settle", "initiative": key[0], "phase": key[1], "reason": phase_all_dropped.REASON}
+            for row in stored
+            if (key := _key(row))[0] in by_initiative and phase_all_dropped.phase_all_dropped(by_initiative[key[0]], key[1])
+            and not (row.get("state") == "finished" and row.get("outcome") == "approved")]
+
+
 def lost_runs(stored: Sequence[Row], now: str) -> list[Action]:
     """The lost runs as of `now`, the tick's own clock: each claimed row whose lease lapsed (`phase_pick.lapsed`), whose
     claims have not run out (that one is exhausted instead), and whose reason is not the mark yet. For each, a
@@ -423,7 +436,10 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     placed = placements(wanted, queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
                         queue.get("priorities") or {}, leaving)
     wanted = ordered(wanted, placed)
-    found = [*changes(wanted, queue["rows"], now, held, held_phases, closed, stopped, placed), *quarantine, *reviews]
+    settle = settles(queue["rows"], queue.get("tasks") or [])
+    settling = {_key(s) for s in settle}
+    open_rows = [r for r in queue["rows"] if _key(r) not in settling]  # a settled row is not also withdrawn or exhausted
+    found = [*changes(wanted, open_rows, now, held, held_phases, closed, stopped, placed), *settle, *quarantine, *reviews]
     out: list[Action] = []
     if approve:
         names = ", ".join(f"{a['initiative']}/{a['task_id']}@{a['commit'][:12]}" for a in approve)

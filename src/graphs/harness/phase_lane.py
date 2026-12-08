@@ -452,6 +452,9 @@ class Lane:
     # The phase its phase-level rows and review rounds are written under: the claim's, except the initiative review's,
     # which are the initiative's own (`initiative_review.rounds_phase`: phase '').
     rows_phase: str | None = None
+    # The initiative review's phases whose every task was dropped (`initiative_review.all_dropped_phases`): never in the
+    # landing record, and counted merged by `_merged_phases`.
+    all_dropped: frozenset[str] = frozenset()
 
     @property
     def scope(self) -> str:
@@ -1096,7 +1099,8 @@ def _merged_phases(lane: Lane) -> frozenset[str]:
 
     with lane.store_lock:
         record = get_record(lane.conn, lane.claim.initiative) or {}
-    return frozenset(p for p, entry in (record.get("phases") or {}).items() if entry.get("state") == "merged")
+    stored = frozenset(p for p, entry in (record.get("phases") or {}).items() if entry.get("state") == "merged")
+    return stored | lane.all_dropped
 
 
 def _review_initiative(lane: Lane, tip: str) -> bool:
@@ -1162,7 +1166,8 @@ def _run_initiative(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, 
                    key=lambda i: str(i["id"]))
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, found[1], {str(t["id"]): t for t in tasks}, log,
                 open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
-                rows_phase=initiative_review.rounds_phase(claim.phase))
+                rows_phase=initiative_review.rounds_phase(claim.phase),
+                all_dropped=initiative_review.all_dropped_phases(items))
     finished = False
     try:
         ok, detail = lane_rollup.open_phase_worktree(ctx.repo, phase_worktree, tip)
