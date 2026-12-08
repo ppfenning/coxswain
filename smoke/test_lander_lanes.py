@@ -114,6 +114,20 @@ def _record(sandbox, initiative: str) -> dict:
         f"print(json.dumps(ls.get_record(lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})), {initiative!r})))")
 
 
+def conflict_the_landing_record(sandbox, initiative: str, branch: str, cause: str = "conflict") -> None:
+    """The initiative's landing record, written through the lander's own store connection in the conflicted state, as
+    `_send_back_initiative` writes it for `cause` (`conflict` or `checks`)."""
+    done = sandbox.python_json(
+        "import json; from pathlib import Path; from agent_tools import lander_ports; from core import landing_record as lr; "
+        "from harness import landing_store as ls; "
+        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); now = '2026-01-01T00:00:00Z'; "
+        f"record = lr.new_record({initiative!r}, repo='app', branch={branch!r}, parent='main', base_sha='0' * 40, now=now); "
+        "ls.put_record(conn, lr.with_state(record, 'conflicted', now, error='sent back', "
+        f"conflict_cause={cause!r})); "
+        f"print(json.dumps(ls.get_record(conn, {initiative!r})['state']))")
+    assert done == "conflicted", done
+
+
 def _item(sandbox, ident: str) -> dict:
     """One land-queue item, read through the lander's own store connection."""
     return sandbox.python_json(

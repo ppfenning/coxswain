@@ -1,7 +1,7 @@
 """A failed conflict land is queued again once its initiative branch moves."""
 import pytest
 
-from agent_tools.lander import conflict_requeue, ended_in_conflict, open_integrate_tasks, rederived_state
+from agent_tools.lander import conflict_requeue, ended_in_conflict
 from harness import landing_store as ls
 from harness.store_dialect import connect
 from harness.store_migrate import default_modules, migrate
@@ -23,25 +23,31 @@ def _record(**fields):
 
 
 def test_a_land_is_requeued_when_the_branch_left_the_tip_the_conflict_saw():
-    assert conflict_requeue(_record(conflict_tip=OLD), NEW) is True
+    assert conflict_requeue(_record(state="building", conflict_tip=OLD), NEW) is True
 
 
 def test_a_land_is_left_while_the_branch_is_where_the_conflict_saw_it():
+    assert conflict_requeue(_record(state="building", conflict_tip=OLD), OLD) is False
+
+
+def test_a_land_is_requeued_on_any_push_even_while_its_record_stays_conflicted():
+    assert conflict_requeue(_record(conflict_tip=OLD), NEW) is True
     assert conflict_requeue(_record(conflict_tip=OLD), OLD) is False
+    assert conflict_requeue(_record(), NEW, parent_in_tip=True) is True
 
 
-def test_a_land_is_requeued_when_the_trial_merge_stopped_conflicting_with_the_branch_unmoved():
+def test_a_land_is_requeued_once_the_recheck_cleared_its_record_with_the_branch_unmoved():
     assert conflict_requeue(_record(conflict_tip=OLD), OLD, cleared=True) is True
     assert conflict_requeue(_record(conflict_tip=OLD), OLD, cleared=False) is False
 
 
 def test_a_conflict_from_before_the_tip_was_kept_is_requeued_once_the_branch_holds_the_parent():
-    assert conflict_requeue(_record(), NEW, parent_in_tip=True) is True
-    assert conflict_requeue(_record(), NEW, parent_in_tip=False) is False
+    assert conflict_requeue(_record(state="building"), NEW, parent_in_tip=True) is True
+    assert conflict_requeue(_record(state="building"), NEW, parent_in_tip=False) is False
 
 
 def test_a_branch_that_cannot_be_read_has_not_moved():
-    assert conflict_requeue(_record(conflict_tip=OLD), None, parent_in_tip=True) is False
+    assert conflict_requeue(_record(state="building", conflict_tip=OLD), None, parent_in_tip=True) is False
 
 
 def test_a_failed_initiative_land_that_a_conflict_ended_is_recognised():
@@ -58,25 +64,6 @@ def test_a_failed_initiative_land_that_a_conflict_ended_is_recognised():
 ])
 def test_only_a_failed_initiative_land_that_a_conflict_ended_is_recognised(item):
     assert ended_in_conflict(item) is False
-
-
-@pytest.mark.parametrize(("status", "all_merged", "state"), [
-    ("up_to_date", True, "assembled"),
-    ("merged", True, "assembled"),
-    ("merged", False, "building"),
-    ("conflict", True, None),
-    ("busy", True, None),
-    ("error", False, None),
-])
-def test_a_conflicted_record_leaves_conflicted_only_once_the_trial_merge_is_clean(status, all_merged, state):
-    assert rederived_state(status, all_merged) == state
-
-
-def test_only_the_unsettled_tasks_of_the_integrate_phase_are_open_integrate_tasks():
-    rows = [{"id": "t1", "phase": "p1", "state": "ready"}, {"id": "t2", "phase": "integrate", "state": "ready"},
-            {"id": "t3", "phase": "integrate", "state": "in_progress"}, {"id": "t4", "phase": "integrate", "state": "done"},
-            {"id": "t5", "phase": "integrate", "state": "dropped"}]
-    assert open_integrate_tasks(rows) == ["t2", "t3"]
 
 
 @pytest.fixture

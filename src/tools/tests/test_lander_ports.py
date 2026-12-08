@@ -246,6 +246,8 @@ def test_one_malformed_row_leaves_the_chairs_read_of_every_other_record_and_is_n
     assert len(notes) == 1 and notes[0].startswith("note: the landing record of bad cannot be read (")
     table = lander_ports.read_listing(ws / "runs")
     assert [u.initiative for u in table.unreadable] == ["bad"] and [r["initiative"] for r in table.records] == ["demo"]
+    assert [r["initiative"] for r in lander_ports.read_records(ws / "runs", initiative="demo")] == ["demo"]
+    assert lander_ports.read_records(ws / "runs", initiative="none") == [], "one initiative's row, not the table's"
 
 
 def test_send_back_moves_an_approved_work_file_to_ready_and_lists_the_workspaces_initiatives(ws: Path, ports) -> None:
