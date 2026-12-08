@@ -564,6 +564,21 @@ def test_a_round_is_written_with_its_review_step_only_under_the_claim_and_once(c
     assert [s["step"] for s in steps_for(conn, "ship.p1-1")] == ["phase/review/1"]
 
 
+def test_phase_rounds_lists_every_phase_s_rounds_and_leaves_out_the_initiative_review_s_own(conn):
+    from harness.store_steps import round_row
+
+    store_phases.apply_changes(conn, [_change()], "chair-loop")
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    own = round_row(initiative="ship", phase="", round_=1, verdict="approve", reason="whole", head_sha="h1",
+                    run_id="ship.init-1", worker="w1", claim_epoch=1)
+    store_phases.put_steps_fenced(conn, [], "w1", claim.epoch,
+                                  rounds=[_review_round(1, "revise", "again"), _review_round(2, "approve", "fat"), own])
+    assert store_phases.phase_rounds(conn, "ship") == [
+        {"phase": "p1", "round": 1, "verdict": "revise", "reason": "again"},
+        {"phase": "p1", "round": 2, "verdict": "approve", "reason": "fat"},
+    ]
+
+
 def test_a_reopen_ends_the_review_episode_once_and_a_withdrawn_phase_with_no_round_gets_none(conn):
     store_phases.apply_changes(conn, [_change(), _change("p2", seq=1)], "chair-loop")
     claim = store_phases.claim_next(conn, "w1", [], 1)
@@ -821,3 +836,14 @@ def test_a_ready_initiative_review_is_not_claimed_beside_a_ready_fix_task_with_n
     conn.execute(f"UPDATE work_items SET state = 'approved' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
     claim = store_phases.claim_next(conn, "w1", [], 1)
     assert claim is not None and claim.phase == "initiative"
+
+
+def test_intake_titles_names_only_the_titles_a_filed_intake_row_carries(conn):
+    p = conn.dialect.placeholder
+    upsert_work_item(conn, "ship", "intake-1", "", "ready", [], AT, "chair-loop")
+    conn.execute(f"UPDATE work_items SET kind = 'intake', title = {p} WHERE task_id = {p}",
+                 ("Cleanup after phase p1 of ship", "intake-1"))
+    upsert_work_item(conn, "ship", "t-other", "p1", "ready", [], AT, "chair-loop")
+    both = ["Cleanup after phase p1 of ship", "Cleanup after phase p2 of ship"]
+    assert store_phases.intake_titles(conn, both) == {"Cleanup after phase p1 of ship"}
+    assert store_phases.intake_titles(conn, []) == set()
