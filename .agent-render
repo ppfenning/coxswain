@@ -1,8 +1,13 @@
 # Rules the lane runs after a build whose patch touches a matching path: `<glob> => <command>`.
 # Globs use fnmatchcase on the repo-relative path, so `*` also crosses `/`. The lane runs a shared command once.
 # The README Commands block renders from agent_tools.cli.COMMAND_TABLE: cli.py builds it, commands.py holds its row types,
-# and the split-out parser modules (cli_*.py, *_cli.py) feed it. Tests and other modules do not.
-src/tools/agent_tools/cli.py => PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render
-src/tools/agent_tools/cli_*.py => PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render
-src/tools/agent_tools/*_cli.py => PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render
-src/tools/agent_tools/commands.py => PYTHONPATH="$PWD" uv run --frozen python -m devtools commands render
+# and the split-out parser modules (cli_*.py, *_cli.py) feed it. readme_commands.py and devtools/commands_render.py format
+# and splice the block. Tests and other modules do not feed it.
+# PYTHONPATH puts the tree's own source roots first. A lane's .venv links the main checkout's editable install, so without
+# them `agent_tools` would come from that copy and the render would not see the patch's parser.
+src/tools/agent_tools/cli.py => PYTHONPATH="$PWD/src/tools:$PWD/src/graphs:$PWD/src/cartridges:$PWD" uv run --frozen python -m devtools commands render
+src/tools/agent_tools/cli_*.py => PYTHONPATH="$PWD/src/tools:$PWD/src/graphs:$PWD/src/cartridges:$PWD" uv run --frozen python -m devtools commands render
+src/tools/agent_tools/*_cli.py => PYTHONPATH="$PWD/src/tools:$PWD/src/graphs:$PWD/src/cartridges:$PWD" uv run --frozen python -m devtools commands render
+src/tools/agent_tools/commands.py => PYTHONPATH="$PWD/src/tools:$PWD/src/graphs:$PWD/src/cartridges:$PWD" uv run --frozen python -m devtools commands render
+src/tools/agent_tools/readme_commands.py => PYTHONPATH="$PWD/src/tools:$PWD/src/graphs:$PWD/src/cartridges:$PWD" uv run --frozen python -m devtools commands render
+devtools/commands_render.py => PYTHONPATH="$PWD/src/tools:$PWD/src/graphs:$PWD/src/cartridges:$PWD" uv run --frozen python -m devtools commands render

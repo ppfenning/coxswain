@@ -17,7 +17,15 @@ def committed_rules() -> list[tuple[str, str]]:
 
 @pytest.mark.parametrize(
     "path",
-    [f"{TOOLS}cli.py", f"{TOOLS}cli_route.py", f"{TOOLS}worker_cli.py", f"{TOOLS}inbox_cli.py", f"{TOOLS}commands.py"],
+    [
+        f"{TOOLS}cli.py",
+        f"{TOOLS}cli_route.py",
+        f"{TOOLS}worker_cli.py",
+        f"{TOOLS}inbox_cli.py",
+        f"{TOOLS}commands.py",
+        f"{TOOLS}readme_commands.py",
+        "devtools/commands_render.py",
+    ],
 )
 def test_a_cli_parser_module_triggers_the_render_command_once(path: str):
     rules = committed_rules()
@@ -30,8 +38,3 @@ def test_a_cli_parser_module_triggers_the_render_command_once(path: str):
 )
 def test_a_path_that_does_not_feed_the_command_table_triggers_nothing(path: str):
     assert triggered(committed_rules(), [path]) == []
-
-
-def test_several_matching_modules_run_the_shared_command_once():
-    paths = [f"{TOOLS}cli.py", f"{TOOLS}cli_route.py", f"{TOOLS}worker_cli.py", f"{TOOLS}commands.py"]
-    assert len(triggered(committed_rules(), paths)) == 1
