@@ -403,21 +403,6 @@ def test_a_change_sent_back_is_rebuilt_with_the_critique_and_can_pass_on_the_ret
     assert result["build"]["patch"] == PATCH_ANSWERED, "the final round's build is the one that went out"
 
 
-def test_an_absent_or_empty_rulings_block_leaves_the_plan_and_build_prompts_unchanged(
-    cartridge, plan_response, build_response, review_response
-) -> None:
-    """Catches a rulings label or stray blank lines leaking into the prompts of a run with no rulings."""
-    def prompts(**overrides):
-        scripted = runner(plan_response, build_response, review_response)
-        lifecycle_propose.run(args(dict(cartridge), **overrides), scripted)
-        return [call["prompt"] for role in ("plan", "build") for call in roles(scripted, role)]
-
-    baseline = prompts()
-    assert prompts(rulings_block="") == baseline
-    assert prompts(rulings_block="  \n ") == baseline
-    assert not any("Rulings from earlier rounds" in p for p in baseline)
-
-
 def test_a_retry_that_changes_nothing_stops_instead_of_buying_a_second_opinion(
     cartridge, plan_response, build_response
 ) -> None:

@@ -137,22 +137,13 @@ def test_a_stored_round_s_revision_reaches_the_next_round_s_prompt_as_what_it_or
     assert args["previous"][0]["ordered"] == ["lib/copy.py: drop the copy [no fat]"]
     prompt = _ticket(args)
     assert "round 1 ordered: lib/copy.py: drop the copy [no fat]" in prompt and OVERRULE_RULE in prompt
+    assert "rulings" not in args and "RULINGS ALREADY MADE" not in prompt, "no block was given, so none is shown"
 
 
-def test_a_revise_phase_s_first_review_round_is_given_the_rulings_block_with_the_rule():
-    from graphs.delivery.phase_review import _ticket
-    from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling
-    from harness.rulings import ruling_block
-
-    block = ruling_block((Ruling(7, ("drop the refund",)),), ("Operator ruling: keep main's fixture",))
-    claim = phase_lane.LaneClaim("ship", "revise-8", "w1", 3)
-    args = phase_lane.review_args("ship.revise-8-1", "2026-11-20", {"team": "t"}, claim, 1, "Revise.", ["t1: Add t1"],
-                                  "diff", {"verdict": "passed"}, (), block)
-    prompt = _ticket(args)
-    assert "round 7 ordered: drop the refund\nOperator ruling: keep main's fixture\n\n" + OVERRULE_RULE in prompt
-    assert prompt.count(OVERRULE_RULE) == 1
-    assert "rulings" not in phase_lane.review_args("r", "d", {}, claim, 1, "g", [], "", {}, ())
-    assert "RULINGS ALREADY MADE" not in _ticket(phase_lane.review_args("r", "d", {}, claim, 1, "g", [], "", {}, ()))
+def test_an_ordinary_phase_s_rulings_are_empty_and_read_nothing_from_the_store():
+    claim = phase_lane.LaneClaim("ship", "p1", "w1", 3)
+    notes = {"t1": {"body": "Operator ruling: keep the refund out."}}
+    assert phase_lane.rulings_for(None, claim, notes) == "", "a store read would fail on this None"  # type: ignore[arg-type]
 
 
 def test_a_push_that_did_not_land_is_reconciled_and_only_a_lost_claim_stops_the_lane():

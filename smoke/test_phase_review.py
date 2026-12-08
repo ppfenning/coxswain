@@ -373,12 +373,12 @@ def test_a_revise_phase_s_review_and_the_initiative_review_are_given_the_operato
     ordered = f"round 7 ordered: {'; '.join(ORDERED)}"
 
     prompt = _review_prompt(sandbox, repo, tmp_path / "a", "ship", "revise-1", "build", 1, {"t1": task})
-    assert ordered in prompt and RULING in prompt and prior_rulings.OVERRULE_RULE in prompt
+    assert f"initiative {ordered}" in prompt and RULING in prompt and prior_rulings.OVERRULE_RULE in prompt
 
     whole = _review_prompt(sandbox, repo, tmp_path / "b", "whole", initiative_review.QUEUE_PHASE,
                            initiative_review.KIND, 8, {"t1": {**task, "kind": "task", "phase": "p1"}})
     assert RULING in whole and prior_rulings.OVERRULE_RULE in whole
-    assert whole.count(ordered) == 1, "the initiative's own rounds arrive as `previous` only"
+    assert whole.count(ordered) == 1 and "initiative round" not in whole, "its own rounds arrive as `previous` only"
 
 
 def _args(claim, block):
@@ -393,11 +393,22 @@ def test_a_revise_lane_s_review_args_carry_the_stored_initiative_round_and_the_r
     held = {str(t["id"]): t for t in phase_lane.initiative_tasks(items)}
     claim = phase_lane.LaneClaim("ship", "revise-1", "w1", 1)
     args = _args(claim, phase_lane.rulings_for(conn, claim, held))
-    assert f"round 1 ordered: {EDIT}" in args["rulings"]
+    assert f"initiative round 1 ordered: {EDIT}" in args["rulings"]
     assert {RULING, P1_RULING} <= set(args["rulings"].splitlines()) and "scope" not in args
     p1 = phase_lane.LaneClaim("ship", "p1", "w1", 1)  # an ordinary phase reads nothing
     p1_held = {str(t["id"]): t for t in phase_lane.phase_tasks(items, "p1")}
     assert phase_lane.rulings_for(conn, p1, p1_held) == "" and "rulings" not in _args(p1, "")
+
+
+def test_what_the_initiative_review_ordered_before_the_chair_reopened_it_still_reaches_a_revise_phase_s_review(stored):
+    """The chair reopens the initiative review's row after a hold or a quarantine. `review_loop.episode` would drop
+    round 1 from the block after that; a ruling an operator held the initiative over must stay standing."""
+    conn, items = stored
+    put_round(conn, round_row(initiative="ship", phase="", round_=2, verdict=review_loop.REOPENED, reason="operator hold",
+                              worker="chair", decided_at=AT))
+    held = {str(t["id"]): t for t in phase_lane.initiative_tasks(items)}
+    claim = phase_lane.LaneClaim("ship", "revise-1", "w1", 1)
+    assert f"initiative round 1 ordered: {EDIT}" in phase_lane.rulings_for(conn, claim, held).splitlines()
 
 
 def test_the_initiative_review_s_args_carry_the_stored_operator_rulings_and_no_round_line(stored):

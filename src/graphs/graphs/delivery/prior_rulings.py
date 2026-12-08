@@ -22,9 +22,9 @@ class Ruling(NamedTuple):
     edits: tuple[str, ...]
 
 
-def ruling_lines(rulings: Sequence[Ruling]) -> list[str]:
-    """One line per earlier round that ordered edits: `round 2 ordered: a; b`."""
-    return [f"round {r.attempt} ordered: {'; '.join(r.edits)}" for r in rulings if r.edits]
+def ruling_lines(rulings: Sequence[Ruling], *, label: str = "") -> list[str]:
+    """One line per earlier round that ordered edits: `round 2 ordered: a; b`, `label` in front of each."""
+    return [f"{label}round {r.attempt} ordered: {'; '.join(r.edits)}" for r in rulings if r.edits]
 
 
 def prior_rulings_block(rulings: Sequence[Ruling]) -> str:

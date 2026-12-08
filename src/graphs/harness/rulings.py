@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling, ruling_lines
 from harness.review_loop import ordered_of
 
-# The names `initiative_review.revision_phase` (`revise-<round>`) and `fix_phase` (`fix-<round>`) give.
+# The ids `initiative_review.revision_phase` and `fix_phase` give; test_rulings.py checks they still match.
 REVISION_PREFIXES = ("revise-", "fix-")
 
 
@@ -27,9 +27,9 @@ def operator_rulings(notes: str) -> list[str]:
 
 
 def ruling_block(rulings: Sequence[Ruling], operator: Sequence[str]) -> str:
-    """The earlier rounds' ordered edits and the operator's rulings, then the rule. Empty when there is neither, so a
-    prompt is left as it was."""
-    lines = [*ruling_lines(rulings), *operator]
+    """The initiative rounds' ordered edits and the operator's rulings, then the rule. Empty when there is neither, so
+    a prompt is left as it was. The `initiative ` label keeps the lines apart from the phase's own `round 2 ordered:`."""
+    lines = [*ruling_lines(rulings, label="initiative "), *operator]
     if not lines:
         return ""
     return "\n".join(["RULINGS ALREADY MADE, which this review must keep:", *lines, "", OVERRULE_RULE])
