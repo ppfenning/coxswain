@@ -19,11 +19,6 @@ RETRIES = 3
 BACKOFF_BASE_SECONDS = 0.2
 
 
-def is_ref_lock_failure(out: str) -> bool:
-    """True when git's output says another fetch held or raced it for a ref, the one failure a retry can cure."""
-    return is_ref_lock_text(out)
-
-
 def backoff_seconds(retry: int) -> float:
     """The wait before retry number `retry` (1 is the first): 0.2, 0.4, 0.8 seconds, doubling."""
     return BACKOFF_BASE_SECONDS * 2 ** (max(retry, 1) - 1)
@@ -31,7 +26,7 @@ def backoff_seconds(retry: int) -> float:
 
 def next_wait(code: int, out: str, retry: int) -> float | None:
     """Seconds to wait before retry number `retry` after a fetch that gave `code` and `out`; None when it is not to be retried."""
-    return backoff_seconds(retry) if code != 0 and is_ref_lock_failure(out) and retry <= RETRIES else None
+    return backoff_seconds(retry) if code != 0 and is_ref_lock_text(out) and retry <= RETRIES else None
 
 
 def git_dir_of(repo: str, run: Run) -> Path | None:

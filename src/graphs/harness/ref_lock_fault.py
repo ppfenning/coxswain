@@ -5,7 +5,7 @@ from __future__ import annotations
 
 
 def is_ref_lock_text(output: str) -> bool:
-    """True when git's output says a ref was locked or raced: `cannot lock ref`, or git 2.53's `fetching ref ... failed: reference already exists`."""
+    """git's ref-race wordings, lowercase match."""
     text = output.lower()
     return "cannot lock ref" in text or ("fetching ref" in text and "failed: reference already exists" in text)
 

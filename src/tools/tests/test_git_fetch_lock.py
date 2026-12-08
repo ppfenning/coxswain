@@ -45,14 +45,6 @@ def clone_with_origin(tmp_path: Path) -> Path:
     return clone
 
 
-def test_ref_lock_text_is_told_from_other_failures() -> None:
-    assert git_fetch_lock.is_ref_lock_failure(REF_LOCK)
-    assert git_fetch_lock.is_ref_lock_failure("fatal: Cannot lock ref 'x'")
-    assert not git_fetch_lock.is_ref_lock_failure("fatal: could not read from remote repository")
-    assert not git_fetch_lock.is_ref_lock_failure("")
-    assert not git_fetch_lock.is_ref_lock_failure("From origin\n * branch main -> FETCH_HEAD")
-
-
 def test_backoff_grows_by_literal_steps() -> None:
     assert [git_fetch_lock.backoff_seconds(n) for n in (1, 2, 3)] == [0.2, 0.4, 0.8]
 
@@ -106,7 +98,7 @@ def test_a_persistent_ref_lock_is_retried_with_backoff_then_returned(tmp_path: P
     sleeps: list[float] = []
     code, out = git_fetch_lock.fetch_origin(str(clone), base_branch.run_git, sleep=sleeps.append)
     assert code != 0, out
-    assert git_fetch_lock.is_ref_lock_failure(out), out
+    assert ref_lock_fault.is_ref_lock_text(out), out
     assert sleeps == [0.2, 0.4, 0.8]
 
 

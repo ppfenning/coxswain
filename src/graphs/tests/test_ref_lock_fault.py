@@ -14,6 +14,8 @@ def test_git_2_53_reports_the_same_race_as_a_ref_that_already_exists():
     assert ref_lock_fault.is_ref_lock_text("error: fetching ref refs/remotes/origin/main failed: reference already exists\n") is True
     assert ref_lock_fault.is_ref_lock_text("fatal: reference already exists\n") is False
     assert ref_lock_fault.is_ref_lock_text("fatal: could not read from remote repository\n") is False
+    assert ref_lock_fault.is_ref_lock_text("fatal: Cannot lock ref 'x'") is True
+    assert ref_lock_fault.is_ref_lock_text("") is False
 
 
 def test_an_unrelated_launch_failure_is_not_a_ref_lock_fault():
