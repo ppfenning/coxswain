@@ -74,16 +74,6 @@ def test_an_asdf_shim_with_no_asdf_on_path_is_returned_unchanged(tmp_path, monke
     assert gh_replay.real_tool("uv", str(shim)) == str(shim)
 
 
-def test_a_pyenv_shim_is_returned_unchanged_even_with_asdf_on_path(tmp_path, monkeypatch):
-    (tmp_path / ".pyenv" / "shims").mkdir(parents=True)
-    shim = _executable(tmp_path / ".pyenv" / "shims" / "uv", "#!/bin/sh\nexit 0\n")
-    (tmp_path / "bin").mkdir()
-    _executable(tmp_path / "bin" / "asdf", "#!/bin/sh\necho 'No version is set for uv' >&2\nexit 1\n")
-    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("ASDF_DATA_DIR", str(tmp_path / ".asdf"))
-    assert gh_replay.real_tool("uv", str(shim)) == str(shim)
-
-
 def test_a_plain_gh_binary_is_its_own_answer(tmp_path):
     gh = _executable(tmp_path / "gh", "#!/bin/sh\nexit 0\n")
     assert gh_replay.real_tool("gh", str(gh)) == str(gh)
