@@ -9,12 +9,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
-from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling
-from harness import initiative_review
+from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling, ruling_lines
 from harness.review_loop import ordered_of
 
-# What `initiative_review.revision_phase` and `fix_phase` name their phases with, read from them rather than restated.
-REVISION_PREFIXES = tuple(name(0).removesuffix("0") for name in (initiative_review.revision_phase, initiative_review.fix_phase))
+# The ids `initiative_review.revision_phase` and `fix_phase` give; test_rulings.py checks they still match.
+REVISION_PREFIXES = ("revise-", "fix-")
 
 
 def is_revision_phase(phase_id: str) -> bool:
@@ -27,16 +26,10 @@ def operator_rulings(notes: str) -> list[str]:
     return [line for line in lines if line.startswith("Operator") and "ruling" in line]
 
 
-def initiative_ruling_lines(rulings: Sequence[Ruling]) -> list[str]:
-    """One line per initiative review round that ordered edits: `initiative round 2 ordered: a; b`. The label keeps
-    them apart from the phase's own `round 2 ordered:` lines, so an overrule that names a round names one of them."""
-    return [f"initiative round {r.attempt} ordered: {'; '.join(r.edits)}" for r in rulings if r.edits]
-
-
 def ruling_block(rulings: Sequence[Ruling], operator: Sequence[str]) -> str:
     """The initiative rounds' ordered edits and the operator's rulings, then the rule. Empty when there is neither, so
-    a prompt is left as it was."""
-    lines = [*initiative_ruling_lines(rulings), *operator]
+    a prompt is left as it was. The `initiative ` label keeps the lines apart from the phase's own `round 2 ordered:`."""
+    lines = [*ruling_lines(rulings, label="initiative "), *operator]
     if not lines:
         return ""
     return "\n".join(["RULINGS ALREADY MADE, which this review must keep:", *lines, "", OVERRULE_RULE])

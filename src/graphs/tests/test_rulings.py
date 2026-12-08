@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling
+from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling, ruling_lines
+from harness import initiative_review
 from harness.rulings import is_revision_phase, operator_rulings, review_rulings, ruling_block, task_rulings
 
 ROUNDS = [
@@ -15,6 +16,16 @@ NOTES = "Built the cache.\nOperator ruling: keep the shim removed.\nOperator sai
 
 def test_a_revision_phase_is_one_whose_id_starts_revise_or_fix() -> None:
     assert [is_revision_phase(p) for p in ("revise-1", "fix-2", "p1-core", "", "revised")] == [True, True, False, False, False]
+
+
+def test_the_phase_ids_the_initiative_review_names_are_revision_phases() -> None:
+    assert is_revision_phase(initiative_review.revision_phase(1)) and is_revision_phase(initiative_review.fix_phase(1))
+
+
+def test_a_label_prefixes_each_ruling_line_and_none_leaves_them_as_they_were() -> None:
+    held = [Ruling(2, ("a", "b")), Ruling(3, ())]
+    assert ruling_lines(held) == ["round 2 ordered: a; b"]
+    assert ruling_lines(held, label="initiative ") == ["initiative round 2 ordered: a; b"]
 
 
 def test_only_note_lines_that_begin_operator_and_contain_ruling_are_rulings() -> None:
