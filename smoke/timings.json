@@ -67,6 +67,7 @@
 "smoke/test_route_write_commands.py": 5.3,
 "smoke/test_runs_clean_scope.py": 7.9,
 "smoke/test_runs_write_commands.py": 8.1,
+"smoke/test_sandbox.py": 5.0,
 "smoke/test_session_databases.py": 12.9,
 "smoke/test_setup_install_modes.py": 5.0,
 "smoke/test_setup_migrate_plan.py": 5.0,

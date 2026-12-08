@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import itertools
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -1060,3 +1061,37 @@ def forge_users(fixtures_by_test: Mapping[str, Iterable[str]], marked: Iterable[
     would start the sandbox forge in a run that deselects the forge tests."""
     skip = set(marked)
     return sorted(node for node, names in fixtures_by_test.items() if node not in skip and fixture in set(names))
+
+
+def _ps_rows(lines: Sequence[str]) -> list[tuple[int, int, list[str]]]:
+    """(pid, ppid, command words) of each `pid ppid stat command` line; a line of another shape is dropped."""
+    rows = [line.split() for line in lines]
+    return [(int(row[0]), int(row[1]), row[3:]) for row in rows if len(row) >= 4 and row[0].isdigit() and row[1].isdigit()]
+
+
+def leaked_worker_pids(lines: Sequence[str], root: str) -> list[int]:
+    """Pids in `ps -wwo pid=,ppid=,stat=,command= -e` lines whose command is a `worker run` with an executable path
+    under `root`. The state column is not read, so a stopped worker (`Ts`) counts."""
+    under = re.compile(re.escape(root.rstrip("/") + "/"))
+    return [pid for pid, _, words in _ps_rows(lines) if _runs_worker_matching(words, under)]
+
+
+def orphan_worker_pids(lines: Sequence[str], temp_root: str, user: str, lane_prefix: str, scratch: str) -> list[int]:
+    """Pids of the `worker run` rows no live pytest owns, whose executable sits under a pytest root of `user` below
+    `temp_root`: a hand run's `<temp_root>/pytest-of-<user>/pytest-N/`, or any lane's
+    `<temp_root>/<lane_prefix><digest>/<scratch>/<digest>/pytest-of-<user>/pytest-N/`, whatever run or task left it.
+    Owned means the parent row is a Python process, the pytest that started it; an orphan's parent is pid 1 (launchd,
+    init) or a subreaper, and a live run in a parallel lane always has its pytest parent, so it is never returned."""
+    under = re.compile(
+        rf"{re.escape(temp_root.rstrip('/'))}/(?:{re.escape(lane_prefix)}[0-9a-f]+/{re.escape(scratch)}/[0-9a-f]+/)?"
+        rf"pytest-of-{re.escape(user)}/pytest-\d+/"
+    )
+    rows = _ps_rows(lines)
+    pythons = {pid for pid, _, words in rows if words and words[0].rsplit("/", 1)[-1].lower().startswith("python")}
+    return [pid for pid, ppid, words in rows if ppid not in pythons and _runs_worker_matching(words, under)]
+
+
+def _runs_worker_matching(words: Sequence[str], pattern: re.Pattern[str]) -> bool:
+    """True when `words` hold `worker run` and a word before it, the interpreter or script, starts with a `pattern` match."""
+    at = next((i for i, pair in enumerate(itertools.pairwise(words)) if pair == ("worker", "run")), None)
+    return at is not None and any(pattern.match(word) for word in words[:at])

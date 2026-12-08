@@ -19,7 +19,6 @@ import json
 import os
 import re
 import signal
-import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -112,13 +111,14 @@ def _commits(sandbox, origin: Path) -> list[dict[str, str]]:
 
 
 class Worker:
-    """A `cox worker` process with a log file of its own, in the environment that carries its scoped store role."""
+    """A `cox worker` process with a log file of its own, in the environment that carries its scoped store role.
+    Started through `sandbox.spawn`, so the `sandbox` fixture stops its group on every exit path."""
 
     def __init__(self, sandbox, env: dict[str, str], *args: str) -> None:
         self.log = sandbox.home / f"worker-{len(list(sandbox.home.glob('worker-*.log')))}.log"
         with open(self.log, "w", encoding="utf-8") as out:
-            self.proc = subprocess.Popen([str(sandbox.install.cox), "worker", *args], env=env, cwd=sandbox.workspace,
-                                         text=True, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+            self.proc = sandbox.spawn([str(sandbox.install.cox), "worker", *args], env=env, cwd=sandbox.workspace,
+                                      stdout=out).proc
 
     def said(self) -> str:
         return self.log.read_text(encoding="utf-8")
@@ -129,6 +129,7 @@ class Worker:
 
     def kill(self) -> None:
         if self.proc.poll() is None:
+            os.killpg(self.proc.pid, signal.SIGCONT)  # wake a stopped (`T`) group first, as the claims `Worker` does
             os.killpg(self.proc.pid, signal.SIGKILL)
             self.proc.wait(timeout=30)
 

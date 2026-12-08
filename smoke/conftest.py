@@ -9,15 +9,19 @@ Run it from the repository root: `pytest -q -rs smoke`.
 
 from __future__ import annotations
 
+import contextlib
+import getpass
 import hashlib
 import json
 import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 import urllib.error
@@ -27,6 +31,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 from urllib.parse import quote
 
 import pytest
@@ -369,6 +374,38 @@ def store_url(postgres: str, session_databases: SessionDatabases, store_template
         session_databases.drop(name)
 
 
+# --- spawned children ----------------------------------------------------------------------------------------------
+
+# Seconds a spawned group gets between SIGTERM and SIGKILL, and for the final wait on its leader.
+STOP_GRACE_S = 5.0
+
+
+class Spawned:
+    """A child started in a session of its own, so its pid is its process group's id and `stop` reaches every
+    descendant that stayed in the group. `Sandbox.spawn` starts one and the `sandbox` fixture stops it."""
+
+    def __init__(self, proc: subprocess.Popen[str]) -> None:
+        self.proc = proc
+        self.pgid = os.getpgid(proc.pid)  # taken at once: a reaped leader has no group to ask about
+
+    def stop(self) -> None:
+        """SIGCONT (a stopped group, state `T`, holds SIGTERM pending), SIGTERM, a bounded wait, then SIGKILL to the
+        group. Safe to call twice and on a group that is already gone."""
+        self._signal(signal.SIGCONT)
+        self._signal(signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.proc.wait(timeout=STOP_GRACE_S)
+        self._signal(signal.SIGKILL)  # always: the leader may be gone while a child ignored SIGTERM
+        self.proc.wait(timeout=STOP_GRACE_S)
+        for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            if pipe is not None:
+                pipe.close()
+
+    def _signal(self, sig: signal.Signals) -> None:
+        with contextlib.suppress(ProcessLookupError):  # the group is already gone
+            os.killpg(self.pgid, sig)
+
+
 # --- the sandbox ---------------------------------------------------------------------------------------------------
 
 
@@ -381,6 +418,25 @@ class Sandbox:
     env: dict[str, str]
     install: Install
     store_url: str
+    # shared by every `replace` of this sandbox, so the fixture's teardown reaches what any copy started
+    children: list[Spawned] = field(default_factory=list, compare=False, repr=False)
+
+    def spawn(self, argv: Sequence[str], *, env: dict[str, str] | None = None, cwd: Path | None = None,
+              stdout: IO[str] | int = subprocess.PIPE) -> Spawned:
+        """Start a long-lived child in a session of its own, output to `stdout` (default a text pipe), and keep it:
+        the `sandbox` fixture's teardown stops it, which pytest runs after a failed assertion or a timeout too."""
+        proc = subprocess.Popen(
+            list(argv), env=env or self.env, cwd=cwd or self.home, stdin=subprocess.DEVNULL, stdout=stdout,
+            stderr=subprocess.STDOUT, text=True, start_new_session=True,
+        )
+        child = Spawned(proc)
+        self.children.append(child)
+        return child
+
+    def stop_children(self) -> None:
+        """Stop every child `spawn` started, the `sandbox` fixture's teardown."""
+        while self.children:
+            self.children.pop().stop()
 
     def cox(self, *args: str, cwd: Path | None = None, timeout: float = 120) -> subprocess.CompletedProcess[str]:
         """Run the installed `cox` the way a person would, from `cwd` (default the sandbox home)."""
@@ -432,7 +488,7 @@ def register_worker(
 
 
 @pytest.fixture
-def sandbox(tmp_path: Path, install: Install, store_url: str) -> Sandbox:
+def sandbox(tmp_path: Path, install: Install, store_url: str) -> Iterator[Sandbox]:
     home, workspace = tmp_path / "home", tmp_path / "workspace"
     config = home / ".config" / "agent-tools"
     config.mkdir(parents=True)
@@ -451,7 +507,11 @@ def sandbox(tmp_path: Path, install: Install, store_url: str) -> Sandbox:
     # git's own folder too, for a host whose git is not under SYSTEM_PATH (a Homebrew prefix, say)
     bins = list(dict.fromkeys([str(install.bin), str(Path(git).parent)]))
     env = plan.sandbox_env(os.environ, home=str(home), bin_dirs=bins, system_path=SYSTEM_PATH)
-    return Sandbox(home=home, workspace=workspace, env=env, install=install, store_url=store_url)
+    sandbox = Sandbox(home=home, workspace=workspace, env=env, install=install, store_url=store_url)
+    try:
+        yield sandbox
+    finally:
+        sandbox.stop_children()
 
 
 @dataclass(frozen=True)
@@ -593,6 +653,81 @@ SELECTED = pytest.StashKey[tuple[pytest.Item, ...]]()
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", f"{plan.FORGE_MARK}: needs the sandbox forge, a Forgejo container (docs/smoke.md)")
+
+
+def _process_table() -> list[str]:
+    """The edge: `pid ppid stat command` lines for every process, or none when `ps` cannot be read. `-ww` stops BSD `ps`
+    on macOS cutting the command at the terminal width, which would hide `worker run` behind a long install path. The
+    session-start reaper and the session-end guard share this one read and line format."""
+    try:
+        done = subprocess.run(["ps", "-wwo", "pid=,ppid=,stat=,command=", "-e"], capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return done.stdout.splitlines() if done.returncode == 0 else []
+
+
+def _session_basetemp(config: pytest.Config) -> Path:
+    # pytest has no public handle on the session's basetemp; read the private name bare so a rename raises, not skips
+    return config._tmp_path_factory.getbasetemp()
+
+
+def lane_layout() -> tuple[str, str]:
+    """(run folder prefix, scratch folder) of a lane's TMPDIR, `<temp_root>/lane-<digest>/pytest-tmp/<digest>`, read off
+    harness.lane_pytest_tmp rather than spelled again. Imported here, after `use_this_tree`, so it is this tree's."""
+    from harness.lane_pytest_tmp import DIGEST_CHARS, lane_scratch_dir, run_scratch_root
+
+    return run_scratch_root(Path("/"), Path("/")).name[:-DIGEST_CHARS], lane_scratch_dir(Path("/"), "", "").parent.name
+
+
+def lane_temp_root(tmp: Path) -> Path:
+    """The shared temp root every lane's scratch sits under: `tmp` itself for a hand run, or the folder above
+    `lane-<digest>/pytest-tmp/<digest>` (`lane_layout`) when `tmp` is a lane's TMPDIR."""
+    prefix, scratch = lane_layout()
+    if tmp.parent.name == scratch and tmp.parent.parent.name.startswith(prefix):
+        return tmp.parents[2]
+    return tmp
+
+
+def reap_orphan_workers(temp_root: Path, user: str) -> list[int]:
+    """SIGCONT and SIGTERM, a bounded wait, then SIGKILL, to each `cox worker run` no live pytest owns under any of
+    `user`'s pytest roots below `temp_root` (`plan.orphan_worker_pids`); returns their pids. Another user's process is
+    left alone: its path is not `pytest-of-<user>`, and the kill would be refused anyway."""
+    def orphans() -> list[int]:
+        return plan.orphan_worker_pids(_process_table(), str(temp_root), user, *lane_layout())
+
+    reaped = orphans()
+    left = reaped
+    for sigs in ((signal.SIGCONT, signal.SIGTERM), (signal.SIGKILL,)):  # a stopped process holds SIGTERM pending
+        for pid in left:
+            for sig in sigs:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(pid, sig)
+        end = time.monotonic() + STOP_GRACE_S
+        while (left := sorted(set(left) & set(orphans()))) and time.monotonic() < end:
+            time.sleep(0.2)
+    return reaped
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Kill the `cox worker run` orphans earlier runs left under any lane's pytest root on this machine, such as a run
+    whose process group `.agent-checks` SIGKILLed at its timeout, when no finaliser ran. Each lane run, phase and task
+    has a root of its own, so the session's own root would almost never hold them. Only the xdist controller reaps."""
+    if hasattr(session.config, "workerinput"):
+        return
+    root = lane_temp_root(Path(tempfile.gettempdir()).resolve())  # resolved, as pytest resolves its own temp root
+    reaped = reap_orphan_workers(root, getpass.getuser())  # pytest names `pytest-of-<user>` from getpass too
+    if reaped:
+        sys.stderr.write(f"\nsmoke reaped orphaned cox workers under {root}: {', '.join(f'pid {pid}' for pid in reaped)}\n")
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """A `cox worker run` of this session's installs still alive at the end is a leak: fail the run and name each pid."""
+    root = _session_basetemp(session.config)
+    leaked = plan.leaked_worker_pids(_process_table(), str(root))
+    if leaked:
+        pids = ", ".join(f"pid {pid}" for pid in leaked)
+        sys.stderr.write(f"\nsmoke left a cox worker running under {root}: {pids}\n")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.hookimpl(trylast=True)  # after `-m` has deselected
