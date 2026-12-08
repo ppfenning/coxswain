@@ -10,9 +10,13 @@ the checks and the store are real.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from smoke.test_harness_launch import INITIATIVE, _launched, _scripted_epic
+from smoke import plan
+from smoke.conftest import TEAM
+from smoke.test_harness_launch import INITIATIVE, _launched
 
 pytest.importorskip("psycopg")
 
@@ -38,6 +42,31 @@ def _epic(launchable, repo, landed_path: str, landed_text: str, *, tasks: tuple[
     _scripted_epic(launchable, gate, tasks)
 
 
+def _scripted_epic(launchable, check_cmd: str, tasks: tuple[str, ...]) -> None:
+    """Initiative `ship`, one task per phase p1, p2, ... each needing the one before, built by scripted answers.
+
+    The cartridge's checks become the lane probe plus `check_cmd`, run as the check named `main-moves`."""
+    sandbox = launchable.sandbox
+    cartridge_path = launchable.cartridges / TEAM / "cartridge.yaml"
+    cartridge = json.loads(cartridge_path.read_text(encoding="utf-8"))
+    cartridge["landing_areas"]["checks"] = [{"name": "lane-probe", "cmd": f"command -v {plan.LANE_PROBE}"},
+                                            {"name": "main-moves", "cmd": check_cmd}]
+    cartridge_path.write_text(json.dumps(cartridge, indent=2) + "\n", encoding="utf-8")
+    sandbox.write(f"work/{INITIATIVE}/initiative.md",
+                  plan.work_item_text({"id": INITIATIVE, "title": "Ship", "repo": "~/src/app"}, "Ship the notes."))
+    for n, (earlier, task) in enumerate(zip(("", *tasks), tasks, strict=False), start=1):
+        fields = {"id": task, "title": f"Add note {task}", "state": "ready", "phase": f"p{n}", "repo": "app",
+                  **({"needs": f"[{earlier}]"} if earlier else {})}
+        sandbox.write(f"work/{INITIATIVE}/p{n}/{task}.md", plan.work_item_text(fields, f"Add notes/{task}.txt."))
+    imported = sandbox.cox("route", "import")
+    assert imported.returncode == 0, imported.stdout + imported.stderr
+    answers = plan.scripted_epic_responses(plan.new_file_patch("notes/t1.txt", "ok"), ["notes/t1.txt"])
+    for task in tasks:
+        patch = plan.new_file_patch(f"notes/{task}.txt", "ok")
+        answers[f"build@{task}"] = {"patch": patch, "summary": "built", "files_touched": [f"notes/{task}.txt"], "commands_run": []}
+    launchable.scripted(answers)
+
+
 def test_a_retry_after_origin_main_gained_a_file_builds_on_a_phase_branch_that_holds_it(launchable, repo):
     _epic(launchable, repo, "moved.md", "moved", failing="t1", tasks=("t1",))
 
@@ -56,7 +85,7 @@ def test_a_retry_whose_parent_gain_collides_with_the_phase_branch_is_held_not_re
 
     assert (launchable.sandbox.home / "main-moved").exists(), log[-3000:]
     assert "merging main into it conflicts in notes/t1.txt" in log, log[-3000:]
-    assert "2 phase(s) complete" not in log and "1 task(s) quarantined" in log, log[-3000:]
+    assert "2 phase(s) complete" not in log and "0 task(s) quarantined" in log, log[-3000:]
     assert launchable.sandbox.git(repo.path, "show", f"epic/{INITIATIVE}/p1:notes/t1.txt") == "ok"
 
 

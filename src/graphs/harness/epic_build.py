@@ -759,11 +759,16 @@ def refix_task(
         # conflicts again, finds that same task open and holds it on itself, and it is never retried.
         with ctx.items_lock:
             rows = [cast(EpicItem, {**as_mapping(row), "id": ident}) for ident, row in by_id.items()]
-        forward = None if phase == INTEGRATE_PHASE else take_parent_forward_at_claim(ctx, rows)
+        # A fetch that fails here does not hold: the old retry never needed the network, so it builds on the old base.
+        forward = None if phase == INTEGRATE_PHASE else take_parent_forward_at_claim(ctx, rows, fetch_required=False)
         merge = None if forward else refresh_for_retry(ctx, phase, locked_merges(ctx, by_id.values(), phase))
-        # A held re-entry names the first reason given and spends no attempt.
+        # A conflict holds the task unbuilt and unquarantined, as a claim holds its phase: it stays ready for the next run.
         if held := forward or merge:
             build["evidence"].append({"check": "fix loop re-entry", "output": f"held, not re-entered: {held}"})
+            build["held"] = held
+            _release_task(ctx, phase, task)
+            drop_lane(ctx, phase, task)
+            git_in("-C", str(ctx.repo), "branch", "-D", ctx.scratch_branch(task))
             break
         failed = {
             "run": ctx.run_id,

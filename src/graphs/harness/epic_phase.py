@@ -1029,6 +1029,7 @@ def run_phase_tasks(
 
     surviving: list[str] = []
     escalated: set[str] = set()
+    held_tasks: set[str] = set()
 
     for result in sorted(results, key=lambda r: str(r.get("ticket"))):
         task = str(result.get("ticket"))
@@ -1091,6 +1092,11 @@ def run_phase_tasks(
 
         build = build_task(ctx, phase=phase, task=task, result=result, verify=verify_of(by_id, task))
         final, build = refix_task(ctx, by_id, phase=phase, task=task, result=result, build=build)
+        if held := build.get("held"):
+            # Held, not quarantined: the task stays ready and builds on the next run, once the integrate task has landed.
+            held_tasks.add(task)
+            print(f"  {task} held before its retry: {held}")
+            continue
         build["result"] = final
         built[task] = build
         if "checks" in build:
@@ -1205,7 +1211,7 @@ def run_phase_tasks(
         open_in_phase(
             fresh_items,
             phase,
-            {str(r.get("ticket")) for r in results} | {str(q["id"]) for q in quarantined} | {str(i["id"]) for i in earlier},
+            {str(r.get("ticket")) for r in results} - held_tasks | {str(q["id"]) for q in quarantined} | {str(i["id"]) for i in earlier},
             ctx.land_at,
         )
         if validated and results

@@ -437,11 +437,8 @@ def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
     return reason
 
 
-def take_parent_forward_at_claim(ctx: Ctx, items: list[EpicItem]) -> str | None:
-    """Edge. Fetch origin, then take the parent forward as `bring_forward` does; why the claimed phase waits, else None.
-
-    The run-start take-forward ran before this phase was claimed, and the parent may have moved since. A fetch that
-    fails holds the phase: the parent's tip is unknown, so a merge would be of a stale ref. No origin remote, no fetch."""
+def take_parent_forward_at_claim(ctx: Ctx, items: list[EpicItem], *, fetch_required: bool = True) -> str | None:
+    """Edge. Fetch origin, then take the parent forward; why the phase waits, else None. A failed fetch waits only if `fetch_required`."""
     if ctx.store is None or ctx.initiative_branch is None:
         return None
     remotes_ok, remotes = git_in("-C", str(ctx.repo), "remote")
@@ -450,7 +447,7 @@ def take_parent_forward_at_claim(ctx: Ctx, items: list[EpicItem]) -> str | None:
         if not fetched:
             reason = fetch_failure_reason(ctx.default_ref.removeprefix("origin/"), detail)
             print(f"  {reason}")
-            return reason
+            return reason if fetch_required else None
     # The run's phase graph was fixed at its start, so a rectify task filed now goes to the store and the work file for
     # the next run, and is not added to this run's items. Open ones already in the store still count, so no second is filed.
     from harness import store_queue  # not module level: see `mirror_read`

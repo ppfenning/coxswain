@@ -171,6 +171,7 @@ class BuildRecord(TypedDict, total=False):
     check_cpu_seconds: float
     verify: list[dict[str, object]]
     refix: list[str]
+    held: str
     result: dict[str, object]
     proposals: list[dict[str, object]]
     governance_hits: list[str]
