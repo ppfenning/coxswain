@@ -520,9 +520,9 @@ def shim_kind(resolved: str, asdf_dir: str) -> str | None:
 def uv_shim_row(found: str | None, resolved: str | None, asdf_dir: str) -> dict:
     """Whether `uv` on PATH is a version-manager shim (mise, asdf). Run under another HOME a shim tries to install uv
     and can fail on the network. Advisory: the warning never fails the doctor. `resolved` is the symlink-free path."""
-    if found is None:
+    if found is None or resolved is None:
         return {"check": UV_SHIM, "ok": True, "detail": "uv not on PATH"}
-    if shim_kind(found if resolved is None else resolved, asdf_dir) is None:
+    if shim_kind(resolved, asdf_dir) is None:
         return {"check": UV_SHIM, "ok": True, "detail": f"{found} is a real binary"}
     return _home_warn_row(
         UV_SHIM,
