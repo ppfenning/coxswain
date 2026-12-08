@@ -442,6 +442,22 @@ def test_a_push_refused_on_one_tick_is_pushed_and_filed_on_the_next(tmp_path: Pa
     assert "<<<<<<<" in (clone / "shared.txt").read_text()
 
 
+def test_a_send_back_after_a_builder_pushed_its_resolution_to_the_integrate_branch_is_a_quiet_no_op(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    origin = world.add_origin(tmp_path)
+    _conflicting_land(world)
+    builder = tmp_path / "builder"
+    subprocess.run(["git", "clone", "-q", "--branch", "epic/i/integrate", str(origin), str(builder)], check=True)
+    (builder / "shared.txt").write_text("one\nTWO from both\nthree\n")
+    run(builder, "commit", "-q", "-am", "integrate: the resolution")
+    run(builder, "push", "-q", "origin", "epic/i/integrate")
+    pushed = run(origin, "rev-parse", "refs/heads/epic/i/integrate")
+    world.notes.clear()
+    out = lander._send_back_initiative(world.ports, world.record("i"), "conflict", "conflicted in shared.txt", ["shared.txt"])
+    assert world.notes == [] and not any("origin refused" in line for line in out), (world.notes, out)
+    assert run(origin, "rev-parse", "refs/heads/epic/i/integrate") == pushed, "the builder's resolution on origin is untouched"
+
+
 def test_an_integrate_branch_that_already_holds_the_parent_still_files_the_task_for_the_known_conflicted_paths(world: World) -> None:
     world.start("i", [task("a", "p1")])
     world.build("i", "p1", "shared.txt", "one\nTWO from the initiative\nthree\n")

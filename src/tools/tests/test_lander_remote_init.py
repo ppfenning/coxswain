@@ -526,6 +526,14 @@ def test_a_push_is_done_once_origin_holds_the_local_tip() -> None:
     assert lander_base.origin_holds(None, None), "nothing here to push"
 
 
+def test_origin_is_ahead_only_when_it_holds_the_local_tip_and_more() -> None:
+    assert lander_base.origin_ahead("old", "new", True), "a builder pushed onto the branch"
+    assert not lander_base.origin_ahead("same", "same", True), "equal: the plain push is done"
+    assert not lander_base.origin_ahead("new", "old", False), "local is ahead: push it"
+    assert not lander_base.origin_ahead("a", "b", False), "diverged: the push reports the refusal"
+    assert not lander_base.origin_ahead("a", None, False), "origin has no such branch yet"
+
+
 def test_the_merge_push_goes_through_the_forge_and_a_forge_that_keeps_the_branch_local_is_followed_by_git(hosts: Hosts) -> None:
     """The forge's push first (Forgejo waits there for the server to show the branch); the local forge, which keeps
     an initiative branch local until it merges, is followed by a plain push, so failure 1 does not come back."""

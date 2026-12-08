@@ -170,10 +170,21 @@ def origin_holds(local_tip: str | None, origin_tip: str | None) -> bool:
     return local_tip is None or local_tip == origin_tip
 
 
+def origin_ahead(local_tip: str | None, origin_tip: str | None, local_is_ancestor: bool) -> bool:
+    """Pure. Whether origin already holds the local tip and more: a builder pushed onto the branch since, so a push
+    from this stale copy would be refused and has nothing to add."""
+    return local_tip is not None and origin_tip is not None and local_tip != origin_tip and local_is_ancestor
+
+
 def publish_initiative(ports: Ports, repo: Path, branch: str) -> str | None:
     """Edge. Push `branch` through the forge, then make sure origin holds its tip: a forge that keeps an initiative
     branch local until it merges (the local forge) is followed by a plain fast-forward push. None once origin holds
-    it (or there is no origin), else why not."""
+    it (or there is no origin), else why not. A branch origin already holds ahead of this copy is left alone."""
+    local_tip = lg.rev(repo, f"refs/heads/{branch}")
+    ref, _ = fetch_origin(repo, branch)
+    origin_tip = lg.rev(repo, ref) if ref else None
+    if origin_ahead(local_tip, origin_tip, bool(local_tip and ref and lg.is_ancestor(repo, local_tip, ref))):
+        return None
     pushed, why = ports.forge.push(repo, branch)
     if not pushed:
         return f"push of {branch} to origin failed: {why.splitlines()[0] if why else 'no detail from the forge'}"
