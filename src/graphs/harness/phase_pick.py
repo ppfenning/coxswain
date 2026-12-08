@@ -455,9 +455,27 @@ def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
     return f"its {last.get('kind') or 'step'} failed: {' '.join(said.split())[:400]}"
 
 
+def task_failures(rows: Sequence[Mapping[str, object]]) -> dict[str, str]:
+    """Pure. Each task's last failure line, from the phase's failed `build` step rows (`task_id`, `result_json`; oldest
+    first): the row's error, as `revision_failure` reads it. A task with no failed row, or none that says why, is left out."""
+    out: dict[str, str] = {}
+    for r in rows:
+        result = r.get("result_json")
+        said = next((str(result[k]) for k in _WHY_KEYS if isinstance(result, Mapping) and str(result.get(k) or "").strip()), "")
+        if said and r.get("task_id"):
+            out[str(r["task_id"])] = " ".join(said.split())[:400]
+    return out
+
+
+def _named(task: str, failures: Mapping[str, str]) -> str:
+    """`task`, then its failure line in brackets when `failures` holds one, without the line's own `<task>: ` prefix."""
+    line = failures.get(task, "").removeprefix(f"{task}: ")
+    return f"{task} ({line})" if line else task
+
+
 def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round: tuple[int, str] | None, attempts: int,
                  max_attempts: int = MAX_ATTEMPTS, *, smoke: SmokeSeen | None, reason: str = "",
-                 revision: str = "") -> Verdict:
+                 revision: str = "", failures: Mapping[str, str] | None = None) -> Verdict:
     """The ack or nack for a phase whose lane ended, from what the store holds for it: the phase's tasks (dropped ones
     left out), the tasks whose roll-up put a commit on the phase branch, its last review round and that round's
     `reason`, and the phase smoke the ended lane wrote, or None when it wrote none (`lane_smoke`).
@@ -473,6 +491,9 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     claim, so a loop that never finishes is bounded; nothing is parked, since the lane reviews its own phase. A last
     round of `revise` whose revision task did not roll up says why (`revision`, `revision_failure`'s), ahead of the
     smoke: the smoke that stood before that round says nothing of why the lane ended.
+
+    A task left out of `rolled_up` is named with its own failure line from `failures` (`task_failures`) when it has one:
+    `tasks not rolled up: t1 (patch_empty: the build passed with no files touched)`.
 
     No failed smoke is quarantined: the chair reopens a quarantined phase whose tasks are still ready, which would
     run the same smoke on the same tip without bound; `failed` stays finished, for the operator."""
@@ -498,7 +519,8 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     if tasks and not missing:
         why = smoke.reason if smoke is not None else "every task rolled up, but the lane ended before the phase smoke ran"
     else:
-        why = f"tasks not rolled up: {', '.join(missing)}" if tasks else "the phase has no tasks in the store"
+        why = f"tasks not rolled up: {', '.join(_named(t, failures or {}) for t in missing)}" if tasks \
+            else "the phase has no tasks in the store"
     if attempts >= max_attempts:
         return Verdict("quarantine", "failed", f"{attempts} attempt(s), the last: {why}")
     return Verdict("retry", "", why, backoff_s(attempts))

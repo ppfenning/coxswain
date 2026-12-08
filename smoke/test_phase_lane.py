@@ -595,3 +595,5 @@ def test_a_task_whose_build_passes_with_no_files_touched_leaves_a_failing_build_
     assert json.loads(stored)["error"] == EMPTY_LINE, stored
     assert "t1" not in {c["task"] for c in _commits(sandbox, repo.origin)}
     assert f"lane: t1 not rolled up: {EMPTY_LINE}" in _run_log(sandbox, run_id)
+    # The phase's own verdict reason, read from its queue row, quotes the same line: that is what the operator reads.
+    assert "t1 (patch_empty: the build passed with no files touched)" in _row(sandbox)["reason"], _row(sandbox)
