@@ -297,8 +297,8 @@ def test_a_hosted_run_stamps_the_lane_model_the_chairs_stub_carries_over_the_hos
 
 
 def test_a_claimed_row_of_an_all_dropped_phase_finishes_approved_with_the_all_dropped_reason(tmp_path, capsys):
-    from agent_tools import cli_route_launch, phase_all_dropped, worker_ports
-    from harness import store_phases
+    from agent_tools import cli_route_launch, worker_ports
+    from harness import phase_pick, store_phases
 
     change = {"op": "insert", "initiative": "ship", "phase": "revise-1", "kind": "build", "repo": "", "requires": [],
               "band": 1, "seq": 0}
@@ -310,5 +310,5 @@ def test_a_claimed_row_of_an_all_dropped_phase_finishes_approved_with_the_all_dr
         row = store.call(lambda c: store_phases.get_row(c, "ship", "revise-1"))
     finally:
         store.close()
-    assert (row["state"], row["outcome"], row["reason"]) == ("finished", "approved", phase_all_dropped.REASON)
+    assert (row["state"], row["outcome"], row["reason"]) == ("finished", "approved", phase_pick.ALL_DROPPED_REASON)
     assert "was dropped" in capsys.readouterr().out

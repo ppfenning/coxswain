@@ -58,7 +58,7 @@ from collections.abc import Collection, Mapping, Sequence
 from itertools import count
 from typing import cast
 
-from agent_tools import chair_initiative_review, phase_all_dropped
+from agent_tools import chair_initiative_review
 from agent_tools.chair_phase_quarantine import MARK_KEY
 from agent_tools.chair_types import Action, ActionKind, Facts, InitiativeFacts
 from agent_tools.lane_prereqs import DOCKER_CAPABILITY
@@ -306,14 +306,15 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
 
 def settles(stored: Sequence[Row], tasks: Sequence[Row]) -> list[dict[str, object]]:
     """The `settle` changes for each stored row of a phase whose every task was dropped, bar one already approved. A
-    phase with nothing to build is approved, as the worker's launch settles it (`phase_all_dropped.REASON`), so
+    phase with nothing to build is approved, as the worker's launch settles it (`phase_pick.ALL_DROPPED_REASON`), so
     nothing waits on it for ever. Which rows move is the store's conditional UPDATE: it refuses a live claim and a
     built or quarantined row, as `withdraw` and `exhaust` leave their states to it. `plan` keeps such a row out of
     `changes`."""
-    by_initiative = {i: [t for t in tasks if str(t.get("initiative")) == i] for i in {str(t.get("initiative")) for t in tasks}}
-    return [{"op": "settle", "initiative": key[0], "phase": key[1], "reason": phase_all_dropped.REASON}
+    dropped = {i: initiative_review.all_dropped_phases([t for t in tasks if str(t.get("initiative")) == i])
+               for i in {str(t.get("initiative")) for t in tasks}}
+    return [{"op": "settle", "initiative": key[0], "phase": key[1], "reason": phase_pick.ALL_DROPPED_REASON}
             for row in stored
-            if (key := _key(row))[0] in by_initiative and phase_all_dropped.phase_all_dropped(by_initiative[key[0]], key[1])
+            if (key := _key(row))[1] in dropped.get(key[0], frozenset())
             and not (row.get("state") == "finished" and row.get("outcome") == "approved")]
 
 
