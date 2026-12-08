@@ -109,6 +109,13 @@ frontmatter of its `initiative.md`. See
 [Landing](../methodology/landing.md#landing-granularity) for what each value
 lands and when.
 
+## Phase pull requests
+
+`landing_areas.phase_prs` sets how the phases of an epic land: `merge` or
+`stacked`. The default is `merge`, where each phase merges into the initiative
+branch. With `stacked`, each phase opens as a draft pull request based on the
+pull request of the phase it needs.
+
 ## Target branch
 
 `landing_areas.target_branch` names the branch initiatives land into by default.
@@ -126,7 +133,7 @@ An epic definition or an initiative can override it. See
 A repository can also carry `.agent/cartridge.yaml`. The harness reads it
 for runs against that repository and folds it in last. It may set only
 `description`, `context`, `policy.review_tier`, `policy.cost.level`,
-`landing_areas.checks` and `landing_areas.land_at`. Its checks list replaces
+`landing_areas.checks`, `landing_areas.land_at` and `landing_areas.phase_prs`. Its checks list replaces
 the team's list for that repository; `.agent-checks` still adds to it. Any
 other key is refused.
 
