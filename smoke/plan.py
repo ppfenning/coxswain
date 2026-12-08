@@ -399,12 +399,6 @@ def system_path_with(system_path: str, tool_dir: str | None) -> str:
     return ":".join([*entries, tool_dir])
 
 
-def edge_path(tool_bin: str, sandbox_path: str, uv_dir: str) -> str:
-    """An edge machine's PATH: the uv tool's bin first, so `cox` is the checkout's own, then the sandbox's, then the
-    folder of the real uv (`gh_replay.real_tool`, never a version manager's shim folder)."""
-    return ":".join([tool_bin, sandbox_path, uv_dir])
-
-
 def sandbox_env(
     inherited: Mapping[str, str], *, home: str, bin_dirs: Sequence[str], system_path: str, extra: Mapping[str, str] | None = None,
 ) -> dict[str, str]:

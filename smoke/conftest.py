@@ -971,7 +971,7 @@ def _edge_machine(forge_sandbox: Sandbox, forge: Forge, edge_origin: EdgeOrigin,
     # The uv tool's bin first, so `cox` is the checkout's own, and uv's folder, since the upgrade runs uv as a machine would
     uv = gh_replay.real_tool("uv") or "uv"
     uv_bin = str(Path(uv).parent)
-    env = {**forge_sandbox.env, **uv_shared, "PATH": plan.edge_path(str(home / ".local" / "bin"), forge_sandbox.env["PATH"], uv_bin)}
+    env = {**forge_sandbox.env, **uv_shared, "PATH": f"{home / '.local' / 'bin'}:{forge_sandbox.env['PATH']}:{uv_bin}"}
     sandbox = replace(forge_sandbox, env=env)
     checkout = home / ".local" / "share" / "coxswain" / "installs" / "coxswain"
     checkout.parent.mkdir(parents=True)

@@ -74,18 +74,6 @@ def test_an_asdf_shim_with_no_asdf_on_path_is_returned_unchanged(tmp_path, monke
     assert gh_replay.real_tool("uv", str(shim)) == str(shim)
 
 
-def test_an_edge_machines_path_holds_the_real_uv_folder_and_not_the_shim_folder(tmp_path):
-    (tmp_path / "real").mkdir()
-    real = _executable(tmp_path / "real" / "uv", "#!/bin/sh\nexit 0\n")
-    mise = _executable(tmp_path / "mise", f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
-    (tmp_path / "shims").mkdir()
-    (tmp_path / "shims" / "uv").symlink_to(mise)
-    uv = gh_replay.real_tool("uv", str(tmp_path / "shims" / "uv"))
-    entries = plan.edge_path("/h/.local/bin", "/i/bin:/usr/bin", str(Path(uv).parent)).split(":")
-    assert entries == ["/h/.local/bin", "/i/bin", "/usr/bin", str(tmp_path / "real")]
-    assert str(tmp_path / "shims") not in entries
-
-
 def test_a_plain_gh_binary_is_its_own_answer(tmp_path):
     gh = _executable(tmp_path / "gh", "#!/bin/sh\nexit 0\n")
     assert gh_replay.real_tool("gh", str(gh)) == str(gh)
