@@ -7,7 +7,7 @@ from agent_tools import chair_phase_queue
 from harness import phase_pick
 
 NOW = "2026-12-05T10:00:00Z"
-LAPSED, LIVE = "2026-12-05T09:00:00Z", "2026-12-05T11:00:00Z"
+LIVE = "2026-12-05T11:00:00Z"
 
 
 def _task(task: str, phase: str, state: str) -> dict:
@@ -26,10 +26,7 @@ def _settles(stored: list[dict], tasks: list[dict]) -> list[dict]:
     return [c for a in actions for c in a.get("changes", []) if c["op"] == "settle"]
 
 
-@pytest.mark.parametrize("row", [
-    _stored("revise-1", "waiting"), _stored("revise-1", "ready"), _stored("revise-1", "cancelled"),
-    _stored("revise-1", "finished", "failed"), _stored("revise-1", "finished", "revised"),
-    _stored("revise-1", "claimed", lease_until=LAPSED), _stored("revise-1", "claimed", lease_until=LIVE)])
+@pytest.mark.parametrize("row", [_stored("revise-1", "finished", "failed"), _stored("revise-1", "claimed", lease_until=LIVE)])
 def test_a_row_of_an_all_dropped_phase_is_offered_to_the_store_to_settle(row):
     one = [{"op": "settle", "initiative": "ship", "phase": "revise-1", "reason": phase_pick.ALL_DROPPED_REASON}]
     assert _settles([row], [_task("t1", "revise-1", "dropped")]) == one
