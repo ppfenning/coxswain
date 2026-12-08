@@ -2,15 +2,18 @@
 
 The unit tests drive the edge with a fake clock and runner. Here the real command polls the store's live lanes, runs
 `systemctl` or `launchctl` from a stand-in on PATH that only records its argv, and leaves the host row where the
-store shows it: active, on the success path and on the timeout path.
+store shows it: active, on the success path, on the timeout path, and after a SIGTERM during the wait.
 """
 
 from __future__ import annotations
 
 import json
+import signal
 import socket
 import stat
+import subprocess
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -155,3 +158,31 @@ def test_a_lease_with_no_run_row_yet_holds_the_restart_until_it_ends(sandbox, tm
     assert f"wait {HOST}: 1 claim left" in done.stdout, done.stdout
     assert done.stdout.splitlines()[-3] == f"wait {HOST}: no claims left", done.stdout
     assert len(record.read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_a_sigterm_during_the_wait_activates_the_host_again_and_restarts_nothing(sandbox, tmp_path):
+    machine, record = _stand_in(sandbox, tmp_path)
+    _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))
+    _lane_in_flight(sandbox, "held")
+    log = tmp_path / "restart.out"
+    with log.open("w", encoding="utf-8") as out:
+        proc = subprocess.Popen(
+            [str(machine.install.cox), "worker", "restart", "--unit", UNIT, "--when-idle", "--timeout", "120"],
+            env={**machine.env, "PYTHONUNBUFFERED": "1"}, cwd=machine.home, text=True, stdout=out, stderr=subprocess.STDOUT,
+        )
+    try:
+        deadline = time.monotonic() + 60
+        while f"wait {HOST}: 1 claim left" not in log.read_text(encoding="utf-8"):
+            assert proc.poll() is None and time.monotonic() < deadline, log.read_text(encoding="utf-8")
+            time.sleep(0.1)
+        proc.send_signal(signal.SIGTERM)
+        code = proc.wait(timeout=60)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    said = log.read_text(encoding="utf-8")
+    assert code != 0, said
+    assert f"interrupted {HOST}: activating again" in said and f"activate {HOST}: active again" in said, said
+    assert "restart" not in _steps(said)
+    assert not record.exists(), "no restart was run"
+    assert _rows(sandbox)[HOST]["state"] == "active"

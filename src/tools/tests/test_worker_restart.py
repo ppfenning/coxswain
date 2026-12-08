@@ -213,7 +213,7 @@ def test_a_restart_that_exits_non_zero_activates_the_host_again_and_exits_non_ze
 
 
 class _InterruptedWait(Machine):
-    """Ctrl-C, a dropped session or SIGTERM (a KeyboardInterrupt here) arrives during the second sleep of the wait."""
+    """A KeyboardInterrupt, raised by hand, arrives during the second sleep of the wait."""
 
     def sleep(self, seconds: float) -> None:
         super().sleep(seconds)

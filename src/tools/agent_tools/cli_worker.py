@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import io
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from agent_tools.cli_host import _host_store_write
 from agent_tools.cli_lazy import host_cmd
 from agent_tools.cli_runs import _leader_runs_dir_or_refuse
 from agent_tools.cli_runs_fetch import _holder_label
+from agent_tools.interrupt_signals import sigterm_as_interrupt
 
 
 def _run_argv(argv: list[str]) -> int:
@@ -53,8 +55,9 @@ def _worker_restart(
     """Without `--when-idle` nothing is written. Otherwise this machine's host (NAME may only be its own, else refused with
     nothing written): drain, poll until it holds no lane and no unlaunched phase claim by the store's clock, restart
     `--unit`, activate. An unreadable store never reads as idle. A timeout or a failed restart activates it again and
-    exits 1, or 2 when that fails too and the host stays draining; a timeout restarts nothing. An interrupt of the wait
-    or the restart (Ctrl-C, SIGTERM) activates it again before it propagates."""
+    exits 1, or 2 when that fails too and the host stays draining; a timeout restarts nothing. Once drained, SIGTERM and
+    SIGHUP raise KeyboardInterrupt like Ctrl-C, so any of them during the wait or the restart activates it again before
+    it propagates; the previous handlers are put back on the way out."""
     if not a.when_idle:
         print("refused: a plain restart kills the worker's lanes and every phase it holds loses an attempt; "
               "pass --when-idle to drain first")
@@ -77,6 +80,7 @@ def _worker_restart(
     if code != 0:
         return code
     print(worker_restart.step_line("drain", name, "draining, no new claims"))
+    restore_signals = sigterm_as_interrupt((signal.SIGTERM, signal.SIGHUP))
     activated = False
     try:
         started = clock()
@@ -98,9 +102,10 @@ def _worker_restart(
         activated = True
         again = _activate_again(a, name)
     finally:
-        if not activated:  # an interrupt (Ctrl-C, a dropped session, SIGTERM) between drain and activate must not strand the host
+        if not activated:  # Ctrl-C, SIGTERM or SIGHUP between drain and activate must not strand the host
             print(worker_restart.step_line("interrupted", name, "activating again"))
             _activate_again(a, name)
+        restore_signals()
     if again != 0:
         print(f"{name} is still draining: run `cox host activate {name}` once the store answers")
     return worker_restart.exit_code(decision == "give_up", restart_exit, again)
