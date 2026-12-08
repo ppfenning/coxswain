@@ -118,6 +118,7 @@ from harness.check_gate import repo_gate_lock, tree_gate_checks
 from harness.checks import run_checks
 from harness.conflict_markers import rectify_note
 from harness.digest import build_digest
+from harness.epic_batch import empty_build_failure
 from harness.epic_branches import LIFECYCLE, PhaseRunner, checks_env
 from harness.epic_build import (
     LANE_BASE_VAR,
@@ -129,7 +130,7 @@ from harness.epic_build import (
     verify_of,
 )
 from harness.epic_context import Ctx, git_in, git_raw
-from harness.epic_types import as_list
+from harness.epic_types import as_list, as_mapping
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
 from harness.store_dialect import Connection, JsonObject, StoreDeadline, open_within
@@ -517,6 +518,16 @@ def _rows_of(lane: Lane, result: Mapping[str, object], task: str, started: str, 
                                 "started_at": started}) for r in rows)
 
 
+def with_build_error(rows: Sequence[StepRow], line: str) -> tuple[StepRow, ...]:
+    """Pure. `rows` with the `build` row failed and its result carrying `line` as its error, so a passing build that
+    changed nothing leaves the task's own failure line in the store. Every other row is kept as it is."""
+    return tuple(
+        cast(StepRow, {**r, "ok": 0, "verdict": "failed", "result_json": {**r["result_json"], "error": line[:500]}})
+        if r["kind"] == "build" else r
+        for r in rows
+    )
+
+
 def _build(lane: Lane, task: str, base: str, ident: str = "") -> tuple[Mapping[str, object] | None, str, str, TaskCtx]:
     """Edge. The task's build-only lifecycle run, with its plan and build rows written: (result, why not, start). A
     rebuild after a collision passes `ident` (`<task>-rebuild`), which keys its graph run and its rows. The builder
@@ -595,8 +606,11 @@ def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
         lane.put([lane.row(task, "build", False, "failed", {"error": str(exc)[:500]}, started, ident=ident)])
         return None, f"the build failed: {exc}", started, tctx
     rows = _rows_of(lane, result, task, started, ident)
-    lane.put(rows, result)
     stopped = result.get("build_stopped")
+    empty = None if stopped else empty_build_failure(task, as_mapping(result.get("build")))
+    lane.put(with_build_error(rows, empty) if empty else rows, result)
+    if empty:
+        return None, empty, started, tctx
     return (None if stopped else result), str(stopped or ""), started, tctx
 
 
