@@ -254,11 +254,20 @@ facts:
 - **Lane checks.** On the phase model, `.agent-checks` runs `pytest -q -rfEs smoke -m "not forge"` at the phase level
   (`# level: phase`). It runs once per phase, in the phase worktree, after every task has rolled up, and never in a
   task's own checks. The phase smoke now prints each failing test's id as a `FAILED smoke/...::test` line, because
-  `-rfEs` lists failures and errors beside skips. The whole `pytest -q -rs smoke` is in its initiative level. An
-  old-model task reads the file as one flat list, as before levels, and so still runs `pytest -q -rs smoke` in its own
-  checks. A lane host with docker runs it against its own container. A host with no docker on PATH skips it and
-  prints the reason. A host whose `docker` is on PATH but whose daemon does not answer fails, because that is a host
-  fault a skip would hide. Set `COX_SMOKE_SKIP_BROKEN_DOCKER=1` on such a host to skip there instead.
+  `-rfEs` lists failures and errors beside skips. The `smoke` step row names the failing tests (`failed`, every
+  `FAILED` and `ERROR` id), keeps the tail of each failed check's output, and names as `log` the whole output, the
+  run's artifact `checks/<phase>/@smoke/round-<round>/<n>.log` (one folder per review round, so a later smoke does not
+  overwrite it); the smoke's reason names every failing test too, so the reason a phase is queued or finished with
+  says which. A failure whose tests all pass on one immediate serial re-run (`checks.run_checks`) is recorded as
+  flaky, naming them under `flakes`, and does not finish the phase. A failure that is not a harness fault goes to the
+  phase review as evidence; an approve of that round is written as a quarantine. A smoke over three times the median
+  of the passed smokes the same host ran, of any phase, is marked `slow` on its row and logged as `slow on host
+  <name>` in the run log; a host with no passed smoke on record never has a `slow` one. The whole `pytest -q -rs
+  smoke` is in its initiative level. An old-model task reads the file as one flat list, as before levels, and so
+  still runs `pytest -q -rs smoke` in its own checks. A lane host with docker runs it against its own container. A
+  host with no docker on PATH skips it and prints the reason. A host whose `docker` is on PATH but whose daemon does
+  not answer fails, because that is a host fault a skip would hide. Set `COX_SMOKE_SKIP_BROKEN_DOCKER=1` on such a
+  host to skip there instead.
 
 Every container carries the label `coxswain-smoke=1`. It also carries its session's id (`coxswain-smoke.session`,
 printed in the pytest header as `smoke session: <id>`) and its start time (`coxswain-smoke.started`, epoch

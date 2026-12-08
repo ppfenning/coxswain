@@ -44,7 +44,8 @@ def test_the_row_result_names_the_tip_the_commands_the_host_and_each_check():
     result = lane_smoke.result_json("abc", ["pytest -q smoke", "./wired.sh"], "host-a", smoke, [PASS, FAIL])
     assert result == {
         "tip": "abc", "cmds": ["pytest -q smoke", "./wired.sh"], "host": "host-a", "reason": smoke.reason,
-        "harness_fault": False, "reusable": False, "flakes": [], "failed": [],
+        "harness_fault": False, "reusable": False, "reviewable": True,
+        "duration_s": 0.0, "usual_s": 0.0, "slow": False, "flakes": [], "failed": [],
         "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0},
                    {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1,
                     "output_tail": "notes/t3.txt names no wiring\n"}],
@@ -79,7 +80,7 @@ def test_only_a_real_pass_on_the_same_host_at_the_same_tip_with_the_same_command
 def test_a_pass_of_9_with_126_skipped_on_a_host_without_docker_is_never_reused_on_a_host_with_it():
     """The reviewer's case: with docker hidden, the smoke suite passed 9 and skipped 126. It is a real pass, so a
     lane on that host may reuse it, but a lane of the same phase, tip and commands on another host runs the suite."""
-    cmds = ['pytest -q -rs smoke -m "not forge"']
+    cmds = ['pytest -q -rfEs smoke -m "not forge"']
     hidden = {"name": cmds[0], "cmd": cmds[0], "passed": True, "outcome": "passed", "exit_code": 0,
               "counts": {"passed": 9, "skipped": 126}}
     smoke = lane_smoke.outcome([hidden])
@@ -129,3 +130,42 @@ def test_the_row_lists_every_failed_id_across_checks_with_the_tail_and_log():
         "name": "unit", "passed": False, "outcome": "failed", "exit_code": 1,
         "failed": ["t/test_b.py::test_y", "t/test_b.py::test_z"], "output_tail": "FAILED t/test_b.py::test_y\n",
         "log": "checks/p1/_phase/2.log"}
+
+
+SUMMARY = "FAILED smoke/test_a.py::test_one - assert 1 == 2\nFAILED smoke/test_b.py::test_two\n1 failed, 203 passed in 3.0s\n"
+NAMED = {"name": "smoke", "cmd": "pytest -q -rfEs smoke", "passed": False, "outcome": "failed", "exit_code": 1,
+         "output_tail": SUMMARY, "failed": ["smoke/test_a.py::test_one", "smoke/test_b.py::test_two"]}
+
+
+def test_a_real_failure_is_reviewable_and_its_reason_names_every_failing_test():
+    smoke = lane_smoke.outcome([NAMED])
+    assert (smoke.ok, smoke.reviewable, smoke.harness_fault) == (False, True, False)
+    assert "smoke/test_a.py::test_one" in smoke.reason and "smoke/test_b.py::test_two" in smoke.reason
+    row = lane_smoke.result_json("abc", ["pytest"], "host-a", smoke, [NAMED])
+    assert row["reviewable"] is True and row["failed"] == ["smoke/test_a.py::test_one", "smoke/test_b.py::test_two"]
+    assert "1 failed, 203 passed" in row["checks"][0]["output_tail"]
+
+
+def test_a_harness_fault_is_not_reviewable():
+    assert lane_smoke.outcome([UNRUNNABLE]).reviewable is False
+
+
+def test_a_smoke_over_three_times_its_usual_duration_is_slow_and_one_with_no_history_is_not():
+    assert lane_smoke.slow(1464.42, 240.0) is True
+    assert lane_smoke.slow(700.0, 240.0) is False
+    assert lane_smoke.slow(1464.42, 0.0) is False
+    rows = [{"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": d}} for d in (200.0, 240.0, 280.0)]
+    rows += [{"ok": 0, "result_json": {"host": "host-a", "reusable": True, "duration_s": 9999.0}},
+             {"ok": 1, "result_json": {"host": "host-b", "reusable": True, "duration_s": 9999.0}},
+             {"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": 1.0, "reused_from": "r1"}}]
+    assert lane_smoke.usual_s(rows, "host-a") == 240.0
+    assert lane_smoke.usual_s([], "host-a") == 0.0
+    row = lane_smoke.result_json("abc", [], "host-a", lane_smoke.outcome([PASS]), [PASS], duration_s=1464.42, usual=240.0)
+    assert (row["slow"], row["duration_s"], row["usual_s"]) == (True, 1464.42, 240.0)
+
+
+def test_the_usual_time_ignores_passes_that_only_skipped():
+    real = [{"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": d}} for d in (230.0, 250.0)]
+    skipped = [{"ok": 1, "result_json": {"host": "host-a", "reusable": False, "duration_s": d}} for d in (4.0, 5.0, 6.0)]
+    assert lane_smoke.usual_s([*skipped, *real], "host-a") == 240.0
+    assert lane_smoke.usual_s(skipped, "host-a") == 0.0

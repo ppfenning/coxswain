@@ -508,3 +508,29 @@ def test_a_phase_whose_wiring_is_broken_has_its_failed_smoke_reviewed_and_an_app
     assert rounds[0][2].startswith("the review approved a phase whose smoke had failed"), rounds
     assert f"lane: the phase smoke at {commits[-1]['sha'][:12]} failed" in _run_log(sandbox, run_id)
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
+
+
+def test_a_phase_smoke_over_three_times_the_hosts_usual_time_is_marked_slow_and_logged_on_the_host(lane_machine):
+    """An earlier passed smoke of another phase on this host took 0.01 s, so this phase's first smoke (a one-second
+    check) is slow: its row says so beside the usual time, the run log names the host, and the verdict is left as it is."""
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    (repo.path / ".agent-checks").write_text("# level: phase\nsleep 1\n", encoding="utf-8")
+    sandbox.git(repo.path, "add", ".agent-checks")
+    sandbox.git(repo.path, "commit", "--quiet", "-m", "the phase level")
+    earlier = json.dumps({"tip": "earlier", "cmds": ["true"], "host": name, "duration_s": 0.01, "reusable": True})
+    _owner(sandbox, "INSERT INTO step_results (run_id, step, initiative, phase, task_id, kind, round, ok, verdict, "
+                    "result_json, finished_at, started_at, subject_sha, worker, claim_epoch, cost_usd, artifacts_json) "
+                    "VALUES ('earlier-run', 'phase/smoke/1', %s, %s, '', 'smoke', 1, 1, 'passed', %s::jsonb, "
+                    "'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'earlier', %s, 0, 0, '[]')",
+           args=("other-initiative", "other-phase", earlier, name))
+    launchable.scripted(_answers({"t1": 1, "t2": 1, "t3": 1}))
+    out = Worker(sandbox, env, "once", "--name", name).finished()
+
+    row = _row(sandbox)
+    assert "finished failed" not in out, out
+    (found,) = _owner(sandbox, "SELECT ok, result_json FROM step_results WHERE run_id = %s AND kind = 'smoke'",
+                      args=(row["run_id"],))[0]
+    result = found[1] if isinstance(found[1], dict) else json.loads(found[1])
+    assert found[0] == 1 and result["slow"] is True and result["usual_s"] > 0, result
+    assert result["duration_s"] > 3 * result["usual_s"], result
+    assert f"slow on host {name}" in _run_log(sandbox, row["run_id"])

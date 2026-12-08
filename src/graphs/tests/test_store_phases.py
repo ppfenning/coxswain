@@ -481,13 +481,25 @@ def test_the_rollups_and_the_last_review_round_of_a_phase_are_read_back(conn):
     assert store_phases.last_round(conn, "ship", "p1") == (2, "approve")
 
 
-def _smoke(round_, ok, sha, run="ship.p1-1", reason=""):
+def _smoke(round_, ok, sha, run="ship.p1-1", reason="", worker="w1"):
     from harness.store_steps import step_key, step_row
 
     return step_row(run_id=run, step=step_key("phase", "", "smoke", round_), initiative="ship", phase="p1", task_id="",
                     kind="smoke", round_=round_, ok=ok, verdict="passed" if ok else "failed",
                     result={"tip": sha, "cmds": ["smoke"], "reason": reason}, finished_at="", subject_sha=sha,
-                    worker="w1", claim_epoch=1)
+                    worker=worker, claim_epoch=1)
+
+
+def test_the_smokes_a_host_passed_are_read_back_whatever_the_phase_and_no_other_host_or_failure(conn):
+    store_phases.apply_changes(conn, [_change()], "chair-loop")
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    rows = [_smoke(1, True, "a1", run="ship.p1-1"), _smoke(1, False, "a2", run="ship.p1-2"),
+            _smoke(1, True, "a3", run="ship.p1-3", worker="w2"), _smoke(2, True, "a4", run="ship.p1-4")]
+    assert store_phases.put_steps_fenced(conn, rows, "w1", claim.epoch)
+    host = store_phases.smoke_rows_on_host(conn, "w1")
+    assert [(r["run_id"], r["worker"]) for r in host] == [("ship.p1-1", "w1"), ("ship.p1-4", "w1")]
+    assert [r["run_id"] for r in store_phases.smoke_rows_on_host(conn, "w1", limit=1)] == ["ship.p1-4"]
+    assert store_phases.smoke_rows_on_host(conn, "nobody") == []
 
 
 def test_the_phase_smoke_rows_are_read_back_decoded_for_every_run_or_one(conn):

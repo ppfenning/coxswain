@@ -39,9 +39,10 @@ A worker claims a phase (`store_phases.claim_next`) and starts this lane under t
    rounds an episode, and the phase's `budget_usd` when it has one) is spent, which is a quarantine. Only the current
    episode's rounds count: a reopened phase never finishes on the last episode's verdict. The worker finishes the
    claim on the round (`phase_pick.lane_verdict`). A failed smoke that is not a harness fault is evidence for the
-   review (`lane_smoke.Smoke.harness_fault` is false), and a review that approves over it is written as a quarantine
-   (`review_loop.recorded`); a harness fault writes no review, and the worker retries it once. A review that
-   decided nothing (a node failed, both reviewers abstained) writes no round, and the next claim reviews again.
+   review (`lane_smoke.Smoke.reviewable`), and a review that approves over it is written as a quarantine
+   (`review_loop.recorded`); a reviewable smoke whose round never decided goes back to the queue within the attempt
+   cap. A harness fault writes no review, and the worker retries it once. A review that decided nothing (a node
+   failed, both reviewers abstained) writes no round, and the next claim reviews again.
 
 **What is fenced, and what is left.** Every step row is written only while the claim is held, by the store's clock
 (`store_phases.put_steps_fenced`: one transaction, under a share lock on the claim row), so a lane that lost its claim
@@ -830,8 +831,8 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     """Edge. The phase smoke at `tip` before review round `round_`, in the phase worktree (checked out at `tip`): the
     level gate run once, or an earlier passing run of it on this host (the worker) at this tip reused
     (`lane_smoke.reusable`), then the `smoke` step row. True when the lane carries on to the review: the smoke passed,
-    or it failed for a reason that is not a harness fault and the review takes it as evidence. False for a harness
-    fault, a stopping lane, and a lost claim, which writes no row.
+    or it failed for a reason that is not a harness fault (`reviewable`) and the review takes it as evidence. False
+    for a harness fault, a stopping lane, and a lost claim, which writes no row.
 
     The phase worktree is in the lane's own clone when it has one (`_own_clone`), which has no venv; the tasks build
     in the shared checkout and their checks run under its venv. The smoke runs under that same venv: its `bin` is
@@ -846,7 +847,11 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     cmds = [str(check.get("cmd") or "") for check in checks]
     started = lane.now()
     with lane.store_lock:
-        prior = lane_smoke.reusable(store_phases.smoke_rows(lane.conn, c.initiative, c.phase), tip, cmds, c.worker)
+        earlier_rows = store_phases.smoke_rows(lane.conn, c.initiative, c.phase)
+        host_rows = store_phases.smoke_rows_on_host(lane.conn, c.worker)
+    prior = lane_smoke.reusable(earlier_rows, tip, cmds, c.worker)
+    usual = lane_smoke.usual_s(host_rows, c.worker)
+    took = 0.0
     results: list[dict[str, object]] = []
     if prior is not None:
         smoke = lane_smoke.Smoke(True, "reused")
@@ -861,15 +866,20 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
             env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
             link_venv(shared.repo, lane.phase_worktree)
+            began = time.monotonic()
             try:
                 with repo_gate_lock(shared.repo):
                     results = list(run_checks(lane.phase_worktree, checks, env=env,
-                                              log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
-                                              log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
+                                              log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH / f"round-{round_}",
+                                              log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/round-{round_}/"))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
+            took = time.monotonic() - began
         smoke = lane_smoke.outcome(results)
-        result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results)
+        result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results, duration_s=took, usual=usual)
+        if result["slow"]:  # a load or Docker problem on this host, not the phase's: the verdict is left as it is
+            lane.log(f"lane: slow on host {c.worker}: the phase smoke took {took:.0f}s against {usual:.0f}s usual "
+                     "(a load or Docker problem on the host)")
     row = step_row(run_id=ctx.run_id, step=step_key("phase", "", "smoke", round_), initiative=c.initiative,
                    phase=c.phase, task_id="", kind="smoke", round_=round_, ok=smoke.ok, verdict=smoke.verdict,
                    result=cast(JsonObject, json.loads(json.dumps(result, default=str))), finished_at="",
@@ -879,9 +889,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
              + (f", flaky: {', '.join(smoke.flaky)}" if smoke.flaky else "")
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
              + ("" if written else "; its row was not written, the claim is gone"))
-    if not written:
-        return False
-    return not smoke.harness_fault
+    return (smoke.ok or smoke.reviewable) and written
 
 
 # -- the review loop (L6) --------------------------------------------------------------------------------------------
