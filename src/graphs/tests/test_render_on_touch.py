@@ -121,7 +121,9 @@ def test_the_real_render_command_rewrites_a_stale_readme_block_in_a_linked_clone
     parser = clone / "src" / "tools" / "agent_tools" / "cli.py"
     parser.write_text(parser.read_text(encoding="utf-8").replace(OLD_HELP, NEW_HELP, 1), encoding="utf-8")
     git(clone, "commit", "-qam", "change a help string in the parser")
-    env = {key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}
+    # UV_NO_SYNC as a lane sets it (`shared_venv_env`): the clone's .venv links the checkout's, and a syncing `uv run`
+    # would rewrite that shared editable install into this temp clone, breaking every later import of agent_tools.
+    env = {**{key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ}, "UV_NO_SYNC": "1"}
 
     rows = render_for_patch(clone, "base", env)
 
