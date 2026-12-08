@@ -45,29 +45,32 @@ def test_a_shim_mise_cannot_resolve_fails_with_mises_stderr(tmp_path):
 def test_an_asdf_shim_resolves_to_the_binary_asdf_names(tmp_path, monkeypatch):
     # asdf shims are scripts in a `shims` folder, not links to asdf; `asdf which uv` names the real file.
     real = _executable(tmp_path / "real-uv", "#!/bin/sh\nexit 0\n")
-    (tmp_path / "shims").mkdir()
-    shim = _executable(tmp_path / "shims" / "uv", "#!/bin/sh\nexec asdf exec uv \"$@\"\n")
+    (tmp_path / ".asdf" / "shims").mkdir(parents=True)
+    shim = _executable(tmp_path / ".asdf" / "shims" / "uv", "#!/bin/sh\nexec asdf exec uv \"$@\"\n")
     (tmp_path / "bin").mkdir()
     _executable(tmp_path / "bin" / "asdf", f'#!/bin/sh\n[ "$1 $2" = "which uv" ] && echo {real} && exit 0\nexit 2\n')
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("ASDF_DATA_DIR", str(tmp_path / ".asdf"))
     assert gh_replay.real_tool("uv", str(shim)) == str(real)
 
 
 def test_an_asdf_shim_asdf_cannot_resolve_fails_with_asdfs_stderr(tmp_path, monkeypatch):
-    (tmp_path / "shims").mkdir()
-    shim = _executable(tmp_path / "shims" / "uv", "#!/bin/sh\nexit 0\n")
+    (tmp_path / ".asdf" / "shims").mkdir(parents=True)
+    shim = _executable(tmp_path / ".asdf" / "shims" / "uv", "#!/bin/sh\nexit 0\n")
     (tmp_path / "bin").mkdir()
     _executable(tmp_path / "bin" / "asdf", "#!/bin/sh\necho 'No version is set for uv' >&2\nexit 1\n")
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("ASDF_DATA_DIR", str(tmp_path / ".asdf"))
     with pytest.raises(RuntimeError, match="No version is set for uv"):
         gh_replay.real_tool("uv", str(shim))
 
 
-def test_a_shims_folder_with_no_asdf_on_path_is_returned_unchanged(tmp_path, monkeypatch):
-    (tmp_path / "shims").mkdir()
+def test_an_asdf_shim_with_no_asdf_on_path_is_returned_unchanged(tmp_path, monkeypatch):
+    (tmp_path / ".asdf" / "shims").mkdir(parents=True)
     (tmp_path / "empty").mkdir()
-    shim = _executable(tmp_path / "shims" / "uv", "#!/bin/sh\nexit 0\n")
+    shim = _executable(tmp_path / ".asdf" / "shims" / "uv", "#!/bin/sh\nexit 0\n")
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("ASDF_DATA_DIR", str(tmp_path / ".asdf"))
     assert gh_replay.real_tool("uv", str(shim)) == str(shim)
 
 
