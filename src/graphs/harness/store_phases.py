@@ -600,16 +600,15 @@ def smoke_rows(conn: Connection, initiative: str, phase: str, run_id: str = "") 
     return _kind_rows(conn, "smoke", initiative, phase, run_id)
 
 
-def recent_smoke_rows(conn: Connection, limit: int, worker: str = "") -> list[Row]:
-    """Edge. The latest passed `smoke` step rows of every phase and run, newest first, at most `limit`, in the shape
-    `smoke_rows` gives: the history a phase's first smoke reads its host's usual time from. With `worker`, only the rows
-    that host (the `worker` column) wrote, so other hosts' smokes never crowd its own out of the window."""
+def recent_smoke_rows(conn: Connection, limit: int, worker: str) -> list[Row]:
+    """Edge. The latest passed `smoke` step rows `worker` wrote, of every phase and run, newest first, at most `limit`,
+    in the shape `smoke_rows` gives: the history a phase's first smoke reads its host's usual time from. Other hosts'
+    smokes never crowd the host's own out of the window."""
     p = conn.dialect.placeholder
-    own = f" AND worker = {p}" if worker else ""
     rows = conn.query_all(
-        f"SELECT {', '.join(_KIND_COLUMNS)} FROM step_results WHERE kind = {p} AND ok = {p}{own} "
+        f"SELECT {', '.join(_KIND_COLUMNS)} FROM step_results WHERE kind = {p} AND ok = {p} AND worker = {p} "
         f"ORDER BY finished_at DESC, run_id DESC, step DESC LIMIT {p}",
-        ("smoke", 1, *((worker,) if worker else ()), limit),
+        ("smoke", 1, worker, limit),
     )
     return _kind_decoded(rows)
 

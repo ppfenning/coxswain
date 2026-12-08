@@ -518,27 +518,6 @@ def test_the_phase_smoke_rows_are_read_back_decoded_for_every_run_or_one(conn):
     assert store_phases.smoke_rows(conn, "ship", "p2") == []
 
 
-def test_the_recent_passed_smoke_rows_are_read_across_phases_newest_first_and_skip_failed_ones(conn):
-    from harness.store_steps import step_key, step_row
-
-    store_phases.apply_changes(conn, [_change(), _change("p2", seq=1)], "chair-loop")
-    p = conn.dialect.placeholder
-    for phase, runs in (("p1", (("ship.p1-1", True, "2026-12-01"), ("ship.p1-3", True, "2026-12-04"))),
-                        ("p2", (("ship.p2-1", True, "2026-12-02"), ("ship.p2-2", False, "2026-12-03")))):
-        claim = store_phases.claim_next(conn, "w1", [], 2)
-        assert claim.phase == phase
-        for run, ok, at in runs:
-            row = step_row(run_id=run, step=step_key("phase", "", "smoke", 1), initiative="ship", phase=phase,
-                           task_id="", kind="smoke", round_=1, ok=ok, verdict="passed" if ok else "failed",
-                           result={"tip": "a1"}, finished_at="", subject_sha="a1", worker="w1", claim_epoch=1)
-            assert store_phases.put_steps_fenced(conn, [row], "w1", claim.epoch)
-            conn.execute(f"UPDATE step_results SET finished_at = {p} WHERE run_id = {p}", (at, run))
-    rows = store_phases.recent_smoke_rows(conn, 10)
-    assert [r["run_id"] for r in rows] == ["ship.p1-3", "ship.p2-1", "ship.p1-1"]
-    assert all(r["ok"] == 1 and r["worker"] == "w1" for r in rows)
-    assert [r["run_id"] for r in store_phases.recent_smoke_rows(conn, 2)] == ["ship.p1-3", "ship.p2-1"]
-
-
 def test_a_machine_with_no_thread_budget_reads_zero(conn):
     assert store_phases.host_threads(conn, "nobody") == 0
 

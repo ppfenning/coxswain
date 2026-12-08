@@ -896,7 +896,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                                               log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH / f"round-{round_}",
                                               log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/round-{round_}/"))
                     took = round(time.monotonic() - began, 1)
-                run_timing = lane_smoke.timing(took, lane_smoke.usual_s(history, c.worker, cmds))
+                run_timing = lane_smoke.timing(took, lane_smoke.usual_s(history, cmds))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
         smoke = lane_smoke.gated(results)
