@@ -386,7 +386,7 @@ class Spawned:
 
     def __init__(self, proc: subprocess.Popen[str]) -> None:
         self.proc = proc
-        self.pgid = os.getpgid(proc.pid)  # taken at once: a reaped leader has no group to ask about
+        self.pgid = proc.pid
 
     def stop(self) -> None:
         """SIGCONT (a stopped group, state `T`, holds SIGTERM pending), SIGTERM, a bounded wait, then SIGKILL to the

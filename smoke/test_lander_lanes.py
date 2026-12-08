@@ -303,8 +303,7 @@ def test_a_claim_by_a_lander_that_is_gone_is_released_on_the_next_pass_not_when_
     repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _in_flight(sandbox, repo, "app", "ship")
     _in_flight(sandbox, repo, "app", "other")
-    # Not `sandbox.spawn`: `true` exits at once and `wait()` reaps it, so `Spawned` would take `getpgid` of a dead
-    # leader and `stop()` would `killpg` a group number another process may hold by then.
+    # `true` is not long-lived, so it stays a plain Popen.
     ended = subprocess.Popen(["true"])
     ended.wait()  # a pid that no process holds now
     ident = "initiative_land:ship"
