@@ -9,6 +9,7 @@ Run it from the repository root: `pytest -q -rs smoke`.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -74,8 +75,17 @@ def _must(argv: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
     return done
 
 
-PG_DUMP = gh_replay.real_tool("pg_dump")
-SYSTEM_PATH = plan.system_path_with("/usr/local/bin:/usr/bin:/bin", str(Path(PG_DUMP).parent) if PG_DUMP else None)
+@functools.cache
+def _pg_dump() -> str | None:
+    """The `pg_dump` the harness backs up with. Resolved on first use, not at import: a shim the manager cannot resolve
+    raises here, and that must fail the tests that run a sandbox, not the collection of every smoke file."""
+    return gh_replay.real_tool("pg_dump")
+
+
+@functools.cache
+def _system_path() -> str:
+    pg_dump = _pg_dump()
+    return plan.system_path_with("/usr/local/bin:/usr/bin:/bin", str(Path(pg_dump).parent) if pg_dump else None)
 
 
 def _unavailable(decision: plan.Skip | plan.Fail) -> None:
@@ -128,7 +138,7 @@ def _install_drift(site: Path) -> list[str]:
 
 def _clean_env(home: Path, bins: list[str]) -> dict[str, str]:
     home.mkdir(parents=True, exist_ok=True)
-    return plan.sandbox_env(os.environ, home=str(home), bin_dirs=bins, system_path=SYSTEM_PATH)
+    return plan.sandbox_env(os.environ, home=str(home), bin_dirs=bins, system_path=_system_path())
 
 
 @pytest.fixture(scope="session")
@@ -357,7 +367,7 @@ def store_url(postgres: str, session_databases: SessionDatabases, store_template
     """A fresh database for one test, at the newest schema: a copy of the session's migrated `store_template`. Its
     name starts with this session's id and its own creation time, so another session sharing the server never drops
     it while it is young or in use."""
-    if PG_DUMP is None:
+    if _pg_dump() is None:
         pytest.fail("pg_dump is not on PATH: the harness backs up every store it migrates with pg_dump, and each smoke "
                     "database is migrated when it opens. Install the PostgreSQL client tools and put pg_dump on PATH.",
                     pytrace=False)
@@ -449,9 +459,9 @@ def sandbox(tmp_path: Path, install: Install, store_url: str) -> Sandbox:
     git = gh_replay.real_tool("git")
     if git is None:
         _unavailable(plan.unavailable("no git on PATH", required=_required()))
-    # git's own folder too, for a host whose git is not under SYSTEM_PATH (a Homebrew prefix, say)
+    # git's own folder too, for a host whose git is not under the system path (a Homebrew prefix, say)
     bins = list(dict.fromkeys([str(install.bin), str(Path(git).parent)]))
-    env = plan.sandbox_env(os.environ, home=str(home), bin_dirs=bins, system_path=SYSTEM_PATH)
+    env = plan.sandbox_env(os.environ, home=str(home), bin_dirs=bins, system_path=_system_path())
     return Sandbox(home=home, workspace=workspace, env=env, install=install, store_url=store_url)
 
 
