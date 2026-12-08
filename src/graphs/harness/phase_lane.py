@@ -118,7 +118,6 @@ from harness.check_gate import repo_gate_lock, tree_gate_checks
 from harness.checks import run_checks
 from harness.conflict_markers import rectify_note
 from harness.digest import build_digest
-from harness.epic_batch import empty_build_failure
 from harness.epic_branches import LIFECYCLE, PhaseRunner, checks_env
 from harness.epic_build import (
     LANE_BASE_VAR,
@@ -137,6 +136,7 @@ from harness.store_dialect import Connection, JsonObject, StoreDeadline, open_wi
 from harness.store_steps import phase_review_rows, round_row, step_key, step_row, steps_of_result, with_checks
 from harness.store_types import StepRow
 from harness.worktree import clone_worktree, link_venv, remove_worktree
+from runner.claude_scratch import files_touched_from_patch
 from runner.protocol import LimitStop, RunnerError
 
 __all__ = [
@@ -516,6 +516,22 @@ def _rows_of(lane: Lane, result: Mapping[str, object], task: str, started: str, 
                            claim_epoch=c.epoch, worker=c.worker)
     return tuple(cast(StepRow, {**r, **({"step": step_key("task", ident, r["kind"], r["round"])} if ident else {}),
                                 "started_at": started}) for r in rows)
+
+
+# Lines a git patch carries for a change that has no `---`/`+++` header: a rename or copy, a mode change, a binary diff.
+_HEADERLESS_CHANGES = ("rename from ", "rename to ", "copy from ", "copy to ", "old mode ", "new mode ", "new file mode ",
+                       "deleted file mode ", "Binary files ", "GIT binary patch")
+
+
+def empty_build_failure(task: str, build: Mapping[str, object]) -> str | None:
+    """Pure. One `patch_empty` line for `task` when its build names no file in `files_touched` and its patch changes
+    none: no `---`/`+++` header (`files_touched_from_patch`) and no rename, copy, mode or binary line. Else None."""
+    patch = str(build.get("patch") or "")
+    if as_list(build.get("files_touched")) or files_touched_from_patch(patch):
+        return None
+    if any(line.startswith(_HEADERLESS_CHANGES) for line in patch.splitlines()):
+        return None
+    return f"{task}: patch_empty: the build passed with no files touched"
 
 
 def with_build_error(rows: Sequence[StepRow], line: str) -> tuple[StepRow, ...]:
