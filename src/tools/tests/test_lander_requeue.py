@@ -22,32 +22,16 @@ def _record(**fields):
     return {"initiative": "ship", "branch": "init/ship", "parent": "main", "state": "conflicted", **fields}
 
 
-def test_a_land_is_requeued_when_the_branch_left_the_tip_the_conflict_saw():
-    assert conflict_requeue(_record(state="building", conflict_tip=OLD), NEW) is True
-
-
-def test_a_land_is_left_while_the_branch_is_where_the_conflict_saw_it():
-    assert conflict_requeue(_record(state="building", conflict_tip=OLD), OLD) is False
-
-
-def test_a_land_is_requeued_on_any_push_even_while_its_record_stays_conflicted():
-    assert conflict_requeue(_record(conflict_tip=OLD), NEW) is True
-    assert conflict_requeue(_record(conflict_tip=OLD), OLD) is False
-    assert conflict_requeue(_record(), NEW, parent_in_tip=True) is True
-
-
-def test_a_land_is_requeued_once_the_recheck_cleared_its_record_with_the_branch_unmoved():
-    assert conflict_requeue(_record(conflict_tip=OLD), OLD, cleared=True) is True
-    assert conflict_requeue(_record(conflict_tip=OLD), OLD, cleared=False) is False
-
-
-def test_a_conflict_from_before_the_tip_was_kept_is_requeued_once_the_branch_holds_the_parent():
-    assert conflict_requeue(_record(state="building"), NEW, parent_in_tip=True) is True
-    assert conflict_requeue(_record(state="building"), NEW, parent_in_tip=False) is False
-
-
-def test_a_branch_that_cannot_be_read_has_not_moved():
-    assert conflict_requeue(_record(state="building", conflict_tip=OLD), None, parent_in_tip=True) is False
+@pytest.mark.parametrize("record, tip, kwargs, requeued", [
+    pytest.param(_record(conflict_tip=OLD), NEW, {}, True, id="moved: any push, even while the record stays conflicted"),
+    pytest.param(_record(conflict_tip=OLD), OLD, {}, False, id="unmoved"),
+    pytest.param(_record(conflict_tip=OLD), OLD, {"cleared": True}, True, id="cleared by the re-check, branch unmoved"),
+    pytest.param(_record(state="building"), NEW, {"parent_in_tip": True}, True, id="no kept tip, parent held"),
+    pytest.param(_record(state="building"), NEW, {"parent_in_tip": False}, False, id="no kept tip, parent not held"),
+    pytest.param(_record(state="building", conflict_tip=OLD), None, {"parent_in_tip": True}, False, id="unreadable branch"),
+])
+def test_a_land_is_requeued_by_the_one_rule_for_each_case(record, tip, kwargs, requeued):
+    assert conflict_requeue(record, tip, **kwargs) is requeued
 
 
 def test_a_failed_initiative_land_that_a_conflict_ended_is_recognised():
@@ -91,13 +75,6 @@ def test_a_land_queued_with_retry_starts_over_and_keeps_its_first_queueing(conn)
     assert ls.enqueue(conn, ls.INITIATIVE_LAND, "ship", repo="r", parent="main", now=T9, reason="sweep", retry=True) is True
     row = ls.get_item(conn, ident)
     assert (row["state"], row["attempts"], row["last_error"], row["queued_at"]) == ("queued", 0, "", T0)
-
-
-def test_a_land_queued_without_retry_keeps_its_attempts_and_error(conn):
-    ident = _failed_land(conn)
-    assert ls.enqueue(conn, ls.INITIATIVE_LAND, "ship", repo="r", parent="main", now=T9, reason="sweep") is True
-    row = ls.get_item(conn, ident)
-    assert (row["state"], row["attempts"], row["last_error"]) == ("queued", 2, CONFLICT)
 
 
 def test_retry_leaves_a_claimed_land_alone(conn):

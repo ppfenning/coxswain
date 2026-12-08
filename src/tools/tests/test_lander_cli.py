@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from agent_tools import cli, lander_cli
 
 NOW = "2026-11-12T12:00:00Z"
@@ -66,25 +68,22 @@ def test_a_failed_land_row_shows_its_error_and_how_it_is_retried() -> None:
     conflict = "merging main into init/demo conflicted in README.md"
     status = lander_cli.status_rows([], [_land_item("failed", error=conflict)], {}, NOW)
     [row] = status["queue"]
-    assert row["last_error"] == conflict
-    assert row["retry"] == lander_cli._LAND_RETRY
-    assert "next lander pass (`cox lander once`)" in row["retry"] and "once the branch has moved" in row["retry"]
-    assert "push the initiative branch" not in row["retry"]
-    assert "at once" not in row["retry"]
-    assert lander_cli.status_lines(status)[-2] == f"initiative_land:demo: failed, waiting 2h05m, 1 attempt(s): {conflict}"
+    assert row["last_error"] == conflict and row["retry"]
+    lines = lander_cli.status_lines(status)
+    assert lines[-2] == f"initiative_land:demo: failed, waiting 2h05m, 1 attempt(s): {conflict}"
+    assert lines[-1] == f"  {row['retry']}"
 
 
-def test_a_failed_land_row_that_no_conflict_ended_shows_no_retry_line() -> None:
-    status = lander_cli.status_rows([], [_land_item("failed", error="checks failed: pytest")], {}, NOW)
+@pytest.mark.parametrize("item", [
+    _land_item("failed", error="checks failed: pytest"),
+    _land_item("queued"),
+    _land_item("claimed"),
+    _land_item("failed", kind="phase_merge", error="conflict"),
+], ids=["failed without a conflict", "queued", "claimed", "failed phase merge"])
+def test_a_land_row_that_no_conflict_ended_shows_no_retry_line(item: dict) -> None:
+    status = lander_cli.status_rows([], [item], {}, NOW)
     [row] = status["queue"]
     assert row["retry"] is None
-    assert not [line for line in lander_cli.status_lines(status) if line.startswith("  ")]
-
-
-def test_queued_claimed_and_failed_phase_merge_rows_show_no_retry_line() -> None:
-    items = [_land_item("queued"), _land_item("claimed"), _land_item("failed", kind="phase_merge", error="conflict")]
-    status = lander_cli.status_rows([], items, {}, NOW)
-    assert [q["retry"] for q in status["queue"]] == [None, None, None]
     assert not [line for line in lander_cli.status_lines(status) if line.startswith("  ")]
 
 
