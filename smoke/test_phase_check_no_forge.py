@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from graphs.delivery.pytest_marks import unmarked_tests
 from smoke import plan
 from smoke.conftest import SELECTED
 
@@ -22,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 def _unmarked(path: str) -> frozenset[str] | None:
     """The tests of `path` without the forge mark, or None when the file does not exist."""
     file = ROOT / path
-    return plan.unmarked_tests(file.read_text(encoding="utf-8"), plan.FORGE_MARK) if file.is_file() else None
+    return unmarked_tests(file.read_text(encoding="utf-8"), plan.FORGE_MARK) if file.is_file() else None
 
 
 def _missing(nodes: tuple[str, ...]) -> list[str]:

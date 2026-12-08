@@ -278,3 +278,13 @@ def test_a_decided_round_wins_over_a_reviewable_failure():
     seen = phase_pick.SmokeSeen(False, "the phase smoke failed: wiring", reviewable=True)
     assert _smoke_verdict(seen, 1, (2, "approve")).kind == "ack"
     assert _smoke_verdict(seen, 1, (2, "quarantine")).outcome == "quarantined"
+
+
+def test_a_failed_smoke_is_its_hosts_fault_from_the_second_timeout_on_that_host():
+    why = "the phase smoke failed: slow timed out"
+    assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(False, why, 1, 0)) == ""
+    assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(False, why, 1, 1)) == ""
+    assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(False, why, 1, 2)) == (
+        f"the phase smoke timed out 2 times on this machine, the last: {why}")
+    assert phase_pick.smoke_host_fault(phase_pick.SmokeSeen(True, "", 0, 2)) == ""
+    assert phase_pick.smoke_host_fault(None) == ""

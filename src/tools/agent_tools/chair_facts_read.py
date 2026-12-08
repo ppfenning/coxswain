@@ -17,7 +17,7 @@ from agent_tools.chair_decompose_streak import DecomposeRun
 from agent_tools.chair_land_freeze import LandFreeze, read_freeze
 from agent_tools.chair_no_progress import RunOutcome
 from agent_tools.chair_phase_quarantine import marked_cause
-from agent_tools.chair_phases import launchable_phases
+from agent_tools.chair_phases import launchable_phases, states_by_id
 from agent_tools.chair_read_docket import Docket, str_items
 from agent_tools.chair_read_land_conflicts import rev_parse_commit
 from agent_tools.chair_schedule_durations import END_KEY, MIX_KEY, SIZE_KEY, START_KEY
@@ -447,7 +447,6 @@ def limits_facts(
         "lane_fraction": lane_fraction,
         "weekly_target_fraction": pace.target_fraction if pace is not None else None,
         "weekly_pace": pace.verdict if pace is not None else "not_judged",
-        "go_degraded": assessment.verdict == "go_degraded",
         "five_hour_fraction": assessment.spent_fraction,
         "window_start_day": window_start_day(weekly.start) if weekly is not None else None,
         "window_source": window_source,
@@ -457,6 +456,9 @@ def limits_facts(
     if month is not None:
         facts["month_fraction"] = month_fraction
         facts["month_verdict"] = month.verdict
+    if assessment.verdict == "go_degraded":
+        facts["tier_ceiling"] = assessment.tier_ceiling
+        facts["effort_ceiling"] = assessment.effort_ceiling
     return facts
 
 
@@ -708,13 +710,20 @@ def ticket_surfaces(items: Sequence[Row], ready_ids: Mapping[str, Collection[str
     }
 
 
-def phase_facts(rows: Sequence[Row], land_at: str, claimed: Collection[str] = frozenset()) -> list[PhaseFacts]:
+def phase_facts(
+    rows: Sequence[Row],
+    land_at: str,
+    claimed: Collection[str] = frozenset(),
+    foreign_states: Mapping[str, str] | None = None,
+) -> list[PhaseFacts]:
     """The phases of one initiative that can start a lane under `land_at`, each with its ready tasks and their surfaces.
 
     A task id in `claimed` (a live lease holds it) is not ready, so a phase left with none is not listed.
+    A need on a task of another initiative holds the phase until `foreign_states` shows that task done or no row left.
+    A dropped task never adds its code, so it keeps the phase held.
     `requires` is read as the docket reads it: a scalar `requires: gpu` is `["gpu"]`."""
     by_id = {str(r["id"]): r for r in rows}
-    free = {phase: [i for i in ids if i not in claimed] for phase, ids in launchable_phases(rows, land_at).items()}
+    free = {phase: [i for i in ids if i not in claimed] for phase, ids in launchable_phases(rows, land_at, foreign_states).items()}
     return [
         {
             "phase": phase,
@@ -861,15 +870,22 @@ def phase_parents(rows: Sequence[Row], *, open_only: bool) -> dict[str, set[str]
 
 
 def schedule_phases(
-    initiative: str, rows: Sequence[Row], land_at: str, live_phases: Collection[tuple[str, str]]
+    initiative: str,
+    rows: Sequence[Row],
+    land_at: str,
+    live_phases: Collection[tuple[str, str]],
+    foreign_states: Mapping[str, str] | None = None,
 ) -> list[SchedulePhase]:
     """Every phase of one initiative that is not complete, in first-appearance order, with its parents and surfaces.
 
-    Parents are the phases a task of this phase still needs. A phase is `running` only when its (initiative, phase)
+    Parents are the phases a task of this phase still needs. A need on a task of another initiative is no parent
+    phase; it holds the phase until `foreign_states` shows it done or no row left, as `phase_facts` reads it.
+    A dropped task never adds its code, so it keeps the phase held.
+    A phase is `running` only when its (initiative, phase)
     pair is in `live_phases`; a task in progress with no such pair reads `waiting`. Surfaces are those
     of the phase's open tasks, ready or not; `ticket_surfaces` keeps ready ones only."""
     parents = phase_parents(rows, open_only=True)
-    launchable = launchable_phases(rows, land_at)
+    launchable = launchable_phases(rows, land_at, foreign_states)
 
     def one(phase: str) -> SchedulePhase | None:
         """The phase's row; None for a complete one, which the schedule leaves out."""
@@ -1008,6 +1024,8 @@ def schedule_inputs_from_rows(
     give every initiative an empty repo and the default land mode without a sign. An initiative with no open phase is left out."""
     ids = list(dict.fromkeys(str(r["initiative"]) for r in items))
     own = {i: [r for r in items if str(r["initiative"]) == i] for i in ids}
+    # Every task of the store, so a need on another initiative reads as the queue reads it.
+    task_states = states_by_id(items)
     priority = {
         str(r["initiative"]): _int(r.get("priority", extra_value(r, "priority")))
         for r in work
@@ -1016,7 +1034,7 @@ def schedule_inputs_from_rows(
     initiatives: list[ScheduleInitiative] = [
         {"id": i, "priority": priority.get(i, 0), "repo": repos.get(i, ""), "phases": phases}
         for i in ids
-        if (phases := schedule_phases(i, own[i], land_at.get(i, "initiative"), live_phases))
+        if (phases := schedule_phases(i, own[i], land_at.get(i, "initiative"), live_phases, task_states))
     ]
     shapes = {
         (i, p): (_phase_size(rs), _phase_mix(rs))

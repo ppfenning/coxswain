@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,10 +17,11 @@ from core.phase_hold import phase_holds
 from graphs._contract import proposal
 from graphs.delivery.repo_layout import repo_key
 from harness import rescue_select
+from harness.artifacts import scrub, tail_secrets
 from harness.base_check import stale_base_stop
 from harness.base_sync import fetch_origin, merge_in
 from harness.cause_rule import is_auth_failure
-from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_fault
+from harness.checks import HARNESS_FAULT_PREFIX, check_feedback, is_harness_fault, quarantine_reason
 from harness.digest import build_digest
 from harness.epic_batch import (
     build_batch,
@@ -55,6 +56,7 @@ from harness.epic_build import (
     refix_task,
     run_level_checks,
     run_level_integration,
+    task_checks,
     task_outcome,
     unapproved,
     verify_of,
@@ -115,6 +117,7 @@ from harness.epic_records import (
     write_healed_surfaces,
 )
 from harness.epic_triage import (
+    StaleBaseMissing,
     amend_in_store,
     amended_body,
     apply_amend_directly,
@@ -147,10 +150,21 @@ from harness.gate import apply_arm_for, gate
 from harness.handoff import plan_context
 from harness.invoke import Invocation, invoke_graphs
 from harness.resume import load_result, reusable
-from harness.stale_base import is_patch_empty, stale_base_reason, wrong_repository, wrong_repository_reason
+from harness.stale_base import (
+    failing_check_reason,
+    is_patch_empty,
+    missing_target_reason,
+    no_verify_reason,
+    settle_verdict,
+    settled_reason,
+    stale_base_reason,
+    wrong_repository,
+    wrong_repository_reason,
+)
 from harness.store_steps import with_checks
 from harness.surface_heal import malformed_surfaces, notes_out_of_surfaces
-from harness.ticket_check import check_ticket, ticket_lookups
+from harness.ticket_check import LookupUnavailable, check_ticket, ticket_lookups
+from harness.ticket_needs import missing_dependencies, quoted_in
 from harness.worktree import registry_lock
 
 
@@ -170,6 +184,36 @@ class _TaskExtras(TypedDict, total=False):
 def _attempts(task: Mapping[str, object]) -> list[Mapping[str, object]]:
     """The task's attempts, each as a mapping."""
     return [as_mapping(a) for a in as_list(task.get("attempts"))]
+
+
+def missing_by_task(
+    ctx: Ctx, worktree: Path, tasks: Sequence[Mapping[str, object]], phase: str
+) -> dict[str, list[str]]:
+    """Edge. Task id to the earlier-phase dependencies its ticket names that the phase worktree's head lacks.
+
+    Empty when the head or its tree cannot be read, or a lookup raises: an unreadable tree never refuses a task.
+    `phase` is the tasks' own phase; its tag (`p2`) in a ticket is not read as naming an earlier phase.
+    """
+    head = git_stdout("-C", str(worktree), "rev-parse", "--verify", "HEAD^{commit}")
+    listing = git_stdout("-C", str(worktree), "ls-files", "-z") if head else None
+    if not head or listing is None:
+        epic_log.warning("needs check skipped, tasks build unchanged: phase head or its tree not readable at %s", worktree)
+        return {}
+    # Not the lookups run_phase_tasks built for check_ticket: those read the default branch, and this reads the phase
+    # head, which is where an earlier phase's work lives.
+    defined, search = ticket_lookups(str(ctx.repo), head.strip(), git_stdout)
+    paths = frozenset(p for p in listing.split("\0") if p)
+    own = phase.partition("-")[0]
+
+    def mentioned(name: str) -> tuple[str, ...]:
+        return quoted_in(name, search(name))
+
+    try:
+        found = {str(t["id"]): missing_dependencies(t, paths, defined, mentioned, own) for t in tasks}
+    except LookupUnavailable as exc:
+        epic_log.warning("needs check skipped, tasks build unchanged: %s", exc)
+        return {}
+    return {task_id: findings for task_id, findings in found.items() if findings}
 
 
 def over_build_cap(budget: float, cap: object) -> bool:
@@ -789,7 +833,7 @@ def run_phase_tasks(
         label = "ticket check" if checked != prepared else "surfaces"
         extra = f", {len(corrections)} correction(s)" if corrections else ""
         print(f"  {label}: {task_id} healed ({', '.join(changed) or 'surfaces unchanged'}){extra}")
-    runnable = [healed_by_id.get(str(t["id"]), t) for t in within_budget if str(t["id"]) not in refused_ids]
+    candidates = [healed_by_id.get(str(t["id"]), t) for t in within_budget if str(t["id"]) not in refused_ids]
 
     # A task the driver quarantined before carries its reasons — and, when one
     # was saved, its last patch — into the ticket body, so the planner and the
@@ -801,16 +845,16 @@ def run_phase_tasks(
             if isinstance(patch := as_mapping(as_mapping(load_result(ctx.runs_dir, str(_attempts(task)[-1]["run"]), phase, str(task["id"]))).get("build")).get("patch"), str) and patch
             else record_patches.get(str(task["id"]))
         )
-        for task in runnable
+        for task in candidates
         if task.get("attempts")
     }
 
     # The phase worktree is shared by the phase's tasks, so the base is checked once, before any build. A base
     # missing merged work is rebuilt by merging that work in; one that cannot be rebuilt stops the phase. No
     # task is quarantined and no attempt is recorded: the tasks stay ready for the next launch.
-    if runnable:
+    if candidates:
         worktree = ctx.phase_worktree(phase)
-        expected = base_expected(ctx, phase, parents, items, runnable)
+        expected = base_expected(ctx, phase, parents, items, candidates)
         missing = base_gaps(worktree, expected)
         if missing:
             fetch_origin(ctx.repo)
@@ -829,6 +873,22 @@ def run_phase_tasks(
                 return record
             record["base_rebuilt"] = sorted({g.task for g in missing})
             print(f"  base check: {phase} base rebuilt with {', '.join(record['base_rebuilt'])}")
+
+    # A ticket that says an earlier phase left a function or file on the base is checked against the phase base itself,
+    # after the rebuild above. A build on a base without it ends patch_empty and spends every attempt, so the task is
+    # refused plainly, like a malformed surface: no model call and no attempt. The row is quarantined with cause
+    # `ticket`; nothing on this path files it back to the decomposer, so a person or the chair's triage acts on it.
+    lacking = missing_by_task(ctx, ctx.phase_worktree(phase), candidates, phase) if candidates else {}
+    for task_id, findings in lacking.items():
+        quarantined.append({
+            "id": task_id, "phase": phase, "grain": "task", "kind": "no_work",
+            "reason": f"missing dependency: {'; '.join(findings)}",
+        })
+        record_task_cause(ctx, phase, task_id, "ticket", "rule: a dependency the ticket names is not on the phase base")
+        quarantine_row(ctx, phase, task_id)
+        print(f"  needs: {task_id} refused (missing dependency: {'; '.join(findings)})")
+    refused_ids |= set(lacking)
+    runnable = [t for t in candidates if str(t["id"]) not in refused_ids]
 
     # A rebuild works from what the task already built. The last attempt is put back, in full, in a tree of its own;
     # the builder reads that tree and returns only the change; the two are composed below into the one patch that is
@@ -897,17 +957,51 @@ def run_phase_tasks(
             failed = failure.split(":", 1)[0]
             # An empty patch from a base that lacks the ticket's own files is the base's fault, not the ticket's.
             empty = is_patch_empty(failure) and failed in by_id
-            missing = stale_base_missing(ctx, phase, by_id[failed]) if empty else ()
-            # Files that all live in one other repository are the ticket's fault: its cause is `ticket`, no free retry.
-            elsewhere = wrong_repository(missing, repo_key(str(ctx.repo)))
-            stale_reason = (
-                wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
-            )
+            missing = stale_base_missing(ctx, phase, by_id[failed]) if empty else StaleBaseMissing()
+            # Files that all live in one other repository, a file the default branch lacks too, or a named command the
+            # base lacks are the ticket's fault: cause `ticket`, no free retry. A file only the base lacks is the
+            # base's fault: cause `harness`, and a rebuild on a fresh base fixes it.
+            absent = (*missing.paths, *missing.absent_upstream)
+            elsewhere = wrong_repository(absent, repo_key(str(ctx.repo)))
+            if elsewhere:
+                stale_reason = wrong_repository_reason(failed, absent, elsewhere)
+            elif missing.commands or missing.absent_upstream:
+                stale_reason = missing_target_reason(failed, missing.absent_upstream, missing.commands)
+            elif missing.paths:
+                stale_reason = stale_base_reason(failed, missing.paths)
+            else:
+                stale_reason = None
+            # A build with nothing to change whose own checks pass on the phase branch is settled, not quarantined.
+            # A check that timed out or could not run is the host's fault: it is quarantined as a harness fault.
+            # A task with no verify command is quarantined naming that, not as a bare `patch_empty`.
+            settle = empty and stale_reason is None
+            verify = verify_of(by_id, failed) if settle else []
+            check_reason: str | None = no_verify_reason(failed, failure) if settle and not verify else None
+            if verify:
+                _, rows = task_checks(
+                    ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
+                )
+                if settle_verdict(rows):
+                    settled = settled_reason(failed, rows)
+                    if (why := drop_task(ctx, items, by_id[failed], settled)) is None:
+                        epic_log.info("settled %s: %s", failed, settled)
+                        continue
+                    epic_log.warning("settle of %s refused, quarantined instead: %s", failed, why)
+                else:
+                    # `quarantine_reason` is a harness-fault string exactly when no check really failed.
+                    fault = quarantine_reason(rows)
+                    if fault is not None and is_harness_fault(fault):
+                        # A check that timed out or could not run is the host's fault, not an attempt: like the
+                        # harness-fault path below, it skips `quarantine_task`, which records an attempt whatever the cause.
+                        quarantined.append({"id": failed, "phase": phase, "grain": "task", "reason": fault, "kind": "no_work"})
+                        quarantine_row(ctx, phase, failed)
+                        continue
+                    check_reason = failing_check_reason(failed, scrub(check_feedback(rows), tail_secrets(ctx.artifacts)))
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
-                    reason=stale_reason if missing else failure,
-                    kind="stale_base" if missing else invoke_failure_kind(failure),
+                    reason=check_reason or stale_reason or failure,
+                    kind="stale_base" if stale_reason else invoke_failure_kind(failure),
                 )
             )
         # A lapsed login fails every task in every later phase the same way.
@@ -1061,6 +1155,8 @@ def run_phase_tasks(
                 **test_database,
                 "lint_fixed": build.get("lint_fixed", False),
                 "lint_fix_checks": build.get("lint_fix_checks", []),
+                "smoke_timings_added": build.get("smoke_timings_added", False),
+                "smoke_timings_note": build.get("smoke_timings_note", ""),
                 "build_budget_source": budget_sources.get(task),
                 **refix,
             }

@@ -36,9 +36,11 @@ from harness.checks import (
     checks_evidence,
     collected_ids,
     coverage_floor_holds,
+    failed_on_network,
     failed_test_files,
     fixable_checks,
     is_harness_fault,
+    outage_in_output,
     output_excerpt,
     outside_surface_files,
     quarantine_reason,
@@ -554,6 +556,121 @@ def test_quarantine_reason_does_not_hide_a_real_failure_behind_an_unrunnable_one
     reason = quarantine_reason(results)
     assert reason == "configured check failed: tests, lint"
     assert not is_harness_fault(reason)
+
+
+NETWORK_TAIL = "fatal: unable to access 'https://forge.example/r.git/': Could not resolve host: forge.example\n"
+REAL_FAILURE = "FAILED tests/test_x.py::test_y - assert 1 == 2\n"
+NETWORK_NODE_TAIL = (
+    "ERROR smoke/test_x.py::test_y - fatal: unable to access 'https://forge.example/r.git/': "
+    "Could not resolve host: forge.example\n"
+) * 3
+
+
+def test_failed_on_network_needs_every_failing_check_to_report_an_outage_and_none_to_fail_a_test() -> None:
+    down = {"name": "fetch", "passed": False, "outcome": "failed", "output_tail": NETWORK_TAIL}
+    other = {"name": "lint", "passed": False, "outcome": "failed", "output_tail": "wiring is broken\n"}
+    ok = {"name": "unit", "passed": True, "outcome": "passed", "output_tail": ""}
+    timed = {"name": "slow", "passed": False, "outcome": "timed_out", "output_tail": ""}
+    assert failed_on_network([ok, down])
+    assert failed_on_network([down, timed])
+    assert not failed_on_network([ok])
+    assert not failed_on_network([timed])
+    assert not failed_on_network([down, other])
+    assert not failed_on_network([{**down, "output_tail": NETWORK_TAIL + REAL_FAILURE}])
+    assert failed_on_network([{**down, "output_tail": NETWORK_NODE_TAIL}])
+
+
+# Recorded from pytest run without a tty on a fixture whose `git ls-remote` could not resolve its host: the node line
+# is cut to the terminal width and the marker is only in the captured stderr above it. One error, so its whole block fits
+# in the stored 2000-character tail; `_outage_run` below is the run with about 195 errors, whose tail does not hold it.
+RECORDED_OUTAGE_TAIL = """\
+_________________________ ERROR at setup of test_fetch _________________________
+test_offline.py:8: in forge
+    subprocess.run(["git", "ls-remote", "http://forge.example/r.git"], check=True)
+E   subprocess.CalledProcessError: Command '['git', 'ls-remote', 'http://forge.example/r.git']' returned non-zero exit status 128.
+---------------------------- Captured stderr setup -----------------------------
+fatal: unable to access 'http://forge.example/r.git/': Could not resolve host: forge.example
+=========================== short test summary info ============================
+ERROR test_offline.py::test_fetch - subprocess.CalledProcessError: Command '[...
+1 error in 0.03s
+"""
+
+
+def test_failed_on_network_counts_an_error_run_whose_marker_sits_in_captured_stderr_only() -> None:
+    smoke = {"name": "smoke", "passed": False, "outcome": "failed", "output_tail": RECORDED_OUTAGE_TAIL}
+    assert failed_on_network([smoke])
+    failed_test = RECORDED_OUTAGE_TAIL + "FAILED smoke/test_y.py::test_z - assert 1 == 2\n"
+    assert not failed_on_network([{**smoke, "output_tail": failed_test}])
+    no_marker = "ERROR smoke/test_x.py::test_1 - subprocess.CalledProcessError: Command '['git', 'fetch', 'o...\n"
+    assert not failed_on_network([{**smoke, "output_tail": no_marker}])
+
+
+_RESOLVE = "fatal: unable to access 'http://forge.example/r.git/': Could not resolve host: forge.example"
+
+
+def _setup_error(i: int, stderr: str = _RESOLVE) -> str:
+    return (
+        f"_________________ ERROR at setup of test_{i} _________________\n"
+        f"test_offline.py:8: in forge\nE   subprocess.CalledProcessError: Command '['git', 'fetch']' returned 128.\n"
+        f"------------------------- Captured stderr setup -------------------------\n{stderr}\n"
+    )
+
+
+def _summary_line(i: int) -> str:
+    return f"ERROR smoke/test_offline.py::test_{i} - subprocess.CalledProcessError: Command '[...\n"
+
+
+def _outage_run(errors: int, extra_sections: str = "") -> str:
+    """pytest's output for `errors` setup errors: each section, then the short summary cut to the terminal width."""
+    sections = "".join(_setup_error(i) for i in range(errors))
+    summary = "".join(_summary_line(i) for i in range(errors))
+    return f"{sections}{extra_sections}=========== short test summary info ===========\n{summary}{errors} errors in 99.00s\n"
+
+
+def test_an_outage_with_about_195_errors_is_read_from_the_whole_output_though_its_tail_holds_no_marker() -> None:
+    combined = _outage_run(195)
+    assert not outage_in_output(combined[-2000:])  # the stored tail: only cut summary lines
+    assert outage_in_output(combined)
+    stored = {"name": "smoke", "passed": False, "outcome": "failed", "output_tail": combined[-2000:]}
+    assert failed_on_network([{**stored, "network_outage": outage_in_output(combined)}])
+    assert not failed_on_network([stored])
+
+
+def test_a_collection_error_beside_a_network_error_is_the_works_failure_not_an_outage() -> None:
+    collecting = (
+        "_________________ ERROR collecting tests/test_new.py _________________\n"
+        "E   ImportError: cannot import name 'parse_row' from 'app'\n"
+    )
+    assert not outage_in_output(_outage_run(1, collecting))
+    no_marker_setup = _setup_error(7, "fatal: bad object HEAD")
+    assert not outage_in_output(_outage_run(1, no_marker_setup))
+
+
+def test_a_stray_marker_in_a_log_line_does_not_excuse_an_error_whose_own_section_has_none() -> None:
+    stray = "WARNING retrying: Connection refused by the proxy\n"
+    syntax = (
+        "_________________ ERROR collecting tests/test_new.py _________________\n"
+        "E     SyntaxError: invalid syntax\n"
+    )
+    assert not outage_in_output(f"{stray}{syntax}=== short test summary info ===\nERROR tests/test_new.py\n")
+    assert outage_in_output(_outage_run(2) + stray)
+    assert not outage_in_output("ERROR tests/test_new.py - SyntaxError\n" + stray)
+
+
+def test_run_checks_marks_a_run_whose_stored_tail_lost_the_marker_as_an_outage(tmp_path: Path) -> None:
+    script = tmp_path / "noisy.py"
+    script.write_text(
+        "import sys\n"
+        f"sys.stdout.write({_outage_run(195)!r})\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    checks = [{"name": "smoke", "cmd": f"{shlex.quote(sys.executable)} {shlex.quote(str(script))}"}]
+    [result] = run_checks(tmp_path, checks)
+    assert result["outcome"] == "failed"
+    assert "Could not resolve host" not in result["output_tail"]
+    assert result["network_outage"] is True
+    assert failed_on_network([result])
 
 
 def test_quarantine_reason_names_the_check_and_the_last_line_that_is_not_progress() -> None:

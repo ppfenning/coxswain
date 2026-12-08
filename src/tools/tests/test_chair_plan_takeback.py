@@ -31,7 +31,7 @@ def test_mine_lease_plans_normally():
 def _facts(lease):
     return {
         "lease": lease,
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [],

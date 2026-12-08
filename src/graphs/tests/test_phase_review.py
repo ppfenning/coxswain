@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from graphs.delivery import phase_review
+from graphs.delivery.prior_rulings import OVERRULE_RULE
 from runner import ScriptedRunner
 from runner.protocol import RunnerError
 
@@ -40,6 +41,20 @@ def test_the_phase_reviewer_gets_the_goal_the_two_questions_the_diff_and_the_smo
     assert "Does the phase meet its goal?" in prompt and "Does it carry fat?" in prompt
     assert "Round 1 said revise: trim it" in prompt and "+++ b/lib/copy.py" in prompt
     assert "$ pytest -q smoke\npassed (exit 0)" in prompt
+
+
+def test_the_phase_reviewer_is_shown_what_an_earlier_round_ordered_and_the_rule_that_keeps_it(cartridge) -> None:
+    previous = [{"round": 1, "verdict": "revise", "reason": "trim it", "ordered": ["lib/copy.py: drop the copy"]}]
+    scripted = ScriptedRunner({"review_phase": APPROVE})
+    phase_review.run(args(cartridge, "review_phase", previous=previous), scripted)
+    prompt = scripted.calls[0]["prompt"]
+    assert "round 1 ordered: lib/copy.py: drop the copy" in prompt and OVERRULE_RULE in prompt
+
+
+def test_a_phase_whose_earlier_rounds_ordered_nothing_gets_no_rule(cartridge) -> None:
+    scripted = ScriptedRunner({"review_phase": APPROVE})
+    phase_review.run(args(cartridge, "review_phase"), scripted)
+    assert "ordered:" not in scripted.calls[0]["prompt"] and OVERRULE_RULE not in scripted.calls[0]["prompt"]
 
 
 def test_without_a_phase_reviewer_the_charter_reviewer_takes_the_seat(cartridge) -> None:
@@ -104,3 +119,13 @@ def test_one_check_stays_under_the_cap_and_keeps_the_end_of_its_output() -> None
     (row,) = phase_review._smoke_rows(smoke)
     assert len(row["output"]) <= 1500
     assert row["output"].endswith("line 49 " + "y" * 200) and "line 0 " not in row["output"]
+
+
+def test_a_named_smoke_check_reaches_the_review_with_its_counts_and_a_failed_ones_tail() -> None:
+    passed = {"name": "named-smoke", "cmd": "python -m pytest smoke/test_host_a.py", "passed": True, "exit_code": 0,
+              "outcome": "passed", "counts": {"passed": 13, "skipped": 0}}
+    failed = {"name": "named-smoke", "cmd": "python -m pytest smoke/test_host_b.py", "passed": False, "exit_code": 1,
+              "outcome": "failed", "output_tail": "E   assert False\n1 failed in 0.1s"}
+    rows = phase_review._smoke_rows({"verdict": "failed", "checks": [passed, failed]})
+    assert rows[0]["output"] == "passed (exit 0): passed: 13 passed"
+    assert rows[1]["output"] == "failed (exit 1): failed\noutput tail:\nE   assert False\n1 failed in 0.1s"

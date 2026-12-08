@@ -1,10 +1,11 @@
 """The repo's own overlay leaves the full suite to CI: task checks run narrowed, the phase level runs the smoke once,
-and the overlay adds no level or ticket list of its own (the levels are `.agent-checks` sections)."""
+the overlay adds no level list (the levels are `.agent-checks` sections), and its ticket gate mirrors CI's `checks` job
+so the unwired check sees the final diff before a PR opens."""
 
+import re
 import tomllib
 from pathlib import Path
 
-import pytest
 import yaml
 
 from core.cartridge import overlay_errors
@@ -13,9 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 COMPONENTS = ["cartridges", "graphs", "tools"]
 CLEAN_LINE = "python .github/check_clean.py . --require-names"
 # The smoke suite (docs/smoke.md): real cox against real git and Postgres, run whole from the root.
-SMOKE_LINE = "pytest -q -rs smoke"
-# The phase's smoke adds `fE`: -rs alone drops the FAILED ids that the check runner reads.
-PHASE_SMOKE_LINE = "pytest -q -rfEs smoke"
+SMOKE_LINE = "pytest -q -rfEs smoke"
 # H10 item 5: a public symbol the patch adds under src/ with no reference outside tests fails the lane.
 UNWIRED_LINE = "python .github/check_unwired.py"
 # H2: pyright, strict on the typed core and basic elsewhere, configured in pyproject.toml's [tool.pyright].
@@ -32,10 +31,10 @@ def test_overlay_is_accepted_and_ci_lands():
     assert loaded["landing_areas"]["land_checks"] == "ci"
 
 
-@pytest.mark.parametrize("key", ["level_checks", "ticket_checks"])
-def test_no_local_gate_repeats_the_full_suite(key):
-    # Pat, 2026-11-10: test only what a task touches, and leave the full suite to CI on the PR.
-    assert key not in overlay()["landing_areas"]
+def test_the_overlay_adds_no_level_checks():
+    # Pat, 2026-11-10: test only what a task touches, and leave the full suite to CI on the PR. The levels are
+    # `.agent-checks` sections; only the ticket gate is the overlay's, and it mirrors CI (below).
+    assert "level_checks" not in overlay()["landing_areas"]
 
 
 def _sections() -> dict[str, list[str]]:
@@ -63,7 +62,7 @@ def test_the_phase_level_is_the_smoke_without_the_forge_and_the_initiative_level
     sections = _sections()
     # E1 (2026-11-21): serially the non-forge smoke outran the runner's 600 s default, so it runs under a
     # timeout of its own, and every initiative line carries one too.
-    assert sections["phase"] == [f'{PHASE_SMOKE_LINE} -m "not forge"  # timeout: 2400']
+    assert sections["phase"] == [f'{SMOKE_LINE} -m "not forge"  # timeout: 2400']
     pytest_lines = [f"cd src/{name} && pytest -q -n auto  # timeout: 1800" for name in ("tools", "graphs", "cartridges")]
     # D2: and the umbrella's own tests/, which the new model's suite runs before the pull request; the old model's
     # flat list leaves the marked line out (`test_old_model_checks`). Its smoke line's command is main's, unchanged.
@@ -120,6 +119,47 @@ def test_ci_gates_every_suite_and_both_smoke_parts():
     runs = [str(s.get("run", "")) for j in jobs.values() for s in j["steps"]]
     assert 'uv run pytest -q -rs -m "not forge" smoke' in runs
     assert "uv run pytest -q -rs -m forge smoke" in runs
+
+
+# The ticket gate mirrors CI's `checks` job: every run step of that job becomes a ticket_checks cmd. A `uv sync` step
+# is setup for the job, not a check, and is skipped.
+BASE_REF_ARG = re.compile(r"\"?origin/\$\{\{ github\.base_ref \|\| 'main' \}\}\"?")
+
+
+def normalised_ci_cmd(run: str, env: dict[str, str]) -> str:
+    """A CI run step as a root-relative command: base_ref expression to origin/main, `--require-names` on the clean
+    step, non-secret step env as a prefix."""
+    cmd = BASE_REF_ARG.sub("origin/main", run.strip())
+    if "check_clean.py" in cmd and "--require-names" not in cmd:
+        cmd = f"{cmd} --require-names"
+    prefix = " ".join(f"{key}={value}" for key, value in env.items() if "${{" not in str(value))
+    return f"{prefix} {cmd}" if prefix else cmd
+
+
+def ci_ticket_cmds(ci: dict) -> list[str]:
+    """The normalised run steps of CI's `checks` job in order, `uv sync` setup left out."""
+    return [normalised_ci_cmd(str(step["run"]), dict(step.get("env") or {}))
+            for step in ci["jobs"]["checks"]["steps"]
+            if step.get("run") is not None and not str(step["run"]).startswith("uv sync")]
+
+
+def test_normalised_ci_cmd_rewrites_a_step_into_a_root_command():
+    base = "uv run python .github/check_unwired.py --base \"origin/${{ github.base_ref || 'main' }}\""
+    assert normalised_ci_cmd(base, {}) == "uv run python .github/check_unwired.py --base origin/main"
+    assert normalised_ci_cmd("uv run types", {"COX_TYPES_REQUIRED": "1"}) == "COX_TYPES_REQUIRED=1 uv run types"
+    secret = {"COXSWAIN_CLEAN_DENY": "${{ secrets.COXSWAIN_CLEAN_DENY }}"}
+    assert normalised_ci_cmd("python .github/check_clean.py .", secret) == CLEAN_LINE
+
+
+def test_the_ticket_gate_runs_every_ci_check_step():
+    """A run step of the `checks` job with no ticket_checks cmd fails here."""
+    listed = overlay()["landing_areas"]["ticket_checks"]
+    names = [entry["name"] for entry in listed]
+    assert len(names) == len(set(names))
+    wanted = ci_ticket_cmds(ci_workflow())
+    assert wanted != []
+    have = [entry["cmd"] for entry in listed]
+    assert [cmd for cmd in wanted if cmd not in have] == []
 
 
 def test_the_typed_core_is_strict():

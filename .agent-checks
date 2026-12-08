@@ -49,5 +49,5 @@ pytest -q -rfEs smoke -m "not forge"  # timeout: 2400
 cd src/tools && pytest -q -n auto  # timeout: 1800
 cd src/graphs && pytest -q -n auto  # timeout: 1800
 cd src/cartridges && pytest -q -n auto  # timeout: 1800
-pytest -q -rs smoke  # timeout: 3600
+pytest -q -rfEs smoke  # timeout: 3600
 pytest -q -n auto  # timeout: 1800  # new model only
