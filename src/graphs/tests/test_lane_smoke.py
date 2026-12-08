@@ -44,8 +44,7 @@ def test_the_row_result_names_the_tip_the_commands_the_host_and_each_check():
     result = lane_smoke.result_json("abc", ["pytest -q smoke", "./wired.sh"], "host-a", smoke, [PASS, FAIL])
     assert result == {
         "tip": "abc", "cmds": ["pytest -q smoke", "./wired.sh"], "host": "host-a", "reason": smoke.reason,
-        "harness_fault": False, "reusable": False, "reviewable": True,
-        "duration_s": 0.0, "usual_s": 0.0, "slow": False, "flakes": [], "failed": [],
+        "harness_fault": False, "reusable": False, "reviewable": True, "flakes": [], "failed": [],
         "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0},
                    {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1,
                     "output_tail": "notes/t3.txt names no wiring\n"}],
@@ -150,22 +149,40 @@ def test_a_harness_fault_is_not_reviewable():
     assert lane_smoke.outcome([UNRUNNABLE]).reviewable is False
 
 
-def test_a_smoke_over_three_times_its_usual_duration_is_slow_and_one_with_no_history_is_not():
-    assert lane_smoke.slow(1464.42, 240.0) is True
-    assert lane_smoke.slow(700.0, 240.0) is False
-    assert lane_smoke.slow(1464.42, 0.0) is False
-    rows = [{"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": d}} for d in (200.0, 240.0, 280.0)]
-    rows += [{"ok": 0, "result_json": {"host": "host-a", "reusable": True, "duration_s": 9999.0}},
-             {"ok": 1, "result_json": {"host": "host-b", "reusable": True, "duration_s": 9999.0}},
-             {"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": 1.0, "reused_from": "r1"}}]
-    assert lane_smoke.usual_s(rows, "host-a") == 240.0
-    assert lane_smoke.usual_s([], "host-a") == 0.0
-    row = lane_smoke.result_json("abc", [], "host-a", lane_smoke.outcome([PASS]), [PASS], duration_s=1464.42, usual=240.0)
-    assert (row["slow"], row["duration_s"], row["usual_s"]) == (True, 1464.42, 240.0)
+def _timed(duration, host="host-a", cmds=("pytest -q smoke",), ok=True, **extra):
+    return {"ok": ok, "result_json": {"host": host, "cmds": list(cmds), "duration_s": duration, "reusable": True, **extra}}
+
+
+def test_the_usual_is_the_median_of_earlier_passed_timed_rows_on_this_host_and_these_commands():
+    rows = [_timed(200), _timed(240), _timed(1400), _timed(260, host="host-b"), _timed(9, ok=False),
+            _timed(9, cmds=("other",)), _timed(9, reused_from="run-1"), {"ok": True, "result_json": {"host": "host-a"}}]
+    assert lane_smoke.usual_s(rows, "host-a", ["pytest -q smoke"]) == 240.0
+
+
+def test_fewer_than_three_timed_rows_or_no_host_is_no_usual():
+    rows = [_timed(200), _timed(240)]
+    assert lane_smoke.usual_s(rows, "host-a", ["pytest -q smoke"]) is None
+    assert lane_smoke.usual_s([*rows, _timed(250)], "", ["pytest -q smoke"]) is None
+    assert lane_smoke.usual_s([], "host-a", []) is None
 
 
 def test_the_usual_time_ignores_passes_that_only_skipped():
-    real = [{"ok": 1, "result_json": {"host": "host-a", "reusable": True, "duration_s": d}} for d in (230.0, 250.0)]
-    skipped = [{"ok": 1, "result_json": {"host": "host-a", "reusable": False, "duration_s": d}} for d in (4.0, 5.0, 6.0)]
-    assert lane_smoke.usual_s([*skipped, *real], "host-a") == 240.0
-    assert lane_smoke.usual_s(skipped, "host-a") == 0.0
+    skipped = [_timed(d, reusable=False) for d in (4.0, 5.0, 6.0)]
+    real = [_timed(d) for d in (230.0, 240.0, 250.0)]
+    assert lane_smoke.usual_s([*skipped, *real], "host-a", ["pytest -q smoke"]) == 240.0
+    assert lane_smoke.usual_s(skipped, "host-a", ["pytest -q smoke"]) is None
+
+
+def test_a_run_over_three_times_its_usual_is_slow_and_one_under_is_not():
+    assert lane_smoke.timing(1464, 240) == {"duration_s": 1464, "usual_s": 240, "slow": True}
+    assert lane_smoke.timing(700, 240)["slow"] is False
+    assert lane_smoke.timing(720, 240)["slow"] is False  # exactly three times is not over it
+    assert lane_smoke.timing(5000, None) == {"duration_s": 5000, "usual_s": None, "slow": False}
+
+
+def test_the_result_carries_the_timing_keys_only_when_the_run_was_timed():
+    smoke = lane_smoke.Smoke(True, "passed", reusable=True)
+    timed = lane_smoke.result_json("t1", ["c"], "host-a", smoke, [PASS], run_timing=lane_smoke.timing(30.5, None))
+    assert (timed["duration_s"], timed["usual_s"], timed["slow"]) == (30.5, None, False)
+    reused = lane_smoke.result_json("t1", ["c"], "host-a", smoke, [PASS], reused_from="run-1")
+    assert not {"duration_s", "usual_s", "slow"} & set(reused)

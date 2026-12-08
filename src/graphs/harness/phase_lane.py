@@ -824,6 +824,7 @@ def _attempt(lane: Lane, task: str, base: str, rebuild: bool = False) -> Rolled:
         _cleanup(lane, tctx, task)
 
 
+SMOKE_HISTORY = 200  # the latest passed smoke rows of every phase: where a host's usual smoke time is read from
 SMOKE_SCRATCH = "@smoke"  # the smoke's scratch name: `@` keeps it apart from every task id (`epic_branches.scratch_dir`)
 
 
@@ -847,12 +848,10 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     cmds = [str(check.get("cmd") or "") for check in checks]
     started = lane.now()
     with lane.store_lock:
-        earlier_rows = store_phases.smoke_rows(lane.conn, c.initiative, c.phase)
-        host_rows = store_phases.smoke_rows_on_host(lane.conn, c.worker)
-    prior = lane_smoke.reusable(earlier_rows, tip, cmds, c.worker)
-    usual = lane_smoke.usual_s(host_rows, c.worker)
-    took = 0.0
+        prior = lane_smoke.reusable(store_phases.smoke_rows(lane.conn, c.initiative, c.phase), tip, cmds, c.worker)
+        history = store_phases.recent_smoke_rows(lane.conn, SMOKE_HISTORY, c.worker) if prior is None else []
     results: list[dict[str, object]] = []
+    run_timing: dict[str, object] | None = None
     if prior is not None:
         smoke = lane_smoke.Smoke(True, "reused")
         stored = prior.get("result_json")
@@ -866,20 +865,21 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             lane.log(f"lane: the phase smoke runs at {tip[:12]}: {'; '.join(cmds)}")
             env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH)
             link_venv(shared.repo, lane.phase_worktree)
-            began = time.monotonic()
             try:
                 with repo_gate_lock(shared.repo):
+                    began = time.monotonic()
                     results = list(run_checks(lane.phase_worktree, checks, env=env,
                                               log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH / f"round-{round_}",
                                               log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/round-{round_}/"))
+                    took = round(time.monotonic() - began, 1)
+                run_timing = lane_smoke.timing(took, lane_smoke.usual_s(history, c.worker, cmds))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
-            took = time.monotonic() - began
         smoke = lane_smoke.outcome(results)
-        result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results, duration_s=took, usual=usual)
-        if result["slow"]:  # a load or Docker problem on this host, not the phase's: the verdict is left as it is
-            lane.log(f"lane: slow on host {c.worker}: the phase smoke took {took:.0f}s against {usual:.0f}s usual "
-                     "(a load or Docker problem on the host)")
+        result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results, run_timing=run_timing)
+        if run_timing and run_timing["slow"]:  # information only: nothing below reads it
+            lane.log(f"lane: the phase smoke took {run_timing['duration_s']:.0f}s against a usual "
+                     f"{run_timing['usual_s']:.0f}s on {c.worker}: look at the host's load or docker, not the phase")
     row = step_row(run_id=ctx.run_id, step=step_key("phase", "", "smoke", round_), initiative=c.initiative,
                    phase=c.phase, task_id="", kind="smoke", round_=round_, ok=smoke.ok, verdict=smoke.verdict,
                    result=cast(JsonObject, json.loads(json.dumps(result, default=str))), finished_at="",

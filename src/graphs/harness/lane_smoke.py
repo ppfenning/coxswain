@@ -22,28 +22,28 @@ back to the queue, bounded by the attempt cap (`phase_pick.lane_verdict`). A har
 or timed out, `checks.is_harness_fault`) goes to no review: the lane stops, and the worker sends the phase back to the
 queue once; a second one at the same tip finishes it `failed`.
 
-A row also records how long the smoke took (`duration_s`) against the usual time (`usual_s`: the median of the recent
-passed smokes the same host ran, of any phase), and `slow` when that is over three times it. The lane logs a `slow on
-host` line naming the host: a load or Docker problem on the machine, which says nothing of the phase and changes no
-verdict. A host with no passed smoke on record has no usual time, so its first is never `slow`. The flag stays on the
-smoke row, keyed by `host` (the worker's name): the store has no per-host field for it.
+A row that ran also records how long the smoke took (`duration_s`) against the usual time (`usual_s`: the median of
+the recent passed, non-reused, reusable smokes the same host ran with the same commands, of any phase, once it has
+three), and `slow` when that is over three times it. The lane logs one line naming the host: a load or Docker problem
+on the machine, which says nothing of the phase and changes no verdict. A host with fewer than three such smokes on
+record has no usual time, so none of its smokes is `slow` yet. The flag stays on the smoke row, keyed by `host` (the
+worker's name): the store has no per-host field for it.
 """
 
 from __future__ import annotations
 
-import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from statistics import median
 from typing import Literal, cast
 
 from harness.checks import is_harness_fault, quarantine_reason
 
-__all__ = ["Smoke", "outcome", "result_json", "reusable", "skips_only", "slow", "usual_s"]
+__all__ = ["Smoke", "outcome", "result_json", "reusable", "skips_only", "timing", "usual_s"]
 
 Verdict = Literal["passed", "failed", "none", "reused"]
 _PREFIX = "the phase smoke failed: "
 _CHECK_EVIDENCE = ("output_tail", "failed", "flaky", "note", "log")
-SLOW_FACTOR = 3.0  # a smoke over this many times its usual duration is flagged on the host
 
 
 @dataclass(frozen=True)
@@ -78,22 +78,6 @@ def _check_row(r: Mapping[str, object]) -> dict[str, object]:
     return {**base, **{k: r[k] for k in _CHECK_EVIDENCE if r.get(k)}}
 
 
-def slow(duration_s: float, usual: float) -> bool:
-    """Whether a smoke of `duration_s` took more than `SLOW_FACTOR` times the `usual` seconds; never without a usual time."""
-    return usual > 0 and duration_s > SLOW_FACTOR * usual
-
-
-def usual_s(rows: Sequence[Mapping[str, object]], host: str) -> float:
-    """The median `duration_s` of the full passed smokes `host` ran in `rows` (stored `smoke` rows, of any phase); 0 with
-    none. A reused row ran nothing, a row that recorded no duration says nothing, and a pass that is not `reusable` only
-    skipped (a docker-less run that ends in seconds), so it is no measure of a real run."""
-    seen = [float(d) for r in rows
-            if r.get("ok") in (1, True) and isinstance(res := r.get("result_json"), Mapping)
-            and res.get("host") == host and res.get("reusable") is True and not res.get("reused_from")
-            and isinstance(d := res.get("duration_s"), int | float) and d > 0]
-    return statistics.median(seen) if seen else 0.0
-
-
 def skips_only(result: Mapping[str, object]) -> bool:
     """Whether a check result checked nothing: pytest's "no tests ran", or a run whose counts hold skips and no pass."""
     counts = result.get("counts")
@@ -118,14 +102,40 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
     return Smoke(False, "failed", prefix + reason + named, harness_fault=fault, reviewable=not fault)
 
 
+SLOW_FACTOR = 3  # a run is slow when it took more than this many times its host's usual
+USUAL_MIN_ROWS = 3  # earlier timed runs a host needs before it has a usual
+
+
+def usual_s(rows: Sequence[Mapping[str, object]], host: str, cmds: Sequence[str]) -> float | None:
+    """The median `duration_s` of earlier passed, non-reused `smoke` rows run on `host` with exactly `cmds`, or None
+    when fewer than three have one. No host has no usual. A pass that is not `reusable` only skipped (a docker-less
+    run that ends in seconds), so it is no measure of a real run."""
+    times = [
+        float(d)
+        for row in rows
+        for result in [row.get("result_json")]
+        if host and row.get("ok") in (1, True) and isinstance(result, Mapping) and not result.get("reused_from")
+        and result.get("host") == host and result.get("cmds") == list(cmds) and result.get("reusable") is True
+        for d in [result.get("duration_s")]
+        if isinstance(d, int | float) and not isinstance(d, bool)
+    ]
+    return float(median(times)) if len(times) >= USUAL_MIN_ROWS else None
+
+
+def timing(duration_s: float, usual: float | None) -> dict[str, object]:
+    """A run's timing as the `smoke` row keeps it: `duration_s`, `usual_s`, and `slow`, true only when a usual exists
+    and the run took more than three times it. Information only: it never says whether the smoke passed."""
+    return {"duration_s": duration_s, "usual_s": usual, "slow": usual is not None and duration_s > SLOW_FACTOR * usual}
+
+
 def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results: Sequence[Mapping[str, object]],
-                reused_from: str = "", duration_s: float = 0.0, usual: float = 0.0) -> dict[str, object]:
+                reused_from: str = "", run_timing: Mapping[str, object] | None = None) -> dict[str, object]:
     """The `smoke` row's result: the tip, commands and host it ran on (what `reusable` matches on), the reason,
-    whether it is a harness fault, may be reused or is reviewable, how long it took against the usual time and whether
-    that is `slow`, and each check as `{name, passed, outcome, exit_code}` plus its `output_tail`, `failed`, `flaky`,
-    `note` and `log` when it has them (`log` is the full output, the run's artifact
-    `checks/<phase>/@smoke/round-<round>/<n>.log`). `flakes` and `failed` list every flaky and every failed id across
-    the checks."""
+    whether it is a harness fault, may be reused or is reviewable, and each check as `{name, passed, outcome,
+    exit_code}` plus its `output_tail`, `failed`, `flaky`, `note` and `log` when it has them (`log` is the full output,
+    the run's artifact `checks/<phase>/@smoke/round-<round>/<n>.log`). `flakes` and `failed` list every flaky and every
+    failed id across the checks. `run_timing` (`timing`) adds `duration_s`, `usual_s` and `slow`; a reused row has
+    none."""
     return {
         "tip": tip,
         "cmds": list(cmds),
@@ -134,13 +144,11 @@ def result_json(tip: str, cmds: Sequence[str], host: str, smoke: Smoke, results:
         "harness_fault": smoke.harness_fault,
         "reusable": smoke.reusable,
         "reviewable": smoke.reviewable,
-        "duration_s": round(duration_s, 2),
-        "usual_s": round(usual, 2),
-        "slow": slow(duration_s, usual),
         "flakes": list(_flaky_of(results)),
         "failed": [i for r in results for i in _ids(r.get("failed"))],
         "checks": [_check_row(r) for r in results],
         **({"reused_from": reused_from} if reused_from else {}),
+        **(dict(run_timing) if run_timing else {}),
     }
 
 
