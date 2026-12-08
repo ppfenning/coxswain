@@ -8,15 +8,15 @@ stdout the way towpath does.
 
 from __future__ import annotations
 
+import collections
 import json
 import queue
 import subprocess
 import threading
 import time
-from contextlib import contextmanager
 
 from smoke import plan
-from smoke.conftest import register_worker
+from smoke.conftest import Spawned, register_worker
 
 LINE_TIMEOUT_S = 60
 TASK = {"id": "t1", "title": "Add the note", "state": "ready", "phase": "p1", "repo": "app"}
@@ -34,27 +34,30 @@ def _filed_and_ran(launchable, repo) -> None:
 class _Feed:
     """A `cox dash --feed` process, its stdout lines read on a thread so a wait for the next one can time out."""
 
-    def __init__(self, proc: subprocess.Popen) -> None:
-        self.proc = proc
+    def __init__(self, spawned: Spawned) -> None:
+        self.proc = spawned.proc
         self.lines: queue.Queue[str] = queue.Queue()
+        self.recent: collections.deque[str] = collections.deque(maxlen=40)  # `spawn` merges stderr into stdout
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:
         for line in self.proc.stdout:
-            self.lines.put(line)
+            self.recent.append(line)
+            if line.startswith("{"):  # a snapshot; anything else is the feed's stderr notes
+                self.lines.put(line)
         self.lines.put("")
 
     def snapshot(self) -> dict:
-        """The next snapshot printed, as JSON; fails after LINE_TIMEOUT_S, or when the process exits, with its stderr."""
+        """The next snapshot printed, as JSON; fails after LINE_TIMEOUT_S, or when the process exits, with its output."""
         try:
             line = self.lines.get(timeout=LINE_TIMEOUT_S)
         except queue.Empty:
-            self.proc.kill()
-            raise AssertionError(f"no feed line in {LINE_TIMEOUT_S}s: {self.proc.stderr.read()[-2000:]}") from None
-        assert line, f"the feed exited {self.proc.wait()}: {self.proc.stderr.read()[-2000:]}"
+            raise AssertionError(f"no feed line in {LINE_TIMEOUT_S}s: {''.join(self.recent)[-2000:]}") from None
+        assert line, f"the feed exited {self.proc.wait()}: {''.join(self.recent)[-2000:]}"
         return json.loads(line)
 
     def stop(self) -> None:
+        """Stop this feed now, mid-test; the `sandbox` fixture stops what is left of its group at the end."""
         self.proc.terminate()
         try:
             self.proc.wait(timeout=10)
@@ -63,15 +66,9 @@ class _Feed:
             self.proc.wait(timeout=10)
 
 
-@contextmanager
-def _feed(sandbox):
-    """A running `cox dash --feed`, stopped (terminate, then kill) on the way out."""
-    feed = _Feed(subprocess.Popen([str(sandbox.install.cox), "dash", "--feed", "--interval", "0.2"], env=sandbox.env,
-                                  cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
-    try:
-        yield feed
-    finally:
-        feed.stop()
+def _feed(sandbox) -> _Feed:
+    """A running `cox dash --feed`, started through `sandbox.spawn`, which the `sandbox` fixture stops."""
+    return _Feed(sandbox.spawn([str(sandbox.install.cox), "dash", "--feed", "--interval", "0.2"]))
 
 
 def test_one_snapshot_carries_the_run_the_queue_and_the_board(launchable, repo):
@@ -97,20 +94,20 @@ def test_feed_and_once_together_are_refused(sandbox):
 
 
 def test_a_second_feed_prints_what_the_first_computes_and_takes_over_when_it_exits(sandbox):
-    with _feed(sandbox) as owner:
-        first = owner.snapshot()
-        assert first["schema"] == 1
-        with _feed(sandbox) as follower:
-            shared = follower.snapshot()
-            # the follower computes nothing while the owner holds the lock: each line it prints is one the owner published
-            published = [first] + [owner.snapshot() for _ in range(3)]
-            assert shared["at"] in {s["at"] for s in published}, (shared["at"], [s["at"] for s in published])
-            owner.stop()
-            started = time.time()
-            later = follower.snapshot()
-            while later["at"] <= published[-1]["at"] and time.time() - started < LINE_TIMEOUT_S:
-                later = follower.snapshot()
-            assert later["at"] > published[-1]["at"], "the follower never computed a snapshot of its own"
+    owner = _feed(sandbox)
+    first = owner.snapshot()
+    assert first["schema"] == 1
+    follower = _feed(sandbox)
+    shared = follower.snapshot()
+    # the follower computes nothing while the owner holds the lock: each line it prints is one the owner published
+    published = [first] + [owner.snapshot() for _ in range(3)]
+    assert shared["at"] in {s["at"] for s in published}, (shared["at"], [s["at"] for s in published])
+    owner.stop()
+    started = time.time()
+    later = follower.snapshot()
+    while later["at"] <= published[-1]["at"] and time.time() - started < LINE_TIMEOUT_S:
+        later = follower.snapshot()
+    assert later["at"] > published[-1]["at"], "the follower never computed a snapshot of its own"
     assert sorted(p.name for p in (sandbox.workspace / "runs" / ".dash-feed").iterdir()) == ["feed.lock", "feed.snapshot"]
 
 
