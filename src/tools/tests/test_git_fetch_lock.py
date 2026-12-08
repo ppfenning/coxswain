@@ -177,3 +177,10 @@ def test_base_ref_with_no_origin_returns_the_bare_name_and_takes_no_lock(tmp_pat
     git(repo, "init", "-q", "-b", "main")
     assert base_branch.base_ref(str(repo), "main") == "main"
     assert not (repo / ".git" / git_fetch_lock.LOCK_NAME).exists()
+
+
+def test_git_2_53_reports_the_same_race_as_a_ref_that_already_exists():
+    assert git_fetch_lock.is_ref_lock_failure(
+        "error: fetching ref refs/remotes/origin/main failed: reference already exists\n")
+    assert not git_fetch_lock.is_ref_lock_failure("fatal: reference already exists\n")
+    assert not git_fetch_lock.is_ref_lock_failure("fatal: could not read from remote repository\n")

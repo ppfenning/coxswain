@@ -19,9 +19,14 @@ RETRIES = 3
 BACKOFF_BASE_SECONDS = 0.2
 
 
+# git 2.53 reports the same two-fetchers race as "fetching ref <ref> failed: reference already exists".
+_RACED_REF_TEXT = "failed: reference already exists"
+
+
 def is_ref_lock_failure(out: str) -> bool:
-    """True when git's output says it could not lock a ref, the one failure a retry can cure."""
-    return REF_LOCK_TEXT in out.lower()
+    """True when git's output says another fetch held or raced it for a ref, the one failure a retry can cure."""
+    lowered = out.lower()
+    return REF_LOCK_TEXT in lowered or ("fetching ref" in lowered and _RACED_REF_TEXT in lowered)
 
 
 def backoff_seconds(retry: int) -> float:
