@@ -263,7 +263,7 @@ def rulings_for(conn: Connection, claim: LaneClaim, items: Mapping[str, Mapping[
     whole = claim.phase == initiative_review.QUEUE_PHASE
     if not whole and not is_revision_phase(claim.phase):
         return ""
-    rounds = [
+    rounds = [] if whole else [
         {"round": r.number, "revision": r.revision}
         for r in review_loop.rounds_of(store_phases.review_rounds(conn, claim.initiative, initiative_review.ROUNDS_PHASE))
     ]

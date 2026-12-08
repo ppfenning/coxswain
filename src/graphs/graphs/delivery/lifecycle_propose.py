@@ -342,8 +342,7 @@ def _run(
             budget_usd=build_budget_usd,
             prompt=(
                 f"Carry out this plan and return the change as a unified diff.\n\n"
-                f"Ticket: {ticket_text}\nPlan: {plan}\n\n"
-                "Return the patch only — it is applied "
+                f"Ticket: {ticket_text}\nPlan: {plan}\n\nReturn the patch only — it is applied "
                 "by the shell into a worktree, never by you. No tags, no fences, no trailing "
                 "markup of any kind — the text is fed to `git apply` verbatim and a stray "
                 "`</patch>` fails the checks. Include the deterministic "
