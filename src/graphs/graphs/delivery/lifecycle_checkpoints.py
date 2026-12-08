@@ -347,10 +347,12 @@ def _resume_build(
     or the cap refuses another.
 
     A stop with `checkpoint_index` set is judged by `checkpoint_decision`
-    instead of `_continue_ok`, whatever the continuation count or role
-    ceiling — a checkpoint `Revise` is a no-go regardless of both. A stop
-    with no `checkpoint_index` (the final-ceiling stop) goes through
-    `_continue_ok` exactly as before.
+    instead of `_continue_ok`, whatever the continuation count. A guide
+    checkpoint and a thread's runaway-ceiling stop both carry one, so no
+    ceiling refuses a resume by dollar alone: a checkpoint `Revise` is the
+    only no-go on spend, and it keeps the partial patch. A stop with no
+    `checkpoint_index` (the operator's node cap, or a threadless stop) goes
+    through `_continue_ok`.
 
     Returns the finished build (`None` on no-go), the updated continuation
     count, the no-go reason (empty on go), the last `BudgetStop` seen, the

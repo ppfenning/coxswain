@@ -30,6 +30,7 @@ from runner.claude_code_runner import (
     _alt_model_for,
     _init_facts,
     _parse_version,
+    _runaway_threshold,
     _trace_cost,
     _version_violations,
     is_safeguard_refusal,
@@ -764,7 +765,8 @@ def test_a_thread_at_its_runaway_backstop_stops_without_calling_the_cli_and_name
         runner.run(role="build", schema=SCHEMA, prompt="again", thread="T-1", task="t1")
     assert not record.exists()
     assert "error_runaway_ceiling" in stop.value.detail
-    assert stop.value.checkpoint_index is None
+    assert stop.value.checkpoint_index is not None, "the ceiling is judged as a checkpoint, not refused"
+    assert state["runaway_passed"] == 1, "a go resumes past this ceiling"
 
 
 @pytest.mark.parametrize(
@@ -2813,3 +2815,54 @@ def test_an_unknown_chair_alias_clamps_nothing_and_the_log_names_it(fake_claude,
     monkeypatch.setenv(CHAIR_ENV, "gpt-x")
     d, model = _chair_run(fake_claude, tmp_path)
     assert (d.chosen_tier, d.reason, model) == ("judge", "caller; unknown chair model 'gpt-x'", "opus")
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "passed", "threshold"),
+    [(6.0, 0, 6.0), (6.0, 1, 12.0), (6.0, 2, 18.0)],
+)
+def test_the_next_runaway_checkpoint_is_one_ceiling_further_for_each_one_passed(ceiling, passed, threshold) -> None:
+    assert _runaway_threshold(ceiling, passed) == threshold
+
+
+def test_a_session_past_one_runaway_checkpoint_is_sent_what_is_left_to_the_next(fake_claude, tmp_path) -> None:
+    script, _, _ = fake_claude
+    runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
+    argv = runner._argv(model="sonnet", tier="standard", tools=[], schema=SCHEMA, system="", role="build", spent_usd=6.4, runaway_passed=1)
+    assert argv[argv.index("--max-budget-usd") + 1] == "5.6000", "never $0 after a go: the ceiling is a checkpoint, not a kill"
+
+
+def test_a_threaded_runaway_stop_is_a_checkpoint_with_the_partial_patch_and_the_session_resumes(sequenced_claude, tmp_path, repo) -> None:
+    script, set_sequence, calls = sequenced_claude
+    argv_log = tmp_path / "argvs.jsonl"
+    script.write_text(
+        script.read_text().replace("#!/bin/sh\n", "#!/bin/sh\nprintf 'half a change\\n' > half-written.txt\n"),
+        encoding="utf-8",
+    )
+    set_sequence({**REFUSED, "total_cost_usd": 6.2}, OK)
+    runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path, repo_dir=repo)
+
+    with pytest.raises(BudgetStop) as stop:
+        runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T")
+    assert stop.value.checkpoint_index is not None
+    assert "error_runaway_ceiling" in stop.value.detail
+    assert "+half a change" in stop.value.partial_patch
+    assert stop.value.session
+
+    assert runner.run(role="build", schema=SCHEMA, prompt="go on", thread="T")["ok"] is True
+    first, second = (json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines())
+    assert first[first.index("--max-budget-usd") + 1] == "6.0000"
+    assert float(second[second.index("--max-budget-usd") + 1]) == pytest.approx(12.0 - 6.2), "sent the next checkpoint, not $0"
+    assert stop.value.session in second, "the same session carries on, not a new one"
+
+
+def test_a_threaded_node_cap_stop_carries_no_checkpoint_index(sequenced_claude, tmp_path, repo) -> None:
+    script, set_sequence, _ = sequenced_claude
+    set_sequence(REFUSED)
+    runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path, repo_dir=repo)
+    runner.node_cap_usd = 0.5
+
+    with pytest.raises(BudgetStop) as stop:
+        runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T")
+    assert "error_spend_cap" in stop.value.detail
+    assert stop.value.checkpoint_index is None

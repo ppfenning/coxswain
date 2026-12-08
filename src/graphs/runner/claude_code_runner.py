@@ -103,9 +103,14 @@ DEFAULT_TIER = "standard"
 _RUNAWAY_SUBTYPE = "error_runaway_ceiling"
 
 
-def _runaway_reached(ceiling: float) -> str:
+def _runaway_threshold(ceiling: float, passed: int) -> float:
+    """The session total at which the next runaway checkpoint falls: one more ceiling for each one already passed."""
+    return ceiling * (passed + 1)
+
+
+def _runaway_reached(threshold: float) -> str:
     """The stop wording for the runaway backstop; "runaway ceiling" is what the chair's recovery matches."""
-    return f"runaway ceiling ${ceiling:.2f} reached: the runaway backstop, kept until the between-turn checkpoint lands"
+    return f"runaway ceiling ${threshold:.2f} reached: the runaway backstop, judged at a checkpoint before the session resumes"
 
 
 def _guide_sentence(guide: float | None) -> str:
@@ -838,14 +843,16 @@ class ClaudeCodeRunner:
         lines.append("</workspace>")
         return "\n".join(lines)
 
-    def _sent_limit(self, role: str | None, spent_usd: float) -> tuple[float | None, str]:
+    def _sent_limit(self, role: str | None, spent_usd: float, runaway_passed: int = 0) -> tuple[float | None, str]:
         """The --max-budget-usd to send and what binds it: "runaway", "cap", or "" when nothing is sent.
 
-        The runaway backstop sends what is left of the role's ceiling for the session; the operator's
-        node cap sends `spent + cap`. The lower one is sent; a cap equal to the backstop leaves it runaway.
+        The runaway backstop sends what is left until the session's next runaway checkpoint, one role
+        ceiling further on for each one already passed, so a session resumed after a go is never sent
+        $0; the operator's node cap sends `spent + cap`. The lower one is sent; a cap equal to the
+        backstop leaves it runaway. A runaway stop is a checkpoint, not a kill: the session stays resumable.
         """
         runaway = self.role_ceiling_usd.get(role) if role is not None else None
-        remaining = None if runaway is None else max(runaway - spent_usd, 0.0)
+        remaining = None if runaway is None else max(_runaway_threshold(runaway, runaway_passed) - spent_usd, 0.0)
         capped = None if self.node_cap_usd is None else spent_usd + self.node_cap_usd
         if capped is not None and (remaining is None or capped < remaining):
             return capped, "cap"
@@ -853,7 +860,7 @@ class ClaudeCodeRunner:
             return remaining, "runaway"
         return None, ""
 
-    def _argv(self, *, model: str, tier: str, tools: Sequence[str], schema: Mapping[str, Any], system: str, scratch: Path | None = None, role: str | None = None, session: Sequence[str] = (), spent_usd: float = 0.0, effort: str | None = None) -> list[str]:
+    def _argv(self, *, model: str, tier: str, tools: Sequence[str], schema: Mapping[str, Any], system: str, scratch: Path | None = None, role: str | None = None, session: Sequence[str] = (), spent_usd: float = 0.0, effort: str | None = None, runaway_passed: int = 0) -> list[str]:
         argv = [
             self.claude_bin,
             "-p",
@@ -870,12 +877,12 @@ class ClaudeCodeRunner:
             *_ISOLATION,
         ]
         # Guides are never sent as --max-budget-usd: a guide is guidance in the system prompt, and
-        # checkpoints are judged between calls. The role's runaway ceiling is a stopgap backstop until
-        # the between-turn checkpoint (p2) replaces it, so what is left of it for the session is sent,
+        # checkpoints are judged between calls. The role's runaway ceiling is a checkpoint now and the
+        # last-resort backstop above the guides (owner ruling 2026-12-07), so what is left until the next one is sent,
         # as --max-budget-usd bounds one invocation, not the session: on 2026-09-28 a resumed build
         # spent $16.39 over four calls that were each sent $6. The operator's node cap, when set, is
         # sent too, and the lower of the two wins.
-        limit, _ = self._sent_limit(role, spent_usd)
+        limit, _ = self._sent_limit(role, spent_usd, runaway_passed)
         if limit is not None:
             argv += ["--max-budget-usd", f"{limit:.4f}"]
         if system:
@@ -972,6 +979,7 @@ class ClaudeCodeRunner:
         self, *, role: str, tier: str, model: str, tools: Sequence[str], schema: Mapping[str, Any], prompt: str,
         packs: Sequence[str], scratch: Path | None, patches: bool, session: Sequence[str], budget_usd: float | None = None,
         spent_usd: float = 0.0, effort: str | None = None, attempt: int = 1, task: str | None = None,
+        runaway_passed: int = 0,
     ) -> subprocess.CompletedProcess[str]:
         guide, _ = self._shape_ceiling(role, tier, model, budget_usd)
         system = "\n\n".join(
@@ -987,7 +995,7 @@ class ClaudeCodeRunner:
             system, prompt = (redirect_paths(text, self.repo_dir, scratch) for text in (system, prompt))
         argv = self._argv(
             model=model, tier=tier, tools=tools, schema=schema, system=system, scratch=scratch, role=role,
-            session=session, spent_usd=spent_usd, effort=effort,
+            session=session, spent_usd=spent_usd, effort=effort, runaway_passed=runaway_passed,
         )
         try:
             # Its own session, so a timeout can kill every tool claude started
@@ -1151,23 +1159,27 @@ class ClaudeCodeRunner:
             )
 
             spent_before = 0.0  # the session's spend when this call starts; `_sent_limit` reads it after the call
+            runaway_before = 0  # the runaway checkpoints this session has passed when this call starts
             if thread:
                 state = self._thread(thread, role)
                 session = ["--session-id", state["session"]] if state["calls"] == 0 else ["--resume", state["session"]]
                 spent_so_far = spent_before = state.get("spent_usd", 0.0)
                 runaway = self.role_ceiling_usd.get(role)
-                if runaway is not None and spent_so_far >= runaway:
-                    # The session already spent its runaway backstop: no call is made, and the stop names the
-                    # backstop exactly as the post-call stop below does.
+                runaway_before = state.get("runaway_passed", 0)
+                if runaway is not None and spent_so_far >= _runaway_threshold(runaway, runaway_before):
+                    # The session already spent up to its runaway ceiling: no call is made, and the stop is a
+                    # checkpoint, as the post-call stop below is. Passing it is recorded here, so a go resumes
+                    # past it. The last checkpoint index is the one `checkpoint_decision` reads as the runaway.
+                    state["runaway_passed"] = runaway_before + 1
                     raise BudgetStop(
                         role=role,
                         thread=thread,
                         session=state["session"],
                         spent_usd=spent_so_far,
                         detail=f"node '{role}' not started: {_RUNAWAY_SUBTYPE}: the session has spent "
-                        f"${spent_so_far:.2f} ({_runaway_reached(runaway)})",
+                        f"${spent_so_far:.2f} ({_runaway_reached(_runaway_threshold(runaway, runaway_before))})",
                         partial_patch=_capture_diff(state["scratch"]) if state.get("scratch") else "",
-                        checkpoint_index=None,
+                        checkpoint_index=max(len(resolved_fractions or ()) - 1, 0),
                     )
                 reached_index = state.get("checkpoint_index", 0)
                 target = _checkpoint_target(
@@ -1198,6 +1210,7 @@ class ClaudeCodeRunner:
                         role=role, tier=tier, model=used_model, tools=tools, schema=schema, prompt=prompt, packs=packs,
                         scratch=state["scratch"], patches=role in _PATCH_ROLES, session=session, budget_usd=budget_usd,
                         spent_usd=state.get("spent_usd", 0.0), effort=effort, attempt=attempt, task=task,
+                        runaway_passed=runaway_before,
                     )
                 except _NodeTimeout as exc:
                     ledger_timeout(error=exc.ledger_error)
@@ -1283,7 +1296,7 @@ class ClaudeCodeRunner:
             # A budget stop is the limit `_argv` sent for this call: the operator's node cap, or the
             # runaway backstop. Each gets its own subtype so neither reads as the other.
             budget_stop = detail.get("subtype") == "error_max_budget_usd"
-            _, binding = self._sent_limit(role, spent_before)
+            _, binding = self._sent_limit(role, spent_before, runaway_before)
             cap_stop = budget_stop and binding == "cap"
             runaway_stop = budget_stop and binding == "runaway"
             if cap_stop:
@@ -1292,7 +1305,7 @@ class ClaudeCodeRunner:
                 detail["subtype"] = _RUNAWAY_SUBTYPE
             message = f"node '{role}' failed in claude: {json.dumps(detail)[:800]}"
             if runaway_stop:
-                message += f" ({_runaway_reached(self.role_ceiling_usd[role])})"
+                message += f" ({_runaway_reached(_runaway_threshold(self.role_ceiling_usd[role], runaway_before))})"
             if cap_stop:
                 ceiling_txt = f"${shape_ceiling:.4f}" if shape_ceiling is not None else "none"
                 message += f" (cap ${self.node_cap_usd:.4f}, guide {ceiling_txt})"
@@ -1315,6 +1328,7 @@ class ClaudeCodeRunner:
                 if budget_stop:
                     spent = float(payload.get("total_cost_usd") or 0.0)
                     partial_patch = ""
+                    stop_index = None
                     if thread:
                         # Leave `state` exactly as it was — same scratch, same
                         # `calls` — so a later `run(..., thread=same)` resumes
@@ -1323,6 +1337,11 @@ class ClaudeCodeRunner:
                         state["spent_usd"] = next_spent(reported_now)
                         if state.get("scratch"):
                             partial_patch = _capture_diff(state["scratch"])
+                        if runaway_stop:
+                            # A runaway stop on a thread is a checkpoint: the session resumes after a go with
+                            # this ceiling passed, so its next call is sent the one after it.
+                            state["runaway_passed"] = runaway_before + 1
+                            stop_index = max(len(resolved_fractions or ()) - 1, 0)
                     raise BudgetStop(
                         role=role,
                         thread=thread,
@@ -1331,6 +1350,7 @@ class ClaudeCodeRunner:
                         detail=message,
                         partial_patch=partial_patch,
                         num_turns=payload.get("num_turns"),
+                        checkpoint_index=stop_index,
                     )
                 raise RunnerError(message)
 
