@@ -49,8 +49,7 @@ def _is_budget_stop(exc: Exception) -> bool:
     return "error_max_budget_usd" in str(exc).lower()
 
 
-def _continue_ok(stop: BudgetStop, *, surfaces: list[str], continuations: int,
-                 hard_ceiling: float | None = None) -> tuple[bool, str]:
+def _continue_ok(stop: BudgetStop, *, surfaces: list[str], continuations: int) -> tuple[bool, str]:
     """Whether a budget-stopped build is worth resuming, and why not when it isn't.
 
     A fact-only check — no model is asked whether to continue, so it costs
@@ -79,16 +78,6 @@ def _continue_ok(stop: BudgetStop, *, surfaces: list[str], continuations: int,
         )
 
     untouched = [surface for surface in surfaces if surface not in touched]
-    if hard_ceiling is not None:
-        # A role with a runaway ceiling resumes at every checkpoint that passes the checks above,
-        # as many times as it takes, until its session's cumulative spend reaches the failsafe.
-        if (stop.spent_usd or 0.0) < hard_ceiling:
-            return True, ""
-        return False, (
-            f"the ${hard_ceiling:.2f} runaway ceiling was reached with partial work: split recommended — "
-            f"done: {', '.join(touched)}; untouched: {', '.join(untouched)}"
-        )
-
     if continuations < CONTINUATIONS_MAX:
         return True, ""
 
@@ -371,7 +360,6 @@ def _resume_build(
     """
     ctx = checkpoint if checkpoint is not None else _checkpoint_context({}, None, "", ticket)
     while True:
-        hard = (getattr(runner, "role_ceiling_usd", None) or {}).get("build")
         if stop.checkpoint_index is not None:
             decision = _checkpoint_call(
                 stop, surfaces=surfaces, ctx=ctx, guide_usd=_guide_usd(ctx, budget_usd, tier),
@@ -381,7 +369,7 @@ def _resume_build(
                 return None, continuations, "", stop, previous_checkpoint_patch, decision.reason
             previous_checkpoint_patch = stop.partial_patch
         else:
-            go, reason = _continue_ok(stop, surfaces=surfaces, continuations=continuations, hard_ceiling=hard)
+            go, reason = _continue_ok(stop, surfaces=surfaces, continuations=continuations)
             if not go:
                 return None, continuations, reason, stop, previous_checkpoint_patch, None
         try:
@@ -394,7 +382,7 @@ def _resume_build(
                 context=context,
                 budget_usd=budget_usd,
                 prompt=(
-                    "Your previous session stopped at its budget ceiling. Nothing "
+                    "Your previous session was stopped at a checkpoint between calls. Nothing "
                     "you did is lost: the worktree holds your partial change and "
                     "this session holds your context. Continue from exactly where "
                     "you stopped — do not start over and do not re-read what you "

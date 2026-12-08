@@ -1796,34 +1796,13 @@ def test_a_failing_repo_declared_check_quarantines_naming_it(repo, cart, tmp_pat
     assert "configured check failed" in reason and "false" in reason
 
 
-def test_a_build_budget_under_the_cap_reaches_the_build_call(repo, cart, tmp_path) -> None:
-    cart["policy"]["build_budget_usd_max"] = 3.0
+def test_a_build_budget_over_the_old_cap_is_a_guide_and_is_not_quarantined(repo, cart, tmp_path) -> None:
     work = initiative(two_phases=False)
-    next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 2.0
+    next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
     result, runner = drive(repo, cart, tmp_path, work=work)
     build_calls = [c for c in runner.calls if c["role"] == "build" and "t1-probe" in c["prompt"]]
-    assert build_calls and build_calls[0]["budget_usd"] == 2.0
+    assert build_calls and build_calls[0]["budget_usd"] == 5.0
     assert not any(q["id"] == "t1-probe" for q in result["quarantined"])
-
-
-def test_a_build_budget_over_the_cap_is_quarantined_and_the_sibling_still_lands(repo, cart, tmp_path) -> None:
-    cart["policy"]["build_budget_usd_max"] = 3.0
-    work = initiative(two_phases=False)
-    next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
-    result, runner = drive(repo, cart, tmp_path, work=work)
-    reason = next(q["reason"] for q in result["quarantined"] if q["id"] == "t1-probe")
-    assert "budget_usd 5.0 exceeds the cartridge cap build_budget_usd_max 3.0" in reason
-    assert not any(c["role"] == "build" and "t1-probe" in c["prompt"] for c in runner.calls)
-    assert is_ancestor(repo, "epic/demo-initiative/p1-foundations--t2-bench", "epic/demo-initiative/p1-foundations")
-
-
-def test_a_build_budget_cap_that_is_not_a_number_raises_rather_than_let_every_budget_through(repo, cart, tmp_path) -> None:
-    """Review of #1238: typing the cap read a string cap as no cap, where the comparison had always raised."""
-    cart["policy"]["build_budget_usd_max"] = "3"
-    work = initiative(two_phases=False)
-    next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
-    with pytest.raises(TypeError, match="build_budget_usd_max must be a number"):
-        drive(repo, cart, tmp_path, work=work)
 
 
 def test_the_refusal_reason_names_every_malformed_entry() -> None:

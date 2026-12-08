@@ -26,6 +26,11 @@ def test_a_no_work_that_hit_the_budget_limit_is_harness():
     assert classify_cause("no_work", reason) == "harness"
 
 
+def test_a_no_work_that_hit_the_runaway_backstop_is_harness():
+    reason = "node 'build' failed in claude: error_runaway_ceiling (runaway ceiling $6.00 reached: the runaway backstop)"
+    assert classify_cause("no_work", reason) == "harness"
+
+
 def test_a_no_work_that_failed_to_authenticate_is_harness():
     reason = (
         "node 'build' failed in claude: Failed to authenticate. API Error: 401 "

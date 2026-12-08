@@ -41,17 +41,24 @@ effort:
   standard:  high
   deep:      high
 
-# Dollar ceilings per node session, by tier, with per-role exceptions. Measured
+# Dollar guides per node session, by tier, with per-role exceptions. Measured
 # on the run that prompted this: builds ran 79–101 turns at $1.1–$1.8 each and
 # failed anyway; a plan node that finishes cheaply does so in ~10 turns for
-# under $0.10. The ceiling turns an unbounded session into a quarantined task
-# with a named reason (`error_max_budget_usd`).
+# under $0.10. `budget_usd` and `role_budget_usd` are guides, never limits: each
+# is told to the model and recorded in the ledger, and neither is sent as
+# `--max-budget-usd`. A call past its guide finishes, and the operator is told
+# (an over-guide note). Nothing is quarantined for cost. The only dollar limit
+# ever sent is the operator's own `node_cap_usd`, when set; its stop is
+# `error_spend_cap`. Until the between-turn checkpoint lands, the role's runaway
+# ceiling (`role_ceiling_usd`) is also sent, as a backstop: what is left of it
+# for the session, or the node cap when that is lower; its stop is
+# `error_runaway_ceiling`. The weekly usage percentage is what governs spend.
 #
-# A budget stop is a shape constraint, not a price. When a node hits its
-# ceiling the documented response is to split the task — one file, one
+# Being over a guide is a shape signal, not a price. When the same role keeps
+# drawing over-guide notes the response is to split the task — one file, one
 # behaviour, roughly 200 lines — never to raise the number here. Raising it
-# buys the same unbounded session at a higher price; splitting buys two
-# sessions that each finish.
+# only quiets the note on the same mis-shaped session; splitting buys two
+# sessions that each finish near their guide.
 budget_usd:
   cheap:     0.15
   standard:  0.35
@@ -165,11 +172,9 @@ role_budget_usd:
 
 # Roles a graph asks "standard" for that are extraction, not judgment. The
 # profile may run them cheap; changing this resets streaks like any profile edit.
-# A runaway failsafe per role: "The $6 hard cap is a failsafe more than anything, periodic checks
-# should be made well before that limit, and multiple times to allow for go/no-go." Each slice still stops at the role
-# or tier budget above (or the measured bounds row), the guide, where the harness judges go/no-go and resumes; this
-# number caps the session's cumulative spend across slices (graphs `role_ceiling_usd`). The weekly cap bounds the rest,
-# and decomposition keeps builds well below it.
+# A ledger-only reference per role (graphs `role_ceiling_usd`). The number is written to the ledger as
+# `hard_ceiling_usd`. It does not stop a slice, cap the session's cumulative spend or refuse anything. The weekly
+# usage percentage is the only guiding spend limit, and decomposition keeps builds well below this number.
 role_ceiling_usd:
   build: 6.0
 

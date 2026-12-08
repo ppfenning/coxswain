@@ -172,14 +172,6 @@ def _attempts(task: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [as_mapping(a) for a in as_list(task.get("attempts"))]
 
 
-def over_build_cap(budget: float, cap: object) -> bool:
-    """Pure. A task's `budget_usd` above `policy.build_budget_usd_max`. A cap that is not a number raises TypeError, as
-    comparing against it always did: a cap never fails open."""
-    if isinstance(cap, bool) or not isinstance(cap, int | float):
-        raise TypeError(f"policy.build_budget_usd_max must be a number, not {type(cap).__name__} {cap!r}")
-    return budget > cap
-
-
 def run_phase_tasks(
     ctx: Ctx,
     *,
@@ -705,33 +697,6 @@ def run_phase_tasks(
                     prior_results[str(task["id"])] = saved
     record["reused_tasks"] = [str(r.get("ticket")) for r in reused]
 
-    # A task whose item asks for a build budget above the cartridge's cap
-    # never reaches the model at all — refused outright, plainly, the same
-    # way the attempt cap above is: never through `quarantine_task`, because
-    # this is not an attempt either and must not grow the count that gates it.
-    cap = as_mapping(ctx.cartridge.get("policy")).get("build_budget_usd_max")
-    # Item order, not set iteration order: a set's order comes from the
-    # string hash seed, which is process environment, not a declared input,
-    # so two runs over the same items could otherwise record and print the
-    # refusals in a different order each time.
-    over_budget = [
-        task for task in to_run
-        if (budget := task.get("budget_usd")) is not None and cap is not None and over_build_cap(budget, cap)
-    ]
-    for task in over_budget:
-        task_id = str(task["id"])
-        quarantined.append({
-            "id": task_id, "phase": phase, "grain": "task", "kind": "no_work",
-            "reason": (
-                f"budget_usd {task.get('budget_usd')} exceeds the cartridge cap "
-                f"build_budget_usd_max {cap} (a per build call ceiling)"
-            ),
-        })
-        quarantine_row(ctx, phase, task_id)
-        print(f"  build budget: {task_id} refused (budget_usd {task.get('budget_usd')} > cap {cap})")
-    over_budget_ids = {str(task["id"]) for task in over_budget}
-    within_budget = [task for task in to_run if str(task["id"]) not in over_budget_ids]
-
     # A surface naming a file the task creates but lacking `(new)` is healed, not
     # refused: the marker and a lint note are added, written back so a relaunch
     # does not heal again, and the build goes on with the healed task. Only a
@@ -740,7 +705,7 @@ def run_phase_tasks(
     # `quarantine_task`, and no model call is made.
     # Judged against the fetched default branch, not the checkout, which may be stale.
     surface_paths = frozenset[str]()
-    if any(task.get("surfaces") for task in within_budget):
+    if any(task.get("surfaces") for task in to_run):
         listed = default_branch_paths(ctx)
         surface_paths = listed if listed is not None else working_tree_paths(ctx.repo)
     refused_ids: set[str] = set()
@@ -751,7 +716,7 @@ def run_phase_tasks(
     # quarantines: when the commit cannot be read, the check raises, is logged, and the task builds unchanged.
     commit = default_branch_commit(ctx) if surface_paths else ""
     defined, search = ticket_lookups(str(ctx.repo), commit, git_stdout)
-    for task in (t for t in within_budget if t.get("surfaces")):
+    for task in (t for t in to_run if t.get("surfaces")):
         task_id = str(task["id"])
         bad = malformed_surfaces([str(s) for s in as_list(task["surfaces"])])
         if bad:
@@ -789,7 +754,7 @@ def run_phase_tasks(
         label = "ticket check" if checked != prepared else "surfaces"
         extra = f", {len(corrections)} correction(s)" if corrections else ""
         print(f"  {label}: {task_id} healed ({', '.join(changed) or 'surfaces unchanged'}){extra}")
-    runnable = [healed_by_id.get(str(t["id"]), t) for t in within_budget if str(t["id"]) not in refused_ids]
+    runnable = [healed_by_id.get(str(t["id"]), t) for t in to_run if str(t["id"]) not in refused_ids]
 
     # A task the driver quarantined before carries its reasons — and, when one
     # was saved, its last patch — into the ticket body, so the planner and the

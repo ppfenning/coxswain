@@ -497,12 +497,9 @@ def lifecycle_invocation(
     ctx: Ctx, task: Mapping[str, object], *, body: str, fix_attempts: int | None
 ) -> Invocation:
     # Every build task resolves a budget and where it came from, never
-    # nothing. A ticket's own `budget_usd` wins outright and is checked
-    # against the cartridge's `build_budget_usd_max` cap further up in
-    # `run_phase` (the `over_budget`/`runnable` split), before this function
-    # is ever called, and never through `quarantine_task` here. An estimate
-    # is already clamped to [1.00, 4.00], so it can never reach that cap or
-    # the quarantine path either.
+    # nothing. A ticket's own `budget_usd` wins outright and is the build's
+    # guide: nothing refuses it for being large. An estimate is clamped to
+    # [1.00, 4.00].
     build_budget_usd: object
     if task.get("budget_usd") is not None:
         build_budget_usd, build_budget_source = task["budget_usd"], "ticket"

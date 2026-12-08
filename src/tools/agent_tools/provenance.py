@@ -14,7 +14,6 @@ _MISSING = object()
 _FIXED_PATHS = (
     "policy.review_tier",
     "policy.plan_competition.min_tier",
-    "policy.build_budget_usd_max",
     "landing_areas.checks",
     "context",
 )

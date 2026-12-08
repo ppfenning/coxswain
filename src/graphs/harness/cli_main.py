@@ -115,8 +115,9 @@ def _build_parser(specs: dict[str, GraphSpec]) -> argparse.ArgumentParser:
         type=float,
         default=None,
         help=(
-            "operator's per-node spend cap; the effective limit becomes "
-            "min(shape ceiling, this) and a stop at the cap is error_spend_cap"
+            "operator's per-node spend cap, off unless set. Guides are never sent; until the between-turn "
+            "checkpoint lands, the role's runaway ceiling is sent as a backstop and the lower of the two wins. "
+            "A stop at the cap is error_spend_cap"
         ),
     )
     parser.add_argument(

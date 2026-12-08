@@ -61,8 +61,8 @@ def test_sections_fill_the_four_sections_and_keep_the_registry_rows():
         "policy": {
             "dispatch": {"max_in_flight": 2},
             "plan_competition": {"min_tier": "sonnet"},
-            "build_budget_usd_max": 5,
         },
+        "epic_threshold": 3,
         "models": {"build": {"model": "opus", "tier": "high"}},
     }
     profile = {"chair": {"stale_days": 3}}
@@ -73,7 +73,7 @@ def test_sections_fill_the_four_sections_and_keep_the_registry_rows():
     assert keys["lanes and machines"] == [
         ("cartridge", "policy.dispatch.max_in_flight"), ("host", "box.capacity"),
     ]
-    assert keys["builds and budgets"] == [("cartridge", "policy.build_budget_usd_max")]
+    assert keys["builds and budgets"] == [("cartridge", "epic_threshold")]
     assert keys["housekeeping"] == [("profile", "chair.stale_days")]
     assert keys["models and tiers"] == [
         ("cartridge", "policy.plan_competition.min_tier"), ("cartridge", "models.build.model"),

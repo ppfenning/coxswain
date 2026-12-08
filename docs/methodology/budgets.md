@@ -33,16 +33,15 @@ ever ran.
 ## budget_usd on an item
 
 A work item can carry its own `budget_usd`. It replaces the estimated
-build guide for that item. It may be higher than the estimate, but never
-higher than the cartridge's `build_budget_usd_max` (base: $6). The
-harness refuses an item that asks for more and quotes the cap. See
-[Policy](../customize/policy.md#build_budget_usd_max).
+build guide for that item. It is guidance only: there is no cap on it and
+the harness refuses nothing for asking more.
 
-## What a budget stop records
+## What a call past its guide records
 
-When a node hits its ceiling, the run stops there rather than continuing
-on credit. What gets recorded is the amount spent against the ceiling,
-the node that was running, and the task it was working — enough for a
-human to see whether the task needs splitting or the ceiling needs
-revisiting for that tier generally, as a policy change, not as an
-exception for one run.
+A call past its guide finishes. The run is not quarantined for cost. What
+gets recorded on the ledger is the amount spent against the guide, the
+node that was running, and the task it was working, and the operator is
+told with the cost. That is enough for a human to see whether the task
+needs splitting or the guide needs revisiting for that tier generally, as
+a policy change, not as an exception for one run. A go/no-go checkpoint
+at the guide stops a run only between turns, with the work kept.

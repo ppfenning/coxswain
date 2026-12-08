@@ -20,6 +20,8 @@ _LIMIT_MARKERS: tuple[str, ...] = (
     "reached maximum budget",
     "you've hit your session limit",
     "usage limit",
+    # The runner's runaway-backstop stop, renamed from `error_max_budget_usd` like the node cap's.
+    "error_runaway_ceiling",
 )
 
 # An expired or missing credential means the node never ran. Lowercase, matched

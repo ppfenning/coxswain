@@ -48,8 +48,8 @@ from runner.decision_log import RouterDecision, to_row
 from runner.protocol import BudgetStop, Capability, LimitStop, ProviderProfile, resolve_profile
 from runner.scripted import ScriptedRunner
 
-# An empty tuple has no checkpoint left to target, so the session keeps the
-# plain slice: spent plus the guide. Spend-accounting tests read it off argv.
+# An empty tuple has no checkpoint left to target, so the session sends no
+# guide-derived limit. Spend-accounting tests read the node cap's limit off argv.
 PLAIN_SLICE: tuple[float, ...] = ()
 
 PROFILE = {
@@ -706,14 +706,14 @@ _RUNAWAY = {"role_ceiling_usd": {"build": 6.0}}
 @pytest.mark.parametrize(
     ("extra", "role", "call", "node_cap", "sent"),
     [
-        pytest.param(_TIER_AND_ROLE, "build", {}, None, "0.6000", id="role-budget-beats-its-tier"),
-        pytest.param({}, "plan", {}, None, None, id="no-budget-no-ceiling"),
-        pytest.param(_TIER_AND_ROLE, "build", {"budget_usd": 2.5}, None, "2.5000", id="call-budget-overrides-role"),
-        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, "build", {}, None, "0.6000", id="slice-stops-at-guide-under-runaway"),
-        pytest.param(_RUNAWAY, "build", {}, None, "6.0000", id="runaway-only-stops-there"),
-        pytest.param({"budget_usd": {"standard": 0.35}, **_RUNAWAY}, "plan", {}, None, "0.3500", id="tier-budget-when-role-has-no-runaway"),
-        pytest.param(_RUNAWAY, "build", {}, 2.0, "2.0000", id="operator-cap-below-ceiling-binds"),
-        pytest.param({"budget_usd": {"standard": 0.35}}, "plan", {}, 2.0, "0.3500", id="operator-cap-above-ceiling-leaves-it"),
+        pytest.param(_TIER_AND_ROLE, "build", {}, None, None, id="role-guide-is-not-sent"),
+        pytest.param({}, "plan", {}, None, None, id="no-budget-no-limit"),
+        pytest.param(_TIER_AND_ROLE, "build", {"budget_usd": 2.5}, None, None, id="call-budget-is-not-sent"),
+        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, "build", {}, None, "6.0000", id="runaway-backstop-is-sent-not-the-guide"),
+        pytest.param(_RUNAWAY, "build", {}, None, "6.0000", id="runaway-backstop-alone-is-sent"),
+        pytest.param({"budget_usd": {"standard": 0.35}, **_RUNAWAY}, "plan", {}, None, None, id="tier-guide-is-not-sent"),
+        pytest.param(_RUNAWAY, "build", {}, 2.0, "2.0000", id="operator-cap-below-runaway-binds"),
+        pytest.param({"budget_usd": {"standard": 0.35}}, "plan", {}, 2.0, "2.0000", id="operator-cap-is-sent-whatever-the-guide"),
     ],
 )
 def test_the_dollar_ceiling_sent_to_the_cli(fake_claude, tmp_path, extra, role, call, node_cap, sent) -> None:
@@ -725,44 +725,67 @@ def test_the_dollar_ceiling_sent_to_the_cli(fake_claude, tmp_path, extra, role, 
     assert (argv[argv.index("--max-budget-usd") + 1] if "--max-budget-usd" in argv else None) == sent
 
 
+def test_no_guide_is_ever_in_the_argv_only_the_runaway_backstop(fake_claude, tmp_path) -> None:
+    script, _, _ = fake_claude
+    runner = ClaudeCodeRunner({**PROFILE, **_TIER_AND_ROLE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
+    runner.run(role="build", schema=SCHEMA, prompt="go", budget_usd=2.5)
+    argv = recorded(fake_claude)["argv"]
+    assert argv.count("--max-budget-usd") == 1
+    assert argv[argv.index("--max-budget-usd") + 1] == "6.0000"
+    assert not {"0.3500", "0.6000", "2.5000"} & set(argv), "the tier, role and call guides are never sent"
+
+
 @pytest.mark.parametrize(
-    ("extra", "thread_ceiling", "spent", "argv_kwargs", "left"),
+    ("extra", "spent", "node_cap", "sent"),
     [
-        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, None, 5.8, {}, "0.2000", id="resumed-slice-never-passes-runaway"),
-        pytest.param(_RUNAWAY, None, 6.4, {}, "0.0000", id="past-runaway-sends-nothing-left"),
-        pytest.param(_RUNAWAY, {"T-1": (2.40, "task")}, 0.9, {"thread": "T-1"}, "1.5000", id="thread-ceiling-sends-what-is-left"),
-        pytest.param(
-            {"budget_usd": {"standard": 1.6}}, None, 0.6, {"checkpoint_fractions": (1.0,), "checkpoint_index": 0}, "1.0000",
-            id="checkpoint-target-sends-what-is-left",
-        ),
+        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, 5.8, None, "0.2000", id="what-is-left-of-the-backstop"),
+        pytest.param(_RUNAWAY, 0.0, None, "6.0000", id="a-fresh-session-gets-the-whole-backstop"),
+        pytest.param(_RUNAWAY, 6.4, None, "0.0000", id="past-the-backstop-nothing-is-left"),
+        pytest.param(_RUNAWAY, 1.0, 2.0, "3.0000", id="node-cap-below-the-backstop-wins"),
+        pytest.param(_RUNAWAY, 5.0, 2.0, "1.0000", id="backstop-below-the-node-cap-wins"),
+        pytest.param({"role_budget_usd": {"build": 0.6}}, 5.8, None, None, id="no-backstop-sends-nothing"),
     ],
 )
-def test_what_is_left_of_a_ceiling_is_sent_on_a_resumed_session(fake_claude, tmp_path, extra, thread_ceiling, spent, argv_kwargs, left) -> None:
+def test_the_runaway_backstop_is_sent_as_what_is_left_of_the_session(fake_claude, tmp_path, extra, spent, node_cap, sent) -> None:
     script, _, _ = fake_claude
     runner = ClaudeCodeRunner({**PROFILE, **extra}, claude_bin=str(script), cwd=tmp_path)
-    if thread_ceiling is not None:
-        runner.thread_ceiling_usd = thread_ceiling
-    argv = runner._argv(model="sonnet", tier="standard", tools=[], schema=SCHEMA, system="", role="build", spent_usd=spent, **argv_kwargs)
-    assert argv[argv.index("--max-budget-usd") + 1] == left
+    runner.node_cap_usd = node_cap
+    argv = runner._argv(model="sonnet", tier="standard", tools=[], schema=SCHEMA, system="", role="build", spent_usd=spent)
+    assert (argv[argv.index("--max-budget-usd") + 1] if "--max-budget-usd" in argv else None) == sent
+
+
+def test_a_thread_at_its_runaway_backstop_stops_without_calling_the_cli_and_names_it(fake_claude, tmp_path) -> None:
+    script, record, _ = fake_claude
+    runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
+    state = runner._thread("T-1", "build")
+    state["calls"], state["reported_usd"], state["spent_usd"] = 3, 6.1, 6.1
+
+    with pytest.raises(BudgetStop, match=r"runaway ceiling \$6\.00 reached: the runaway backstop") as stop:
+        runner.run(role="build", schema=SCHEMA, prompt="again", thread="T-1", task="t1")
+    assert not record.exists()
+    assert "error_runaway_ceiling" in stop.value.detail
+    assert stop.value.checkpoint_index is None
 
 
 @pytest.mark.parametrize(
-    ("thread_ceiling", "spent", "message"),
+    ("node_cap", "named", "not_named"),
     [
-        pytest.param(None, 6.1, r"runaway ceiling \$6.00 reached", id="runaway-ceiling"),
-        pytest.param({"T-1": (2.40, "task")}, 2.40, r"task budget reached \(\$2\.40 = 1\.5 x budget\): split the task", id="task-budget"),
+        pytest.param(None, "error_runaway_ceiling", "error_spend_cap", id="the-backstop-binds"),
+        pytest.param(2.0, "error_spend_cap", "error_runaway_ceiling", id="the-node-cap-binds"),
     ],
 )
-def test_a_thread_at_its_ceiling_stops_without_calling_the_cli_and_names_it(fake_claude, tmp_path, thread_ceiling, spent, message) -> None:
-    script, record, _ = fake_claude
+def test_a_budget_stop_names_the_limit_that_was_sent(fake_claude, tmp_path, node_cap, named, not_named) -> None:
+    script, _, set_output = fake_claude
+    set_output({"is_error": True, "subtype": "error_max_budget_usd", "result": None, "total_cost_usd": 6.0})
     runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
-    if thread_ceiling is not None:
-        runner.thread_ceiling_usd = thread_ceiling
-    state = runner._thread("T-1", "build")
-    state["calls"], state["spent_usd"] = 3, spent
-    with pytest.raises(BudgetStop, match=message):
-        runner.run(role="build", schema=SCHEMA, prompt="again", thread="T-1", task="t1")
-    assert not record.exists()
+    runner.node_cap_usd = node_cap
+
+    with pytest.raises(BudgetStop) as stop:
+        runner.run(role="build", schema=SCHEMA, prompt="go")
+    assert named in stop.value.detail
+    assert not_named not in stop.value.detail
+    assert "error_max_budget_usd" not in stop.value.detail
+    assert ("runaway backstop" in stop.value.detail) is (node_cap is None)
 
 
 def test_a_thread_already_past_its_checkpoint_stops_there_without_calling_the_cli(fake_claude, tmp_path) -> None:
@@ -809,10 +832,80 @@ def test_a_bounds_row_sets_the_ceiling_and_the_checkpoint_fractions_or_the_defau
         runner.cost_level = level
     runner.run(role="build", schema=SCHEMA, prompt="go")
     argv = recorded(fake_claude)["argv"]
-    assert argv[argv.index("--max-budget-usd") + 1] == f"{ceiling:.4f}"
+    assert "--max-budget-usd" not in argv
+    assert f"${ceiling:.2f}" in argv[argv.index("--system-prompt") + 1], "the guide is told to the model"
     call = runner.calls[-1]
     assert (call["ceiling_usd"], call["ceiling_source"]) == (ceiling, source)
     assert (call["checkpoint_fractions"], call["checkpoint_source"]) == (fractions, fractions_source)
+
+
+def test_a_call_over_its_role_guide_finishes_unkilled_and_is_marked(fake_claude, tmp_path) -> None:
+    _, _, set_output = fake_claude
+    set_output({"type": "result", "is_error": False, "structured_output": {"ok": True}, "total_cost_usd": 1.5, "num_turns": 9})
+    runner = ClaudeCodeRunner(
+        {**PROFILE, "role_budget_usd": {"plan": 0.6}}, claude_bin=str(fake_claude[0]), cwd=tmp_path
+    )
+
+    result = runner.run(role="plan", schema=SCHEMA, prompt="go")
+
+    argv = recorded(fake_claude)["argv"]
+    assert dict(result) == {"ok": True}
+    assert "--max-budget-usd" not in argv
+    assert "$0.60" in argv[argv.index("--system-prompt") + 1]
+    row = runner.calls[-1]
+    assert (row["ceiling_usd"], row["cost_usd"], row["over_guide"]) == (0.6, 1.5, True)
+
+
+def test_a_call_within_its_guide_has_no_over_guide_marker(fake_claude, tmp_path) -> None:
+    runner = ClaudeCodeRunner(
+        {**PROFILE, "role_budget_usd": {"plan": 0.6}}, claude_bin=str(fake_claude[0]), cwd=tmp_path
+    )
+
+    runner.run(role="plan", schema=SCHEMA, prompt="go")
+
+    assert "over_guide" not in runner.calls[-1]
+
+
+def test_a_resumed_call_is_judged_on_its_own_rise_not_the_session_total(fake_claude, tmp_path) -> None:
+    """Session total 1.6 after 1.5 is a 0.1 call: under its 0.6 guide, so not marked over guide."""
+    _, _, set_output = fake_claude
+    set_output({"type": "result", "is_error": False, "structured_output": {"ok": True}, "total_cost_usd": 1.6, "num_turns": 2})
+    runner = ClaudeCodeRunner(
+        {**PROFILE, "role_budget_usd": {"plan": 0.6}}, claude_bin=str(fake_claude[0]), cwd=tmp_path
+    )
+    state = runner._thread("T-1", "plan")
+    state["calls"], state["reported_usd"], state["spent_usd"], state["checkpoint_index"] = 1, 1.5, 1.5, 1
+
+    runner.run(role="plan", schema=SCHEMA, prompt="again", thread="T-1", checkpoint_fractions=(1.0, 100.0))
+
+    row = runner.calls[-1]
+    assert row["cost_usd"] == pytest.approx(0.1)
+    assert "over_guide" not in row
+
+
+def test_a_threaded_build_finishes_past_its_guide_then_stops_at_its_first_checkpoint_with_its_patch(
+    sequenced_claude, tmp_path, repo
+) -> None:
+    script, set_sequence, calls = sequenced_claude
+    argv_log = tmp_path / "argvs.jsonl"
+    script.write_text(
+        script.read_text().replace("#!/bin/sh\n", "#!/bin/sh\nprintf 'half a change\\n' > half-written.txt\n"),
+        encoding="utf-8",
+    )
+    set_sequence({**OK, "total_cost_usd": 0.6})
+    runner = ClaudeCodeRunner({**PROFILE, "role_budget_usd": {"build": 0.5}}, claude_bin=str(script), cwd=tmp_path, repo_dir=repo)
+
+    first = runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T", checkpoint_fractions=(1.0, 2.0))
+    with pytest.raises(BudgetStop) as stop:
+        runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T", checkpoint_fractions=(1.0, 2.0))
+
+    argv = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[0])
+    assert first["ok"] is True
+    assert "--max-budget-usd" not in argv
+    assert "$0.50" in argv[argv.index("--system-prompt") + 1], "the guide reaches the call"
+    assert calls() == 1, "the checkpoint is judged between calls, not by killing one"
+    assert stop.value.checkpoint_index == 0
+    assert "+half a change" in stop.value.partial_patch
 
 
 def test_the_scripted_runner_records_the_budget_override() -> None:
@@ -1751,32 +1844,26 @@ def test_a_budget_stop_on_a_thread_carries_the_session_and_spend(sequenced_claud
     assert stop.num_turns == 24
 
 
-def test_checkpoint_fractions_stop_the_session_in_order(sequenced_claude, tmp_path) -> None:
-    script, set_sequence, _ = sequenced_claude
+def test_checkpoint_fractions_stop_the_session_in_order_between_calls(sequenced_claude, tmp_path) -> None:
+    script, set_sequence, calls = sequenced_claude
     argv_log = tmp_path / "argvs.jsonl"
-    first_stop = {
-        "type": "result", "is_error": True, "subtype": "error_max_budget_usd",
-        "result": "the session reached its budget ceiling", "num_turns": 10, "total_cost_usd": 0.5,
-    }
-    second_stop = {
-        "type": "result", "is_error": True, "subtype": "error_max_budget_usd",
-        "result": "the session reached its budget ceiling", "num_turns": 20, "total_cost_usd": 1.0,
-    }
-    set_sequence(first_stop, second_stop)
+    set_sequence({**OK, "total_cost_usd": 0.5}, {**OK, "total_cost_usd": 1.0}, {**OK, "total_cost_usd": 1.2})
     runner = ClaudeCodeRunner({**PROFILE, "budget_usd": {"standard": 0.5}}, claude_bin=str(script), cwd=tmp_path)
 
-    with pytest.raises(BudgetStop) as first:
-        runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T", checkpoint_fractions=(1.0, 2.0))
-    with pytest.raises(BudgetStop) as second:
-        runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T", checkpoint_fractions=(1.0, 2.0))
+    def run() -> None:
+        runner.run(role="build", schema=SCHEMA, prompt="build", thread="T", checkpoint_fractions=(1.0, 2.0))
 
-    assert first.value.checkpoint_index == 0
-    assert first.value.num_turns == 10
-    assert second.value.checkpoint_index == 1
-    assert second.value.num_turns == 20
-    calls_argv = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines()]
-    assert calls_argv[0][calls_argv[0].index("--max-budget-usd") + 1] == "0.5000", "1.0x the 0.5 guide"
-    assert calls_argv[1][calls_argv[1].index("--max-budget-usd") + 1] == "0.5000", "2.0x the 0.5 guide, less the 0.5 already spent"
+    run()
+    with pytest.raises(BudgetStop, match=r"checkpoint \$0\.50 reached") as first:
+        run()
+    run()
+    with pytest.raises(BudgetStop, match=r"checkpoint \$1\.00 reached") as second:
+        run()
+    run()
+
+    assert (first.value.checkpoint_index, second.value.checkpoint_index) == (0, 1)
+    assert calls() == 3, "past the last checkpoint the session runs on"
+    assert all("--max-budget-usd" not in json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines())
 
 
 def test_a_node_cap_below_the_checkpoint_bounds_it_and_is_named_as_the_cause(sequenced_claude, tmp_path) -> None:
@@ -1795,67 +1882,28 @@ def test_a_node_cap_below_the_checkpoint_bounds_it_and_is_named_as_the_cause(seq
     assert stop.value.checkpoint_index is None, "a cap stop crossed no checkpoint"
 
 
-def test_a_stop_past_the_last_checkpoint_is_the_plain_final_ceiling_stop(sequenced_claude, tmp_path) -> None:
-    script, set_sequence, _ = sequenced_claude
-    argv_log = tmp_path / "argvs.jsonl"
-    set_sequence({**REFUSED, "total_cost_usd": 0.5}, {**REFUSED, "total_cost_usd": 1.0})
-    runner = ClaudeCodeRunner({**PROFILE, "budget_usd": {"standard": 0.5}}, claude_bin=str(script), cwd=tmp_path)
-
-    with pytest.raises(BudgetStop):
-        runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T", checkpoint_fractions=(1.0,))
-    with pytest.raises(BudgetStop) as past:
-        runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T", checkpoint_fractions=(1.0,))
-
-    second = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[1])
-    assert second[second.index("--max-budget-usd") + 1] == "1.0000", "0.50 spent plus the 0.50 guide"
-    assert past.value.checkpoint_index is None
-    assert past.value.num_turns == 24
-
-
-def test_a_role_ceiling_between_two_checkpoints_is_not_counted_as_a_crossing(sequenced_claude, tmp_path) -> None:
-    script, set_sequence, _ = sequenced_claude
-    argv_log = tmp_path / "argvs.jsonl"
-    set_sequence({**REFUSED, "total_cost_usd": 1.0}, {**REFUSED, "total_cost_usd": 1.5})
-    runner = ClaudeCodeRunner(
-        {**PROFILE, "budget_usd": {"standard": 1.0}, "role_ceiling_usd": {"build": 1.5}},
-        claude_bin=str(script), cwd=tmp_path,
-    )
-
-    with pytest.raises(BudgetStop) as first:
-        runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T", checkpoint_fractions=(1.0, 2.0))
-    with pytest.raises(BudgetStop) as second:
-        runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T", checkpoint_fractions=(1.0, 2.0))
-
-    assert first.value.checkpoint_index == 0, "1.0x the guide sits below the 1.5 role ceiling"
-    calls_argv = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines()]
-    assert calls_argv[1][calls_argv[1].index("--max-budget-usd") + 1] == "0.5000", \
-        "clamped to what is left of the role ceiling after the first call's $1.00, short of 2.0x the guide"
-    assert second.value.checkpoint_index is None, "spend never reached the second checkpoint"
-
-
 _GUIDE_ROW = {"role": "build", "model": "sonnet", "strict": 0.5, "moderate": 0.5, "liberal": 0.5}
 
 
-@pytest.mark.parametrize(("rows", "second_limit"), [
-    ([{**_GUIDE_ROW, "n": 25, "checkpoint_fractions": [1.0, 3.0]}], "1.0000"),
-    ([{**_GUIDE_ROW, "n": 10, "checkpoint_fractions": [1.0, 3.0]}], "0.5000"),
-    ([{**_GUIDE_ROW, "n": 25}], "0.5000"),
-    (None, "0.5000"),
+@pytest.mark.parametrize(("rows", "second_target"), [
+    ([{**_GUIDE_ROW, "n": 25, "checkpoint_fractions": [1.0, 3.0]}], "1.50"),
+    ([{**_GUIDE_ROW, "n": 10, "checkpoint_fractions": [1.0, 3.0]}], "1.00"),
+    ([{**_GUIDE_ROW, "n": 25}], "1.00"),
+    (None, "1.00"),
 ])
-def test_the_resolved_fractions_set_each_checkpoint_on_the_session(sequenced_claude, tmp_path, rows, second_limit) -> None:
+def test_the_resolved_fractions_set_each_checkpoint_on_the_session(sequenced_claude, tmp_path, rows, second_target) -> None:
     script, set_sequence, _ = sequenced_claude
-    argv_log = tmp_path / "argvs.jsonl"
-    set_sequence({**REFUSED, "total_cost_usd": 0.5}, {**REFUSED, "total_cost_usd": float(second_limit)})
+    set_sequence({**OK, "total_cost_usd": 0.5}, {**OK, "total_cost_usd": 2.0})
     runner = ClaudeCodeRunner({**PROFILE, "budget_usd": {"standard": 0.5}}, claude_bin=str(script), cwd=tmp_path)
     runner.cost_bounds_path = _bounds_file(tmp_path, rows) if rows is not None else None
 
-    with pytest.raises(BudgetStop) as first:
-        runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T")
-    with pytest.raises(BudgetStop) as second:
+    runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T")
+    with pytest.raises(BudgetStop, match=r"checkpoint \$0\.50 reached") as first:
+        runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T")
+    runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T")
+    with pytest.raises(BudgetStop, match=rf"checkpoint \${re.escape(second_target)} reached") as second:
         runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T")
 
-    limits = [a[a.index("--max-budget-usd") + 1] for a in map(json.loads, argv_log.read_text(encoding="utf-8").splitlines())]
-    assert limits == ["0.5000", second_limit], "1.0x the 0.5 guide, then what is left of the second fraction of it"
     assert (first.value.checkpoint_index, second.value.checkpoint_index) == (0, 1)
 
 
@@ -1888,16 +1936,19 @@ def test_a_budget_stop_governed_by_the_node_cap_is_error_spend_cap_with_both_num
     assert "0.5000" in exc_info.value.detail and "2.0000" in exc_info.value.detail
 
 
-def test_a_budget_stop_with_the_cap_looser_than_the_ceiling_stays_error_max_budget_usd(sequenced_claude, tmp_path) -> None:
+def test_a_budget_stop_with_the_cap_above_the_guide_is_still_error_spend_cap(sequenced_claude, tmp_path) -> None:
     script, set_sequence, _ = sequenced_claude
+    argv_log = tmp_path / "argvs.jsonl"
     set_sequence(REFUSED)
     runner = ClaudeCodeRunner({**PROFILE, "budget_usd": {"standard": 0.5}}, claude_bin=str(script), cwd=tmp_path)
     runner.node_cap_usd = 2.0
 
     with pytest.raises(BudgetStop) as exc_info:
         runner.run(role="build", schema=SCHEMA, prompt="build it")
-    assert "error_max_budget_usd" in exc_info.value.detail
-    assert "error_spend_cap" not in exc_info.value.detail
+    argv = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[0])
+    assert argv[argv.index("--max-budget-usd") + 1] == "2.0000", "the cap is the only limit sent, not the 0.5 guide"
+    assert "error_spend_cap" in exc_info.value.detail
+    assert "error_max_budget_usd" not in exc_info.value.detail
 
 
 def test_a_threaded_budget_stop_keeps_the_thread_for_a_resume(sequenced_claude, tmp_path, repo) -> None:
@@ -1922,7 +1973,7 @@ def test_a_threaded_budget_stop_keeps_the_thread_for_a_resume(sequenced_claude, 
     assert third[third.index("--resume") + 1] == sid, "the next call resumes the same session"
 
 
-def test_a_resumed_thread_sends_spent_plus_the_ceiling(sequenced_claude, tmp_path, repo) -> None:
+def test_a_resumed_thread_sends_spent_plus_the_node_cap_and_never_the_guide(sequenced_claude, tmp_path, repo) -> None:
     script, set_sequence, _ = sequenced_claude
     argv_log = tmp_path / "argvs.jsonl"
     set_sequence(OK, REFUSED, OK)
@@ -1932,13 +1983,15 @@ def test_a_resumed_thread_sends_spent_plus_the_ceiling(sequenced_claude, tmp_pat
     runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T", checkpoint_fractions=PLAIN_SLICE)
     with pytest.raises(BudgetStop):
         runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T", checkpoint_fractions=PLAIN_SLICE)
+    runner.node_cap_usd = 1.0
     runner.run(role="build", schema=SCHEMA, prompt="retry", thread="T", checkpoint_fractions=PLAIN_SLICE)
 
-    third = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[2])
-    assert third[third.index("--max-budget-usd") + 1] == "1.9700", "0.97 spent plus the 1.00 ceiling"
+    argvs = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines()]
+    assert all("--max-budget-usd" not in argv for argv in argvs[:2]), "a guide is never sent"
+    assert argvs[2][argvs[2].index("--max-budget-usd") + 1] == "1.9700", "0.97 spent plus the 1.00 node cap"
 
 
-def test_an_explicit_budget_on_the_resume_is_added_to_spent_too(sequenced_claude, tmp_path, repo) -> None:
+def test_an_explicit_budget_on_the_resume_is_a_guide_and_is_not_sent(sequenced_claude, tmp_path, repo) -> None:
     script, set_sequence, _ = sequenced_claude
     argv_log = tmp_path / "argvs.jsonl"
     set_sequence(OK, REFUSED, OK)
@@ -1951,7 +2004,8 @@ def test_an_explicit_budget_on_the_resume_is_added_to_spent_too(sequenced_claude
     runner.run(role="build", schema=SCHEMA, prompt="retry", thread="T", budget_usd=2.5, checkpoint_fractions=PLAIN_SLICE)
 
     third = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[2])
-    assert third[third.index("--max-budget-usd") + 1] == "3.4700", "0.97 spent plus the 2.50 override"
+    assert "--max-budget-usd" not in third
+    assert "$2.50" in third[third.index("--system-prompt") + 1], "the override is the guide the model is told"
 
 
 def test_next_spent_is_the_reported_session_total() -> None:
@@ -1979,6 +2033,7 @@ def test_a_resumed_thread_records_the_rise_and_budgets_on_the_session_total(sequ
     runner = ClaudeCodeRunner(
         profile, claude_bin=str(script), cwd=tmp_path, runs_dir=tmp_path, run_id="r1", store=Store(conn)
     )
+    runner.node_cap_usd = 1.0
 
     for prompt in ("build it", "build more", "build again"):
         runner.run(role="build", schema=SCHEMA, prompt=prompt, thread="T", checkpoint_fractions=PLAIN_SLICE)
@@ -1986,7 +2041,7 @@ def test_a_resumed_thread_records_the_rise_and_budgets_on_the_session_total(sequ
     assert [c["cost_usd"] for c in runner.calls[:2]] == [0.30, pytest.approx(0.15)]
     assert [r["cost_usd"] for r in _ledger_lines(conn, "r1")[:2]] == [0.30, pytest.approx(0.15)]
     third = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[2])
-    assert third[third.index("--max-budget-usd") + 1] == "1.4500", "0.45 session total plus the 1.00 ceiling"
+    assert third[third.index("--max-budget-usd") + 1] == "1.4500", "0.45 session total plus the 1.00 node cap"
 
 
 def test_a_resumed_budget_stop_ledgers_the_rise_not_the_session_total(sequenced_claude, tmp_path, conn) -> None:
@@ -2031,6 +2086,7 @@ def test_a_resumed_success_without_a_total_keeps_the_session_total(sequenced_cla
     set_sequence({**OK, "total_cost_usd": 0.30}, untotalled, {**OK, "total_cost_usd": 0.45})
     profile = {**PROFILE, "budget_usd": {"standard": 1.0}}
     runner = ClaudeCodeRunner(profile, claude_bin=str(script), cwd=tmp_path)
+    runner.node_cap_usd = 1.0
 
     for prompt in ("build it", "build more", "build again"):
         runner.run(role="build", schema=SCHEMA, prompt=prompt, thread="T", checkpoint_fractions=PLAIN_SLICE)
@@ -2200,6 +2256,7 @@ def test_a_successful_resume_replaces_spend_with_the_reported_session_total(sequ
     set_sequence(OK, REFUSED, OK, OK)
     profile = {**PROFILE, "budget_usd": {"standard": 1.0}}
     runner = ClaudeCodeRunner(profile, claude_bin=str(script), cwd=tmp_path, repo_dir=repo)
+    runner.node_cap_usd = 1.0
 
     runner.run(role="build", schema=SCHEMA, prompt="build it", thread="T", checkpoint_fractions=PLAIN_SLICE)
     with pytest.raises(BudgetStop):
@@ -2209,7 +2266,7 @@ def test_a_successful_resume_replaces_spend_with_the_reported_session_total(sequ
 
     fourth = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[3])
     assert fourth[fourth.index("--max-budget-usd") + 1] == "1.0200", \
-        "call 3's 0.02 is a fresh session, so its total replaces the stop's 0.97, plus the 1.00 ceiling"
+        "call 3's 0.02 is a fresh session, so its total replaces the stop's 0.97, plus the 1.00 node cap"
 
 
 def test_a_threaded_budget_stop_carries_the_scratch_as_a_partial_patch(sequenced_claude, tmp_path, repo) -> None:
@@ -2316,7 +2373,7 @@ def test_a_threaded_run_with_wait_if_paused_none_is_unchanged(fake_claude, tmp_p
     assert "--session-id" in argv, "an explicit wait_if_paused=None calls no hook and changes nothing"
 
 
-def test_a_retry_resends_the_same_budget_override(sequenced_claude, tmp_path) -> None:
+def test_a_retry_resends_the_same_budget_override_as_a_guide(sequenced_claude, tmp_path) -> None:
     script, set_sequence, _ = sequenced_claude
     argv_log = tmp_path / "argvs.jsonl"
     set_sequence(SAFEGUARD, OK)
@@ -2325,7 +2382,8 @@ def test_a_retry_resends_the_same_budget_override(sequenced_claude, tmp_path) ->
     runner.run(role="arbitrate", schema=SCHEMA, prompt="decide", budget_usd=2.5)
     calls = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines()]
     assert len(calls) == 2
-    assert all(argv[argv.index("--max-budget-usd") + 1] == "2.5000" for argv in calls)
+    assert all("--max-budget-usd" not in argv for argv in calls)
+    assert all("$2.50" in argv[argv.index("--system-prompt") + 1] for argv in calls)
 
 
 # ── the sandbox boundary is told to the node, not discovered by hitting it ──

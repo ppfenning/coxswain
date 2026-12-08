@@ -6,8 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from core.cartridge import load
-from core.skills import index_from_roots
 from core.workstore import (
     WorkStoreError,
     _coerce_priority,
@@ -25,8 +23,6 @@ from core.workstore import (
     validate_dag,
     write_item,
 )
-
-REPO = Path(__file__).resolve().parent.parent
 
 
 def task(
@@ -432,11 +428,6 @@ def test_unknown_states_are_refused(tmp_path: Path) -> None:
     path = task(tmp_path, "p1", "t1")
     with pytest.raises(WorkStoreError, match="unknown state 'nearly'"):
         set_state(path, "nearly")
-
-
-def test_base_cartridge_caps_the_build_budget_at_the_6_dollar_runaway_ceiling() -> None:
-    resolved = load("local", REPO / "cartridges", skill_index=index_from_roots([REPO / "skills-plugins"]))
-    assert resolved["policy"]["build_budget_usd_max"] == 6.0
 
 
 def test_frontmatter_must_be_present(tmp_path: Path) -> None:

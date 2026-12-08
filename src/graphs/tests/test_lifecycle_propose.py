@@ -1213,13 +1213,10 @@ def test_the_build_retry_after_an_invalid_patch_declares_hints_and_no_tier(
     assert (second["hints"], second["tier"]) == (Hints(lines_changed=2), None)
 
 
-def test_under_a_runaway_ceiling_a_build_resumes_past_the_continuation_count_until_the_failsafe() -> None:
+def test_a_build_stop_far_above_any_former_ceiling_is_resumed_and_never_refused_for_cost() -> None:
     patch = "--- a/x.py\n+++ b/x.py\n+x\n"
-    under = lifecycle_propose.BudgetStop(role="build", thread="t", spent_usd=4.2, detail="ceiling", session="s1", partial_patch=patch)
-    over = lifecycle_propose.BudgetStop(role="build", thread="t", spent_usd=6.0, detail="ceiling", session="s1", partial_patch=patch)
-    go, _ = lifecycle_checkpoints._continue_ok(under, surfaces=["x.py"], continuations=5, hard_ceiling=6.0)
-    stop, why = lifecycle_checkpoints._continue_ok(over, surfaces=["x.py"], continuations=5, hard_ceiling=6.0)
-    assert (go, stop, why.startswith("the $6.00 runaway ceiling was reached")) == (True, False, True)
+    stop = lifecycle_propose.BudgetStop(role="build", thread="t", spent_usd=50.0, detail="checkpoint", session="s1", partial_patch=patch)
+    assert lifecycle_checkpoints._continue_ok(stop, surfaces=["x.py"], continuations=0) == (True, "")
 
 
 def _git_repo_with_tracked_debug_py(tmp_path):
