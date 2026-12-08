@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING
 
 import yaml
 
-from agent_tools import phase_all_dropped
 from agent_tools.cli_board import _launch_rows_then_export, _merge_initiative_tickets, _merging_into
 from agent_tools.cli_board import initiative_tickets as _initiative_tickets
 from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none, _stored_work_items, workspace_git_on
@@ -278,8 +277,8 @@ def _route_launch(a: argparse.Namespace) -> int:
 
         reviewing = lane_worker is not None and phase == initiative_review.QUEUE_PHASE
         # `merged` leaves dropped tasks out, so a phase of only dropped ones reads as unknown below: ask the store's rows.
-        if phase is not None and not reviewing and mode == "store" and phase_all_dropped.phase_all_dropped(
-                run_store.work_items(runs_dir, initiative_id), phase):
+        if phase is not None and not reviewing and mode == "store" and phase in initiative_review.all_dropped_phases(
+                run_store.work_items(runs_dir, initiative_id)):
             return _settle_all_dropped(runs_dir, initiative_id, phase, lane_worker, claim_epoch)
         if phase is not None and phase not in known_phases and not reviewing:
             print(f"routing: {initiative_id} has no phase {phase}; phases: {', '.join(known_phases) or 'none'}")
@@ -874,12 +873,12 @@ def _settle_all_dropped(runs_dir: Path, initiative_id: str, phase: str, lane_wor
     if lane_worker is None or claim_epoch is None:
         return 0
     from agent_tools import worker_ports
-    from harness import store_phases
+    from harness import phase_pick, store_phases
 
     claim = store_phases.Claim(initiative_id, phase, int(claim_epoch), "", {})
     store = worker_ports.Store(runs_dir, migrate=False)
     try:
-        done = store.call(lambda c: store_phases.finish(c, claim, lane_worker, "approved", phase_all_dropped.REASON))
+        done = store.call(lambda c: store_phases.finish(c, claim, lane_worker, "approved", phase_pick.ALL_DROPPED_REASON))
     finally:
         store.close()
     if not done:

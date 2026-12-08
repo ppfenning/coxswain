@@ -35,6 +35,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 __all__ = [
+    "ALL_DROPPED_REASON",
     "BEAT_LOOP_S",
     "CANDIDATES",
     "CHECK_CALL_S",
@@ -375,6 +376,7 @@ Kind = Literal["ack", "retry", "quarantine"]
 _SETTLED_OK = frozenset({"approved", "done", "dropped"})
 _OPEN = frozenset({"ready", "in_progress", "todo"})
 _STOPPED = frozenset({"quarantined", "blocked"})
+ALL_DROPPED_REASON = "every task of the phase was dropped"  # `verdict`'s ack reason; a launch and the chair settle with it
 
 
 @dataclass(frozen=True)
@@ -406,7 +408,7 @@ def verdict(task_states: Sequence[str], attempts: int, launch_error: str = "", m
     states = set(task_states)
     if not launch_error and states and states <= _SETTLED_OK:
         built = bool(states & {"approved", "done"})
-        return Verdict("ack", "approved", "every task of the phase is approved" if built else "every task of the phase was dropped")
+        return Verdict("ack", "approved", "every task of the phase is approved" if built else ALL_DROPPED_REASON)
     if not launch_error and states & _STOPPED and not states & _OPEN:
         stopped = sorted(states & _STOPPED)
         return Verdict("quarantine", "quarantined", f"no task is left to build and some are {' and '.join(stopped)}")

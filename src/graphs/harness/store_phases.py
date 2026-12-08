@@ -141,9 +141,9 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     takes a waiting or ready row out of the queue (state `cancelled`: its phase is held, closed or over budget), never
     a claimed one. `exhaust` finishes as failed a row whose claims ran out while nobody holds it
     (`phase_pick.exhausted`, in SQL). `settle` finishes approved the row of a phase whose every task was dropped
-    (`phase_all_dropped`): a waiting, ready or withdrawn row, one finished failed or revised, or a claimed one whose
-    lease lapsed; never a live claim, whose worker settles it. `mark_lost` writes the chair's "run lost" mark
-    (`phase_pick.lost_reason`) as the reason of a claim whose lease lapsed with nobody taking it over: only the
+    (`initiative_review.all_dropped_phases`): a waiting, ready or withdrawn row, one finished failed or revised, or a
+    claimed one whose lease lapsed; never a live claim, whose worker settles it. `mark_lost` writes the chair's "run
+    lost" mark (`phase_pick.lost_reason`) as the reason of a claim whose lease lapsed with nobody taking it over: only the
     reason, only of the epoch the chair saw, only while it is still lapsed, so a worker that claims meanwhile is never
     touched. `tell_gave_up` marks told the lost-lane refund tag of a ready row whose episode spent its refunds
     (`phase_pick.gave_up_alarm`): only while the row's reason is still the one the chair saw (`seen`), so a worker's
