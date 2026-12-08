@@ -303,16 +303,18 @@ def test_a_claim_by_a_lander_that_is_gone_is_released_on_the_next_pass_not_when_
     repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _in_flight(sandbox, repo, "app", "ship")
     _in_flight(sandbox, repo, "app", "other")
-    ended = sandbox.spawn(["true"])
-    ended.proc.wait()  # a pid that no process holds now
+    # Not `sandbox.spawn`: `true` exits at once and `wait()` reaps it, so `Spawned` would take `getpgid` of a dead
+    # leader and `stop()` would `killpg` a group number another process may hold by then.
+    ended = subprocess.Popen(["true"])
+    ended.wait()  # a pid that no process holds now
     ident = "initiative_land:ship"
-    _plant_claim(sandbox, ident, f"lander:{socket.gethostname()}:{ended.proc.pid}")
+    _plant_claim(sandbox, ident, f"lander:{socket.gethostname()}:{ended.pid}")
 
     done = sandbox.cox("lander", "once")
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"{ident}: released its claim: lander:{socket.gethostname()}:{ended.proc.pid} is no longer running" in done.stdout, done.stdout
-    assert _item(sandbox, ident)["claimed_by"] != f"lander:{socket.gethostname()}:{ended.proc.pid}"
+    assert f"{ident}: released its claim: lander:{socket.gethostname()}:{ended.pid} is no longer running" in done.stdout, done.stdout
+    assert _item(sandbox, ident)["claimed_by"] != f"lander:{socket.gethostname()}:{ended.pid}"
     assert "is landing on" not in done.stdout, done.stdout  # the other land does not wait on the dead claim
 
 
