@@ -159,28 +159,34 @@ def test_a_harness_fault_is_not_reviewable():
     assert lane_smoke.outcome([UNRUNNABLE]).reviewable is False
 
 
+def test_a_failure_whose_tail_reports_an_outage_is_not_reviewable():
+    down = {**FAIL, "output_tail": "curl: (6) Could not resolve host: example.test\n"}
+    smoke = lane_smoke.outcome([down])
+    assert (smoke.ok, smoke.network_fault, smoke.reviewable, smoke.harness_fault) == (False, True, False, False)
+    assert lane_smoke.outcome([FAIL]).reviewable is True
+
+
 def _timed(duration, host="host-a", cmds=("pytest -q smoke",), ok=True, **extra):
     return {"ok": ok, "result_json": {"host": host, "cmds": list(cmds), "duration_s": duration, "reusable": True, **extra}}
 
 
-def test_the_usual_is_the_median_of_earlier_passed_timed_rows_on_this_host_and_these_commands():
-    rows = [_timed(200), _timed(240), _timed(1400), _timed(260, host="host-b"), _timed(9, ok=False),
-            _timed(9, cmds=("other",)), _timed(9, reused_from="run-1"), {"ok": True, "result_json": {"host": "host-a"}}]
-    assert lane_smoke.usual_s(rows, "host-a", ["pytest -q smoke"]) == 240.0
+def test_the_usual_is_the_median_of_earlier_passed_timed_rows_with_these_commands():
+    rows = [_timed(200), _timed(240), _timed(1400), _timed(9, ok=False), _timed(9, cmds=("other",)),
+            _timed(9, reused_from="run-1"), {"ok": True, "result_json": {"host": "host-a"}}]
+    assert lane_smoke.usual_s(rows, ["pytest -q smoke"]) == 240.0
 
 
-def test_fewer_than_three_timed_rows_or_no_host_is_no_usual():
+def test_fewer_than_three_timed_rows_is_no_usual():
     rows = [_timed(200), _timed(240)]
-    assert lane_smoke.usual_s(rows, "host-a", ["pytest -q smoke"]) is None
-    assert lane_smoke.usual_s([*rows, _timed(250)], "", ["pytest -q smoke"]) is None
-    assert lane_smoke.usual_s([], "host-a", []) is None
+    assert lane_smoke.usual_s(rows, ["pytest -q smoke"]) is None
+    assert lane_smoke.usual_s([], []) is None
 
 
 def test_the_usual_time_ignores_passes_that_only_skipped():
     skipped = [_timed(d, reusable=False) for d in (4.0, 5.0, 6.0)]
     real = [_timed(d) for d in (230.0, 240.0, 250.0)]
-    assert lane_smoke.usual_s([*skipped, *real], "host-a", ["pytest -q smoke"]) == 240.0
-    assert lane_smoke.usual_s(skipped, "host-a", ["pytest -q smoke"]) is None
+    assert lane_smoke.usual_s([*skipped, *real], ["pytest -q smoke"]) == 240.0
+    assert lane_smoke.usual_s(skipped, ["pytest -q smoke"]) is None
 
 
 def test_a_run_over_three_times_its_usual_is_slow_and_one_under_is_not():

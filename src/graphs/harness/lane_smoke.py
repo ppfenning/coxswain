@@ -18,7 +18,10 @@ real failure, and the checks already re-ran a flake, so the row is `reviewable`:
 a revision can fix. A review that approves the phase over such a failure is written as a quarantine
 (`review_loop.recorded`), and a second consistent failure after a revision is reviewed again until the cap or the
 budget quarantines the phase. A reviewable failure whose round never decided (the review hit a limit or a fault) goes
-back to the queue, bounded by the attempt cap (`phase_pick.lane_verdict`). A harness fault (a check that could not run
+back to the queue, bounded by the attempt cap (`phase_pick.lane_verdict`). A failure whose check tails report an
+outage (`network_fault`, from `checks.failed_on_network`) is not reviewable: an outage says nothing of the phase, so
+no revision or quarantine is spent on it. The worker refunds it within its cap (`worker.lane_verdict`, through
+`network_verdict`) and counts the attempt past it. A harness fault (a check that could not run
 or timed out, `checks.is_harness_fault`) goes to no review: the lane stops, and the worker sends the phase back to the
 queue once; a second one at the same tip finishes it `failed`. A smoke file a review names is not the level gate
 (`gated`): its failed check is in the row the next review reads, and the lane goes on to that review.
@@ -70,7 +73,8 @@ class Smoke:
     """One smoke: whether it passed, its verdict, why it failed ('' when it passed), whether that failure is a harness
     fault rather than the phase's, whether a pass is evidence a later lane at the same tip may reuse, whether the
     failing checks' tails report an outage (`checks.failed_on_network`), which the worker refunds within a cap, whether
-    a failure is one the phase review judges (`reviewable`: it failed and is not a harness fault), and the ids that
+    a failure is one the phase review judges (`reviewable`: it failed and is neither a harness fault nor a network
+    fault), and the ids that
     failed once and passed on the serial re-run (`flaky`: a pass, and still reusable)."""
 
     ok: bool
@@ -136,33 +140,34 @@ def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> S
     unless one of them only skipped), else `failed` with the first failing check as its reason
     (`checks.quarantine_reason`) after `prefix` and every failed test id it does not already name, so the reason the
     worker queues or finishes the phase with names them all; marked a harness fault when a check could not run, and
-    `reviewable` when it is not one."""
+    `reviewable` when it is neither a harness fault nor a failure whose tails report an outage."""
     if not results:
         return Smoke(True, "none")
     reason = quarantine_reason(results)
     if reason is None:
         return Smoke(True, "passed", reusable=not any(skips_only(r) for r in results), flaky=_flaky_of(results))
     fault = is_harness_fault(reason)
+    network_fault = failed_on_network(results)
     failed = [i for r in results for i in _ids(r.get("failed"))]
     named = f"; failing tests: {', '.join(failed)}" if any(i not in reason for i in failed) else ""
-    return Smoke(False, "failed", prefix + reason + named, harness_fault=fault, reviewable=not fault,
-                 network_fault=failed_on_network(results))
+    return Smoke(False, "failed", prefix + reason + named, harness_fault=fault,
+                 reviewable=not fault and not network_fault, network_fault=network_fault)
 
 
 SLOW_FACTOR = 3  # a run is slow when it took more than this many times its host's usual
 USUAL_MIN_ROWS = 3  # earlier timed runs a host needs before it has a usual
 
 
-def usual_s(rows: Sequence[Mapping[str, object]], host: str, cmds: Sequence[str]) -> float | None:
-    """The median `duration_s` of earlier passed, non-reused `smoke` rows run on `host` with exactly `cmds`, or None
-    when fewer than three have one. No host has no usual. A pass that is not `reusable` only skipped (a docker-less
-    run that ends in seconds), so it is no measure of a real run."""
+def usual_s(rows: Sequence[Mapping[str, object]], cmds: Sequence[str]) -> float | None:
+    """The median `duration_s` of earlier passed, non-reused `smoke` rows run with exactly `cmds`, or None when fewer
+    than three have one. `rows` are one host's already (`store_phases.recent_smoke_rows` filters by worker). A pass
+    that is not `reusable` only skipped (a docker-less run that ends in seconds), so it is no measure of a real run."""
     times = [
         float(d)
         for row in rows
         for result in [row.get("result_json")]
-        if host and row.get("ok") in (1, True) and isinstance(result, Mapping) and not result.get("reused_from")
-        and result.get("host") == host and result.get("cmds") == list(cmds) and result.get("reusable") is True
+        if row.get("ok") in (1, True) and isinstance(result, Mapping) and not result.get("reused_from")
+        and result.get("cmds") == list(cmds) and result.get("reusable") is True
         for d in [result.get("duration_s")]
         if isinstance(d, int | float) and not isinstance(d, bool)
     ]
