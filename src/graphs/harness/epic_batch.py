@@ -36,6 +36,7 @@ from harness.escalate import escalate_self_modification
 from harness.resume import load_result
 from harness.store_write import Store
 from harness.worktree import apply_patch, create_worktree, remove_worktree
+from runner.claude_scratch import files_touched_from_patch
 from runner.protocol import LimitStop, NodeRunner
 
 
@@ -46,11 +47,8 @@ def item_path(item: Mapping[str, object] | None) -> str | None:
 
 
 def empty_build_failure(task: str, build: Mapping[str, object]) -> str | None:
-    """One line saying `task` built with no files touched, or None when it touched one or carries a patch.
-
-    Worded with `patch_empty`, so `is_patch_empty` and `invoke_failure_kind` read it as the runner's own failure.
-    """
-    if as_list(build.get("files_touched")) or str(build.get("patch") or "").strip():
+    """One `patch_empty` line for `task` when neither `files_touched` nor its patch's own headers name a file, else None."""
+    if as_list(build.get("files_touched")) or files_touched_from_patch(str(build.get("patch") or "")):
         return None
     return f"{task}: patch_empty: the build passed with no files touched"
 

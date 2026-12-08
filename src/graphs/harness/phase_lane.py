@@ -608,9 +608,6 @@ def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
     rows = _rows_of(lane, result, task, started, ident)
     stopped = result.get("build_stopped")
     empty = None if stopped else empty_build_failure(task, as_mapping(result.get("build")))
-    # The rows are written once and a repeat is ignored, so the failing build row is the one written, not a later one.
-    if empty and not any(r["kind"] == "build" for r in rows):  # a build with no row of its own still gets one
-        rows = (*rows, lane.row(task, "build", False, "failed", {"error": empty[:500]}, started, ident=ident))
     lane.put(with_build_error(rows, empty) if empty else rows, result)
     if empty:
         return None, empty, started, tctx

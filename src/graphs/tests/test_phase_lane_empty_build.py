@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from harness.epic_batch import empty_build_failure
 from harness.phase_lane import with_build_error
-from harness.store_steps import step_row
+from harness.store_steps import step_row, steps_of_result
 
 LINE = "t1: patch_empty: the build passed with no files touched"
 
@@ -23,3 +24,17 @@ def test_the_build_row_fails_with_the_line_and_the_other_rows_are_kept() -> None
     assert (build_out["ok"], build_out["verdict"]) == (0, "failed")
     assert build_out["result_json"] == {"files_touched": [], "error": LINE}
     assert build["result_json"] == {"files_touched": []} and build["ok"] == 1  # the input is not changed
+
+
+def test_a_passing_build_whose_patch_names_no_file_fails_its_row_with_the_line() -> None:
+    headerless = "diff --git a/notes/t1.txt b/notes/t1.txt\n"
+    result = {"run_id": "r1", "build": {"patch": headerless, "files_touched": []}}
+    (build,) = steps_of_result(result, run_id="r1", initiative="i", phase="p1", task="t1", at="")
+    assert (build["kind"], build["ok"]) == ("build", 1)  # the row the store marked ok before the fix
+
+    line = empty_build_failure("t1", {"patch": headerless, "files_touched": []})
+
+    assert line == LINE
+    (failed,) = with_build_error((build,), LINE)
+    assert (failed["ok"], failed["result_json"]["error"]) == (0, LINE)
+    assert empty_build_failure("t1", {"patch": "--- a/a.py\n+++ b/a.py\n", "files_touched": []}) is None

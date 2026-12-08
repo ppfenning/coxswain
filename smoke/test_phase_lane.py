@@ -578,11 +578,12 @@ EMPTY_LINE = "t1: patch_empty: the build passed with no files touched"
 
 
 def test_a_task_whose_build_passes_with_no_files_touched_leaves_a_failing_build_row_and_its_line_in_the_log(lane_machine):
-    """t1's scripted build returns no patch and no files. The lane writes a failing `build` row for t1 whose error is
+    """t1's scripted build returns a patch that names no file and no files touched, a row the store marks ok before
+    the fix. The lane writes a failing `build` row for t1 whose error is
     the task's own line, rolls nothing of t1 up, and logs that line in the `not rolled up` entry for t1."""
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     answers = _answers({"t1": 1, "t2": 1, "t3": 1})
-    answers["build@t1"] = {"patch": "", "summary": "nothing to change", "files_touched": [], "commands_run": []}
+    answers["build@t1"] = {"patch": "diff --git a/notes/t1.txt b/notes/t1.txt\n", "summary": "nothing to change", "files_touched": [], "commands_run": []}
     launchable.scripted(answers)
     Worker(sandbox, env, "once", "--name", name).finished()
 
