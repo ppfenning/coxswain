@@ -456,14 +456,15 @@ def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
 
 
 def task_failures(rows: Sequence[Mapping[str, object]]) -> dict[str, str]:
-    """Pure. Each task's last failure line, from the phase's failed `build` step rows (`task_id`, `result_json`; oldest
-    first): the row's error, as `revision_failure` reads it. A task with no failed row, or none that says why, is left out."""
+    """Pure. Each task's failure line from its latest `build` row (oldest first); a task whose latest build passed is left out."""
     out: dict[str, str] = {}
     for r in rows:
+        task = str(r.get("task_id") or "")
         result = r.get("result_json")
         said = next((str(result[k]) for k in _WHY_KEYS if isinstance(result, Mapping) and str(result.get(k) or "").strip()), "")
-        if said and r.get("task_id"):
-            out[str(r["task_id"])] = " ".join(said.split())[:400]
+        out.pop(task, None)
+        if task and said and r.get("ok") not in (1, True):
+            out[task] = " ".join(said.split())[:400]
     return out
 
 
