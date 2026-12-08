@@ -49,11 +49,9 @@ def test_a_lane_verdict_comes_from_the_review_round_then_from_the_roll_ups():
     assert phase_pick.lane_verdict([], [], None, 1, smoke=PASSED).reason == "the phase has no tasks in the store"
 
 
-def test_task_failures_read_each_tasks_last_failed_build_line():
-    rows = [{"task_id": "t1", "result_json": {"error": "t1: first"}},
-            {"task_id": "t1", "result_json": {"error": "t1: patch_empty: the build passed with no files touched"}},
-            {"task_id": "t2", "result_json": {"files_touched": []}},
-            {"task_id": "t3", "result_json": None}]
+def test_task_failures_read_each_failed_build_rows_line():
+    rows = [{"task_id": "t1", "result_json": {"error": "t1: patch_empty: the build passed with no files touched"}},
+            {"task_id": "t2", "result_json": {"files_touched": []}}]
     assert phase_pick.task_failures(rows) == {"t1": "t1: patch_empty: the build passed with no files touched"}
     assert phase_pick.task_failures([]) == {}
 

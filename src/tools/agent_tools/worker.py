@@ -181,7 +181,7 @@ class LaneFacts:
     lost: str = ""  # why the lane gave its claim up (its lost mark, `phase_lane.lost_path`), "" when it did not
     checked: bool = False  # whether a check of that lane read its lease before the loss (the lost mark says)
     revision: str = ""  # why a last `revise` round's revision task did not roll up (`phase_pick.revision_failure`)
-    failures: tuple[tuple[str, str], ...] = ()  # (task, its last failure line), from its failed build rows (`phase_pick.task_failures`)
+    failures: Mapping[str, str] = field(default_factory=dict)  # task to its last failure line (`phase_pick.task_failures`)
 
 
 def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
@@ -214,7 +214,7 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     else:
         found = phase_pick.lane_verdict(facts.tasks, facts.rolled_up, facts.last_round, attempts,
                                         smoke=facts.smoke, reason=facts.reason, revision=facts.revision,
-                                        failures=dict(facts.failures))
+                                        failures=facts.failures)
     if not facts.lost or found.kind != "retry":
         return found
     if refund:
@@ -259,7 +259,7 @@ def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapp
     pending = last_round is not None and last_round[1] == "revise" and bool(revision_task) and revision_task not in rolled
     return LaneFacts(tuple(tasks), tuple(rolled), last_round, _smoke_of(own[-1], smokes) if own else None, reason,
                      revision=phase_pick.revision_failure(revision_rows) if pending else "",
-                     failures=tuple(phase_pick.task_failures(failed_builds).items()))
+                     failures=phase_pick.task_failures(failed_builds))
 
 
 def _fault(row: Mapping[str, object]) -> bool:

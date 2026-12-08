@@ -439,6 +439,14 @@ def smoke_host_fault(smoke: SmokeSeen | None) -> str:
 _WHY_KEYS = ("error", "reason", "quarantine", "why")  # where a failed step row's `result_json` says why
 
 
+def _said(result: object) -> str:
+    """Pure. The first non-empty `_WHY_KEYS` value of a step row's `result_json`, whitespace collapsed, cut to 400; "" if none."""
+    if not isinstance(result, Mapping):
+        return ""
+    said = next((str(result[k]) for k in _WHY_KEYS if str(result.get(k) or "").strip()), "")
+    return " ".join(said.split())[:400]
+
+
 def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
     """Pure. Why the revision task's run did not roll it up, from that run's step rows of it (`kind`, `ok`, `verdict`,
     `result_json`; oldest first): its last failed step, as `its <kind> failed: <why>`; "the lane ended before it was
@@ -449,23 +457,15 @@ def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
     if not failed:
         return "the lane ended before it rolled up" if rows else "the lane ended before it was built"
     last = failed[-1]
-    result = last.get("result_json")
-    said = next((str(result[k]) for k in _WHY_KEYS if isinstance(result, Mapping) and str(result.get(k) or "").strip()),
-                f"it was {last.get('verdict') or 'not recorded'}")
-    return f"its {last.get('kind') or 'step'} failed: {' '.join(said.split())[:400]}"
+    said = _said(last.get("result_json")) or f"it was {last.get('verdict') or 'not recorded'}"
+    return f"its {last.get('kind') or 'step'} failed: {said}"
 
 
 def task_failures(rows: Sequence[Mapping[str, object]]) -> dict[str, str]:
-    """Pure. Each task's failure line from its latest `build` row (oldest first); a task whose latest build passed is left out."""
-    out: dict[str, str] = {}
-    for r in rows:
-        task = str(r.get("task_id") or "")
-        result = r.get("result_json")
-        said = next((str(result[k]) for k in _WHY_KEYS if isinstance(result, Mapping) and str(result.get(k) or "").strip()), "")
-        out.pop(task, None)
-        if task and said and r.get("ok") not in (1, True):
-            out[task] = " ".join(said.split())[:400]
-    return out
+    """Pure. Each task's failure line from its row's `result_json`; the rows are each task's latest failed build
+    (`store_phases.build_failure_rows`), a task with no line is left out."""
+    lines = {str(r.get("task_id") or ""): _said(r.get("result_json")) for r in rows}
+    return {task: line for task, line in lines.items() if task and line}
 
 
 def _named(task: str, failures: Mapping[str, str]) -> str:
