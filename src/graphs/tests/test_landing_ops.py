@@ -387,3 +387,11 @@ def test_bring_integrate_up_cuts_from_the_tip_and_says_why_it_could_not(repo):  
     assert ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/integrate", branch="init/i") is None
     held = ops.bring_integrate_up(repo, initiative="i", integrate="epic/i/other", branch="init/missing")
     assert held is not None and held.startswith("could not cut epic/i/other: "), held
+
+
+def test_only_the_integrate_tasks_nobody_began_are_named_for_closing_once_a_conflict_clears():
+    tasks = [{"id": "integrate-rectify", "phase": "integrate", "state": "ready"},
+             {"id": "integrate-rectify-2", "phase": "integrate", "state": "in_progress"},
+             {"id": "integrate-rectify-3", "phase": "integrate", "state": "done"},
+             {"id": "t1", "phase": "p1", "state": "ready"}]
+    assert ops.unstarted_rectify_ids(tasks, "integrate") == ["integrate-rectify"]

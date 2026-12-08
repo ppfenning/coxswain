@@ -1137,6 +1137,58 @@ def test_lane_host_paths_warns_when_the_profile_workspace_dir_differs():
     )
 
 
+def test_lane_host_cartridges_warns_on_every_host_that_built_another_and_notes_one_that_has_not_built_yet():
+    latest = "a" * 40
+    row = doctor.cartridge_snapshot_row(
+        {
+            "h1": {"on_disk": latest},
+            "h2": {"on_disk": "b" * 40},
+            "h3": {"on_disk": None},
+        },
+        latest,
+    )
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == (
+        "h2 holds cartridges bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa; "
+        "h3 has not built with a snapshot yet"
+    )
+    fresh = doctor.cartridge_snapshot_row({"h3": {"on_disk": None}}, latest)
+    assert "warn" not in fresh and fresh["detail"].endswith("; h3 has not built with a snapshot yet"), fresh
+
+
+def test_lane_host_cartridges_tells_a_stale_copy_from_the_chair_s_edit_not_yet_queued():
+    latest, edit = "a" * 40, "e" * 40
+    held = {
+        "chair-host": {"on_disk": None, "local": edit},
+        "h1": {"on_disk": latest, "local": edit},
+        "h2": {"on_disk": latest, "local": "b" * 40},
+    }
+    row = doctor.cartridge_snapshot_row(held, latest, "chair-host")
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == (
+        "h2's own workspace cartridges are bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa; "
+        "chair-host has not built with a snapshot yet; "
+        "the chair's own cartridges (eeeeeeeeeeee) are not published yet: the next queued phase publishes them"
+    )
+    quiet = doctor.cartridge_snapshot_row({k: v for k, v in held.items() if k != "h2"}, latest, "chair-host")
+    assert "warn" not in quiet and "not published yet" in quiet["detail"], quiet
+
+
+def test_lane_host_cartridges_warns_on_a_stale_workspace_copy_even_when_the_host_built_the_latest():
+    latest = "a" * 40
+    row = doctor.cartridge_snapshot_row({"h1": {"on_disk": latest, "local": "b" * 40}}, latest)
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == "h1's own workspace cartridges are bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa"
+
+
+def test_lane_host_cartridges_is_quiet_when_every_host_holds_the_latest_sha_or_nothing_was_published():
+    held = {"h1": {"on_disk": "c" * 40}, "h2": {"on_disk": "c" * 40, "local": "c" * 40}}
+    assert doctor.cartridge_snapshot_row(held, "c" * 40) == {
+        "check": "lane host cartridges", "ok": True, "detail": "2 hosts hold the chair's latest published cartridges",
+    }
+    assert "warn" not in doctor.cartridge_snapshot_row(held, None)
+
+
 _DASH_WARN = {
     "check": "dash build",
     "ok": True,

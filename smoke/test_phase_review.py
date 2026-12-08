@@ -9,6 +9,7 @@ adding `notes/<task>.txt`. The cases share it two to a test, since each run of t
 - a duplicated helper revised away in round 1, approved in round 2; then a task added to the approved phase, which the
   chair reopens, and whose new episode is reviewed afresh and quarantined in its first round for missing the goal;
 - reviewers that always revise, stopped after round 3 with the revision budget spent;
+- the same, but round 3 asks only for fat: the phase is approved and the round's reason lists what was left.
 - the initiative review's row reopened by the chair beside a ready fix phase row, which it leaves `waiting` and
   releases to `ready` once the fix row is finished (on `test_initiative_review.py`'s machine).
 """
@@ -42,8 +43,10 @@ lane_machine = lanes.lane_machine  # the machine these tests request, as a fixtu
 
 HELPER = "def helper(): ..."
 REVISE = {"verdict": "revise", "rationale": "a helper is written twice",
-          "findings": [{"charter_principle": "fat", "file": "lib/copy.py",
+          "findings": [{"charter_principle": "fat", "file": "lib/copy.py", "kind": "correctness",
                         "detail": "lib/copy.py repeats lib/helper.py: delete lib/copy.py"}]}
+ONLY_FAT = {"verdict": "revise", "rationale": "the goal is met",
+            "findings": [{"charter_principle": "A8", "file": "lib/copy.py", "kind": "fat", "detail": "delete lib/copy.py"}]}
 REJECT = {"verdict": "reject", "findings": [],
           "rationale": "t4's note is written but nothing reads it: the phase's goal is missed"}
 DELETE_COPY = (f"diff --git a/lib/copy.py b/lib/copy.py\ndeleted file mode 100644\n--- a/lib/copy.py\n+++ /dev/null\n"
@@ -246,6 +249,81 @@ def test_a_revision_of_a_file_only_the_phase_holds_is_built_on_the_phase_tip_wit
     assert sandbox.git(repo.path, "worktree", "list", "--porcelain").count("worktree ") == 1
 
 
+def test_a_cap_round_that_asks_only_for_fat_approves_the_phase_and_records_the_fat(lane_machine):
+    sandbox, repo, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=REVISE)  # rounds 1 and 2 revise on a correctness finding
+    answers[f"review_phase@{PHASE}-review-3"] = ONLY_FAT
+    for n in (1, 2):
+        answers[f"build@{PHASE}-rev-{n}"] = _build(plan.new_file_patch(f"notes/rev-{n}.txt", f"rev {n}"), [f"notes/rev-{n}.txt"])
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    row = _row(sandbox)
+    assert "finished approved: the phase review approved it in round 3" in out, out
+    assert (row["state"], row["outcome"], row["attempts"]) == ("finished", "approved", 1), row
+    rounds = _rounds(sandbox)
+    assert [r[:2] for r in rounds] == [(1, "revise"), (2, "revise"), (3, "approve")]
+    assert rounds[2][2] == "revision budget spent, only fat left: fat A8: delete lib/copy.py (lib/copy.py)", rounds
+    assert not [s for s in _steps(sandbox, row["run_id"]) if s["task_id"] == f"{PHASE}-rev-3"]  # no third revision
+    intakes = sorted((sandbox.workspace / "intake").glob("*cleanup-after-phase*.md"))
+    assert len(intakes) == 1, intakes
+    text = intakes[0].read_text(encoding="utf-8")
+    assert f"after: [{INITIATIVE}]" in text and "- fat in lib/copy.py: A8: delete lib/copy.py" in text, text
+    assert f"Cleanup after phase {PHASE} of {INITIATIVE}" in text, text
+
+
+def test_a_smoke_file_a_review_names_is_run_at_the_revisions_tip_and_its_check_is_the_smoke_row(lane_machine):
+    """Round 1's rationale names `smoke/test_named.py`, a file the phase holds. Round 1's smoke ran only the level gate;
+    round 2's smoke, at the revision's tip, also runs that file, whose check is in the `smoke` row the review reads."""
+    sandbox, _, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=None)
+    _with_file(answers, "t1", "lib/helper.py", HELPER)
+    _with_file(answers, "t2", "lib/copy.py", HELPER)
+    _with_file(answers, "t3", "smoke/test_named.py", "def test_named(): assert True")
+    answers[f"build@{PHASE}-rev-1"] = _build(DELETE_COPY, ["lib/copy.py"])
+    answers[f"review_phase@{PHASE}-review-1"] = {**REVISE, "rationale": "run smoke/test_named.py at the tip"}
+    answers[f"review_phase@{PHASE}-review-2"] = APPROVE
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    run_id = _row(sandbox)["run_id"]
+    assert "finished approved: the phase review approved it in round 2" in out, (out, _run_log(sandbox, run_id))
+    named = "python -m pytest smoke/test_named.py"
+    cmds = {step: _owner(sandbox, "SELECT result_json->'cmds' FROM step_results WHERE run_id = %s AND step = %s",
+                         args=(run_id, step))[0][0][0] for step in ("phase/smoke/1", "phase/smoke/2")}
+    assert named not in cmds["phase/smoke/1"] and named in cmds["phase/smoke/2"], cmds
+    ok, verdict, result = _owner(sandbox, "SELECT ok, verdict, result_json FROM step_results WHERE run_id = %s AND step = %s",
+                                 args=(run_id, "phase/smoke/2"))[0][0]
+    assert ok and verdict == "passed", (ok, verdict, result)
+    assert [(c["name"], c["passed"]) for c in result["checks"]] == [("named-smoke", True)], result
+
+
+def test_a_smoke_file_a_review_names_that_fails_reaches_the_next_review_as_a_failed_check(lane_machine):
+    """Round 1's rationale names `smoke/test_named.py`, a file the phase holds that fails, and `smoke/test_gone.py`,
+    which no tip holds. Round 2's smoke runs only the held file; its failure does not end the lane: the row records the
+    failed check and review round 2 runs, reading it."""
+    sandbox, _, name, env, _, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=None)
+    _with_file(answers, "t1", "lib/helper.py", HELPER)
+    _with_file(answers, "t2", "lib/copy.py", HELPER)
+    _with_file(answers, "t3", "smoke/test_named.py", "def test_named(): assert False")
+    answers[f"build@{PHASE}-rev-1"] = _build(DELETE_COPY, ["lib/copy.py"])
+    answers[f"review_phase@{PHASE}-review-1"] = {**REVISE, "rationale": "run smoke/test_named.py and smoke/test_gone.py"}
+    answers[f"review_phase@{PHASE}-review-2"] = APPROVE
+    launchable.scripted(answers)
+    out = Worker(sandbox, env, "once", "--name", name).finished(timeout=420)
+
+    run_id = _row(sandbox)["run_id"]
+    assert "finished approved: the phase review approved it in round 2" in out, (out, _run_log(sandbox, run_id))
+    assert _phase_steps(sandbox, run_id) == ["phase/smoke/1", "phase/review/1", "phase/smoke/2", "phase/review/2"]
+    ok, verdict, result = _owner(sandbox, "SELECT ok, verdict, result_json FROM step_results WHERE run_id = %s AND step = %s",
+                                 args=(run_id, "phase/smoke/2"))[0][0]
+    assert verdict == "failed", verdict
+    assert ok and result["cmds"] == ["python -m pytest smoke/test_named.py"] and result["reusable"] is False, result
+    assert [(c["name"], c["passed"]) for c in result["checks"]] == [("named-smoke", False)], result
+    assert "assert False" in result["checks"][0]["output_tail"], result  # the tail the next review quotes
+
+
 def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_budget_spent(lane_machine):
     sandbox, repo, name, env, init_sha, launchable = lane_machine
     answers = _answers({"t1": 1, "t2": 1, "t3": 1}, review=REVISE)  # every round: revise
@@ -259,6 +337,7 @@ def test_reviewers_that_always_revise_stop_after_round_three_with_the_revision_b
     assert f"finished quarantined: {reason}" in out, out
     assert (row["state"], row["outcome"], row["attempts"], row["reason"]) == ("finished", "quarantined", 1, reason), row
     assert [r[:2] for r in _rounds(sandbox)] == [(1, "revise"), (2, "revise"), (3, "quarantine")]
+    assert not list((sandbox.workspace / "intake").glob("*cleanup-after-phase*"))  # a correctness finding files no fat
     commits = _commits(sandbox, repo.origin)
     assert [(c["task"], c["kind"]) for c in commits[3:]] == [(f"{PHASE}-rev-1", "revision"), (f"{PHASE}-rev-2", "revision")]
     assert _phase_steps(sandbox, row["run_id"]) == [f"phase/{k}/{n}" for n in (1, 2, 3) for k in ("smoke", "review")]

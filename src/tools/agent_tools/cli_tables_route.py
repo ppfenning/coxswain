@@ -122,6 +122,10 @@ _LAUNCH_SHARED_ARGS = (
     commands.Arg(("--no-claim",), {"action": "store_true", "help": "launch without taking an unheld or stale loop"}),
     commands.Arg(("--label",)),
 )
+# Only a lane host's epic and decompose launches are handed a snapshot directory (`remote_argv`); rescue and cos never are.
+_CARTRIDGES_DIR_ARG = commands.Arg(
+    ("--cartridges-dir",), {"metavar": "PATH", "help": "build with the cartridges in this directory, not the profile's cartridges_dir"},
+)
 ROUTE_COMMANDS = [
     commands.Command(
         "context", "route", "the routing profile's resolved context",
@@ -487,7 +491,8 @@ ROUTE_COMMANDS = [
                     commands.Arg(("--phase",), {"action": "append", "default": None, "help": "run only the named phases of the initiative; repeat to start one run per phase, each on its own lane"}),
                     commands.Arg(("--lane-worker",), {"help": "run the phase as the phase lane of this worker's phase_queue claim (with --claim-epoch; `cox worker` passes both)"}),
                     commands.Arg(("--claim-epoch",), {"type": int, "default": None, "help": "the claim's epoch, which every write of the phase lane is fenced on"}),
-                    *_LAUNCH_SHARED_ARGS,
+                    commands.Arg(("--cartridge-sha",), {"default": None, "help": "the cartridge snapshot the chair published when it queued the phase (`cox worker` passes it); without it the latest published snapshot is used"}),
+                    *_LAUNCH_SHARED_ARGS, _CARTRIDGES_DIR_ARG,
                 ),
                 "agent_tools.cli:_route_launch", False, (), defaults={"graph": "epic"},
             ),
@@ -506,7 +511,7 @@ ROUTE_COMMANDS = [
                     commands.Arg(("--queue-holder",), {"help": "the holder of --queue-lease"}),
                     commands.Arg(("--queue-epoch",), {"type": int, "default": None, "help": "the epoch of --queue-lease"}),
                     commands.Arg(("--run-id",), {"help": "use this run id instead of the next free one; refused when taken"}),
-                    *_LAUNCH_SHARED_ARGS,
+                    *_LAUNCH_SHARED_ARGS, _CARTRIDGES_DIR_ARG,
                 ),
                 "agent_tools.cli:_route_launch", False, (), defaults={"graph": "decompose"},
             ),

@@ -54,6 +54,13 @@ and answer each in the review with the file that proves the answer.
    is unwired: **revise**. No such test is also **revise**. That rule applies as the smoke suite
    (docs/smoke.md) grows: where the entry point has no smoke case yet, the
    patch that changes it adds one.
+   The smoke proof is the lane's `phase smoke` row. Read the row and never ask
+   the builder to quote a smoke run, because the builder sandbox cannot run
+   one. When the row is missing or reads none while a smoke file is named, the
+   objection asks for a lane rerun of that file and names it, and
+   `strongest_objection` may be that objection. It
+   does not ask the builder for output. A failing row is a finding on the code
+   or test, quoting the row's tail.
 
 A patch that changes no runtime behaviour (documents, skill text, a test on
 its own) answers "none needed" to the second question and says why.

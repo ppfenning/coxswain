@@ -54,6 +54,26 @@ def test_each_review_body_names_a_mock_the_patch_adds_and_an_unwired_symbol(role
     assert "smoke suite (docs/smoke.md) grows" in rules
 
 
+@pytest.mark.parametrize("role", ("review_charter", "review_adversary", "validate_phase"))
+def test_the_smoke_question_reads_the_lane_row_and_asks_for_a_lane_rerun(role):
+    rules = section(bodies()[role])
+    assert "The smoke proof is the lane's `phase smoke` row." in rules
+    assert "never ask the builder to quote a smoke run" in rules
+    assert "A failing row is a finding on the code or test, quoting the row's tail." in rules
+
+
+def test_the_lane_rerun_request_names_a_slot_each_role_can_write():
+    rerun = {
+        "validate_phase": "the finding asks for a lane rerun of that file and names it in `missing`.",
+        "review_charter": "the finding asks for a lane rerun of that file and names it in its `detail`.",
+        "review_adversary": "the objection asks for a lane rerun of that file and names it, and `strongest_objection` may be that objection.",
+    }
+    for role, sentence in rerun.items():
+        assert sentence in section(bodies()[role])
+    for role in ("review_charter", "review_adversary"):
+        assert "`missing`" not in section(bodies()[role])
+
+
 @pytest.mark.parametrize("role", ("review_charter", "review_adversary", "arbitrate"))
 def test_task_review_and_arbitration_say_revise(role):
     assert section(bodies()[role]).count("**revise**") >= 2
@@ -67,6 +87,15 @@ def test_the_charter_lists_the_two_questions_among_what_may_carry_a_revise():
 
 def test_arbitration_may_not_price_an_unwired_or_mocked_change_into_an_approve():
     assert "These are not risks you may price into an approve" in bodies()["arbitrate"]
+
+
+def test_the_phase_review_reads_the_lanes_smoke_row_and_never_asks_the_builder_for_a_run():
+    path = PLUGIN_ROOT / "local-skills" / "skills" / "review-phase" / "SKILL.md"
+    text = " ".join(path.read_text(encoding="utf-8").split())
+    assert "Never ask the builder to quote a smoke run" in text
+    assert "that is a finding on the code or test, quoting the row's tail" in text
+    assert "When it has no row, the lane has nothing to read, and the finding asks for a lane rerun of that file and names it." in text
+    assert "`missing`" not in text  # the phase review writes no `missing` field: the rerun request is prose in its verdict
 
 
 def test_phase_validation_answers_in_its_own_schema():
