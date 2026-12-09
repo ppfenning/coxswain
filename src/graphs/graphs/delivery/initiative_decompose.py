@@ -44,6 +44,8 @@ from graphs.delivery.decompose_size import (
 )
 from graphs.delivery.decompose_split import split_foreign
 from graphs.delivery.open_initiatives import (
+    concrete_overlap_needs,
+    cross_need_line,
     deterministic_needs,
     foreign_need_ids,
     open_rows,
@@ -771,6 +773,28 @@ def _drop_foreign_needs(tasks: list[dict[str, Any]], keep: Collection[str] = fro
         dropped = [n for n in needs if n not in ids]
         new_tasks.append(dict(task, needs=kept, needs_dropped=dropped))
     return new_tasks
+
+
+def _with_concrete_needs(tasks: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """New task dicts; foreign ids are replaced by the concrete-overlap needs, each explained by one body line.
+
+    The own initiative's `needs` are untouched, and a foreign id is written as the other task's own id.
+    """
+    foreign = foreign_need_ids(rows)
+    candidates = [t for row in rows for t in row["tasks"]]
+
+    def one(task: Mapping[str, Any]) -> dict[str, Any]:
+        kept = concrete_overlap_needs(task.get("surfaces") or [], candidates)
+        own = [str(n) for n in task.get("needs") or [] if str(n) not in foreign]
+        lines = "\n".join(cross_need_line(n) for n in kept)
+        body = str(task.get("body") or "")
+        return dict(
+            task,
+            needs=[*own, *(n["id"] for n in kept if n["id"] not in own)],
+            body=f"{body}\n\n{lines}" if body and lines else body or lines,
+        )
+
+    return [one(t) for t in tasks]
 
 
 def _apply_corrections(
@@ -1506,6 +1530,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     tasks = [heal_new_markers(t, tree_paths) for t in tasks] if tree_paths else tasks
     # A file another open initiative adds is not in the checkout yet: the edge comes from the rows, not from the model.
     tasks = deterministic_needs(tasks, open_other) if open_other else tasks
+    tasks = _with_concrete_needs(tasks, open_other) if open_other else tasks
     layout = check_layout(tasks)
     layout_notes: dict[str, list[str]] = {}
     for f in layout.findings:

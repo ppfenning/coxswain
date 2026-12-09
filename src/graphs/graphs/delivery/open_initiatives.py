@@ -9,10 +9,20 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-__all__ = ["deterministic_needs", "foreign_need_ids", "open_rows", "render_open_initiatives"]
+__all__ = [
+    "CROSS_NEED_CAP",
+    "concrete_overlap_needs",
+    "cross_need_line",
+    "deterministic_needs",
+    "foreign_need_ids",
+    "open_rows",
+    "render_open_initiatives",
+]
 
+CROSS_NEED_CAP = 3
 _NEW = " (new)"
 _CLOSED = frozenset({"done", "dropped"})
+_KEPT_RANK = {"in_progress": 0, "approved": 1}
 
 
 def _path(surface: Any) -> str:
@@ -51,6 +61,33 @@ def render_open_initiatives(rows: Sequence[Mapping[str, Any]]) -> str:
         for row in rows
     ]
     return "Other open initiatives (work in flight, not yet landed):\n" + "\n".join(blocks) if blocks else ""
+
+
+def _shared_file(paths: Sequence[str], candidate: Mapping[str, Any]) -> str | None:
+    theirs = {_path(s) for s in candidate.get("surfaces") or []}
+    return next((p for p in paths if p in theirs), None)
+
+
+def concrete_overlap_needs(surfaces: Sequence[Any], candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """`{id, file}` per in_progress or approved task sharing an exact surface path, in_progress first, then by id.
+
+    At most `CROSS_NEED_CAP`. A record with no state, or any other state, is never kept.
+    `file` is the first shared path in `surfaces` order.
+    """
+    paths = [_path(s) for s in surfaces]
+    found = [
+        (_KEPT_RANK[str(c["state"])], str(c["id"]), file)
+        for c in candidates
+        if str(c.get("state")) in _KEPT_RANK
+        for file in [_shared_file(paths, c)]
+        if file is not None
+    ]
+    return [{"id": cid, "file": file} for _, cid, file in sorted(found, key=lambda f: f[:2])[:CROSS_NEED_CAP]]
+
+
+def cross_need_line(need: Mapping[str, str]) -> str:
+    """The body line that tells a reviewer why a cross-initiative edge exists."""
+    return f"Cross-initiative need: {need['id']} also changes {need['file']}."
 
 
 def _surface_line(surface: Any) -> str:

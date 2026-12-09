@@ -27,7 +27,7 @@ ROWS = [
     row(
         "alpha",
         [
-            other("alpha-t1", "planned", [f"{INSTALLER} (new)", "src/a.py"]),
+            other("alpha-t1", "in_progress", [f"{INSTALLER} (new)", "src/a.py"]),
             other("alpha-t2", "done", ["src/done.py (new)"]),
             other("alpha-t3", "dropped", ["src/dropped.py (new)"]),
         ],
@@ -132,7 +132,7 @@ def test_a_closed_task_of_another_initiative_adds_no_need_in_the_run(cart) -> No
 
 
 def test_a_foreign_need_the_model_wrote_is_kept_and_an_unknown_one_is_dropped(cart) -> None:
-    tasks = [plan_task("b", ["src/app.py"], ["alpha-t1", "alpha-t2", "ghost-t1"])]
+    tasks = [plan_task("b", ["src/a.py"], ["alpha-t1", "alpha-t2", "ghost-t1"])]
     result = decompose(cart, tasks, rows=ROWS, initiative_id="beta")
     assert by_id(result, "beta-b")["needs"] == ["alpha-t1"]
     assert by_id(result, "beta-b")["needs_dropped"] == ["beta-alpha-t2", "beta-ghost-t1"]
@@ -157,6 +157,6 @@ def test_the_adversary_cannot_strip_a_kept_foreign_need(cart) -> None:
 
 
 def test_an_ordinal_run_keeps_a_foreign_id_unprefixed(cart) -> None:
-    tasks = [plan_task("t1", ["src/app.py"], ["alpha-t1"])]
+    tasks = [plan_task("t1", ["src/a.py"], ["alpha-t1"])]
     result = decompose(cart, tasks, rows=ROWS, initiative_id="beta", task_ids="ordinal")
     assert by_id(result, "beta-t1")["needs"] == ["alpha-t1"]
