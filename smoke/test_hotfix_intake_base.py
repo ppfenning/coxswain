@@ -108,6 +108,39 @@ def _landing_record(launchable, name: str) -> dict:
     return record
 
 
+CHAIR_BASES = """import json, os, socket
+from pathlib import Path
+from agent_tools import chair_exec, cli, route
+
+profile_path = Path.home() / ".config" / "agent-tools" / "profile.yaml"
+profile = route.parse_profile(profile_path.read_text())
+runs_dir = Path(profile["workspace_dir"]) / "runs"
+deps = cli._chair_run_deps(runs_dir, profile, "smoke", os.getpid(), socket.gethostname(), True, lambda line: None,
+                           profile_path, "store").exec_deps
+out = {{}}
+for name in {names!r}:
+    action = {{"kind": "launch_epic", "initiative": name}}
+    out[name] = chair_exec.argv_for(action, "", "slug", "smoke", chair_exec.launch_base(deps, action))
+print(json.dumps(out))
+"""
+
+
+def _chair_launch_bases(sandbox, *names: str) -> dict[str, list[str]]:
+    """The argv the chair's own wiring would launch each initiative's epic with, read from the real cartridge and queue."""
+    return sandbox.python_json(CHAIR_BASES.format(names=names))
+
+
+def test_the_chair_launches_a_hotfix_with_base_main_and_a_plain_intake_with_none(launchable, repo):
+    sandbox = launchable.sandbox
+    _develop_is_the_default(sandbox, repo)
+    _routed_by_kind(launchable)
+    _decomposed(launchable, "hot", kind="hotfix")
+    _decomposed(launchable, "plain")
+    argv = _chair_launch_bases(sandbox, "hot", "plain")
+    assert argv["hot"][-2:] == ["--base", "main"], argv
+    assert "--base" not in argv["plain"], argv
+
+
 def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_keeps_develop(launchable, repo):
     sandbox = launchable.sandbox
     _develop_is_the_default(sandbox, repo)
