@@ -3,11 +3,16 @@
 The team cartridge routes by kind: `landing_areas.base_by_kind: {hotfix: main}`, and `initiative_pr.branch` maps
 `develop` to `feat/{name}` and `main` to `fix/{name}`. The repository's origin HEAD is `develop`.
 
-Each intake goes the way the chair takes it, through the installed `cox`, offline (the harness's scripted runner):
-`cox route launch decompose` writes the initiative's rows and `cox route export` its file, which carries the intake's
-`kind`; then `cox route launch epic` with no `--base`. Its dry run names the base the epic cuts from. A real run cuts the initiative branch and starts
-its landing record, whose parent is the branch the initiative's pull request targets. The record is read once the run has
-exited; the run's tasks are not the point here.
+Each intake goes through the installed `cox`, offline (the harness's scripted runner): `cox route launch decompose`
+writes the initiative's rows and `cox route export` its file, which carries the intake's `kind`.
+
+Two ways in. `cox route launch epic` with no `--base`: its dry run names the base the epic cuts from. And one tick of
+`cox chair run --once`, which launches the epic itself. The chair's launch argv is not recorded anywhere, so the tick
+runs with a `cox` ahead of the installed one on PATH that appends its arguments to a file and then execs the installed
+command. The case reads the `route launch epic` line the chair sent: `--base` for the hotfix, none for the plain intake.
+
+A real run cuts the initiative branch and starts its landing record, whose parent is the branch the initiative's pull
+request targets. The record is read once the run has exited; the run's tasks are not the point here.
 
 The chair's own launch is a real tick of the installed `cox chair run`, whose `launch_epic` passes `--base main` for the
 hotfix. `develop` is a commit ahead of `main` there, so the record's cut point, `main`'s tip, is the base the epic's
@@ -18,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import time
 
 import pytest
@@ -110,6 +116,11 @@ def _record_of_run(launchable, name: str, launched: str) -> dict:
     # The decompose took the initiative's first run id; the launch names its own.
     run_id = next((line.removeprefix("run ") for line in launched.splitlines() if line.startswith("run ")), None)
     assert run_id, launched
+    return _read_record(sandbox, run_id, name)
+
+
+def _read_record(sandbox, run_id: str, name: str) -> dict:
+    """Wait for the run `run_id` to exit and return the initiative's landing record, read through the lander's store."""
     runs = sandbox.workspace / "runs"
     pid = int((runs / f"{run_id}.pid").read_text(encoding="utf-8"))
     assert _wait_exit(pid), f"the harness (pid {pid}) was still running after {EXIT_WAIT_S}s"
@@ -119,6 +130,51 @@ def _record_of_run(launchable, name: str, launched: str) -> dict:
     log = (runs / f"{run_id}.log").read_text(encoding="utf-8")
     assert isinstance(record, dict), f"no landing record for {name}; the run's log:\n{log[-3000:]}"
     return record
+
+
+SHIM = """#!/bin/sh
+printf '%s\\n' "$*" >> "{log}"
+exec "{real}" "$@"
+"""
+
+
+def _chair_tick(launchable, name: str, **intake: str) -> tuple[list[str], str]:
+    """Decompose `name`, run one chair tick that launches its epic; the `route launch epic` line the chair sent, and the run id."""
+    sandbox = launchable.sandbox
+    _decomposed(launchable, name, **{"repo": "~/src/app", **intake})  # the repo as the chair's launch reads it from the initiative's row
+    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
+    shim_dir = sandbox.home / "shim"
+    shim_dir.mkdir(exist_ok=True)
+    log, shim = shim_dir / "cox.log", shim_dir / "cox"
+    shim.write_text(SHIM.format(log=log, real=sandbox.install.cox), encoding="utf-8")
+    shim.chmod(0o755)
+    runs = sandbox.workspace / "runs"
+    before = {p.name for p in runs.glob(f"{name}-*.pid")}
+    env = {**sandbox.env, "PATH": f"{shim_dir}{os.pathsep}{sandbox.env['PATH']}"}
+    tick = subprocess.run([str(shim), "chair", "run", "--once"], env=env, cwd=sandbox.home, capture_output=True, text=True, timeout=300)
+    why = tick.stdout + tick.stderr
+    assert tick.returncode == 0, why
+    sent = [line.split() for line in log.read_text(encoding="utf-8").splitlines()
+            if line.startswith("route launch epic") and f"work/{name}" in line.split()]
+    assert len(sent) == 1, f"{sent}\n{why}"
+    started = sorted({p.name for p in runs.glob(f"{name}-*.pid")} - before)
+    assert len(started) == 1, f"{started}\n{why}"
+    return sent[0], started[0].removesuffix(".pid")
+
+
+@pytest.mark.parametrize(("name", "intake", "base"), [("hot", {"kind": "hotfix"}, "main"), ("plain", {}, None)], ids=["hotfix", "plain"])
+def test_a_chair_tick_launches_a_hotfix_with_base_main_and_a_plain_intake_with_none(launchable, repo, name, intake, base):
+    sandbox = launchable.sandbox
+    _develop_is_the_default(sandbox, repo)
+    _routed_by_kind(launchable)
+    argv, run_id = _chair_tick(launchable, name, **intake)
+    if base is None:
+        assert "--base" not in argv, argv
+    else:
+        assert argv[argv.index("--base") + 1] in (base, f"origin/{base}"), argv
+    record = _read_record(sandbox, run_id, name)
+    expected = ("fix/hot", "main") if base else ("feat/plain", "develop")
+    assert (record["branch"], record["parent"]) == expected, record
 
 
 def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_keeps_develop(launchable, repo):

@@ -156,6 +156,31 @@ def test_the_chair_reads_base_by_kind_from_the_project_overlay(tmp_path: Path) -
     assert read({"repo": str(plain)}) is None
 
 
+def test_the_launch_and_the_land_read_the_same_overlay_map_and_pick_the_same_base(tmp_path: Path) -> None:
+    from agent_tools import cli_chair
+
+    cartridges = tmp_path / "cartridges"
+    (cartridges / "t").mkdir(parents=True)
+    (cartridges / "t" / "cartridge.yaml").write_text("name: t\n", encoding="utf-8")
+    overlaid, plain = tmp_path / "overlaid", tmp_path / "plain"
+    (overlaid / ".agent").mkdir(parents=True)
+    plain.mkdir()
+    (overlaid / ".agent" / "cartridge.yaml").write_text("landing_areas:\n  base_by_kind:\n    hotfix: main\n", encoding="utf-8")
+    profile = {"team": "t", "cartridges_dir": str(cartridges)}
+    # The repo comes from the initiative alone, as for the land's probe action, which has no `repo` field.
+    repos = {"h1": overlaid, "p1": plain}
+    read = cli_chair._base_by_kind_for(profile, lambda action: str(repos[action["initiative"]]))
+    launch = {"kind": "launch_epic", "initiative": "h1", "repo": "app"}
+    probe = {"kind": "launch_epic", "initiative": "h1"}  # what `_target_branch_edge` passes
+    assert read(launch) == read(probe) == {"hotfix": "main"}
+    assert chair_exec.kind_base("hotfix", read(launch), None, None) == "main"
+    assert chair_exec.target_for("h1", [HOTFIX_ROW], {}, None, read(probe)) == "main"
+    unset = read({"kind": "launch_epic", "initiative": "p1"})
+    assert unset is None
+    assert chair_exec.kind_base("hotfix", unset, None, None) == ""
+    assert chair_exec.target_for("h1", [HOTFIX_ROW], {}, None, unset) is None
+
+
 def test_a_stub_with_no_target_branch_has_none() -> None:
     assert chair_exec.target_branch_of(SimpleNamespace(), "i1") is None
     assert chair_exec.target_branch_of(SimpleNamespace(target_branch=None), "i1") is None
