@@ -40,11 +40,23 @@ local       = { status = "experimental", profile = "providers/local-oss.yaml" }
 and a team's profile puts review_phase, review_charter, review_adversary,
 validate_phase and validate_chunk on it with `role_providers`, each role
 naming that profile file; every other role stays on the team's own
-runner. `local` is
+runner. The shipped `claude-code.yaml` carries that block. `local` is
 `status = "experimental"`: its profile, `providers/local-oss.yaml`, declares
 its capabilities and puts the `cheap` tier on a local OpenAI-compatible
 endpoint, but no runner drives it yet. `codex` is `status = "planned"`
 and has no profile to point at.
+
+`host_providers` moves a role on one machine only. It maps a host name to
+the same role-to-profile-file map, and that host's entry overrides
+`role_providers` there. A host is matched by its exact name, and another
+host's entry is ignored. A profile file an entry names that cannot be loaded
+stops the run at build time.
+
+```yaml
+host_providers:
+  host-a:
+    review_charter: claude-code.yaml   # host-a reviews on Claude Code; every other host keeps role_providers
+```
 
 ## Where the profile lives
 

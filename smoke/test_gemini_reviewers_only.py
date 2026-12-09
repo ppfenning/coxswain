@@ -1,5 +1,5 @@
-"""The shipped mixed profile, `providers/claude-code-gemini-review.yaml`: every review role on agy (the manifest's
-`gemini`), the builder on the default runner, and a host override that moves one role on that host only.
+"""The shipped `providers/claude-code.yaml`: every review role on agy (the manifest's `gemini`), the builder on the
+default runner, and a host override that moves one role on that host only.
 
 `cox route launch epic` runs for real. The default runner is the harness's scripted stand-in for Claude Code, whose
 answers hold every role; a review that reaches it instead of agy would be answered there, so the fake `agy` log is
@@ -32,20 +32,19 @@ def _argvs(fake) -> list[list[str]]:
 
 
 def _mixed(launchable, tmp_path, extra: str = ""):
-    """Put the fake agy on PATH and the shipped mixed profile's routes in the sandbox profile. Returns the fake's folder."""
+    """Put the fake agy on PATH and the shipped profile's routes in the sandbox profile. Returns the fake's folder."""
     sandbox = launchable.sandbox
     fake = tmp_path / "agy-bin"
     fake.mkdir()
     (fake / "agy").write_text(FAKE_AGY.format(python=sandbox.install.python), encoding="utf-8")
     (fake / "agy").chmod(0o755)
-    # One answer for every call: a review verdict that is also a satisfied validate_chunk, as the mixed profile sends both here.
+    # One answer for every call: a review verdict that is also a satisfied validate_chunk, as the shipped profile sends both here.
     answer = {**REVIEW, "satisfied": True, "gaps": [], "reasoning": "the description is satisfied"}
     (fake / "agy.answer.json").write_text(json.dumps(answer), encoding="utf-8")
     sandbox.env["PATH"] = f"{fake}:{sandbox.env['PATH']}"
     config = sandbox.home / ".config" / "agent-tools"
     shutil.copy2(PROVIDERS / "antigravity.yaml", config / "antigravity.yaml")
-    routes = yaml.safe_load((PROVIDERS / "claude-code-gemini-review.yaml").read_text(encoding="utf-8"))["role_providers"]
-    assert set(routes) == REVIEW_ROLES, routes
+    routes = yaml.safe_load((PROVIDERS / "claude-code.yaml").read_text(encoding="utf-8"))["role_providers"]
     provider = config / "provider.yaml"
     provider.write_text(provider.read_text(encoding="utf-8") + yaml.safe_dump({"role_providers": routes}) + extra,
                         encoding="utf-8")
@@ -62,7 +61,7 @@ def _launch(launchable, run: str) -> str:
     return log
 
 
-def test_the_shipped_mixed_profile_puts_review_on_agy_and_the_build_on_the_default_runner(launchable, repo, tmp_path):
+def test_the_shipped_profile_puts_review_on_agy_and_the_build_on_the_default_runner(launchable, repo, tmp_path):
     fake, _ = _mixed(launchable, tmp_path)
     _launch(launchable, "ship-1")
 
@@ -90,4 +89,3 @@ def test_a_host_override_moves_one_role_on_that_host_only(launchable, repo, tmp_
 
     assert _argvs(fake), "validate_chunk and validate_phase still run on agy"
     assert {role for role, _, _ in _calls(launchable.sandbox, "ship-1")} <= REVIEW_ROLES - {"review_charter"}
-

@@ -8,24 +8,17 @@ BASE = {"review_charter": "gemini.yaml", "validate_phase": "gemini.yaml"}
 HOSTS = {"host-a": {"review_charter": "claude.yaml", "build": "other.yaml"}}
 
 
-def test_a_role_only_in_the_base_map_resolves_to_it_on_any_host() -> None:
-    assert resolve_provider("validate_phase", "host-a", BASE, HOSTS) == "gemini.yaml"
-    assert resolve_provider("validate_phase", "host-b", BASE, HOSTS) == "gemini.yaml"
-
-
-def test_a_host_override_beats_the_base_on_that_host_only() -> None:
-    assert resolve_provider("review_charter", "host-a", BASE, HOSTS) == "claude.yaml"
-    assert resolve_provider("review_charter", "host-b", BASE, HOSTS) == "gemini.yaml"
-
-
-def test_a_role_in_neither_map_resolves_to_none() -> None:
-    assert resolve_provider("decompose", "host-a", BASE, HOSTS) is None
-    assert resolve_provider("build", "host-b", BASE, HOSTS) is None
-
-
-def test_a_host_only_role_resolves_on_its_host() -> None:
-    assert resolve_provider("build", "host-a", BASE, HOSTS) == "other.yaml"
-    assert resolve_provider("build", "host-b", BASE, HOSTS) is None
+def test_resolve_provider_by_role_and_host() -> None:
+    table = [
+        ("validate_phase", "host-a", "gemini.yaml"),  # base only, on a host with its own map
+        ("validate_phase", "host-b", "gemini.yaml"),  # base only, on a host with none
+        ("review_charter", "host-a", "claude.yaml"),  # the host's entry beats the base
+        ("review_charter", "host-b", "gemini.yaml"),  # another host keeps the base
+        ("decompose", "host-a", None),  # in neither map
+        ("build", "host-a", "other.yaml"),  # host only
+        ("build", "host-b", None),  # host only, asked on another host
+    ]
+    assert [resolve_provider(role, host, BASE, HOSTS) for role, host, _ in table] == [want for _, _, want in table]
 
 
 def test_routed_providers_lists_every_role_a_map_names_for_the_host() -> None:

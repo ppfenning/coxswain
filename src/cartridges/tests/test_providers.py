@@ -127,17 +127,10 @@ def test_a_build_has_a_6_dollar_runaway_ceiling_above_its_guide():
 
 
 PROVIDERS = Path(__file__).resolve().parent.parent / "providers"
-MIXED = yaml.safe_load((PROVIDERS / "claude-code-gemini-review.yaml").read_text())
 REVIEW_ROLES = {"review_phase", "review_charter", "review_adversary", "validate_phase", "validate_chunk"}
 
 
-def test_the_mixed_profile_is_claude_code_with_only_its_name_description_and_routes_added() -> None:
-    own = {"profile", "description", "role_providers"}
-    assert {k: v for k, v in MIXED.items() if k not in own} == {k: v for k, v in PROFILE.items() if k not in own}
-    assert MIXED["profile"] == "claude-code-gemini-review" and MIXED["runner"] == "claude-code"
-
-
-def test_the_mixed_profile_routes_exactly_the_review_roles_to_the_shipped_antigravity_profile() -> None:
-    assert MIXED["role_providers"] == dict.fromkeys(REVIEW_ROLES, "antigravity.yaml")
+def test_the_shipped_profile_routes_exactly_the_review_roles_to_the_shipped_antigravity_profile() -> None:
+    assert PROFILE["role_providers"] == dict.fromkeys(REVIEW_ROLES, "antigravity.yaml")
     assert (PROVIDERS / "antigravity.yaml").is_file()
     assert set(ANTIGRAVITY["tools"]) >= REVIEW_ROLES

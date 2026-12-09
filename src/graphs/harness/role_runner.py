@@ -46,8 +46,7 @@ def routed_providers(
     host: str,
 ) -> dict[str, str]:
     """Pure. Every role either map names, as role -> the provider it runs on at `host`."""
-    roles = [*role_providers, *host_providers.get(host, {})]
-    return {role: resolve_provider(role, host, role_providers, host_providers) or "" for role in dict.fromkeys(roles)}
+    return {**role_providers, **host_providers.get(host, {})}
 
 
 class RoleRunner:
