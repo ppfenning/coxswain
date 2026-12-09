@@ -54,6 +54,7 @@ from agent_tools.dash_chair_today import chair_today, local_midnight, row_ts
 from agent_tools.dash_feed_tasks import counts, task_entries
 from agent_tools.dash_finished_runs import LIMIT
 from agent_tools.dash_history import _is_landed, _record
+from agent_tools.pacing_accounts import DEFAULT_ACCOUNT
 from agent_tools.runs_detail import NODE_ORDER
 from agent_tools.runs_top_screen import calls_from_usage
 
@@ -310,16 +311,21 @@ def _profile_weekly_reset() -> usage_window.WeeklyReset | None:
     return usage_window.parse_weekly_reset(profile.get("weekly_reset"))
 
 
+def _default_account_meter(runs_dir: Path) -> dict | None:
+    """Edge. The newest store meter row of `claude:default`; another account's newer row is not this header's figure."""
+    return run_store.newest_meter_per_account(runs_dir).get(DEFAULT_ACCOUNT)
+
+
 def _store_meter(read_store, runs_dir: Path) -> usage_meter.Meter | None:
-    """Edge. The newest meter the store holds, through `read_store` (`run_store.latest_chair_meter`, the reader
-    the standby chair's "(meter, store)" label uses). None for no row, a store error, or a naive `observed_at`,
+    """Edge. The newest default-account meter the store holds, through `read_store` (`_default_account_meter`).
+    None for no row, a store error, or a naive `observed_at`,
     which `usage_meter.fresh` cannot compare with an aware clock."""
     try:
         doc = read_store(Path(runs_dir))
     except (*run_store.db_error_types(), ValueError, TypeError, RuntimeError):  # RuntimeError: psycopg not installed
         return None
     meter = usage_meter.parse(doc) if doc else None
-    return meter if isinstance(meter, usage_meter.Meter) and meter.observed_at.tzinfo is not None else None
+    return meter if meter is not None and meter.observed_at.tzinfo is not None else None
 
 
 def _newest_meter(*meters: usage_meter.Meter | None) -> usage_meter.Meter | None:
@@ -372,11 +378,10 @@ def _spend(runs_dir: Path, now: str, *, read_local=None, read_store=None, read_r
     at = _parse_now(now)
     policy = _pacing_policy(runs_dir)
     hard_stop_fraction = _hard_stop_fraction(runs_dir)
-    read = (usage_meter.read if read_local is None else read_local)()
-    local = read if isinstance(read, usage_meter.Meter) else None  # a quota reading has no weekly percentage
+    local = (usage_meter.read if read_local is None else read_local)()
     if local is not None and usage_meter.fresh(local, at):
         return _from_meter(local, "meter", "local meter", at, hard_stop_fraction, policy)
-    stored = _store_meter(run_store.latest_chair_meter if read_store is None else read_store, runs_dir)
+    stored = _store_meter(_default_account_meter if read_store is None else read_store, runs_dir)
     if stored is not None and usage_meter.fresh(stored, at):
         return _from_meter(stored, "meter, store", "meter store", at, hard_stop_fraction, policy)
     newest = _newest_meter(local, stored)

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_run_store import ROW, store
+from test_run_store import ROW, chair_actions_table, store
 
 from agent_tools import cli, dash_feed, route, usage_meter, usage_window
 
@@ -88,6 +88,21 @@ def test_stale_local_and_fresh_store_yield_the_stores_fractions(tmp_path):
     assert spend["spend_source"] == "meter store"
     assert spend["spend_age_s"] == 300
     assert spend["weekly_resets_at"] == stored.seven_day.resets_at.isoformat()
+
+
+def test_the_default_store_reader_ignores_a_newer_row_of_another_account(tmp_path):
+    default = _meter(30, 60, NOW_DT - timedelta(minutes=5))
+    other = _meter(90, 95, NOW_DT - timedelta(minutes=1))
+    chair_actions_table(
+        tmp_path,
+        {"kind": "meter", "ts": "2026-10-09T11:55:00+00:00", "action_json": json.dumps({**_doc(default), "account": "claude:default"})},
+        {"kind": "meter", "ts": "2026-10-09T11:59:00+00:00", "action_json": json.dumps({**_doc(other), "account": "claude:work"})},
+    )
+
+    spend = dash_feed._spend(tmp_path, NOW, read_local=lambda: None, read_reset=_no_reset)
+
+    assert spend["weekly_fraction"] == 0.60
+    assert spend["spend_source"] == "meter store"
 
 
 def test_missing_local_meter_also_falls_to_the_store(tmp_path):

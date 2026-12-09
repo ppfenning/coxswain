@@ -82,21 +82,19 @@ def _resolved_pacing_policy(runs_dir: Path) -> pacing.Policy:
 
 
 def _chair_meter(
-    local: usage_meter.Meter | usage_meter.Quota | None, now: datetime.datetime, runs_dir,
+    local: usage_meter.Meter | None, now: datetime.datetime, runs_dir,
     account: str = DEFAULT_ACCOUNT,
 ) -> tuple[usage_meter.Meter | None, str]:
     """A fresh local reading is 'meter' and beats any store row, including a newer-looking row from an older plan;
     else `account`'s newest store row under 15 minutes old is 'meter, store'; else the local reading (stale, or None)
-    with 'est', so a stale local reading is still carried forward by `usable_percentage`. A quota reading is not a
-    percentage meter, so it reads as None here."""
-    local = local if isinstance(local, usage_meter.Meter) else None
+    with 'est', so a stale local reading is still carried forward by `usable_percentage`."""
     if local is not None and usage_meter.fresh(local, now):
         return local, "meter"
     doc = run_store.newest_meter_per_account(Path(runs_dir)).get(account)
     chair = usage_meter.parse(doc) if doc else None
     # A naive `observed_at` cannot be compared with an aware `now`; `fresh` would raise, so it is not adopted.
     if (
-        isinstance(chair, usage_meter.Meter) and chair.observed_at.tzinfo is not None
+        chair is not None and chair.observed_at.tzinfo is not None
         and usage_meter.fresh(chair, now, max_age=datetime.timedelta(minutes=15))
     ):
         return chair, "meter, store"

@@ -1,11 +1,10 @@
 """Reads the claude-code status-line rate-limit JSON into a `Meter` and turns an entry into a `pacing.Window`.
-A `Meter.five_hour` of None means this plan has no five-hour limit, not a missing reading. A provider metered in
-requests or tokens per window reads as a `Quota` instead. Each account has its own file (`meter_path`)."""
+A `Meter.five_hour` of None means this plan has no five-hour limit, not a missing reading.
+Each account has its own file (`meter_path`)."""
 
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -21,7 +20,6 @@ __all__ = [
     "LastMeter",
     "Meter",
     "MeterEntry",
-    "Quota",
     "as_window",
     "fresh",
     "implied_ceiling",
@@ -63,16 +61,6 @@ class Meter:
     observed_at: datetime
 
 
-@dataclass(frozen=True)
-class Quota:
-    """A reading for a provider metered in requests or tokens per window: `used` of `limit` in the last `window_hours`."""
-
-    used: float
-    limit: float
-    window_hours: float
-    observed_at: datetime
-
-
 def _entry(doc: dict) -> MeterEntry:
     return MeterEntry(
         used_percentage=float(doc["used_percentage"]),
@@ -80,33 +68,9 @@ def _entry(doc: dict) -> MeterEntry:
     )
 
 
-def _finite(value: object) -> float:
-    """`value` as a float when it is a finite int or float; a bool, NaN, Infinity or anything else raises ValueError."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        raise ValueError(value)
-    return float(value)
-
-
-def _quota(doc: dict[str, Any]) -> Quota | None:
-    """A quota entry: `used` at least 0, `limit` and `window_hours` above 0, an ISO `observed_at`; else None."""
-    try:
-        quota = Quota(
-            used=_finite(doc["used"]),
-            limit=_finite(doc["limit"]),
-            window_hours=_finite(doc["window_hours"]),
-            observed_at=datetime.fromisoformat(doc["observed_at"]),
-        )
-    except (KeyError, TypeError, ValueError):
-        return None
-    return quota if quota.used >= 0 and quota.limit > 0 and quota.window_hours > 0 else None
-
-
-def parse(doc: dict[str, Any]) -> Meter | Quota | None:
-    """A doc with `seven_day` is a percentage `Meter`; one without it is read as a quota entry (`Quota`).
-    A null or absent `five_hour` parses to `five_hour=None`: the plan has no five-hour limit.
-    A malformed non-null `five_hour`, a bad `seven_day`, a bad quota entry or a bad `observed_at` returns None."""
-    if "seven_day" not in doc:
-        return _quota(doc)
+def parse(doc: dict[str, Any]) -> Meter | None:
+    """A null or absent `five_hour` parses to `five_hour=None`: the plan has no five-hour limit.
+    A malformed non-null `five_hour`, a missing or bad `seven_day` or a bad `observed_at` returns None."""
     five_hour_doc = doc.get("five_hour")
     try:
         return Meter(
@@ -118,7 +82,7 @@ def parse(doc: dict[str, Any]) -> Meter | Quota | None:
         return None
 
 
-def fresh(meter: Meter | Quota, now: datetime, max_age: timedelta = timedelta(minutes=15)) -> bool:
+def fresh(meter: Meter, now: datetime, max_age: timedelta = timedelta(minutes=15)) -> bool:
     return now - meter.observed_at <= max_age
 
 
@@ -168,13 +132,13 @@ def meter_path(account: str, state_dir: Path = STATE_DIR) -> Path | None:
     return state_dir / f"rate-limits.{provider}.{label}.json"
 
 
-def read(path: Path | None = None, account: str = DEFAULT_ACCOUNT) -> Meter | Quota | None:
+def read(path: Path | None = None, account: str = DEFAULT_ACCOUNT) -> Meter | None:
     """The reading at `path`, else at `account`'s own file; None when it is absent, unreadable or malformed."""
-    path = path if path is not None else meter_path(account)
-    if path is None:
+    target = path if path is not None else meter_path(account)
+    if target is None:
         return None
     try:
-        doc = json.loads(path.read_text())
+        doc = json.loads(target.read_text())
     except (OSError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
         return None
     return parse(doc) if isinstance(doc, dict) else None

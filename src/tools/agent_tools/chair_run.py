@@ -490,16 +490,15 @@ def publish_meter(deps: RunDeps, dry_run: bool, now: datetime) -> None:
         if doc is None or meter is None or not usage_meter.fresh(meter, now):
             return
         # `_read_meter_doc` reads `rate-limits.json`, the default account's file, so this reading is that account's.
-        deps.exec_deps.record(meter_action(doc, meter, DEFAULT_ACCOUNT))
+        deps.exec_deps.record(meter_action(doc))
 
 
-def meter_action(doc: Mapping[str, object], reading: usage_meter.Meter | usage_meter.Quota, account: str) -> dict[str, object]:
-    """Pure. The `meter` action recording `doc`, the raw reading `reading` was parsed from, as `account`'s figure.
+def meter_action(doc: Mapping[str, object]) -> dict[str, object]:
+    """Pure. The `meter` action recording `doc`, the raw default-account reading, as that account's figure.
     `status` is required: the store's record-action refuses a line without ts, epoch, kind and status."""
-    fields = ("used", "limit", "window_hours") if isinstance(reading, usage_meter.Quota) else ("five_hour", "seven_day")
     return {
-        "kind": "meter", "status": "recorded", "account": account,
-        **{name: doc.get(name) for name in fields}, "observed_at": doc["observed_at"],
+        "kind": "meter", "status": "recorded", "account": DEFAULT_ACCOUNT,
+        "five_hour": doc.get("five_hour"), "seven_day": doc.get("seven_day"), "observed_at": doc["observed_at"],
     }
 
 

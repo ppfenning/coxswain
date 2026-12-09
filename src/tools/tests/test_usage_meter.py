@@ -516,39 +516,6 @@ def test_implied_ceiling_and_record_still_work_beside_last_meter(tmp_path, monke
     assert "last_meter" in doc
 
 
-_QUOTA_DOC = {"used": 480, "limit": 500, "window_hours": 24, "observed_at": "2026-12-07T10:00:00+00:00"}
-
-
-def test_parse_reads_a_quota_entry_as_used_of_limit_in_its_window():
-    assert usage_meter.parse(_QUOTA_DOC) == usage_meter.Quota(
-        used=480.0, limit=500.0, window_hours=24.0, observed_at=datetime(2026, 12, 7, 10, 0, tzinfo=UTC),
-    )
-
-
-@pytest.mark.parametrize(
-    "change",
-    [{"limit": 0}, {"window_hours": -1}, {"used": -1}, {"used": True}, {"limit": "500"}, {"observed_at": "soon"}],
-    ids=["zero-limit", "negative-window", "negative-used", "bool-used", "text-limit", "bad-observed-at"],
-)
-def test_parse_refuses_a_malformed_quota_entry(change):
-    assert usage_meter.parse({**_QUOTA_DOC, **change}) is None
-
-
-def test_parse_refuses_a_quota_entry_with_no_window():
-    assert usage_meter.parse({k: v for k, v in _QUOTA_DOC.items() if k != "window_hours"}) is None
-
-
-def test_a_doc_with_seven_day_still_parses_as_a_percentage_meter():
-    assert isinstance(usage_meter.parse(_VALID_DOC), usage_meter.Meter)
-
-
-def test_a_quota_reading_is_fresh_by_its_own_observed_at():
-    quota = usage_meter.parse(_QUOTA_DOC)
-    assert quota is not None
-    assert usage_meter.fresh(quota, datetime(2026, 12, 7, 10, 10, tzinfo=UTC))
-    assert not usage_meter.fresh(quota, datetime(2026, 12, 7, 10, 16, tzinfo=UTC))
-
-
 @pytest.mark.parametrize(
     ("account", "name"),
     [
@@ -565,11 +532,11 @@ def test_a_malformed_account_has_no_meter_file():
     assert usage_meter.meter_path("Claude Work", Path("state")) is None
 
 
-def test_read_takes_the_quota_reading_from_an_accounts_own_file(tmp_path):
-    path = usage_meter.meter_path("gemini:main", tmp_path)
+def test_read_takes_the_reading_from_an_accounts_own_file(tmp_path):
+    path = usage_meter.meter_path("claude:work", tmp_path)
     assert path is not None
-    path.write_text(json.dumps(_QUOTA_DOC))
-    assert usage_meter.read(path) == usage_meter.parse(_QUOTA_DOC)
+    path.write_text(json.dumps(_VALID_DOC))
+    assert usage_meter.read(path) == usage_meter.parse(_VALID_DOC)
 
 
 def test_read_with_a_malformed_account_reads_nothing():
