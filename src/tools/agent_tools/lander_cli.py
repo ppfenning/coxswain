@@ -9,20 +9,24 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
+from xml.sax.saxutils import escape
 
-from agent_tools import lander, lander_ports, lander_release, unit_env, unit_tmpdir
+from agent_tools import chair_service, lander, lander_ports, lander_release, unit_env, unit_tmpdir
 from agent_tools.file_modes import write_unit_text
 from core import landing_record as lr
 from core.jsontypes import is_mapping
 
 RUN_INTERVAL_S = 30.0  # the poll floor: an event wakes nothing yet, so this is how soon a built phase is merged
 UNIT_NAME = "coxswain-lander.service"
+LANDER_PLIST_NAME = "coxswain-lander.plist"
+LANDER_PLIST_LABEL = "coxswain-lander"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -56,6 +60,57 @@ def unit_text(cox: str, workspace_dir: str, interval: int, profile: str | None =
 
 def systemctl_lines() -> list[str]:
     return ["systemctl --user daemon-reload", f"systemctl --user enable --now {UNIT_NAME}"]
+
+
+def plist_path(home: Path) -> Path:
+    return home / "Library/LaunchAgents" / LANDER_PLIST_NAME
+
+
+def service_platform(requested: str | None, running: str) -> str:
+    """`requested` when given, else `darwin` on a Mac and `linux` anywhere else."""
+    if requested is not None:
+        return requested
+    return "darwin" if running == "darwin" else "linux"
+
+
+def service_path(platform: str, home: Path) -> Path:
+    return plist_path(home) if platform == "darwin" else unit_path(home)
+
+
+def launchctl_lines(path: Path) -> list[str]:
+    return [f"launchctl bootstrap gui/$(id -u) {path}"]
+
+
+def lander_plist_text(cox: str, workspace_dir: str, interval: int, profile: str | None = None, path: str | None = None,
+                      environment_file: str | None = None, tmpdir: str | None = None) -> str:
+    """Pure. The lander's launchd agent, the chair agent's sibling; every interpolated value is XML-escaped. The agent
+    sources `environment_file` at each launch. No PATH is set when `path` is None."""
+    profile_args = ["--profile", profile] if profile is not None else []
+    arguments = chair_service.program_arguments(
+        environment_file, [cox, "lander", "run", "--interval", str(interval), *profile_args])
+    environment = chair_service.environment_variable_lines(path, tmpdir) if path is not None else []
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        "<dict>",
+        "  <key>Label</key>",
+        f"  <string>{escape(LANDER_PLIST_LABEL)}</string>",
+        "  <key>ProgramArguments</key>",
+        "  <array>",
+        *(f"    <string>{escape(argument)}</string>" for argument in arguments),
+        "  </array>",
+        "  <key>RunAtLoad</key>",
+        "  <true/>",
+        "  <key>KeepAlive</key>",
+        "  <true/>",
+        "  <key>WorkingDirectory</key>",
+        f"  <string>{escape(workspace_dir)}</string>",
+        *environment,
+        "</dict>",
+        "</plist>",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def _parse(stamp: str) -> datetime:
@@ -374,10 +429,19 @@ def cmd_backlog(a: argparse.Namespace) -> int:
 
 
 def cmd_service(a: argparse.Namespace) -> int:
-    """Writes or shows the unit. Never runs systemctl: it prints the two lines to run."""
+    """Writes, removes or shows the unit (linux) or launchd agent (darwin). Never runs systemctl or launchctl: it prints
+    the lines to run."""
     from agent_tools import cli
 
-    path = unit_path(Path.home())
+    platform = service_platform(getattr(a, "platform", None), sys.platform)
+    path = service_path(platform, Path.home())
+    if getattr(a, "uninstall", False):
+        if not path.exists():
+            print(f"no unit at {path}: nothing to remove")
+            return 0
+        path.unlink()
+        print(f"removed {path}")
+        return 0
     if a.install:
         found = _workspace(a)
         if found is None:
@@ -388,7 +452,7 @@ def cmd_service(a: argparse.Namespace) -> int:
             return 2
         write_unit_text(path, text)
         print(path)
-        print("\n".join(systemctl_lines()))
+        print("\n".join(launchctl_lines(path) if platform == "darwin" else systemctl_lines()))
         return 0
     text = cli._read_text_or_none(path)
     print(f"no unit at {path}" if text is None else text, end="" if text else "\n")

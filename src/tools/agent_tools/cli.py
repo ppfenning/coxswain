@@ -1084,15 +1084,18 @@ LANDER_COMMANDS = [
         ),
     ),
     commands.Command(
-        "service", "lander", "write or show the systemd user unit; never runs systemctl",
+        "service", "lander", "write, remove or show the systemd user unit or the launchd agent; never runs systemctl or launchctl",
         (
-            commands.Arg(("--install",), {"action": "store_true", "help": "write the unit and print the systemctl lines to run"}),
-            commands.Arg(("--status",), {"action": "store_true", "help": "print the unit as it is on disk"}),
+            commands.Arg(("--install",), {"action": "store_true", "help": "write the unit or agent and print the systemctl or launchctl line to run"}),
+            commands.Arg(("--uninstall",), {"action": "store_true", "help": "remove the unit or agent this platform's install wrote"}),
+            commands.Arg(("--status",), {"action": "store_true", "help": "print the unit or agent as it is on disk"}),
+            commands.Arg(("--platform",), {"choices": ["linux", "darwin"], "default": None, "help": "which service manager's file to use (default: this machine's)"}),
             commands.Arg(("--interval",), {"type": int, "default": 30, "help": "seconds between passes (default: 30)"}),
             commands.Arg(("--environment-file",), {"help": "an EnvironmentFile for the unit (default: the chair's)"}),
             _PROFILE_ARG,
         ),
         "agent_tools.cli:_lander_service", False, (), defaults={"profile": None},
+        exclusive=("--install", "--uninstall"),
     ),
     LANDER_RELEASE,
 ]

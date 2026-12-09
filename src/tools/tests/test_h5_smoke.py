@@ -98,12 +98,12 @@ def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machin
     assert wrote.stdout.splitlines() == [str(env_file), "names: CLAUDE_CODE_OAUTH_TOKEN, STORE_HOST"]
     assert env_file.read_text() == "CLAUDE_CODE_OAUTH_TOKEN=tok-smoke-1\nSTORE_HOST=db.example\n"
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
-    for args in (("chair", "service", "--install"), ("lander", "service", "--install"), ("upgrade", "--install-timer")):
+    for args in (("chair", "service", "--install"), ("lander", "service", "--install", "--platform", "linux"), ("upgrade", "--install-timer")):
         # The suites' store stand-in: installing a unit file reads no store, but the chair and lander groups are gated.
         done = _cox(machine, *args, extra_env={"COXSWAIN_STORE_DOUBLE": "sqlite"}, umask=umask)
         assert done.returncode == 0, (args, done.stdout + done.stderr)
         assert "tok-smoke-1" not in done.stdout + done.stderr
-    # The chair and lander installs write systemd user units on every platform; the upgrade install writes a launchd
+    # The chair install and the lander install pinned to linux write systemd user units on every platform; the upgrade install writes a launchd
     # agent on darwin instead, which has no EnvironmentFile= and sources the env file through its ProgramArguments.
     unit_dir = home / ".config" / "systemd" / "user"
     line = f"EnvironmentFile=-{env_file}"

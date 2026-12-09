@@ -52,6 +52,7 @@
 "smoke/test_lander_recheck_conflicted.py": 12.0,
 "smoke/test_lander_record_auto.py": 22.8,
 "smoke/test_lander_removed_phase.py": 5.0,
+"smoke/test_lander_service.py": 5.0,
 "smoke/test_lander_unreadable_record.py": 8.5,
 "smoke/test_lane_env_check.py": 0.0,
 "smoke/test_lane_merge.py": 53.6,

@@ -183,7 +183,7 @@ def test_install_writes_one_path_line_that_starts_with_the_cox_dir_and_the_graph
 def test_install_sets_the_profiles_lane_tmpdir_and_the_lander_install_does_too(home: Path) -> None:
     (home / "profile.yaml").write_text("workspace_dir: /ws\nlane_tmpdir: /srv/scratch/cox\n")
     assert _service("--install", "--profile", str(home / "profile.yaml")) == 0
-    assert cli.main(["lander", "service", "--install", "--profile", str(home / "profile.yaml")]) == 0
+    assert cli.main(["lander", "service", "--install", "--platform", "linux", "--profile", str(home / "profile.yaml")]) == 0
     for path in (chair_service.unit_path(home), home / ".config/systemd/user/coxswain-lander.service"):
         assert "Environment=TMPDIR=/srv/scratch/cox\nExecStartPre=-mkdir -p -m 0700 /srv/scratch/cox\n" in path.read_text()
 

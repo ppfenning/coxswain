@@ -394,8 +394,9 @@ def _lander_unit_text(a: argparse.Namespace, ws: Path) -> str | None:
     if isinstance(resolved, _ChairUnitRefusal):
         print(resolved.message)
         return None
-    return lander_cli.unit_text(resolved.cox, str(ws), int(a.interval), resolved.profile, resolved.path, env_file,
-                                resolved.tmpdir)
+    darwin = lander_cli.service_platform(getattr(a, "platform", None), sys.platform) == "darwin"
+    build = lander_cli.lander_plist_text if darwin else lander_cli.unit_text
+    return build(resolved.cox, str(ws), int(a.interval), resolved.profile, resolved.path, env_file, resolved.tmpdir)
 
 
 def _chair_service_install(a: argparse.Namespace, path: Path) -> int:
