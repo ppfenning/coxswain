@@ -38,7 +38,13 @@ from runner.claude_code_runner import (
     builder_reason_excerpt,
     is_safeguard_refusal,
 )
-from runner.claude_cost import call_cost, call_summary, next_spent, self_reported_commands, trace_commands
+from runner.claude_cost import (
+    call_cost,
+    call_summary,
+    next_spent,
+    self_reported_commands,
+    trace_commands,
+)
 from runner.claude_scratch import (
     _DIFF_CMD,
     _run_verify,

@@ -225,9 +225,9 @@ def _provider_row(facts: Mapping, cascade: bool) -> dict:
     routed = facts.get("provider_routed_on_path") or {}
     missing = [other for other, present in routed.items() if not present]
     if missing:
-        return {"check": "provider", "ok": False, "detail": f"not on PATH: {', '.join(missing)} (a role routes to it)"}
+        return {"check": "provider", "ok": False, "detail": f"not on PATH: {', '.join(missing)}"}
     version = facts.get("provider_version") or display_command
-    return {"check": "provider", "ok": True, "detail": f"{version}; routed roles: {', '.join(routed)}" if routed else version}
+    return {"check": "provider", "ok": True, "detail": f"{version}; also on PATH: {', '.join(routed)}" if routed else version}
 
 
 def _claude_token_row(facts: Mapping) -> dict:

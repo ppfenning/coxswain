@@ -133,14 +133,16 @@ def _routed_profiles(profile_path: Path) -> dict[str, dict] | str:
     return routed
 
 
-def _provider_clis(manifest: dict, provider: str, checkout: Path) -> dict[str, bool]:
-    """Edge. Each CLI the chosen provider's profile (under `checkout`/src/cartridges) runs a role on here, on PATH or
-    not: the manifest provider's command, then every routed profile's (`install.probed_commands`)."""
+def _provider_clis(manifest: dict, provider: str, checkout: Path) -> dict:
+    """Edge. The install facts for the chosen provider's profile (under `checkout`/src/cartridges): `provider_clis`,
+    each CLI a role runs on here, on PATH or not (the manifest provider's command, then every routed profile's, by
+    `install.probed_commands`), and `provider_routes_error` when the route map or a routed profile is unusable."""
     spec = manifest.get("providers", {}).get(provider, {})
     routed = _routed_profiles(checkout / "src" / "cartridges" / spec["profile"]) if spec.get("profile") else {}
     commands = install.probed_commands(_manifest_provider_command(manifest, provider),
                                        routed if isinstance(routed, Mapping) else {})
-    return {command: shutil.which(command) is not None for command in commands}
+    clis = {command: shutil.which(command) is not None for command in commands}
+    return {"provider_clis": clis, **({"provider_routes_error": routed} if isinstance(routed, str) else {})}
 
 
 def _real_run(argv: list, cwd: str | None) -> tuple:
@@ -291,7 +293,7 @@ def _install(a: argparse.Namespace) -> int:
     facts = {
         "root": str(root),
         "checkouts": _gather_checkout_facts(root, manifest.get("components", {}), fetch=a.edge),
-        "provider_clis": _provider_clis(manifest, a.provider, manifest_path.parent),
+        **_provider_clis(manifest, a.provider, manifest_path.parent),
         "cargo": shutil.which("cargo") is not None,
         **_host_binary_facts(manifest),
     }
@@ -360,7 +362,7 @@ def _upgrade_facts(manifest: dict, root: Path, provider: str) -> dict:
     return {
         "root": str(root),
         "checkouts": _gather_checkout_facts(root, manifest.get("components", {})),
-        "provider_clis": _provider_clis(manifest, provider, _checkout_path(root)),
+        **_provider_clis(manifest, provider, _checkout_path(root)),
         **_host_binary_facts(manifest),
     }
 

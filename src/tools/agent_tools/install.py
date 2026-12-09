@@ -136,7 +136,8 @@ def _binary_step(name: str, spec: Mapping, facts: Mapping, channel: str) -> list
 def routed_profile_files(profile: Mapping, host: str) -> list[str] | str:
     """Pure. The provider profile files `profile` sends a role to at `host`, read as `build_runner` reads them (its
     `role_providers`, with that host's `host_providers` over them), once each in first sight order; a malformed map is
-    the message."""
+    the message. It imports `harness.role_runner` on call, which loads `harness/__init__` (core, graphs, yaml), so it
+    needs the graphs install importable."""
     from harness.role_runner import host_role_maps, routed_providers
 
     maps = host_role_maps(profile)
@@ -192,8 +193,10 @@ def plan(manifest: Mapping, facts: Mapping, options: Mapping) -> list[dict]:
     setup_install_step = {"kind": "setup_install", "component": "setup_install",
                            "detail": f"channel={channel} team={options.get('team')} workspace={options.get('workspace')}"}
     clis = ", ".join(f"{command} {on_path}" for command, on_path in (facts.get("provider_clis") or {}).items())
-    doctor_step = {"kind": "doctor", "component": "doctor",
-                   "detail": f"run cox setup doctor; provider CLIs on PATH: {clis or 'none named'}"}
+    doctor_detail = (f"run cox setup doctor; provider CLIs on PATH: {clis or 'none named'}"
+                     f"{'; its login is not checked' if clis else ''}"
+                     f"{'; ' + facts['provider_routes_error'] if facts.get('provider_routes_error') else ''}")
+    doctor_step = {"kind": "doctor", "component": "doctor", "detail": doctor_detail}
     desktop_steps = [_desktop_step(name, spec) for name, spec in requested if spec.get("path")]
     return checkout_steps + binary_steps + [setup_install_step, doctor_step] + desktop_steps
 
