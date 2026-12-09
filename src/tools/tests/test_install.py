@@ -1,5 +1,8 @@
 import subprocess
 import sys
+from pathlib import Path
+
+import yaml
 
 from agent_tools import cli, install, install_exec, version_info
 
@@ -32,8 +35,8 @@ def _manifest():
     }
 
 
-def _facts(checkouts=None, provider_cli_on_path=True):
-    return {"root": "/root", "checkouts": checkouts or {}, "provider_cli_on_path": provider_cli_on_path}
+def _facts(checkouts=None, provider_clis=None):
+    return {"root": "/root", "checkouts": checkouts or {}, "provider_clis": provider_clis or {"claude": True}}
 
 
 def _options(provider="claude-code", with_=None, team="example-team", workspace="/ws", root="/root"):
@@ -134,19 +137,41 @@ def test_rows_statuses_ok_drift_missing_extra():
     assert by_name["extra-thing"] == ("extra-thing", None, "v9.9.9", "extra")
 
 
-def test_the_doctor_step_names_the_manifests_provider_command_and_says_the_login_is_not_checked():
+def test_the_doctor_step_names_the_manifests_provider_command():
     manifest = {**_manifest(), "providers": {"gemini": {"status": "supported", "command": "agy"}}}
-    steps = install.plan(manifest, _facts(provider_cli_on_path=False), _options(provider="gemini"))
+    steps = install.plan(manifest, _facts(provider_clis={"agy": False}), _options(provider="gemini"))
     doctor_step = next(s for s in steps if s["kind"] == "doctor")
-    assert doctor_step["detail"] == "run cox setup doctor; provider CLI agy on PATH: False; its login is not checked"
-    assert "login" not in next(s for s in install.plan(_manifest(), _facts(), _options()) if s["kind"] == "doctor")["detail"]
+    assert doctor_step["detail"] == "run cox setup doctor; provider CLIs on PATH: agy False"
+
+
+def test_the_default_claude_code_profile_has_the_doctor_step_name_agy_because_the_review_roles_route_to_it():
+    review_roles = ("review_phase", "review_charter", "review_adversary", "validate_phase", "validate_chunk")
+    profile = {"command": "claude", "role_providers": dict.fromkeys(review_roles, "antigravity.yaml")}
+    shipped = yaml.safe_load((Path(__file__).parents[2] / "cartridges" / "providers" / "claude-code.yaml").read_text())
+    assert shipped["role_providers"] == profile["role_providers"]
+    assert install.routed_profile_files(profile, "host-a") == ["antigravity.yaml"]
+    commands = install.probed_commands("claude", {"antigravity.yaml": {"command": "agy"}})
+    assert commands == ["claude", "agy"]
+    steps = install.plan(_manifest(), _facts(provider_clis={"claude": True, "agy": False}), _options())
+    doctor_step = next(s for s in steps if s["kind"] == "doctor")
+    assert doctor_step["detail"] == "run cox setup doctor; provider CLIs on PATH: claude True, agy False"
+
+
+def test_a_host_override_routes_a_review_role_back_and_names_no_other_cli():
+    profile = {"command": "claude", "role_providers": {"review_phase": "antigravity.yaml"},
+               "host_providers": {"host-a": {"review_phase": "claude-code.yaml"}}}
+    assert install.routed_profile_files(profile, "host-a") == ["claude-code.yaml"]
+    assert install.routed_profile_files(profile, "host-b") == ["antigravity.yaml"]
+    assert install.probed_commands("claude", {"claude-code.yaml": {"command": "claude"}}) == ["claude"]
+    assert install.routed_profile_files({"role_providers": ["antigravity.yaml"]}, "host-a") == (
+        "provider profile 'role_providers' must map a role to a provider profile file")
 
 
 def test_doctor_step_names_provider_cli_on_path_from_facts_in_both_directions():
     for on_path in (True, False):
-        steps = install.plan(_manifest(), _facts(provider_cli_on_path=on_path), _options())
+        steps = install.plan(_manifest(), _facts(provider_clis={"claude": on_path}), _options())
         doctor_step = next(s for s in steps if s["kind"] == "doctor")
-        assert str(on_path) in doctor_step["detail"]
+        assert doctor_step["detail"] == f"run cox setup doctor; provider CLIs on PATH: claude {on_path}"
 
 
 _MANIFEST_TOML = """
@@ -547,7 +572,7 @@ def test_cli_install_root_flag_output_is_the_same_as_before(tmp_path, monkeypatc
         "clone harness: clone org/harness at v1.0.0\n"
         "clone cartridges: clone org/cartridges at v1.0.0\n"
         f"setup_install setup_install: channel=release team=example-team workspace={tmp_path / 'ws'}\n"
-        "doctor doctor: run cox setup doctor; provider CLI on PATH: False\n"
+        "doctor doctor: run cox setup doctor; provider CLIs on PATH: claude-code False\n"
     )
     assert not (tmp_path / "ignored").exists() and "--home" not in out
 

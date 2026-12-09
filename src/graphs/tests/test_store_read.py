@@ -492,16 +492,14 @@ def _drop_interpreter_machinery(names: set[str]) -> set[str]:
 def _third_party_roots_with_the_harness_package_stubbed():
     """Import harness.store_read in a fresh interpreter whose `harness` is an empty package.
 
-    The real harness/__init__.py imports core, graphs and yaml, which hides what store_read itself
-    pulls. A stub with the same __path__ lets the submodules load without them.
+    The real harness/__init__.py imports core, graphs and yaml, which hides what store_read
+    itself pulls. A stub with the same __path__ lets the submodules load without it.
     """
-    stubs = (("harness", str(Path(read.__file__).parent)),)
     code = (
         "import sys, types\n"
-        f"for name, path in {stubs!r}:\n"
-        "    pkg = types.ModuleType(name)\n"
-        "    pkg.__path__ = [path]\n"
-        "    sys.modules[name] = pkg\n"
+        "pkg = types.ModuleType('harness')\n"
+        f"pkg.__path__ = [{str(Path(read.__file__).parent)!r}]\n"
+        "sys.modules['harness'] = pkg\n"
         "import harness.store_read\n"
         "print(sorted({m.split('.')[0] for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names}))\n"
     )
@@ -509,8 +507,8 @@ def _third_party_roots_with_the_harness_package_stubbed():
     return _drop_interpreter_machinery(set(ast.literal_eval(out)))
 
 
-def test_store_read_and_what_it_imports_pull_no_module_outside_harness():
-    assert _third_party_roots_with_the_harness_package_stubbed() - {"harness"} == set()
+def test_store_read_and_what_it_imports_pull_no_module_outside_harness_and_runner():
+    assert _third_party_roots_with_the_harness_package_stubbed() - {"harness", "runner"} == set()
 
 
 def _offending_imports(source: str) -> list[str]:

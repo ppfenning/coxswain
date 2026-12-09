@@ -19,9 +19,12 @@ initiative review, review adversary, charter review, validate) to
 `providers/antigravity.yaml` through `role_providers`. The runner sends only
 `--mode plan`; whether plan mode lets a reviewer run the read-only check
 commands it runs today is not measured, so treat reviewer check runs on `agy`
-as unverified when comparing outcomes with Claude rounds. `cox install
---provider gemini` checks that `agy` is on `PATH` (the manifest's `command`);
-neither it nor `cox setup doctor` checks the `agy` login. `cox install --provider`
+as unverified when comparing outcomes with Claude rounds. `cox install`
+reports on `PATH` the provider's own `command` and the `command` of every
+profile a role routes to on this host (`role_providers`, then that host's
+`host_providers`), so the default `claude-code` install reports `agy` too;
+`cox setup doctor` fails its `provider` row when one of them is missing.
+Neither checks the `agy` login. `cox install --provider`
 refuses a name that is not supported: `provider 'codex' is 'planned', not
 supported`.
 
