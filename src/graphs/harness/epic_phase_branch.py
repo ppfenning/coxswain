@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from core.landing import need_met
 from harness.assembly import assemble
@@ -351,22 +352,27 @@ def _branch_head(ctx: Ctx, branch: str) -> str:
     return out if ok else ""
 
 
-def _take_initiative_forward(
-    ctx: Ctx, phase: str, onto: str, recorded: Iterable[str]
-) -> tuple[str | None, str, str, str | None]:
-    """Edge. Merge `onto` into the phase branch and publish it if it moved: (failure reason, head before, head after, push warning).
+class Forward(NamedTuple):
+    """What merging a parent into a phase branch did: a failure reason, else the heads around it and a push warning."""
 
-    A branch that already holds `onto` is not touched. A failure writes nothing; each caller reports it its own way."""
+    reason: str | None
+    before: str
+    after: str
+    warning: str | None = None
+
+
+def _take_initiative_forward(ctx: Ctx, phase: str, onto: str, recorded: Iterable[str]) -> Forward:
+    """Edge. Merge `onto` into the phase branch and publish it if it moved; a failure writes nothing."""
     branch = ctx.phase_branch(phase)
     before = _branch_head(ctx, branch)
     if _branch_has(ctx, onto, branch):
-        return None, before, before, None
+        return Forward(None, before, before)
     merged = guarded_refresh(ctx.phase_worktree(phase), branch, onto, recorded)
     if not merged.ok:
-        return merged.reason, before, before, None
+        return Forward(merged.reason, before, before)
     after = _branch_head(ctx, branch)
     # The branch was published before it moved: origin gets the refreshed tip, or another host builds on the old one.
-    return None, before, after, publish_branch(ctx, branch) if after != before else None
+    return Forward(None, before, after, publish_branch(ctx, branch) if after != before else None)
 
 
 def refresh_level(
@@ -381,37 +387,32 @@ def refresh_level(
     if ctx.initiative_branch is None or not record.get("reused_branch"):
         return None
     branch, onto = ctx.phase_branch(phase), ctx.initiative_branch
-    reason, before, after, warning = _take_initiative_forward(ctx, phase, onto, recorded)
-    if reason is not None:
+    forward = _take_initiative_forward(ctx, phase, onto, recorded)
+    if forward.reason is not None:
         record["status"] = "blocked"
-        record["reason"] = reason
-        quarantine: Quarantine = {"id": phase, "phase": phase, "grain": "phase", "reason": reason}
+        record["reason"] = forward.reason
+        quarantine: Quarantine = {"id": phase, "phase": phase, "grain": "phase", "reason": forward.reason}
         record.setdefault("quarantined", []).append(quarantine)
         git_in("-C", str(ctx.phase_worktree(phase)), "checkout", "--detach", "-q")
         return record
-    if after != before:
-        record["refreshed"] = refresh_record(branch, onto, before, after)
+    if forward.after != forward.before:
+        record["refreshed"] = refresh_record(branch, onto, forward.before, forward.after)
         print(f"  {branch} brought up to {onto}")
-        note_push_failure(record, warning)
+        note_push_failure(record, forward.warning)
     return None
 
 
 def refresh_for_retry(ctx: Ctx, phase: str, recorded: Iterable[str] = ()) -> str | None:
-    """Edge. Merge the initiative branch into the phase branch before a check-failure retry builds; why not, else None.
-
-    The step after the parent was taken into the initiative branch. A merge, never a rebase or a recreate: a merge that
-    would drop one of `recorded` is refused, and a conflict aborts and leaves the branch where it was. A branch that
-    already holds the initiative tip is not touched, and a moved one is published. Without an initiative branch
-    (land_at task) there is nothing to merge."""
+    """Edge. Merge (never rebase) the initiative branch into the phase branch before a retry builds; why not, else None."""
     if ctx.initiative_branch is None:
         return None
     branch, onto = ctx.phase_branch(phase), ctx.initiative_branch
-    reason, before, after, warning = _take_initiative_forward(ctx, phase, onto, recorded)
-    if reason is None and after != before:
+    forward = _take_initiative_forward(ctx, phase, onto, recorded)
+    if forward.reason is None and forward.after != forward.before:
         print(f"  {branch} brought up to {onto} before its retry builds")
-        if warning:
-            print(f"  {warning}")
-    return reason
+        if forward.warning:
+            print(f"  {forward.warning}")
+    return forward.reason
 
 
 # ── one task's build, applied and measured in a worktree the harness owns ────

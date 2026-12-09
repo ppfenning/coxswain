@@ -17,6 +17,7 @@ from pathlib import Path
 from harness import epic, landing_ops, landing_store, store_lease, store_queue
 from harness.store_migrate import open_store
 from harness.store_write import Store
+from tests.epic_origin_support import builds, commit_on_main, first_then, lands_on_origin, with_origin
 from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
     Runner,
     cart,
@@ -38,19 +39,6 @@ RECTIFY = "integrate-rectify"
 def _store() -> Store:
     """One store across a test's runs, as a deployment has: the landing record outlives a run."""
     return Store(open_store("sqlite:///:memory:", "2026-11-17T00:00:00+00:00"))
-
-
-def _commit_on_main(repo: Path, name: str, text: str) -> None:  # noqa: F811
-    (repo / name).write_text(text, encoding="utf-8")
-    git("add", "-A", cwd=repo)
-    git("commit", "-qm", f"another initiative lands {name}", cwd=repo)
-
-
-def _first_then(t2_state: str = "ready") -> tuple[dict, dict]:
-    """The work of the first run (t1-probe alone) and of the next (t1-probe approved and merged, t2-bench `t2_state`)."""
-    one = initiative(two_phases=False)
-    t1, t2 = one["items"]
-    return {**one, "items": [t1]}, {**one, "items": [{**t1, "state": "approved", "merged": True}, {**t2, "state": t2_state}]}
 
 
 class Resolves(Runner):
@@ -76,16 +64,12 @@ class Resolves(Runner):
                            budget_usd=budget_usd, task=task)
 
 
-def _builds(runner: Runner) -> list[dict]:
-    return [c for c in runner.calls if c["role"] == "build"]
-
-
 def test_a_run_on_a_branch_behind_its_parent_starts_from_the_refreshed_branch(repo, cart, tmp_path) -> None:  # noqa: F811
     store = _store()
-    first, second = _first_then()
+    first, second = first_then()
     drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
     cut_at = git("rev-parse", INIT, cwd=repo)
-    _commit_on_main(repo, "moved.md", "moved\n")
+    commit_on_main(repo, "moved.md", "moved\n")
     assert not is_ancestor(repo, "main", INIT) and not is_ancestor(repo, "main", P1)
 
     # t2-bench's patch edits the file main gained since the cut: it applies only on the refreshed branch.
@@ -94,7 +78,7 @@ def test_a_run_on_a_branch_behind_its_parent_starts_from_the_refreshed_branch(re
 
     (phase,) = result["phases"]
     assert phase["status"] == "complete" and result["quarantined"] == []
-    assert len(_builds(runner)) == 1
+    assert len(builds(runner)) == 1
     assert phase["refreshed"].startswith(f"refreshed {P1} onto {INIT}: head "), "the reused phase took the new initiative tip"
     assert is_ancestor(repo, "main", INIT) and is_ancestor(repo, cut_at, INIT), "the parent was merged forward, not rebased"
     assert git("show", f"{INIT}:moved.md", cwd=repo) == "built on it"
@@ -102,10 +86,10 @@ def test_a_run_on_a_branch_behind_its_parent_starts_from_the_refreshed_branch(re
 
 def test_a_parent_that_conflicts_files_an_integrate_task_and_no_other_phase_builds_until_it_merges(repo, cart, tmp_path) -> None:  # noqa: F811
     store = _store()
-    first, second = _first_then()
+    first, second = first_then()
     drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
     before = git("rev-parse", INIT, cwd=repo)
-    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+    commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
 
     runner = Resolves(repo, {"t2-bench": new_file_patch("t2-bench.txt")})
     result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second, runner=runner)
@@ -115,7 +99,7 @@ def test_a_parent_that_conflicts_files_an_integrate_task_and_no_other_phase_buil
         f"phase p1-foundations waits: {INIT} is behind main, and merging main into it conflicts in t1-probe.txt; "
         f"integrate task {RECTIFY} resolves it first, so no phase builds on the old base"
     )}
-    assert [c["task"] for c in _builds(runner)] == [RECTIFY], "t2-bench did not build on the old base"
+    assert [c["task"] for c in builds(runner)] == [RECTIFY], "t2-bench did not build on the old base"
     row = next(r for r in store_queue.read(store.conn, INITIATIVE) if r["task_id"] == RECTIFY)
     assert row["phase"] == "integrate" and row["title"] == "Integrate with main: resolve the conflicts"
     assert "- `t1-probe.txt`" in row["body"]
@@ -128,15 +112,15 @@ def test_a_parent_that_conflicts_files_an_integrate_task_and_no_other_phase_buil
     # The next run finds the branch holding its parent, and the waiting phase builds on it.
     result, runner = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-3", work=second)
     (phase,) = result["phases"]
-    assert phase["status"] == "complete" and [c["prompt"] for c in _builds(runner) if "t2-bench" in c["prompt"]]
+    assert phase["status"] == "complete" and [c["prompt"] for c in builds(runner) if "t2-bench" in c["prompt"]]
     assert is_ancestor(repo, "main", P1)
 
 
 def test_a_conflict_while_its_integrate_task_is_still_open_files_no_second_one(repo, cart, tmp_path) -> None:  # noqa: F811
     store = _store()
-    first, second = _first_then()
+    first, second = first_then()
     drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
-    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+    commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
     # The integrate builder is not scripted, so the task stays open (quarantined) after this run.
     drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second)
     filed = [r for r in store_queue.read(store.conn, INITIATIVE) if r["phase"] == "integrate"]
@@ -173,7 +157,7 @@ def test_behind_parent_names_the_conflict_and_the_task_that_resolves_it() -> Non
 
 def _commit_on(repo: Path, branch: str, name: str, text: str) -> None:  # noqa: F811
     git("checkout", "-q", branch, cwd=repo)
-    _commit_on_main(repo, name, text)
+    commit_on_main(repo, name, text)
     git("checkout", "-q", "main", cwd=repo)
 
 
@@ -193,77 +177,54 @@ def test_a_stacked_initiative_whose_lower_layer_landed_and_lost_its_branch_refre
     git("merge", "-q", "--no-ff", "-m", "land lower", "init/lower", cwd=repo)
     landing_store.put_record(store.conn, {**landing_store.get_record(store.conn, "lower"), "state": "landed"})
     git("branch", "-D", "init/lower", cwd=repo)
-    _commit_on_main(repo, "moved.md", "moved\n")
+    commit_on_main(repo, "moved.md", "moved\n")
 
-    first, _ = _first_then()
+    first, _ = first_then()
     result, runner = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
 
     (phase,) = result["phases"]
     assert phase["status"] == "complete", phase.get("reason")
-    assert len(_builds(runner)) == 1
+    assert len(builds(runner)) == 1
     assert is_ancestor(repo, "main", INIT) and git("show", f"{INIT}:moved.md", cwd=repo) == "moved"
     assert landing_store.get_record(store.conn, INITIATIVE)["parent"] == "init/lower", "the lander's restack moves the record"
 
 
 def test_a_branch_lease_another_worker_holds_is_retried_next_run_and_blocks_no_phase(repo, cart, tmp_path, capsys) -> None:  # noqa: F811
     store = _store()
-    first, second = _first_then()
+    first, second = first_then()
     drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
-    _commit_on_main(repo, "moved.md", "moved\n")
+    commit_on_main(repo, "moved.md", "moved\n")
     assert store_lease.acquire(store.conn, landing_ops.branch_lease(INITIATIVE), "lander-1", datetime.now(UTC).isoformat(), 3600).ok
     capsys.readouterr()
 
     result, runner = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second)
     (phase,) = result["phases"]
-    assert phase["status"] != "blocked" and len(_builds(runner)) == 1
+    assert phase["status"] != "blocked" and len(builds(runner)) == 1
     assert "main not taken forward this run: lander-1 is moving the branch" in capsys.readouterr().out
     assert not is_ancestor(repo, "main", INIT)
 
 
 def test_an_integrate_branch_that_will_not_take_the_initiative_tip_files_no_task(repo, cart, tmp_path) -> None:  # noqa: F811
     store = _store()
-    first, second = _first_then()
+    first, second = first_then()
     drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
     # A leftover integrate branch, from before p1 merged, wrote the same file p1 did.
     git("branch", INTEGRATE, git("rev-list", "--max-parents=0", "main", cwd=repo), cwd=repo)
     _commit_on(repo, INTEGRATE, "t1-probe.txt", "stale\n")
     stale = git("rev-parse", INTEGRATE, cwd=repo)
-    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+    commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
 
     result, runner = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second)
     reason = next(p for p in result["phases"] if p["phase"] == "p1-foundations")["reason"]
     assert f"no integrate task could be filed ({INTEGRATE} could not be brought up to {INIT}: conflict in t1-probe.txt)" in reason
     assert not [r for r in store_queue.read(store.conn, INITIATIVE) if r["phase"] == "integrate"]
-    assert git("rev-parse", INTEGRATE, cwd=repo) == stale and _builds(runner) == []
+    assert git("rev-parse", INTEGRATE, cwd=repo) == stale and builds(runner) == []
 
 
 # ── the parent moves after the run began: a claimed phase takes it forward before its worktree opens ──
 
 P2 = f"epic/{INITIATIVE}/p2-rollout"
 PATCHES = {t: new_file_patch(f"{t}.txt") for t in ("t1-probe", "t2-bench", "t3-cutover")}
-
-
-def _with_origin(repo: Path, tmp_path: Path) -> Path:  # noqa: F811
-    """A bare origin that already holds main, as a deployment's clone has."""
-    bare = tmp_path / "origin.git"
-    git("init", "-q", "--bare", "-b", "main", str(bare), cwd=tmp_path)
-    git("remote", "add", "origin", str(bare), cwd=repo)
-    git("push", "-q", "origin", "main", cwd=repo)
-    return bare
-
-
-def _lands_on_origin(bare: Path, scratch: Path, name: str, text: str):
-    """What another initiative does: land a commit on origin's main, from a clone of its own."""
-
-    def land() -> None:
-        other = scratch / "other-clone"
-        git("clone", "-q", str(bare), str(other), cwd=scratch)
-        (other / name).write_text(text, encoding="utf-8")
-        git("add", "-A", cwd=other)
-        git("commit", "-qm", f"another initiative lands {name}", cwd=other)
-        git("push", "-q", "origin", "main", cwd=other)
-
-    return land
 
 
 class ParentMoves(Resolves):
@@ -284,8 +245,8 @@ class ParentMoves(Resolves):
 
 
 def test_a_phase_claimed_after_the_parent_moved_builds_on_a_base_that_holds_it(repo, cart, tmp_path) -> None:  # noqa: F811
-    bare = _with_origin(repo, tmp_path)
-    runner = ParentMoves(repo, PATCHES, _lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
+    bare = with_origin(repo, tmp_path)
+    runner = ParentMoves(repo, PATCHES, lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
 
     result, _ = drive(repo, cart, tmp_path, store=_store(), run_id=f"{INITIATIVE}-1", runner=runner)
 
@@ -299,7 +260,7 @@ def test_a_phase_claimed_after_the_parent_moved_builds_on_a_base_that_holds_it(r
 
 def test_a_phase_claimed_in_a_run_that_retries_a_failed_check_builds_on_a_base_that_holds_the_parent_fix(repo, cart, tmp_path) -> None:  # noqa: F811
     """A check failure quarantines the task; its retry is a later run's claim, the one path that reaches the take-forward."""
-    bare = _with_origin(repo, tmp_path)
+    bare = with_origin(repo, tmp_path)
     store = _store()
     broken = {**PATCHES, "t1-probe": new_file_patch("t1-probe.txt", "broken")}
     first, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", runner=Resolves(repo, broken))
@@ -308,7 +269,7 @@ def test_a_phase_claimed_in_a_run_that_retries_a_failed_check_builds_on_a_base_t
     one = initiative()
     t1, t2, t3 = one["items"]
     retry = {**one, "items": [{**t1, "state": "ready"}, {**t2, "state": "approved", "merged": True}, t3]}
-    runner = ParentMoves(repo, PATCHES, _lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
+    runner = ParentMoves(repo, PATCHES, lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
 
     result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", runner=runner, work=retry)
 
@@ -318,8 +279,8 @@ def test_a_phase_claimed_in_a_run_that_retries_a_failed_check_builds_on_a_base_t
 
 
 def test_a_phase_claimed_after_the_parent_moved_into_a_conflict_is_held_and_files_the_integrate_task(repo, cart, tmp_path) -> None:  # noqa: F811
-    bare = _with_origin(repo, tmp_path)
-    runner = ParentMoves(repo, PATCHES, _lands_on_origin(bare, tmp_path, "t1-probe.txt", "main wrote this too\n"))
+    bare = with_origin(repo, tmp_path)
+    runner = ParentMoves(repo, PATCHES, lands_on_origin(bare, tmp_path, "t1-probe.txt", "main wrote this too\n"))
     store = _store()
 
     result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", runner=runner)
@@ -333,12 +294,12 @@ def test_a_phase_claimed_after_the_parent_moved_into_a_conflict_is_held_and_file
     assert not is_ancestor(repo, "origin/main", INIT) and git("show", f"{INIT}:t1-probe.txt", cwd=repo) == "ok", (
         "the conflicted merge left the initiative branch where it was"
     )
-    assert not [c for c in _builds(runner) if "t3-cutover" in c["prompt"]], "t3-cutover did not build on the old base"
+    assert not [c for c in builds(runner) if "t3-cutover" in c["prompt"]], "t3-cutover did not build on the old base"
     assert [r["task_id"] for r in store_queue.read(store.conn, INITIATIVE) if r["phase"] == "integrate"] == [RECTIFY]
 
 
 def test_a_phase_claimed_when_origin_cannot_be_fetched_is_held_and_quarantines_nothing(repo, cart, tmp_path) -> None:  # noqa: F811
-    bare = _with_origin(repo, tmp_path)
+    bare = with_origin(repo, tmp_path)
 
     def origin_goes_away() -> None:
         git("config", "remote.origin.pushurl", str(bare), cwd=repo)  # pushes still land; only the fetch finds nothing
