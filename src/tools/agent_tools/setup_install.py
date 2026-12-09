@@ -19,6 +19,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
 from agent_tools import chair_service, unit_env
+from harness.shared_venv import SYNC_ARGV
 
 if TYPE_CHECKING:
     from agent_tools.home import Locations
@@ -30,8 +31,7 @@ TOOL = "coxswain"
 # The marketplace NAME is declared in src/cartridges/.claude-plugin/marketplace.json; only its location moved.
 MARKETPLACE = "coxswain-cartridges"
 DEFAULT_PLUGIN = f"local-skills@{MARKETPLACE}"
-# The rule the beat checks (`checkout_env.SYNC_COMMAND`): exactly the lock, every extra.
-SYNC_ARGV = ("uv", "sync", "--frozen", "--all-extras", "--inexact", "-q")
+# SYNC_ARGV, the rule the beat checks (`checkout_env.SYNC_COMMAND`): exactly the lock, every extra.
 _HOOK_COMMAND = "agent-tools route context 2>/dev/null || true"
 # What `cox chair service --install` runs with when no flag is given.
 CHAIR_LABEL = "unlabeled"

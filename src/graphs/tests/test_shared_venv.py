@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_tools import setup_install
 from harness.epic_branches import _merge_checks
 from harness.epic_build import _gate_checks, task_checks
 from harness.epic_context import Ctx
@@ -61,6 +62,7 @@ def test_a_text_with_no_mapping_gives_none() -> None:
 
 def test_the_sync_is_the_cartridges_when_it_declares_one_else_the_lane_toolchains() -> None:
     assert sync_argv_of({}) == SYNC_ARGV
+    assert setup_install.SYNC_ARGV is SYNC_ARGV
     assert sync_argv_of({"sync": ""}) == SYNC_ARGV
     assert sync_argv_of({"sync": "uv sync --frozen 'a b'"}) == ("uv", "sync", "--frozen", "a b")
     assert sync_argv_of({"sync": ["uv", "sync"]}) == ("uv", "sync")

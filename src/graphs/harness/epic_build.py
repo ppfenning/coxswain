@@ -57,7 +57,7 @@ from harness.epic_branches import (
 )
 from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_phase_branch import trace_evidence
-from harness.epic_records import epic_log, record_steps, save_task_result, wait_if_paused_here
+from harness.epic_records import epic_log, log_row, record_steps, save_task_result, wait_if_paused_here
 from harness.epic_types import BuildRecord, PhaseRecord, as_list, as_mapping
 from harness.escalate import touched_paths
 from harness.integration_scope import scope_integration
@@ -250,11 +250,6 @@ def _scope_record(selection: Mapping[str, object], results: Sequence[Mapping[str
     return {**selection, "tests_run": tests_run, **figures}, row
 
 
-def _venv_result(row: Mapping[str, object]) -> dict[str, object]:
-    """A `shared-venv:restored` row as a level check result: named, and passed, since a restore never fails a level."""
-    return {"name": row["check"], "passed": True, "output": row["output"]}
-
-
 def run_level_checks(ctx: Ctx, phase: str, record: PhaseRecord) -> None:
     """Run the level checks once in the level's worktree, under the repo gate lock, and fold the result into `record`.
 
@@ -264,13 +259,12 @@ def run_level_checks(ctx: Ctx, phase: str, record: PhaseRecord) -> None:
     if not checks:
         return
     log = _ChecksLog(log_dir=ctx.runs_dir / ctx.run_id / "checks" / phase / "level", log_prefix=f"checks/{phase}/level/")
-    moved: list[dict[str, object]] = []
     with repo_gate_lock(ctx.repo):
         results = shared_venv.run_guarded(
             run_checks, ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level", gate=True),
-            sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=moved.append, **log
+            sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=log_row, **log
         )
-    record["level_checks"] = [*results, *map(_venv_result, moved)]
+    record["level_checks"] = results
     if reason := level_failure_reason(phase, results):
         record["status"], record["reason"] = "partial", reason
 
@@ -303,7 +297,6 @@ def run_level_integration(ctx: Ctx, phase: str, base: str, record: PhaseRecord) 
         return
     scoped = scope_integration(checks, _nul_paths(listing))
     results: list[dict[str, object]] = []
-    moved: list[dict[str, object]] = []
     if scoped.checks and not creation_failure(creation):
         log = _ChecksLog(
             log_dir=ctx.runs_dir / ctx.run_id / "checks" / phase / "level-integration",
@@ -312,9 +305,9 @@ def run_level_integration(ctx: Ctx, phase: str, base: str, record: PhaseRecord) 
         with repo_gate_lock(ctx.repo):
             results = shared_venv.run_guarded(
                 run_checks, worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration", gate=True),
-                sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=moved.append, **log
+                sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=log_row, **log
             )
-    record["level_integration"], record["level_integration_scope"] = [*results, *map(_venv_result, moved)], scoped.selection
+    record["level_integration"], record["level_integration_scope"] = results, scoped.selection
     if reason := _level_integration_reason(phase, creation, results):
         record["status"], record["reason"] = "partial", reason
 
