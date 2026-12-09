@@ -123,30 +123,6 @@ def _smoke_rows_paragraph(rows: Sequence[Mapping[str, Any]]) -> list[str]:
             + "\n".join(f"- {r.get('path')}: {_row_text(r)}" for r in listed)]
 
 
-def _changed_smoke_files(patch: str) -> list[str]:
-    """The `smoke/test_*.py` files the patch adds or changes, sorted."""
-    return sorted({path for path, _ in _file_chunks(patch)
-                   if path.startswith("smoke/test_") and path.endswith(".py") and path.count("/") == 1})
-
-
-def _lane_rows_notes(rows: Sequence[Mapping[str, Any]], changed: Sequence[str]) -> list[str]:
-    """What the reviewer is told about the lane's rows: who ran them, what they prove (H10's second question), that
-    asking for one is a harness fault, and the changed smoke files with no row under their own heading. Nothing when
-    there are no rows."""
-    listed = [r for r in rows if isinstance(r, Mapping)]
-    if not listed:
-        return []
-    have = {str(r.get("path")) for r in listed}
-    unrowed = [path for path in changed if path not in have]
-    return [
-        "These smoke rows were run by the lane at the tip under review.\n"
-        "A file with a lane row at this tip is evidence for the H10 second question (which smoke test runs the entry "
-        "point that reaches the change). Asking for a row the lane already produced is a harness fault, not a "
-        "revision reason.",
-        *(["Changed smoke files with no row at this tip:\n" + "\n".join(f"- {path}" for path in unrowed)] if unrowed else []),
-    ]
-
-
 def _ticket(args: Mapping[str, Any]) -> str:
     previous = [p for p in args.get("previous") or [] if isinstance(p, Mapping)]
     asked = "".join(f"\nRound {p.get('round')} said {p.get('verdict')}: {p.get('reason')}" for p in previous)
@@ -163,7 +139,6 @@ def _ticket(args: Mapping[str, Any]) -> str:
         *(["Fat its phases were approved with at their round cap, left standing (judge the goal, not these):\n"
            + "\n".join(f"- {line}" for line in fat)] if (fat := args.get("fat_left")) else []),
         *(_smoke_rows_paragraph(args.get("smoke_rows") or []) if whole else []),
-        *(_lane_rows_notes(args.get("smoke_rows") or [], _changed_smoke_files(str(args.get("patch") or ""))) if whole else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,
     ])
 

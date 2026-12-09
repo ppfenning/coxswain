@@ -47,5 +47,3 @@ def test_the_initiative_review_prompt_names_the_added_smoke_file_with_its_passed
     calls = [json.loads(line) for line in seen.read_text(encoding="utf-8").splitlines()]
     (prompt,) = [c["prompt"] for c in calls if c["role"] == "review_phase" and c["task"] == "initiative-review-1"]
     assert f"- {note}: passed (lane-run)" in prompt, prompt
-    assert "These smoke rows were run by the lane at the tip under review." in prompt, prompt
-    assert "Changed smoke files with no row" not in prompt, prompt
