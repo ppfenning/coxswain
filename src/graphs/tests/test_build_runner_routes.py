@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import socket
 
 import pytest
 
@@ -48,3 +49,22 @@ def test_the_five_review_roles_route_and_the_write_roles_keep_the_default(tmp_pa
 def test_a_role_providers_block_that_names_no_file_refuses(tmp_path) -> None:
     with pytest.raises(ValueError, match="role_providers"):
         build_runner(scripted=None, provider_profile=_scripted(tmp_path, "main", {}, role_providers={"build": ""}))
+
+
+def test_a_role_routed_to_a_profile_that_cannot_be_loaded_refuses_and_does_not_fall_back(tmp_path) -> None:
+    main = _scripted(tmp_path, "main", {"build": {"patch": ""}}, role_providers={"review_phase": "absent.yaml"})
+    with pytest.raises(ValueError, match="review_phase"):
+        build_runner(scripted=None, provider_profile=main)
+
+
+def test_this_hosts_override_moves_one_role_and_another_hosts_does_not(tmp_path) -> None:
+    host = socket.gethostname()
+    _scripted(tmp_path, "reviewers", {"review_phase": {"from": "reviewers"}, "review_charter": {"from": "reviewers"}})
+    _scripted(tmp_path, "builders", {"review_charter": {"from": "builders"}})
+    main = _scripted(tmp_path, "main", {"review_phase": {"from": "default"}, "review_charter": {"from": "default"}},
+                     role_providers={"review_phase": "reviewers.yaml", "review_charter": "reviewers.yaml"},
+                     host_providers={host: {"review_charter": "builders.yaml"}, "host-b": {"review_phase": "builders.yaml"}})
+    runner = build_runner(scripted=None, provider_profile=main)
+
+    assert dict(runner.run(role="review_charter", schema=SCHEMA, prompt="p")) == {"from": "builders"}
+    assert dict(runner.run(role="review_phase", schema=SCHEMA, prompt="p")) == {"from": "reviewers"}
