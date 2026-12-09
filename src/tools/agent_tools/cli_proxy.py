@@ -6,8 +6,17 @@ import argparse
 import sys
 from pathlib import Path
 
-from agent_tools import proxy_accounts, proxy_server, proxy_tokens
+from agent_tools import proxy_accounts, proxy_hosts, proxy_server, proxy_tokens, run_store
+from agent_tools.cli_runs import _leader_runs_dir_or_refuse
 from agent_tools.proxy_tokens import TokenEntry
+
+
+def _runs_dir_of(a: argparse.Namespace) -> Path | int:
+    """Edge. The runs directory the routing profile names, whose store lists the lane hosts; 2 when the profile gives none."""
+    _, runs_dir, refusal = _leader_runs_dir_or_refuse(a)
+    if runs_dir is None:
+        return refusal or 2
+    return runs_dir
 
 
 def _read_tokens(raw: str) -> tuple[Path, tuple[TokenEntry, ...] | None]:
@@ -28,7 +37,12 @@ def _proxy_serve(a: argparse.Namespace) -> int:
     tokens_path, entries = _read_tokens(a.tokens)
     if entries is None:
         return 2
-    server = proxy_server.ProxyServer((a.host, a.port), accounts, tokens_path, a.upstream)
+    runs_dir = _runs_dir_of(a)
+    if isinstance(runs_dir, int):
+        return runs_dir
+    server = proxy_server.ProxyServer(
+        (a.host, a.port), accounts, tokens_path, a.upstream, lambda: run_store.hosts(runs_dir),
+    )
     print(f"proxy: listening on http://{a.host}:{server.server_address[1]}", flush=True)
     try:
         server.serve_forever()
@@ -40,10 +54,22 @@ def _proxy_serve(a: argparse.Namespace) -> int:
 
 
 def _proxy_enroll(a: argparse.Namespace) -> int:
-    """Edge. Issue `a.host` a token and print it: the file keeps only its hash, so this is the one time it is shown."""
+    """Edge. Issue `a.name` a token and print it: the file keeps only its hash, so this is the one time it is shown.
+
+    Refused, with no token issued, when the store does not list the host or `--host-store` is not the proxy's store.
+    """
     path, entries = _read_tokens(a.tokens)
     if entries is None:
         return 2
+    runs_dir = _runs_dir_of(a)
+    if isinstance(runs_dir, int):
+        return runs_dir
+    reason = (
+        None if proxy_hosts.is_listed_host(a.name, run_store.hosts(runs_dir)) else "not a listed lane host"
+    ) or proxy_hosts.store_mismatch(run_store.store_url_for(runs_dir), a.host_store)
+    if reason:
+        print(f"proxy: refused {a.name}: {reason}", file=sys.stderr)
+        return 1
     token = proxy_tokens.new_token()
     proxy_tokens.save_tokens(path, proxy_tokens.issue(entries, a.name, token))
     print(token)

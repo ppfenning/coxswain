@@ -12,6 +12,7 @@ from agent_tools.proxy_tokens import issue
 
 ACCOUNTS = (Account(id="claude-a", provider="claude", kind="api_key", secret="sk-fake-key-a"),)
 ENTRIES = issue((), "host-a", "fake-token-a")
+ROWS = [{"name": "host-a"}]
 GOOD = {"Authorization": "Bearer fake-token-a", "content-type": "application/json"}
 
 
@@ -29,7 +30,7 @@ def test_a_bearer_token_is_read_whatever_the_case():
 
 
 def test_an_enrolled_token_forwards_with_the_account_credential_and_not_the_host_token():
-    decision = route_request("/claude/v1/messages", GOOD, ENTRIES, ACCOUNTS, None)
+    decision = route_request("/claude/v1/messages", GOOD, ENTRIES, ACCOUNTS, None, ROWS)
     assert decision == Forward(
         url="https://api.anthropic.com/v1/messages",
         headers={"content-type": "application/json", "x-api-key": "sk-fake-key-a"},
@@ -37,18 +38,24 @@ def test_an_enrolled_token_forwards_with_the_account_credential_and_not_the_host
 
 
 def test_the_upstream_override_replaces_the_providers_base_url():
-    decision = route_request("/claude/v1/messages", GOOD, ENTRIES, ACCOUNTS, "http://127.0.0.1:9/")
+    decision = route_request("/claude/v1/messages", GOOD, ENTRIES, ACCOUNTS, "http://127.0.0.1:9/", ROWS)
     assert isinstance(decision, Forward) and decision.url == "http://127.0.0.1:9/v1/messages"
 
 
 def test_an_unknown_revoked_or_absent_token_is_a_401():
     for headers in ({"Authorization": "Bearer other"}, {}):
-        assert route_request("/claude/v1/messages", headers, ENTRIES, ACCOUNTS, None) == Refusal(401, "unknown or revoked host token")
-    assert isinstance(route_request("/claude/v1/messages", GOOD, (), ACCOUNTS, None), Refusal)
+        assert route_request("/claude/v1/messages", headers, ENTRIES, ACCOUNTS, None, ROWS) == Refusal(401, "unknown or revoked host token")
+    assert isinstance(route_request("/claude/v1/messages", GOOD, (), ACCOUNTS, None, ROWS), Refusal)
+
+
+def test_a_host_the_store_does_not_list_is_a_403():
+    refused = Refusal(403, "host host-a is not a listed lane host")
+    assert route_request("/claude/v1/messages", GOOD, ENTRIES, ACCOUNTS, None, []) == refused
+    assert route_request("/claude/v1/messages", GOOD, ENTRIES, ACCOUNTS, None, [{"name": "host-b"}]) == refused
 
 
 def test_a_provider_with_no_account_is_a_404():
-    decision = route_request("/gemini/v1/x", GOOD, ENTRIES, ACCOUNTS, None)
+    decision = route_request("/gemini/v1/x", GOOD, ENTRIES, ACCOUNTS, None, ROWS)
     assert isinstance(decision, Refusal) and decision.status == 404
 
 

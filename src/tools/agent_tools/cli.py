@@ -717,12 +717,18 @@ PROXY_COMMANDS = [
             commands.Arg(("--host",), {"default": "127.0.0.1"}),
             commands.Arg(("--port",), {"type": int, "default": 8787, "help": "0 picks a free port; the one chosen is printed"}),
             commands.Arg(("--upstream",), {"help": "send every request to this base URL instead of the provider's own"}),
+            commands.Arg(("--profile",), {"help": "the routing profile whose store lists the lane hosts"}),
         ),
         "agent_tools.cli:_proxy_serve", False, (),
     ),
     commands.Command(
-        "enroll", "proxy", "issue a host a token and print it once",
-        (commands.Arg(("name",), {"help": "the host's name"}), _PROXY_TOKENS),
+        "enroll", "proxy", "issue a listed lane host a token and print it once",
+        (
+            commands.Arg(("name",), {"help": "the host's name; the store's hosts table must list it"}),
+            _PROXY_TOKENS,
+            commands.Arg(("--profile",), {"help": "the routing profile whose store lists the lane hosts"}),
+            commands.Arg(("--host-store",), {"help": "the store URL the host runs against; refused unless it is this proxy's store"}),
+        ),
         "agent_tools.cli:_proxy_enroll", False, (),
     ),
     commands.Command(
