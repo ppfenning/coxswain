@@ -31,22 +31,28 @@ class Reading:
     now: str
 
 
-def claims_held(name: str, local: str, reading: Reading | None) -> int | None:
-    """Claims on host `name` as of the reading's store time, or None when that cannot be known: the store was unreadable or the host row is gone.
+def claim_runs(name: str, local: str, reading: Reading | None) -> list[str] | None:
+    """The run names of the claims on host `name` as of the reading's store time, or None when that cannot be known: the store was unreadable or the host row is gone.
 
     A claim is a live lane (a lane with no host belongs to `local`, as in `cox host remove`; a lease with no run row
     yet is such a lane) or a phase `name` holds with an unexpired lease and no live lane of its run, so a phase claimed
-    and not yet launched counts."""
+    and not yet launched counts. A claim with no run name yet is listed as an empty string."""
     if reading is None or not any(h.get("name") == name for h in reading.hosts):
         return None
-    lanes = [lane for lane in reading.lanes if (local if lane.host in (None, local) else lane.host) == name]
+    lanes = [lane.run for lane in reading.lanes if (local if lane.host in (None, local) else lane.host) == name]
     running = {lane.run for lane in reading.lanes}
     unlaunched = [
-        p for p in reading.phases
+        str(p.get("run_id") or "") for p in reading.phases
         if p.get("state") == "claimed" and p.get("claimed_by") == name and str(p.get("lease_until") or "") > reading.now
         and str(p.get("run_id") or "") not in running
     ]
-    return len(lanes) + len(unlaunched)
+    return lanes + unlaunched
+
+
+def claims_held(name: str, local: str, reading: Reading | None) -> int | None:
+    """How many claims `claim_runs` finds on host `name`; None when that cannot be known."""
+    runs = claim_runs(name, local, reading)
+    return None if runs is None else len(runs)
 
 
 def wait_decision(remaining: int | None, elapsed_s: float, timeout_s: float) -> Decision:

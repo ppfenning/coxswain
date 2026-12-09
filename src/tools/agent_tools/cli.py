@@ -1126,7 +1126,7 @@ WORKER_COMMANDS = [
         _WORKER_ARGS, "agent_tools.cli:_worker_once", False, (), defaults={"profile": None},
     ),
     commands.Command(
-        "status", "worker", "every queued phase with its claim, and every registered worker",
+        "status", "worker", "every queued phase with its claim and every registered worker, a draining one with the claims it still holds",
         (commands.Arg(("--json",), {"action": "store_true", "help": "print the status as JSON"}), _PROFILE_ARG),
         "agent_tools.cli:_worker_status", False, (), defaults={"profile": None},
     ),
