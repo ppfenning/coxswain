@@ -319,7 +319,7 @@ def _store_meter(read_store, runs_dir: Path) -> usage_meter.Meter | None:
     except (*run_store.db_error_types(), ValueError, TypeError, RuntimeError):  # RuntimeError: psycopg not installed
         return None
     meter = usage_meter.parse(doc) if doc else None
-    return meter if meter is not None and meter.observed_at.tzinfo is not None else None
+    return meter if isinstance(meter, usage_meter.Meter) and meter.observed_at.tzinfo is not None else None
 
 
 def _newest_meter(*meters: usage_meter.Meter | None) -> usage_meter.Meter | None:
@@ -372,7 +372,8 @@ def _spend(runs_dir: Path, now: str, *, read_local=None, read_store=None, read_r
     at = _parse_now(now)
     policy = _pacing_policy(runs_dir)
     hard_stop_fraction = _hard_stop_fraction(runs_dir)
-    local = (usage_meter.read if read_local is None else read_local)()
+    read = (usage_meter.read if read_local is None else read_local)()
+    local = read if isinstance(read, usage_meter.Meter) else None  # a quota reading has no weekly percentage
     if local is not None and usage_meter.fresh(local, at):
         return _from_meter(local, "meter", "local meter", at, hard_stop_fraction, policy)
     stored = _store_meter(run_store.latest_chair_meter if read_store is None else read_store, runs_dir)

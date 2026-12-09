@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from test_run_store import chair_actions_table
 
 from agent_tools import cli
 from agent_tools.pacing import Window
@@ -156,6 +157,11 @@ def _chair_doc(age_minutes: float) -> dict:
     return {"five_hour": entry, "seven_day": entry, "observed_at": (now - timedelta(minutes=age_minutes)).isoformat()}
 
 
+def _store_meter(runs_dir, *docs) -> None:
+    """Each doc as a `meter` row of the sqlite store double in `runs_dir`, its `observed_at` as the row's ts."""
+    chair_actions_table(runs_dir, *({"kind": "meter", "ts": doc["observed_at"], "action_json": json.dumps(doc)} for doc in docs))
+
+
 def _estimate_only(monkeypatch):
     monkeypatch.setattr(cli.usage_window, "gather", lambda *a, **k: _unmeasured_window())
     monkeypatch.setattr(cli.usage_window, "gather_weekly", lambda *a, **k: _unmeasured_window())
@@ -164,15 +170,14 @@ def _estimate_only(monkeypatch):
 
 def test_a_fresh_chair_reading_with_no_local_one_sets_the_window(monkeypatch, tmp_path):
     _estimate_only(monkeypatch)
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: _chair_doc(5))
+    _store_meter(tmp_path, _chair_doc(5))
     assert "weekly 84% of weekly ceiling" in cli._usage_assessment(tmp_path).reason
 
 
 def test_a_chair_reading_older_than_fifteen_minutes_gives_the_estimate_result(monkeypatch, tmp_path):
     _estimate_only(monkeypatch)
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: None)
     expected = cli._usage_assessment(tmp_path)
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: _chair_doc(16))
+    _store_meter(tmp_path, _chair_doc(16))
     stale = cli._usage_assessment(tmp_path)
     assert stale == expected and "84%" not in stale.reason
 
@@ -181,24 +186,23 @@ def test_a_chair_reading_never_writes_an_implied_ceiling(monkeypatch, tmp_path):
     _estimate_only(monkeypatch)
     seen = []
     monkeypatch.setattr(cli.usage_meter, "record_implied_ceiling", lambda *a, **k: seen.append(a))
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: _chair_doc(5))
+    _store_meter(tmp_path, _chair_doc(5))
     cli._usage_assessment(tmp_path)
     assert seen == []
 
 
 def test_a_chair_reading_with_a_naive_observed_at_falls_back_to_the_estimate(monkeypatch, tmp_path):
     _estimate_only(monkeypatch)
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: None)
     expected = cli._usage_assessment(tmp_path)
     naive = {**_chair_doc(5), "observed_at": datetime.now(UTC).replace(tzinfo=None).isoformat()}
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: naive)
+    _store_meter(tmp_path, naive)
     assert cli._usage_assessment(tmp_path) == expected
 
 
 def test_the_policy_files_weekly_hard_stop_applies_to_the_chair_reading(monkeypatch, tmp_path):
     _estimate_only(monkeypatch)
     (tmp_path / "policy.pacing.json").write_text(json.dumps({"weekly_hard_stop_fraction": 0.80}), encoding="utf-8")
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: _chair_doc(5))
+    _store_meter(tmp_path, _chair_doc(5))
     assert cli._usage_assessment(tmp_path).verdict == "stop"
 
 
@@ -241,7 +245,7 @@ def test_a_null_five_hour_is_no_limit_even_with_a_learned_ceiling_and_a_store_ro
     path = _temp_ceilings(monkeypatch, tmp_path, learned)
     _no_five_hour_estimate(monkeypatch)
     monkeypatch.setattr(cli.usage_meter, "read", lambda *a, **k: _meter(None, 4.0, now))
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: _chair_doc(5))
+    _store_meter(tmp_path, _chair_doc(5))
     assessment = cli._usage_assessment(tmp_path)
     policy = cli._resolved_pacing_policy(tmp_path)
     assert assessment.verdict == "go"
@@ -256,7 +260,7 @@ def test_a_fresh_local_reading_wins_over_a_store_row_recorded_a_minute_earlier(m
     _temp_ceilings(monkeypatch, tmp_path, {})
     _no_five_hour_estimate(monkeypatch)
     monkeypatch.setattr(cli.usage_meter, "read", lambda *a, **k: _meter(None, 4.0, now))
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: _chair_doc(1))
+    _store_meter(tmp_path, _chair_doc(1))
     reason = cli._usage_assessment(tmp_path).reason
     assert "weekly 4%" in reason and "84%" not in reason
 
@@ -268,7 +272,6 @@ def test_a_reading_with_a_five_hour_entry_relearns_the_five_hour_ceiling(monkeyp
     monkeypatch.setattr(cli.usage_window, "gather_weekly", lambda *a, **k: _unmeasured_window())
     monkeypatch.setattr(cli.usage_meter.run_store, "cost_since", lambda runs_dir, since: 20.0)
     monkeypatch.setattr(cli.usage_meter, "read", lambda *a, **k: _meter(40.0, 40.0, now))
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: None)
     cli._usage_assessment(tmp_path)
     assert json.loads(path.read_text(encoding="utf-8"))["five_hour"]["ceiling_usd"] == 50.0
 
@@ -300,7 +303,6 @@ def _capture_ceilings(monkeypatch) -> dict:
     monkeypatch.setattr(cli.usage_window, "gather", gather)
     monkeypatch.setattr(cli.usage_window, "gather_weekly", gather_weekly)
     monkeypatch.setattr(cli.usage_meter.run_store, "cost_since", lambda runs_dir, since: 1.0)
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: None)
     return seen
 
 
@@ -375,7 +377,7 @@ def test_a_store_sourced_reading_does_not_reconcile(monkeypatch, tmp_path):
     path = _temp_ceilings(monkeypatch, tmp_path, learned)
     _capture_ceilings(monkeypatch)
     monkeypatch.setattr(cli.usage_meter, "read", lambda *a, **k: None)
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: _chair_doc(5))
+    _store_meter(tmp_path, _chair_doc(5))
     cli._usage_assessment(tmp_path)
     assert json.loads(path.read_text(encoding="utf-8")) == learned
 
@@ -393,3 +395,32 @@ def test_the_chairs_window_and_weekly_reconcile_once_per_tick(monkeypatch, tmp_p
     deps.facts_deps.window()
     deps.facts_deps.weekly()
     assert len(calls) == 1
+
+
+def _account_doc(account: str, weekly_pct: float) -> dict:
+    now = datetime.now(UTC)
+    weekly = {"used_percentage": weekly_pct, "resets_at": int((now + timedelta(days=3)).timestamp())}
+    return {"account": account, "five_hour": None, "seven_day": weekly, "observed_at": (now - timedelta(minutes=2)).isoformat()}
+
+
+def test_usage_assess_with_an_account_reports_that_accounts_figure_not_another_accounts(capsys, tmp_path):
+    _store_meter(tmp_path, _account_doc("claude:a", 41.0), _account_doc("claude:b", 67.0))
+    code = cli.main(["usage", "assess", "--runs-dir", str(tmp_path), "--profile", str(tmp_path / "no-profile.yaml"), "--account", "claude:b"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "weekly 67%" in out and "41%" not in out
+
+
+def test_usage_assess_with_no_account_reads_the_default_accounts_row_only(capsys, tmp_path):
+    unkeyed = {k: v for k, v in _account_doc("claude:default", 23.0).items() if k != "account"}
+    _store_meter(tmp_path, _account_doc("claude:a", 41.0), unkeyed)
+    code = cli.main(["usage", "assess", "--runs-dir", str(tmp_path), "--profile", str(tmp_path / "no-profile.yaml")])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "weekly 23%" in out and "41%" not in out
+
+
+def test_usage_assess_refuses_a_malformed_account(capsys, tmp_path):
+    code = cli.main(["usage", "assess", "--runs-dir", str(tmp_path), "--account", "Claude B"])
+    assert code == 2
+    assert "must be provider:label" in capsys.readouterr().err

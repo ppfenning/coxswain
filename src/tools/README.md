@@ -114,7 +114,7 @@ cox stats lanes [--runs-dir RUNS_DIR] [--hours HOURS] [--json]   per hour, the a
 cox lake sync [--runs-dir RUNS_DIR] [--profile PROFILE] [--dry-run] [--json]   append new run-store rows and register new trace files; --dry-run writes nothing
 cox lake query SQL [--runs-dir RUNS_DIR] [--profile PROFILE] [--json]   run DuckDB SQL over the lake tables (runs, phases, ...) and print the rows
 cox lake doctor [--runs-dir RUNS_DIR] [--profile PROFILE] [--json]   check the lake: catalog, namespace, warehouse and each table; exits 1 on a failed check
-cox usage assess [--json] [--runs-dir RUNS_DIR] [--profile PROFILE]   the pacing verdict for the current spend window
+cox usage assess [--json] [--runs-dir RUNS_DIR] [--profile PROFILE] [--account PROVIDER:LABEL]   the pacing verdict for the current spend window
 cox plan serve DIR [--kind KIND] [--check] [--no-open]   serve a visual plan through the local bridge
 cox epic watch PIDFILE [--log LOG] [--max-seconds MAX_SECONDS] [--interval INTERVAL] [--json]   poll a detached run's pidfile until it exits
 cox pr land NUMBER --repo REPO [--timeout TIMEOUT]   wait for the required checks, squash-merge a pull request and mark its tasks done

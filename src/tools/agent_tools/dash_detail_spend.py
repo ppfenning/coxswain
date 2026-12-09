@@ -153,7 +153,7 @@ def _projection(now: datetime) -> dict[str, Any] | None:
     """Edge. The weekly-hard-stop projection from `usage_meter`'s own quota accounting;
     `None` when no rate-limit reading is available to project from."""
     meter = usage_meter.read()
-    if meter is None:
+    if not isinstance(meter, usage_meter.Meter):  # none, or a quota reading with no weekly percentage
         return None
     entry = meter.seven_day
     window = usage_meter.as_window(entry, now, _WEEKLY_SPAN)

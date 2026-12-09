@@ -51,6 +51,7 @@ from agent_tools.notify_cards import card_events, pending_cards
 from agent_tools.notify_core import Event, NotifyConfig
 from agent_tools.notify_dispatch import dispatch
 from agent_tools.notify_events import events_from_tick
+from agent_tools.pacing_accounts import DEFAULT_ACCOUNT
 from core.jsontypes import is_dict, is_list
 
 __all__ = [
@@ -81,6 +82,7 @@ __all__ = [
     "gate_now",
     "land_sink",
     "lane_checkout_step",
+    "meter_action",
     "next_gate_record",
     "no_lands_in_flight",
     "no_lands_to_stop",
@@ -487,11 +489,18 @@ def publish_meter(deps: RunDeps, dry_run: bool, now: datetime) -> None:
         meter = None if doc is None else usage_meter.parse(doc)
         if doc is None or meter is None or not usage_meter.fresh(meter, now):
             return
-        # `status` is required: the store's record-action refuses a line without ts, epoch, kind and status.
-        deps.exec_deps.record({
-            "kind": "meter", "status": "recorded",
-            "five_hour": doc.get("five_hour"), "seven_day": doc["seven_day"], "observed_at": doc["observed_at"],
-        })
+        # `_read_meter_doc` reads `rate-limits.json`, the default account's file, so this reading is that account's.
+        deps.exec_deps.record(meter_action(doc, meter, DEFAULT_ACCOUNT))
+
+
+def meter_action(doc: Mapping[str, object], reading: usage_meter.Meter | usage_meter.Quota, account: str) -> dict[str, object]:
+    """Pure. The `meter` action recording `doc`, the raw reading `reading` was parsed from, as `account`'s figure.
+    `status` is required: the store's record-action refuses a line without ts, epoch, kind and status."""
+    fields = ("used", "limit", "window_hours") if isinstance(reading, usage_meter.Quota) else ("five_hour", "seven_day")
+    return {
+        "kind": "meter", "status": "recorded", "account": account,
+        **{name: doc.get(name) for name in fields}, "observed_at": doc["observed_at"],
+    }
 
 
 def pull_step(deps: RunDeps, dry_run: bool) -> str:

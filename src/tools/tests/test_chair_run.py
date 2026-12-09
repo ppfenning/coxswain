@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from agent_tools import chair_exec, chair_report
+from agent_tools import chair_exec, chair_report, usage_meter
 from agent_tools.chair_plan import TickPlan, plan_tick
 from agent_tools.chair_restart import CheckoutState
 from agent_tools.chair_run import (
@@ -21,6 +21,7 @@ from agent_tools.chair_run import (
     as_holder,
     error_line,
     land_sink,
+    meter_action,
     next_gate_record,
     overran,
     overrun_limit_hit,
@@ -586,6 +587,33 @@ def test_a_fresh_meter_reading_is_recorded_once_with_the_docs_fields():
     assert (action["five_hour"], action["seven_day"], action["observed_at"]) == (
         doc["five_hour"], doc["seven_day"], doc["observed_at"],
     )
+
+
+def test_the_chairs_meter_action_carries_the_default_account_key():
+    rig = Rig()
+    tick(replace(rig.deps(), meter_doc=lambda: _meter_doc(5)), False, NOW)
+    (action,) = _meter_actions(rig)
+    assert action["account"] == "claude:default"
+
+
+def test_a_meter_action_records_the_account_key_it_is_given():
+    doc = _meter_doc(5)
+    reading = usage_meter.parse(doc)
+    assert reading is not None
+    assert meter_action(doc, reading, "claude:work") == {
+        "kind": "meter", "status": "recorded", "account": "claude:work",
+        "five_hour": doc["five_hour"], "seven_day": doc["seven_day"], "observed_at": doc["observed_at"],
+    }
+
+
+def test_a_meter_action_records_a_quota_readings_own_fields():
+    doc = {"used": 480, "limit": 500, "window_hours": 24, "observed_at": NOW.isoformat()}
+    reading = usage_meter.parse(doc)
+    assert reading is not None
+    assert meter_action(doc, reading, "gemini:main") == {
+        "kind": "meter", "status": "recorded", "account": "gemini:main",
+        "used": 480, "limit": 500, "window_hours": 24, "observed_at": NOW.isoformat(),
+    }
 
 
 def test_a_fresh_reading_with_a_null_five_hour_records_a_meter_action_with_none():

@@ -20,7 +20,7 @@ import sqlite3
 import time
 import zlib
 from collections import Counter
-from collections.abc import Callable, Collection, Hashable, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,6 +29,7 @@ from agent_tools import analytics_snapshot, epic
 from agent_tools.chair_read_cache import Stamp, StampCache
 from agent_tools.jsonl_log import parse_log
 from agent_tools.lake_config import _LITERAL_SECRETS, _from_env
+from agent_tools.pacing_accounts import DEFAULT_ACCOUNT, parse_account_key
 from agent_tools.store_dialect import connect_readonly_url, is_postgres, placeholder
 from agent_tools.store_url import TracesRoot, profile_traces_root, read_provider_profile, resolve_store_url
 
@@ -52,7 +53,7 @@ def __getattr__(name: str) -> tuple[type[BaseException], ...]:
 __all__ = [
     "LEASE_SNAPSHOT_S", "Lane", "ParquetCheck", "TracesUnavailable", "all_phase_manifests", "artifacts_root_for", "attempt_causes", "attempt_causes_for", "build_counts",
     "call_events", "call_from_row", "connect_readonly", "cost_since", "db_error_types", "efficiency_rows", "gate_call_rows",
-    "harness_store_api", "hosts", "json_cell", "last_call_at", "latest_chair_meter", "lease", "lease_name_for", "lease_table_for", "live_lanes", "open_store", "parquet_readable", "phase_manifests", "phase_names", "remote_lanes", "resolve_run_id", "run_ids", "run_spans",
+    "harness_store_api", "hosts", "json_cell", "last_call_at", "latest_chair_meter", "lease", "lease_name_for", "lease_table_for", "live_lanes", "newest_meter_per_account", "newest_per_account", "open_store", "parquet_readable", "phase_manifests", "phase_names", "remote_lanes", "resolve_run_id", "run_ids", "run_spans",
     "run_started", "runs_columns", "sql_for", "sqlite_path", "store_url_for", "store_usages", "summarize", "task_verdict_rows", "traces_root_for", "usage", "usages",
 ]
 
@@ -654,6 +655,44 @@ def latest_chair_meter(runs_dir: Path) -> dict | None:
     # Postgres rows are `dict_row`, so the cell is read by name, never `row[0]`; `json_cell` takes text or a decoded dict.
     doc = json_cell(row["action_json"]) if row is not None else None
     return doc if isinstance(doc, dict) else None
+
+
+RECENT_METER_ROWS = 200  # the chair and each worker publish at most once a minute: hours of rows for a few accounts
+
+
+def newest_per_account(docs: Iterable[object]) -> dict[str, dict]:
+    """Pure. `{account key: doc}` keeping the first doc seen for each key, so pass `docs` newest first. A doc with
+    no `account` is `claude:default`'s, the key every row carried before accounts existed; a doc whose `account`
+    `parse_account_key` refuses, or that is not an object, is skipped, never filed under a guessed key."""
+    newest: dict[str, dict] = {}
+    for doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        key = parse_account_key(doc.get("account", DEFAULT_ACCOUNT))
+        if isinstance(key, str):
+            newest.setdefault(key, doc)
+    return newest
+
+
+def newest_meter_per_account(runs_dir: Path, limit: int = RECENT_METER_ROWS) -> dict[str, dict]:
+    """Edge. The newest `meter` row's `action_json` for each account key among the newest `limit` meter rows
+    (`newest_per_account`); empty for no store, no row or a store error."""
+    try:
+        opened = open_store(runs_dir)
+    except (*db_error_types(), RuntimeError):  # an unreachable Postgres, or psycopg not installed
+        return {}
+    if opened is None:
+        return {}
+    conn, token = opened
+    try:
+        sql = sql_for("SELECT action_json FROM chair_actions WHERE kind = {p} ORDER BY ts DESC LIMIT {p}", token)
+        rows = conn.execute(sql, ("meter", limit)).fetchall()
+    except db_error_types():
+        return {}
+    finally:
+        conn.close()
+    # Postgres rows are `dict_row`, so the cell is read by name, never `row[0]`; `json_cell` takes text or a decoded dict.
+    return newest_per_account(json_cell(row["action_json"]) for row in rows)
 
 
 def latest_chair_status(runs_dir: Path) -> dict | None:

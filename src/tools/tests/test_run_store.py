@@ -1110,3 +1110,50 @@ def test_a_queue_row_value_json_cannot_hold_is_written_as_its_text():
 
     row = {"task_id": "t1", "extra": {"path": PurePosixPath("/home/user/x"), "on": date(2026, 11, 17)}}
     assert run_store.plain_row(row) == {"extra": {"on": "2026-11-17", "path": "/home/user/x"}, "task_id": "t1"}
+
+
+def test_newest_per_account_keeps_the_first_doc_of_each_key_and_files_an_unkeyed_one_as_the_default():
+    docs = [
+        {"account": "claude:b", "n": 1},
+        {"account": "claude:a", "n": 2},
+        {"n": 3},
+        {"account": "claude:b", "n": 4},
+        {"account": "claude:default", "n": 5},
+    ]
+    assert run_store.newest_per_account(docs) == {
+        "claude:b": {"account": "claude:b", "n": 1},
+        "claude:a": {"account": "claude:a", "n": 2},
+        "claude:default": {"n": 3},
+    }
+
+
+def test_newest_per_account_skips_a_malformed_key_and_a_non_object():
+    assert run_store.newest_per_account([{"account": "Claude B"}, [1], None, {"account": 7}]) == {}
+
+
+def _meter_row(account: str | None, ts: str, weekly: float) -> dict:
+    doc = {**METER_DOC, "seven_day": {"used_percentage": weekly, "resets_at": 1780500000}, "observed_at": ts}
+    return {"kind": "meter", "ts": ts, "action_json": json.dumps(doc if account is None else {**doc, "account": account})}
+
+
+def test_newest_meter_per_account_returns_one_row_per_account_key(tmp_path):
+    chair_actions_table(
+        tmp_path,
+        _meter_row("claude:a", "2026-09-29T00:00:00+00:00", 10.0),
+        _meter_row("claude:b", "2026-09-29T00:01:00+00:00", 20.0),
+        _meter_row("claude:a", "2026-09-29T00:02:00+00:00", 30.0),
+        {"kind": "status", "ts": "2026-09-29T00:03:00+00:00", "action_json": json.dumps({"account": "claude:c"})},
+    )
+    newest = run_store.newest_meter_per_account(tmp_path)
+    assert sorted(newest) == ["claude:a", "claude:b"]
+    assert (newest["claude:a"]["seven_day"]["used_percentage"], newest["claude:b"]["seven_day"]["used_percentage"]) == (30.0, 20.0)
+
+
+def test_newest_meter_per_account_reads_a_row_with_no_key_as_the_default_account(tmp_path):
+    chair_actions_table(tmp_path, _meter_row(None, "2026-09-29T00:00:00+00:00", 10.0))
+    assert run_store.newest_meter_per_account(tmp_path)["claude:default"]["seven_day"]["used_percentage"] == 10.0
+    assert run_store.latest_chair_meter(tmp_path)["seven_day"]["used_percentage"] == 10.0
+
+
+def test_newest_meter_per_account_is_empty_with_no_store(tmp_path):
+    assert run_store.newest_meter_per_account(tmp_path) == {}

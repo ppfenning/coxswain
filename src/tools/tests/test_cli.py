@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from test_run_store import chair_actions_table
 
 from agent_tools import cli, store_fill
 from agent_tools.chair_plan_land import plan_lands
@@ -727,11 +728,14 @@ def _local_meter(age: timedelta) -> cli.usage_meter.Meter:
     )
 
 
-def _store_fallback_fakes(monkeypatch, local, row):
-    """Real `fresh`, `parse`, `usable_percentage` and `as_window`; only the two meter sources and the estimates are faked."""
+def _store_fallback_fakes(monkeypatch, tmp_path, local, row):
+    """Real `fresh`, `parse`, `usable_percentage`, `as_window` and store reader: `row`, when given, is a `meter` row of
+    the sqlite store double in `_chair_run_deps_for`'s runs dir. Only the local meter and the estimates are faked."""
     recorded: list[str] = []
     monkeypatch.setattr(cli.usage_meter, "read", lambda *a, **k: local)
-    monkeypatch.setattr(cli.run_store, "latest_chair_meter", lambda runs_dir: row)
+    if row is not None:
+        (tmp_path / "runs").mkdir(exist_ok=True)
+        chair_actions_table(tmp_path / "runs", {"kind": "meter", "ts": row["observed_at"], "action_json": json.dumps(row)})
     monkeypatch.setattr(cli.usage_meter, "implied_ceiling", lambda kind, now: None)
     monkeypatch.setattr(cli.usage_meter, "record_implied_ceiling", lambda kind, *a, **k: recorded.append(kind))
     monkeypatch.setattr(cli.usage_window, "gather", lambda *a, **k: _tagged_window(222.0))
@@ -740,7 +744,7 @@ def _store_fallback_fakes(monkeypatch, local, row):
 
 
 def test_facts_deps_keep_a_fresh_local_meter_over_a_fresh_store_row(monkeypatch, tmp_path):
-    recorded = _store_fallback_fakes(monkeypatch, _local_meter(timedelta(minutes=1)), _store_meter_row(timedelta(minutes=1)))
+    recorded = _store_fallback_fakes(monkeypatch, tmp_path, _local_meter(timedelta(minutes=1)), _store_meter_row(timedelta(minutes=1)))
 
     deps = _chair_run_deps_for(tmp_path, {})
 
@@ -750,7 +754,7 @@ def test_facts_deps_keep_a_fresh_local_meter_over_a_fresh_store_row(monkeypatch,
 
 
 def test_facts_deps_use_a_five_minute_old_store_row_when_there_is_no_local_meter(monkeypatch, tmp_path):
-    recorded = _store_fallback_fakes(monkeypatch, None, _store_meter_row(timedelta(minutes=5)))
+    recorded = _store_fallback_fakes(monkeypatch, tmp_path, None, _store_meter_row(timedelta(minutes=5)))
 
     deps = _chair_run_deps_for(tmp_path, {})
 
@@ -760,7 +764,7 @@ def test_facts_deps_use_a_five_minute_old_store_row_when_there_is_no_local_meter
 
 
 def test_facts_deps_fall_back_to_the_estimate_when_the_store_row_is_sixteen_minutes_old(monkeypatch, tmp_path):
-    recorded = _store_fallback_fakes(monkeypatch, None, _store_meter_row(timedelta(minutes=16)))
+    recorded = _store_fallback_fakes(monkeypatch, tmp_path, None, _store_meter_row(timedelta(minutes=16)))
 
     deps = _chair_run_deps_for(tmp_path, {})
 
@@ -770,7 +774,7 @@ def test_facts_deps_fall_back_to_the_estimate_when_the_store_row_is_sixteen_minu
 
 
 def test_facts_deps_use_a_fresh_store_row_over_a_stale_local_meter(monkeypatch, tmp_path):
-    recorded = _store_fallback_fakes(monkeypatch, _local_meter(timedelta(hours=2)), _store_meter_row(timedelta(minutes=5)))
+    recorded = _store_fallback_fakes(monkeypatch, tmp_path, _local_meter(timedelta(hours=2)), _store_meter_row(timedelta(minutes=5)))
 
     deps = _chair_run_deps_for(tmp_path, {})
 
@@ -780,7 +784,7 @@ def test_facts_deps_use_a_fresh_store_row_over_a_stale_local_meter(monkeypatch, 
 
 
 def test_facts_deps_report_est_with_no_local_meter_and_no_store_row(monkeypatch, tmp_path):
-    _store_fallback_fakes(monkeypatch, None, None)
+    _store_fallback_fakes(monkeypatch, tmp_path, None, None)
 
     deps = _chair_run_deps_for(tmp_path, {})
 
@@ -789,10 +793,10 @@ def test_facts_deps_report_est_with_no_local_meter_and_no_store_row(monkeypatch,
 
 
 def test_usage_assessment_gate_reads_the_same_store_figures_as_the_status_line(monkeypatch, tmp_path):
-    recorded = _store_fallback_fakes(monkeypatch, None, _store_meter_row(timedelta(minutes=5)))
+    recorded = _store_fallback_fakes(monkeypatch, tmp_path, None, _store_meter_row(timedelta(minutes=5)))
     captured = _capture_assess(monkeypatch)
 
-    cli._usage_assessment(tmp_path, 50.0, 200.0, None)
+    cli._usage_assessment(tmp_path / "runs", 50.0, 200.0, None)
 
     assert (captured["window"].spent_usd, captured["weekly"].spent_usd) == (12.0, 13.0)
     assert recorded == []
@@ -1334,7 +1338,6 @@ def test_runs_top_once_prints_the_short_id_for_a_run_whose_slug_has_one(tmp_path
 
 def test_usage_assessment_estimates_the_weekly_figure_from_the_stores_spend(monkeypatch, tmp_path):
     monkeypatch.setattr(cli.usage_meter, "read", lambda *a, **k: None)
-    monkeypatch.setattr(cli, "_chair_meter", lambda local, now, runs_dir: (None, "est"))
     monkeypatch.setattr(cli.usage_meter, "implied_ceiling", lambda kind, now: None)
     monkeypatch.setattr(cli.usage_window, "gather", lambda *a, **k: _tagged_window(1.0))
     monkeypatch.setattr(cli.run_store, "cost_since", lambda runs_dir, since: (runs_dir, since))
