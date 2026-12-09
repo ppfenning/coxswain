@@ -2,7 +2,7 @@
 
 `cox route launch decompose` runs the real command with the scripted runner standing in for the model only. In store
 mode it writes the plan as rows through `route_plan.plan_from_result` and `queue_rows.plan_to_rows`. The initiative row
-must carry the intake's `target_branch` in `extra`, and `cox route launch epic --dry-run` on that initiative must name
+must carry the intake's `target_branch` and `epic` in `extra`, and `cox route launch epic --dry-run` on that initiative must name
 `origin/release/x` as its `--base`, not the repository's default branch. A caller that drops the field fails both.
 """
 
@@ -16,6 +16,7 @@ from smoke.test_chair_launch_queue import _decompose_ready
 psycopg = pytest.importorskip("psycopg")
 
 TARGET = "release/x"
+EPIC = "epic-a"
 INITIATIVE = "n1"
 
 
@@ -29,7 +30,9 @@ def test_an_intake_naming_a_target_branch_keeps_it_through_the_store_and_the_lau
     _decompose_ready(launchable)
     intake = sandbox.write(
         f"intake/{INITIATIVE}.md",
-        plan.work_item_text({"title": "Idea n1", "repo": "~/src/app", "target_branch": TARGET}, "Build n1."),
+        plan.work_item_text(
+            {"title": "Idea n1", "repo": "~/src/app", "target_branch": TARGET, "epic": EPIC}, "Build n1.",
+        ),
     )
     imported = sandbox.cox("route", "import")
     assert imported.returncode == 0, imported.stdout + imported.stderr
@@ -38,7 +41,9 @@ def test_an_intake_naming_a_target_branch_keeps_it_through_the_store_and_the_lau
         "route", "launch", "decompose", "--idea", str(intake), "--initiative-id", INITIATIVE, cwd=sandbox.workspace, timeout=300,
     )
     assert decomposed.returncode == 0, decomposed.stdout + decomposed.stderr
-    assert (_initiative_row(sandbox).get("extra") or {}).get("target_branch") == TARGET, decomposed.stdout
+    extra = _initiative_row(sandbox).get("extra") or {}
+    assert extra.get("target_branch") == TARGET, decomposed.stdout
+    assert extra.get("epic") == EPIC, decomposed.stdout
 
     launch = sandbox.cox(
         "route", "launch", "epic", "--initiative", f"work/{INITIATIVE}", "--repo", "~/src/app", "--dry-run",
