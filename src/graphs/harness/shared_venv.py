@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 import os
 import shlex
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath
 from typing import Any
@@ -122,17 +121,13 @@ def guard(worktree: Path, checks: Sequence[str], sync_argv: Sequence[str] = SYNC
     return [restored_row(checks, stale, synced, detail[-2000:], _stale(_finders(venv), checkout))]
 
 
-def _say(row: dict[str, object]) -> None:
-    print(f"{row['check']}: {row['output']}", file=sys.stderr)
-
-
 def run_guarded(
     run: Callable[..., Sequence[dict[str, object]]],
     worktree: Path,
     checks: Sequence[Mapping[str, object]],
     *,
     sync_argv: Sequence[str] = SYNC_ARGV,
-    record: Callable[[dict[str, object]], None] = _say,
+    record: Callable[[dict[str, object]], None],
     **kwargs: Any,
 ) -> list[dict[str, object]]:
     """Edge. `run(worktree, checks, **kwargs)` followed by `guard`; each `shared-venv:restored` row goes to `record`."""
