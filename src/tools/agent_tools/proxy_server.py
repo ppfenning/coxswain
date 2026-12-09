@@ -2,7 +2,10 @@
 
 The first path segment names the provider and is stripped before forwarding: a lane sets ANTHROPIC_BASE_URL to the
 proxy's URL plus `/claude`. The host token is checked on every request against the tokens file as it is on disk, so a
-revoke takes effect on a running server. A request body is read by its Content-Length.
+revoke takes effect on a running server. A request body is read by its Content-Length; a chunked request is refused
+with a 411 and a bad Content-Length with a 400. Only GET and POST are served, which is all the model CLIs send. Once the
+upstream's status line is sent, an upstream failure ends the stream there: the lane sees a truncated body, never a
+second response written inside it.
 """
 
 from __future__ import annotations
@@ -23,7 +26,6 @@ _HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding",
     "upgrade",
 })
-_NO_BODY_STATUSES = frozenset({204, 304})
 _CHUNK = 64 * 1024
 _UPSTREAM_TIMEOUT_S = 600
 
@@ -58,6 +60,15 @@ def bearer_of(headers: Mapping[str, str]) -> str | None:
 def frame_chunk(data: bytes) -> bytes:
     """One chunk of a chunked body: its length in hex, the bytes, each line ended by CRLF."""
     return f"{len(data):x}\r\n".encode("ascii") + data + b"\r\n"
+
+
+def request_body_length(headers: Mapping[str, str]) -> int | Refusal:
+    """The request body's byte length: 0 when absent, a 411 for a chunked body, a 400 for a bad Content-Length."""
+    lowered = {name.lower(): value for name, value in headers.items()}
+    if "chunked" in lowered.get("transfer-encoding", "").lower():
+        return Refusal(411, "chunked request bodies are not supported; send a Content-Length")
+    raw = lowered.get("content-length", "0").strip()
+    return int(raw) if raw.isascii() and raw.isdigit() else Refusal(400, f"bad Content-Length {raw!r}")
 
 
 def route_request(
@@ -110,7 +121,11 @@ class _Handler(BaseHTTPRequestHandler):
         entries = proxy_tokens.load_tokens(self.server.tokens_path) or ()
         headers = dict(self.headers.items())
         decision = route_request(self.path, headers, entries, self.server.accounts, self.server.upstream_override)
-        length = int(self.headers.get("Content-Length") or 0)
+        length = request_body_length(headers)
+        if isinstance(length, Refusal):
+            self.close_connection = True  # the body is unread, so this connection cannot carry another request
+            self._refuse(length)
+            return
         body = self.rfile.read(length) if length else None
         if isinstance(decision, Refusal):
             self._refuse(decision)
@@ -120,39 +135,44 @@ class _Handler(BaseHTTPRequestHandler):
         connect = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
         upstream = connect(target.netloc, timeout=_UPSTREAM_TIMEOUT_S)
         try:
-            upstream.request(self.command, f"{target.path}?{target.query}" if target.query else target.path, body, sent)
-            self._stream(upstream.getresponse())
-        except OSError as exc:
-            self._refuse(Refusal(502, f"upstream unreachable: {exc}"))
+            try:
+                upstream.request(self.command, f"{target.path}?{target.query}" if target.query else target.path, body, sent)
+                response = upstream.getresponse()
+            except (OSError, http.client.HTTPException) as exc:
+                self._refuse(Refusal(502, f"upstream unreachable: {exc}"))  # nothing has gone to the lane yet
+                return
+            self._stream(response)
         finally:
             upstream.close()
 
     def _stream(self, response: http.client.HTTPResponse) -> None:
-        """Send the upstream's status and headers, then its body chunk by chunk as each arrives, unchanged."""
+        """Send the upstream's status and headers, then its body chunk by chunk as each arrives, unchanged.
+
+        Past the status line only body bytes may be written. An upstream failure ends the stream and a client failure
+        ends the connection; either way the connection closes, so the lane sees a truncated body.
+        """
         sized = response.getheader("Content-Length") is not None
-        has_body = self.command != "HEAD" and response.status not in _NO_BODY_STATUSES
-        self.send_response(response.status, response.reason)
-        for name, value in response.getheaders():
-            if name.lower() not in _HOP_BY_HOP:
-                self.send_header(name, value)
-        if has_body and not sized:
-            self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
-        if not has_body:
-            return
         try:
-            while chunk := response.read1(_CHUNK):
+            self.send_response(response.status, response.reason)
+            for name, value in response.getheaders():
+                if name.lower() not in _HOP_BY_HOP:
+                    self.send_header(name, value)
+            if not sized:
+                self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            while True:
+                try:
+                    chunk = response.read1(_CHUNK)
+                except (OSError, http.client.HTTPException):
+                    self.close_connection = True
+                    return
+                if not chunk:
+                    break
                 self.wfile.write(chunk if sized else frame_chunk(chunk))
                 self.wfile.flush()
             if not sized:
                 self.wfile.write(b"0\r\n\r\n")
-        except (BrokenPipeError, ConnectionResetError):
+        except OSError:
             self.close_connection = True
 
-    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _handle
-
-
-def make_server(
-    accounts: tuple[Account, ...], tokens_path: Path, upstream_override: str | None, host: str, port: int,
-) -> ProxyServer:
-    return ProxyServer((host, port), accounts, tokens_path, upstream_override)
+    do_GET = do_POST = _handle

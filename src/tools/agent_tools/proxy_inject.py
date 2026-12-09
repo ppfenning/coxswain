@@ -4,8 +4,12 @@ A later provider adds a key to INJECTORS and nothing else.
 
 Claude Code reads the base URL from ANTHROPIC_BASE_URL and sends ANTHROPIC_AUTH_TOKEN as `Authorization: Bearer`; an
 API key goes out as `x-api-key`. A lane points ANTHROPIC_BASE_URL at the proxy plus `/claude` and sets
-ANTHROPIC_AUTH_TOKEN to its host token. This was NOT checked against an installed Claude Code version when this was
-written: `claude --version` could not be run in the build sandbox. Check it before relying on it.
+ANTHROPIC_AUTH_TOKEN to its host token. This was NOT checked against an installed Claude Code version: `claude
+--version` was refused in the build sandbox on 2026-12-09, so no binary was measured.
+
+A subscription OAuth bearer sent to api.anthropic.com is refused without `anthropic-beta: oauth-2025-04-20`, which
+Claude Code's own login path adds and a lane that only sets ANTHROPIC_AUTH_TOKEN does not send. That comes from a
+reviewer's recollection and is unverified against the real upstream, so the oauth account adds the header itself.
 """
 
 from __future__ import annotations
@@ -21,15 +25,25 @@ CLAUDE_UPSTREAM = "https://api.anthropic.com"
 # login, and Host, which names the proxy.
 _DROPPED = frozenset({"authorization", "x-api-key", "host"})
 
+OAUTH_BETA = "oauth-2025-04-20"
+
 Injector = Callable[[Account, Mapping[str, str]], tuple[str, dict[str, str]]]
+
+
+def _with_oauth_beta(headers: Mapping[str, str]) -> dict[str, str]:
+    """`headers` with OAUTH_BETA added to any `anthropic-beta` value, whatever its case, and listed once."""
+    existing = [v for name, v in headers.items() if name.lower() == "anthropic-beta"]
+    tokens = [t.strip() for value in existing for t in value.split(",") if t.strip()]
+    merged = ",".join([*tokens, OAUTH_BETA] if OAUTH_BETA not in tokens else tokens)
+    rest = {name: value for name, value in headers.items() if name.lower() != "anthropic-beta"}
+    return {**rest, "anthropic-beta": merged}
 
 
 def _claude(account: Account, headers: Mapping[str, str]) -> tuple[str, dict[str, str]]:
     kept = {name: value for name, value in headers.items() if name.lower() not in _DROPPED}
-    credential = (
-        {"x-api-key": account.secret} if account.kind == "api_key" else {"Authorization": f"Bearer {account.secret}"}
-    )
-    return CLAUDE_UPSTREAM, {**kept, **credential}
+    if account.kind == "api_key":
+        return CLAUDE_UPSTREAM, {**kept, "x-api-key": account.secret}
+    return CLAUDE_UPSTREAM, {**_with_oauth_beta(kept), "Authorization": f"Bearer {account.secret}"}
 
 
 INJECTORS: Mapping[str, Injector] = MappingProxyType({"claude": _claude})

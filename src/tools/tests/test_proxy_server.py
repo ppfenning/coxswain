@@ -1,5 +1,13 @@
 from agent_tools.proxy_accounts import Account
-from agent_tools.proxy_server import Forward, Refusal, bearer_of, frame_chunk, route_request, split_provider
+from agent_tools.proxy_server import (
+    Forward,
+    Refusal,
+    bearer_of,
+    frame_chunk,
+    request_body_length,
+    route_request,
+    split_provider,
+)
 from agent_tools.proxy_tokens import issue
 
 ACCOUNTS = (Account(id="claude-a", provider="claude", kind="api_key", secret="sk-fake-key-a"),)
@@ -42,6 +50,22 @@ def test_an_unknown_revoked_or_absent_token_is_a_401():
 def test_a_provider_with_no_account_is_a_404():
     decision = route_request("/gemini/v1/x", GOOD, ENTRIES, ACCOUNTS, None)
     assert isinstance(decision, Refusal) and decision.status == 404
+
+
+def test_a_body_length_is_its_content_length_and_zero_when_absent():
+    assert request_body_length({"content-LENGTH": "34"}) == 34
+    assert request_body_length({}) == 0
+
+
+def test_a_chunked_request_is_a_411_whatever_the_case():
+    decision = request_body_length({"Transfer-Encoding": "Chunked"})
+    assert isinstance(decision, Refusal) and decision.status == 411
+
+
+def test_a_non_numeric_or_negative_content_length_is_a_400():
+    for raw in ("abc", "-1", ""):
+        decision = request_body_length({"Content-Length": raw})
+        assert isinstance(decision, Refusal) and decision.status == 400, raw
 
 
 def test_a_chunk_is_framed_with_its_hex_length():

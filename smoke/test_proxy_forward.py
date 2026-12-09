@@ -11,6 +11,7 @@ import http.client
 import json
 import os
 import select
+import socket
 import subprocess
 import threading
 from contextlib import contextmanager
@@ -19,6 +20,7 @@ from pathlib import Path
 
 CHUNKS = [b"event: message_start\ndata: {}\n\n", b"event: content\ndata: {\"text\": \"hi\"}\n\n", b"event: stop\ndata: {}\n\n"]
 SECRET = "sk-fake-account-key-a"
+OAUTH_SECRET = "fake-oauth-token-b"
 READY_TIMEOUT_S = 60
 BODY = b'{"model": "fake", "stream": true}'
 
@@ -41,6 +43,11 @@ class FakeUpstream:
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
+                if self.path == "/v1/truncate":  # the first chunk, then the connection drops with the body unfinished
+                    self.wfile.write(f"{len(CHUNKS[0]):x}\r\n".encode() + CHUNKS[0] + b"\r\n")
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 for number, chunk in enumerate(CHUNKS):
                     if number == 1:
                         owner.release.wait(timeout=20)
@@ -81,12 +88,13 @@ def _cox(install, env: dict[str, str], *args: str) -> subprocess.CompletedProces
     return subprocess.run([str(install.cox), *args], env=env, capture_output=True, text=True, timeout=60, check=False)
 
 
-def _accounts_file(tmp_path: Path, mode: int) -> Path:
+def _accounts_file(tmp_path: Path, mode: int, *, oauth_first: bool = False) -> Path:
     path = tmp_path / "accounts.json"
-    path.write_text(json.dumps({"accounts": [
+    accounts = [
         {"id": "claude-a", "provider": "claude", "kind": "api_key", "api_key": SECRET},
-        {"id": "claude-b", "provider": "claude", "kind": "oauth", "access_token": "fake-oauth-token-b"},
-    ]}), encoding="utf-8")
+        {"id": "claude-b", "provider": "claude", "kind": "oauth", "access_token": OAUTH_SECRET},
+    ]
+    path.write_text(json.dumps({"accounts": accounts[::-1] if oauth_first else accounts}), encoding="utf-8")
     os.chmod(path, mode)
     return path
 
@@ -142,6 +150,52 @@ def test_a_enrolled_host_reaches_the_upstream_with_the_account_credential_and_a_
         assert denied.status == 401
         denied.read()
         assert len(upstream.requests) == 1
+
+
+def _raw(port: int, request: bytes) -> bytes:
+    """Everything the proxy sends back for `request`, read until it closes the connection."""
+    received = b""
+    with socket.create_connection(("127.0.0.1", port), timeout=30) as conn:
+        conn.sendall(request)
+        while part := conn.recv(65536):
+            received += part
+    return received
+
+
+def _enroll(install, env: dict[str, str], tokens: Path) -> str:
+    enrolled = _cox(install, env, "proxy", "enroll", "host-a", "--tokens", str(tokens))
+    assert enrolled.returncode == 0, enrolled.stderr
+    return enrolled.stdout.strip()
+
+
+def test_an_upstream_that_drops_mid_body_truncates_the_stream_and_a_chunked_request_is_a_411(install, tmp_path):
+    env, tokens = _env(install, tmp_path / "home"), tmp_path / "tokens.json"
+    (tmp_path / "home").mkdir()
+    token = _enroll(install, env, tokens)
+    head = f"POST /claude/v1/truncate HTTP/1.1\r\nHost: proxy\r\nAuthorization: Bearer {token}\r\n".encode()
+    with _fake_upstream() as upstream, _serving(install, env, _accounts_file(tmp_path, 0o600), tokens, upstream.url) as port:
+        cut = _raw(port, head + b"Content-Length: 2\r\n\r\n{}")
+        assert cut.startswith(b"HTTP/1.1 200"), cut
+        assert CHUNKS[0] in cut and b"502" not in cut and b"upstream" not in cut, cut
+        assert not cut.endswith(b"0\r\n\r\n"), cut  # a clean end would have the zero-length chunk
+        refused = _raw(port, head + b"Transfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n")
+        assert refused.startswith(b"HTTP/1.1 411"), refused
+        assert len(upstream.requests) == 1
+
+
+def test_an_oauth_account_reaches_the_upstream_as_a_bearer_with_the_oauth_beta(install, tmp_path):
+    env, tokens = _env(install, tmp_path / "home"), tmp_path / "tokens.json"
+    (tmp_path / "home").mkdir()
+    token = _enroll(install, env, tokens)
+    accounts = _accounts_file(tmp_path, 0o600, oauth_first=True)
+    with _fake_upstream() as upstream, _serving(install, env, accounts, tokens, upstream.url) as port:
+        upstream.release.set()
+        response = _post(port, token)
+        assert response.status == 200
+        assert response.read() == b"".join(CHUNKS)
+        seen = upstream.requests[0]["headers"]
+        assert seen["authorization"] == f"Bearer {OAUTH_SECRET}" and seen["anthropic-beta"] == "oauth-2025-04-20"
+        assert "x-api-key" not in seen
 
 
 def test_serve_refuses_an_accounts_file_open_to_group_or_other(install, tmp_path):
