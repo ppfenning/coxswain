@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling, ruling_lines
-from harness import initiative_review
+from harness import initiative_review, phase_lane
 from harness.rulings import is_revision_phase, operator_rulings, review_rulings, ruling_block
 
 ROUNDS = [
@@ -58,3 +58,16 @@ def test_the_initiative_review_gets_the_operator_rulings_and_no_round_lines() ->
     block = review_rulings("", True, ROUNDS, [{"body": NOTES}])
     assert "Operator ruling: keep the shim removed." in block and "ordered:" not in block
     assert review_rulings("", True, ROUNDS, [{"body": "no note"}]) == ""
+
+
+def test_only_a_revision_phase_gets_the_initiative_s_tasks_for_its_rulings():
+    items = [
+        {"id": "t1", "phase": "p1", "state": "approved", "body": "x"},
+        {"id": "t2", "phase": "p2", "state": "ready", "body": "y"},
+        {"id": "t3", "phase": "p2", "state": "dropped", "body": "z"},
+        {"id": "r1", "phase": "revise-3", "state": "ready", "body": "w"},
+    ]
+    assert sorted(phase_lane.initiative_items_for("revise-3", items)) == ["r1", "t1", "t2"]
+    assert sorted(phase_lane.initiative_items_for("fix-2", items)) == ["r1", "t1", "t2"]
+    assert phase_lane.initiative_items_for("p2", items) == {}
+    assert phase_lane.initiative_items_for("integrate", items) == {}

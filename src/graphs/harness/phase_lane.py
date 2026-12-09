@@ -277,6 +277,12 @@ def rulings_for(conn: Connection, claim: LaneClaim, items: Mapping[str, Mapping[
     return review_rulings(claim.phase, whole, rounds, items.values())
 
 
+def initiative_items_for(phase: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
+    """Pure. The initiative's tasks by id for a revision phase (`revise-N`, `fix-N`), whose review reads the operator's
+    rulings from tasks in other phases; every other phase gets {} and reviews its own tasks."""
+    return {str(t["id"]): t for t in initiative_tasks(items)} if is_revision_phase(phase) else {}
+
+
 def initiative_tasks(items: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """Pure. Every task of the initiative that has a phase and is not dropped, by id: the initiative review's tasks, and
     the notes a revision phase's review reads the operator's rulings from (the task being reworked is in another phase)."""
@@ -1519,7 +1525,7 @@ def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequ
     budget = row.get("budget_usd")
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, base_sha, {str(t["id"]): t for t in tasks}, log,
                 open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
-                initiative_items={str(t["id"]): t for t in initiative_tasks(items)})
+                initiative_items=initiative_items_for(claim.phase, items))
     try:
         _origin_progress(lane, tip)
         order = [str(t["id"]) for t in tasks]
