@@ -1,4 +1,5 @@
 import copy
+import json
 import os
 import signal
 import threading
@@ -30,6 +31,7 @@ from agent_tools.chair_run import (
     tick_timed,
 )
 from agent_tools.ci_gate import CiGate
+from agent_tools.cli_chair import _meter_accounts
 from agent_tools.forge_status import StatusReader
 from agent_tools.notify_core import NotifyConfig
 from agent_tools.notify_dispatch import dispatch
@@ -580,7 +582,7 @@ def _meter_actions(rig):
 
 def test_a_fresh_meter_reading_is_recorded_once_with_the_docs_fields():
     rig, doc = Rig(), _meter_doc(5)
-    tick(replace(rig.deps(), meter_doc=lambda account: doc), False, NOW)
+    tick(replace(rig.deps(), meter_doc=lambda: doc), False, NOW)
     (action,) = _meter_actions(rig)
     assert action["status"] == "recorded"
     assert (action["five_hour"], action["seven_day"], action["observed_at"]) == (
@@ -590,31 +592,24 @@ def test_a_fresh_meter_reading_is_recorded_once_with_the_docs_fields():
 
 def test_the_chairs_meter_action_carries_the_default_account_key():
     rig = Rig()
-    tick(replace(rig.deps(), meter_doc=lambda account: _meter_doc(5)), False, NOW)
+    tick(replace(rig.deps(), meter_doc=lambda: _meter_doc(5)), False, NOW)
     (action,) = _meter_actions(rig)
     assert action["account"] == "claude:default"
 
 
-def test_each_configured_account_records_its_own_meter_action():
-    rig = Rig()
-    docs = {"claude:a": _meter_doc(5), "claude:b": {**_meter_doc(5), "seven_day": {"used_percentage": 88.0, "resets_at": 1}}}
-    deps = replace(rig.deps(), meter_doc=docs.get, meter_accounts=lambda: ("claude:a", "claude:b"))
-    tick(deps, False, NOW)
-    actions = _meter_actions(rig)
-    assert [a["account"] for a in actions] == ["claude:a", "claude:b"]
-    assert actions[1]["seven_day"] == docs["claude:b"]["seven_day"] != actions[0]["seven_day"]
-
-
-def test_an_account_with_no_fresh_reading_does_not_stop_the_next_account():
-    rig = Rig()
-    docs = {"claude:a": _meter_doc(16), "claude:b": _meter_doc(5)}
-    tick(replace(rig.deps(), meter_doc=docs.get, meter_accounts=lambda: ("claude:a", "claude:b")), False, NOW)
-    assert [a["account"] for a in _meter_actions(rig)] == ["claude:b"]
+def test_a_local_claude_work_account_publishes_its_fresh_status_line_file_keyed_claude_work(tmp_path):
+    rig, path = Rig(), tmp_path / "rate-limits.json"
+    path.write_text(json.dumps(_meter_doc(5)))
+    accounts = _meter_accounts((), "host-a", "claude:work")
+    tick(replace(rig.deps(), meter_doc=lambda: json.loads(path.read_text()), meter_accounts=lambda: accounts), False, NOW)
+    (action,) = _meter_actions(rig)
+    assert action["account"] == "claude:work"
+    assert action["seven_day"] == _meter_doc(5)["seven_day"]
 
 
 def test_a_fresh_reading_with_a_null_five_hour_records_a_meter_action_with_none():
     rig, doc = Rig(), {**_meter_doc(5), "five_hour": None}
-    tick(replace(rig.deps(), meter_doc=lambda account: doc), False, NOW)
+    tick(replace(rig.deps(), meter_doc=lambda: doc), False, NOW)
     (action,) = _meter_actions(rig)
     assert action["five_hour"] is None
     assert action["seven_day"] == doc["seven_day"]
@@ -622,7 +617,7 @@ def test_a_fresh_reading_with_a_null_five_hour_records_a_meter_action_with_none(
 
 def test_a_fresh_reading_with_no_five_hour_key_records_a_meter_action_with_none():
     rig, doc = Rig(), {k: v for k, v in _meter_doc(5).items() if k != "five_hour"}
-    tick(replace(rig.deps(), meter_doc=lambda account: doc), False, NOW)
+    tick(replace(rig.deps(), meter_doc=lambda: doc), False, NOW)
     (action,) = _meter_actions(rig)
     assert action["five_hour"] is None
     assert action["seven_day"] == doc["seven_day"]
@@ -630,14 +625,14 @@ def test_a_fresh_reading_with_no_five_hour_key_records_a_meter_action_with_none(
 
 def test_a_stale_reading_with_a_null_five_hour_records_nothing():
     rig, doc = Rig(), {**_meter_doc(16), "five_hour": None}
-    tick(replace(rig.deps(), meter_doc=lambda account: doc), False, NOW)
+    tick(replace(rig.deps(), meter_doc=lambda: doc), False, NOW)
     assert _meter_actions(rig) == []
 
 
 @pytest.mark.parametrize("reading", [None, _meter_doc(16)], ids=["missing", "16-minutes-old"])
 def test_a_missing_or_stale_meter_reading_records_no_meter_action(reading):
     rig = Rig()
-    tick(replace(rig.deps(), meter_doc=lambda account: reading), False, NOW)
+    tick(replace(rig.deps(), meter_doc=lambda: reading), False, NOW)
     assert _meter_actions(rig) == []
 
 
@@ -661,7 +656,7 @@ def test_the_written_status_line_carries_the_stale_profile_note():
 
 def test_a_dry_run_records_no_meter_action_even_when_fresh():
     rig = Rig()
-    tick(replace(rig.deps(), meter_doc=lambda account: _meter_doc(5)), True, NOW)
+    tick(replace(rig.deps(), meter_doc=lambda: _meter_doc(5)), True, NOW)
     assert _meter_actions(rig) == []
 
 
@@ -671,7 +666,7 @@ def test_a_gather_that_raises_still_publishes_the_meter_once():
     def boom(_deps, _now):
         raise RuntimeError("gather down")
 
-    deps = replace(rig.deps(), gather=boom, meter_doc=lambda account: _meter_doc(5))
+    deps = replace(rig.deps(), gather=boom, meter_doc=lambda: _meter_doc(5))
     with pytest.raises(RuntimeError):
         tick(deps, False, NOW)
     assert len(_meter_actions(rig)) == 1
@@ -979,7 +974,7 @@ def test_a_dry_run_records_no_status_row():
 def test_a_failing_meter_read_or_record_cannot_break_the_tick():
     rig = Rig()
 
-    def read_fails(account):
+    def read_fails():
         raise OSError("gone")
 
     tick(replace(rig.deps(), meter_doc=read_fails), False, NOW)

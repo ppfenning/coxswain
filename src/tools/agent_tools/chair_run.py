@@ -114,10 +114,9 @@ Perform = Callable[[list[Action], chair_exec.Deps, Callable[[], int], bool], lis
 PlanHeld = Callable[[Facts, datetime, CiGate], TickPlan]
 
 
-def _read_meter_doc(account: str) -> dict[str, object] | None:
-    """The raw JSON of `account`'s meter file, so a fresh reading forwards unchanged; None when `usage_meter.read` finds none."""
-    path = usage_meter.meter_path(account)
-    if path is None or usage_meter.read(path) is None:
+def _read_meter_doc(path: Path = usage_meter.DEFAULT_PATH) -> dict[str, object] | None:
+    """The raw JSON of this host's status-line file, so a fresh reading forwards unchanged; None when `usage_meter.read` finds none."""
+    if usage_meter.read(path) is None:
         return None
     try:
         doc: object = json.loads(path.read_text())
@@ -127,7 +126,7 @@ def _read_meter_doc(account: str) -> dict[str, object] | None:
 
 
 def _default_meter_accounts() -> tuple[str, ...]:
-    """The accounts a chair with no host table publishes: the default account alone."""
+    """The account a chair with no profile account publishes under: the default account alone."""
     return (DEFAULT_ACCOUNT,)
 
 
@@ -286,8 +285,8 @@ class RunDeps:
     gather: Gather = gather_facts
     plan: PlanTick = plan_tick
     perform: Perform = chair_exec.perform
-    meter_doc: Callable[[str], dict[str, object] | None] = _read_meter_doc
-    meter_accounts: Callable[[], tuple[str, ...]] = _default_meter_accounts  # the account keys this host publishes a figure for
+    meter_doc: Callable[[], dict[str, object] | None] = _read_meter_doc  # this host's own status-line reading
+    meter_accounts: Callable[[], tuple[str, ...]] = _default_meter_accounts  # the local host's account, the reading's key
     stop_lands: Callable[[], object] = no_lands_to_stop
     install_sigterm: Callable[[], Callable[[], object]] = sigterm_as_interrupt
     runs_dir: Path | None = None  # None writes no tick status to the lease
@@ -488,15 +487,17 @@ def as_holder(facts: Facts, force: bool = False) -> Facts:
 
 
 def publish_meter(deps: RunDeps, dry_run: bool, now: datetime) -> None:
-    """Record each configured account's meter reading as a `meter` action when it is fresh; nothing raised here leaves the tick."""
+    """Record this host's own status-line reading, when fresh, as a `meter` action keyed with the local host's account.
+    Another account's figure is published by its own host; nothing raised here leaves the tick."""
     if dry_run:
         return
-    for account in deps.meter_accounts():
-        with contextlib.suppress(Exception):
-            doc = deps.meter_doc(account)
-            meter = None if doc is None else usage_meter.parse(doc)
-            if doc is not None and meter is not None and usage_meter.fresh(meter, now):
-                deps.exec_deps.record(meter_action(doc, account))
+    with contextlib.suppress(Exception):
+        doc = deps.meter_doc()
+        meter = None if doc is None else usage_meter.parse(doc)
+        if doc is None or meter is None or not usage_meter.fresh(meter, now):
+            return
+        for account in deps.meter_accounts():
+            deps.exec_deps.record(meter_action(doc, account))
 
 
 def meter_action(doc: Mapping[str, object], account: str) -> dict[str, object]:

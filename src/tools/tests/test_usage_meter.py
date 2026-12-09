@@ -1,8 +1,5 @@
 import json
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-
-import pytest
 
 from agent_tools import pacing, run_store, usage_meter
 
@@ -514,30 +511,3 @@ def test_implied_ceiling_and_record_still_work_beside_last_meter(tmp_path, monke
     doc = json.loads(path.read_text())
     assert doc["five_hour"]["ceiling_usd"] == 30.0
     assert "last_meter" in doc
-
-
-@pytest.mark.parametrize(
-    ("account", "name"),
-    [
-        ("claude:default", "rate-limits.json"),
-        ("claude:work", "rate-limits.claude.work.json"),
-        ("gemini:work", "rate-limits.gemini.work.json"),
-    ],
-)
-def test_each_account_has_its_own_meter_file_and_the_default_keeps_the_old_one(account, name):
-    assert usage_meter.meter_path(account, Path("state")) == Path("state") / name
-
-
-def test_a_malformed_account_has_no_meter_file():
-    assert usage_meter.meter_path("Claude Work", Path("state")) is None
-
-
-def test_read_takes_the_reading_from_an_accounts_own_file(tmp_path):
-    path = usage_meter.meter_path("claude:work", tmp_path)
-    assert path is not None
-    path.write_text(json.dumps(_VALID_DOC))
-    assert usage_meter.read(path) == usage_meter.parse(_VALID_DOC)
-
-
-def test_read_with_a_malformed_account_reads_nothing():
-    assert usage_meter.read(account="no colon") is None

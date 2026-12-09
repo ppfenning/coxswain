@@ -150,17 +150,20 @@ def _profile_month(runs_dir, profile: dict, now: datetime.datetime, min_elapsed_
 def _usage_assessment(
     runs_dir, window_ceiling_usd: float | None = None, weekly_ceiling_usd: float | None = None,
     weekly_reset: str | None = None, monthly_budget_usd: float | None = None, budget_timezone: str | None = None,
-    account: str = DEFAULT_ACCOUNT,
+    account: str = DEFAULT_ACCOUNT, local_account: str = DEFAULT_ACCOUNT,
 ) -> pacing.Assessment:
     """Computed once via the gatherer and shared by every surface that
     narrates it: `usage assess`, `route context`'s docket line, and `route
     launch`'s gate all call this so the same window yields the same reason.
-    The meter read is `account`'s. The learned ceilings belong to the default
-    account's plan, so only its reading reconciles or calibrates them.
+    The meter read is `account`'s: this host's status-line file when `account`
+    is `local_account`, the host's own, else only the store row its own host
+    published. The learned ceilings belong to the default account's plan, so
+    only its reading reconciles or calibrates them.
     """
     now = datetime.datetime.now(datetime.UTC)
     reset = usage_window.parse_weekly_reset(weekly_reset)
-    meter, source = _chair_meter(usage_meter.read(account=account), now, runs_dir, account)
+    local = usage_meter.read() if account == local_account else None
+    meter, source = _chair_meter(local, now, runs_dir, account)
     learns = account == DEFAULT_ACCOUNT
     if learns:
         _reconcile_ceilings(meter, source, runs_dir)
@@ -241,9 +244,14 @@ def _usage_assess(a: argparse.Namespace) -> int:
         profile = route.parse_profile(text) if text is not None else {}
     except route.ProfileError:
         profile = {}
+    own = profile.get("account")
+    local_account = DEFAULT_ACCOUNT if own is None else parse_account_key(own)
+    if not isinstance(local_account, str):
+        print(f"usage assess: profile {local_account.reason}", file=sys.stderr)
+        return 2
     result = _usage_assessment(
         a.runs_dir, profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-        profile.get("monthly_budget_usd"), profile.get("budget_timezone"), account,
+        profile.get("monthly_budget_usd"), profile.get("budget_timezone"), account, local_account,
     )
     if a.json:
         d = dataclasses.asdict(result)

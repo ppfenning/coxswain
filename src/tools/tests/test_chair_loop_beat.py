@@ -99,7 +99,7 @@ def _loop_deps(runs_dir, session: str, pid: int, during_tick) -> RunDeps:
         sleep=lambda _seconds: None,
         now=lambda: datetime(2026, 10, 6, tzinfo=UTC),
         gather=gather,
-        meter_doc=lambda account: None,
+        meter_doc=lambda: None,
         install_sigterm=lambda: (lambda: None),
         lease_beat=lambda: chair.renew_lease(runs_dir, session, pid, HOST),
         lease_beat_interval=INTERVAL,

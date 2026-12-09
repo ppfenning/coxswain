@@ -560,7 +560,7 @@ def _tick_status_deps(tmp_path, writer, recorded: list, echoed: list, now: datet
         gather=lambda facts_deps, at: {},  # type: ignore[arg-type,return-value]
         plan=lambda facts, at: [],
         perform=lambda actions, exec_deps, current_epoch, dry_run: [],
-        meter_doc=lambda account: None,
+        meter_doc=lambda: None,
         runs_dir=tmp_path,
         read_action=lambda runs_dir: None,
         write_tick_status=writer,

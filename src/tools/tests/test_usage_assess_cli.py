@@ -424,3 +424,11 @@ def test_usage_assess_refuses_a_malformed_account(capsys, tmp_path):
     code = cli.main(["usage", "assess", "--runs-dir", str(tmp_path), "--account", "Claude B"])
     assert code == 2
     assert "must be provider:label" in capsys.readouterr().err
+
+
+def test_usage_assess_refuses_a_malformed_profile_account(capsys, tmp_path):
+    profile_path = tmp_path / "profile.yaml"
+    profile_path.write_text("workspace_dir: ws\naccount: Claude Work\n", encoding="utf-8")
+    code = cli.main(["usage", "assess", "--runs-dir", str(tmp_path), "--profile", str(profile_path), "--account", "claude:b"])
+    assert code == 2
+    assert "must be provider:label" in capsys.readouterr().err

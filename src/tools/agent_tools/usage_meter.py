@@ -1,6 +1,7 @@
 """Reads the claude-code status-line rate-limit JSON into a `Meter` and turns an entry into a `pacing.Window`.
 A `Meter.five_hour` of None means this plan has no five-hour limit, not a missing reading.
-Each account has its own file (`meter_path`)."""
+The file is this host's own reading, whatever account the host spends; another account's figure is the store row
+its own host's chair or worker publishes."""
 
 from __future__ import annotations
 
@@ -11,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 from agent_tools import pacing, run_store
-from agent_tools.pacing_accounts import DEFAULT_ACCOUNT, parse_account_key
 
 __all__ = [
     "DEFAULT_PATH",
@@ -24,7 +24,6 @@ __all__ = [
     "fresh",
     "implied_ceiling",
     "kinds_to_drop",
-    "meter_path",
     "parse",
     "prefer",
     "read",
@@ -120,25 +119,10 @@ def unlimited_window(now: datetime) -> pacing.Window:
     )
 
 
-def meter_path(account: str, state_dir: Path = STATE_DIR) -> Path | None:
-    """Pure. The status-line file for `account`: `claude:default` keeps `rate-limits.json`, any other key reads
-    `rate-limits.<provider>.<label>.json` beside it, so two providers with the same label never share a file.
-    None for a key `parse_account_key` refuses."""
-    if account == DEFAULT_ACCOUNT:
-        return state_dir / DEFAULT_PATH.name
-    if not isinstance(parse_account_key(account), str):
-        return None
-    provider, label = account.split(":")
-    return state_dir / f"rate-limits.{provider}.{label}.json"
-
-
-def read(path: Path | None = None, account: str = DEFAULT_ACCOUNT) -> Meter | None:
-    """The reading at `path`, else at `account`'s own file; None when it is absent, unreadable or malformed."""
-    target = path if path is not None else meter_path(account)
-    if target is None:
-        return None
+def read(path: Path = DEFAULT_PATH) -> Meter | None:
+    """The reading at `path`; None when it is absent, unreadable or malformed."""
     try:
-        doc = json.loads(target.read_text())
+        doc = json.loads(path.read_text())
     except (OSError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
         return None
     return parse(doc) if isinstance(doc, dict) else None

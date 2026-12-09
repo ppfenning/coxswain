@@ -62,7 +62,7 @@ class Rig:
             now=_now, gather=lambda _d, _n: {}, plan=lambda facts, now: [],
             notify=lambda *a: None, notify_config=NotifyConfig(""), workspace=self.tmp_path, runs_dir=self.tmp_path,
             pull_workspace=self._pull, lane_checkout_actions=lambda: list(self.lanes), export_rows=self._export,
-            chat=chat, meter_doc=lambda account: None,
+            chat=chat, meter_doc=lambda: None,
         )
 
     def chores(self, deps: RunDeps) -> chair_queue.Chores:

@@ -687,12 +687,11 @@ def _takes_cache(read: Callable[..., list[dict]], cache: object) -> Callable[...
 def _meter_accounts(
     parsed_hosts: object, local: str, local_account: str | None,
 ) -> tuple[str, ...]:
-    """Pure. The account keys the chair publishes a figure for: the local host's first, then each other host's, once each.
-    A malformed local account is refused at the host edge, so only the default stays."""
+    """Pure. The account the chair publishes this host's status-line reading under: the local host's own, alone.
+    A remote host's account is published by that host. A malformed local account is refused at the host edge."""
     hosts = () if isinstance(parsed_hosts, lane_hosts.LaneHostError) else parsed_hosts
-    names = [local, *(h.name for h in hosts)]
-    keys = pacing_accounts.accounts_by_host(names, hosts, local, local_account).values()
-    return tuple(dict.fromkeys(k for k in keys if k is not None))
+    account = pacing_accounts.host_account(local, hosts, local, local_account)
+    return () if account is None else (account,)
 
 
 def _chair_run_deps(
