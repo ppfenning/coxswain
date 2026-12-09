@@ -156,8 +156,6 @@ class Counted:
 def test_the_count_and_the_tail_come_from_one_statement_so_one_snapshot():
     """Two statements could see two stores: a row committed between them is counted but not read, and so hides a late
     older row the tail missed. One statement reads one snapshot, so the count is always of the rows it returned beside."""
-    from agent_tools.chair_read_stale import count_and_tail_on
-
     rows = BASE + [row("2026-09-01T00:00:00Z", "status"), OLD_UNKEPT_NEED, row("2026-11-18T11:30:00Z", target="i3")]
     conn = Counted(_sqlite_store(rows))
     cutoff = actions_cutoff(NOW, 7)
@@ -169,8 +167,6 @@ def test_the_count_and_the_tail_come_from_one_statement_so_one_snapshot():
 
 
 def test_an_empty_tail_still_carries_the_count():
-    from agent_tools.chair_read_stale import count_and_tail_on
-
     conn = Counted(_sqlite_store(BASE))
     assert count_and_tail_on(conn, "?", actions_cutoff(NOW, 7), "2026-11-19T00:00:00") == (3, [])
     assert count_and_tail_on(Counted(_sqlite_store([])), "?", actions_cutoff(NOW, 7), "") == (0, [])
