@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import difflib
+import json
+import subprocess
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Literal, NamedTuple, cast
@@ -21,6 +24,7 @@ from harness.epic_context import Ctx, git_in
 from harness.epic_execute import execute_cleared
 from harness.epic_records import (
     Execution,
+    default_branch_paths,
     epic_log,
     fence_reason,
     frontmatter_key_lines,
@@ -35,7 +39,15 @@ from harness.epic_types import EpicItem, Quarantine, as_list, as_mapping
 from harness.gate import apply_arm_for
 from harness.phase_remote import Kind, fetch_branch
 from harness.resume import write_atomic
-from harness.stale_base import missing_paths, ticket_paths
+from harness.stale_base import (
+    CommandTable,
+    absent_from_table,
+    missing_paths,
+    parse_command_table,
+    split_by_default,
+    ticket_paths,
+    used_commands,
+)
 
 
 def _frontmatter_block(body: str) -> str | None:
@@ -240,15 +252,20 @@ def _move_task(ctx: Ctx, item: EpicItem, state: str) -> str | None:
 def hold_task(ctx: Ctx, item: EpicItem, reason: str) -> tuple[str, str | None]:
     """Hold a task for a person: `(the mark's text, None)` when held, else `(text, why not)`.
 
-    Under work_state store the row's hold reason is written FIRST, so a blocked row never lacks its mark; then state
-    blocked and the file's line. Under files only the state line is written."""
+    The move runs first, so a hold the store refuses leaves the row as the concurrent change set it. Under work_state
+    store the hold reason is written after the move; a write that fails is returned as the second element for the
+    caller to report, since the task is then blocked without a hold reason and does not read as held. Under files only
+    the state line is written."""
     text = workstore.hold_text(reason)
     text = text if len(text) <= _HOLD_REASON_MAX else text[: _HOLD_REASON_MAX - 1] + "…"
+    why = _move_task(ctx, item, "blocked")
+    if why is not None:
+        return text, why
     if store_authoritative(ctx):
-        why = _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), workstore.HOLD_REASON: text}})
-        if why is not None:
-            return text, why
-    return text, _move_task(ctx, item, "blocked")
+        failed = _update_row(ctx, str(item["id"]), lambda row: {"extra": {**row_extra(row), workstore.HOLD_REASON: text}})
+        if failed is not None:
+            return text, failed
+    return text, None
 
 
 def _rewrite_file_body(path: Path, body: str) -> None:
@@ -657,13 +674,88 @@ def quarantine_missing_merges(
     )
 
 
-def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> tuple[str, ...]:
-    """Ticket files absent from the level worktree's head; empty when its tracked paths cannot be read."""
-    ok, listing = git_in("-C", str(ctx.phase_worktree(phase)), "ls-tree", "-r", "--name-only", "HEAD")
+class StaleBaseMissing(NamedTuple):
+    """What an empty build's ticket names that the base lacks.
+
+    `paths` are files the default branch has, so a rebuild on a fresh base fixes them; `absent_upstream` are files
+    the default branch lacks too, and `commands` are backticked commands the base lacks. Both are the ticket's fault.
+    """
+
+    paths: tuple[str, ...] = ()
+    commands: tuple[str, ...] = ()
+    absent_upstream: tuple[str, ...] = ()
+
+
+# Run in a child python with the tree's own source roots first on the path: prints the tree's `COMMAND_TABLE` as
+# JSON, `[[group, [{"name", "group", "subcommands": [...]}, ...]], ...]`. Exits 3 when `agent_tools` would come from
+# anywhere but the tree, so the harness's installed copy never answers for the tree under test.
+_DUMP_COMMAND_TABLE = """
+import json, sys
+from pathlib import Path
+tools = Path(sys.argv[1]).resolve()
+sys.path[:0] = sys.argv[1:]
+import agent_tools
+if not Path(agent_tools.__file__).resolve().is_relative_to(tools):
+    sys.exit(3)
+from agent_tools.cli import COMMAND_TABLE
+def row(r):
+    return {"name": r.name, "group": r.group, "subcommands": [row(c) for c in getattr(r, "subcommands", ())]}
+print(json.dumps([[g.name, [row(r) for r in rows]] for g, rows in COMMAND_TABLE]))
+"""
+
+
+def tree_command_table(worktree: str) -> CommandTable | None:
+    """Edge. The command table of the CLI checked out at `worktree`; None when the tree has no `agent_tools` CLI
+    (another repo) or its table cannot be loaded."""
+    if not has_command_cli(worktree):
+        return None
+    src = Path(worktree) / "src"
+    tools = src / "tools"
+    argv = [sys.executable, "-I", "-c", _DUMP_COMMAND_TABLE, str(tools), str(src / "cartridges")]
+    try:
+        proc = subprocess.run(argv, cwd=worktree, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        return None
+    lines = proc.stdout.strip().splitlines()
+    if proc.returncode != 0 or not lines:
+        return None
+    try:
+        raw = json.loads(lines[-1])
+    except ValueError:
+        return None
+    return parse_command_table(raw)
+
+
+def has_command_cli(worktree: str) -> bool:
+    """Edge. True when the tree at `worktree` is coxswain, so it ships the `agent_tools` CLI."""
+    return (Path(worktree) / "src" / "tools" / "agent_tools" / "cli.py").is_file()
+
+
+def absent_commands(worktree: str, body: str) -> tuple[str, ...]:
+    """Edge. The body's used command phrases that are no path of the tree's command table.
+
+    Empty whenever the tree's table cannot be had, for any cause: no CLI (a `cox` phrase in another repository's ticket
+    names coxswain tooling, not that repository's code), a timeout, an import error or a nonzero exit. No table means
+    no command check, so the ticket is not held on commands.
+    """
+    phrases = used_commands(body)
+    table = tree_command_table(worktree) if phrases else None
+    return () if table is None else absent_from_table(phrases, table)
+
+
+def stale_base_missing(ctx: Ctx, phase: str, item: Mapping[str, object]) -> StaleBaseMissing:
+    """Ticket files and commands absent from the level worktree's head; empty when its tracked paths cannot be read."""
+    worktree = str(ctx.phase_worktree(phase))
+    ok, listing = git_in("-C", worktree, "ls-tree", "-r", "--name-only", "HEAD")
     if not ok:
-        return ()
-    named = ticket_paths([str(s) for s in as_list(item.get("surfaces"))], str(item.get("body") or ""))
-    return missing_paths(named, listing.splitlines())
+        return StaleBaseMissing()
+    body = str(item.get("body") or "")
+    named = ticket_paths([str(s) for s in as_list(item.get("surfaces"))], body)
+    lacking = missing_paths(named, listing.splitlines())
+    upstream = default_branch_paths(ctx) if lacking else None
+    # An unreadable default branch leaves every path with the base, so the free harness retry survives.
+    present, absent = split_by_default(lacking, upstream) if upstream is not None else (lacking, ())
+    return StaleBaseMissing(present, absent_commands(worktree, body), absent)
 
 
 def invoke_failure_kind(failure: str) -> Literal["infra", "no_work"]:

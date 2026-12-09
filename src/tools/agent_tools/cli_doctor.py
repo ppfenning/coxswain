@@ -523,7 +523,7 @@ def _doctor_worker_role_rows(profile: dict | None) -> list[dict]:
 
 _DOCTOR_HOME_CHECKS = (
     "home root", "marketplace registered", "marketplace location", "old layout", "home paths", "home recorded",
-    "cartridge links", "lane host paths",
+    "cartridge links", "lane host paths", "lane host cartridges",
 )
 
 
@@ -566,7 +566,25 @@ def _doctor_home_rows(profile: dict | None) -> list[dict]:
         user_home=str(Path.home()),
         workspace_dir=workspace or "",
     )
-    return [*rows, doctor.lane_host_paths_row(_migrate_observe_hosts(locs))]
+    return [*rows, doctor.lane_host_paths_row(_migrate_observe_hosts(locs)), _lane_host_cartridge_row(workspace)]
+
+
+def _lane_host_cartridge_row(workspace: str | None) -> dict:
+    """Edge. Each beaten host's snapshot record against the sha of the chair's last published snapshot, not its working
+    tree; the host the chair record names is the chair's."""
+    from agent_tools import cartridge_snapshot, chair
+
+    root = Path(workspace).expanduser() / "runs" if workspace else None
+    runs = root if root is not None and root.is_dir() else None
+    rows = run_store.hosts(runs) if runs is not None else []
+    held = {str(r["name"]): host_cmd.cartridge_snapshot_of(r) for r in rows if r.get("beat_at") is not None}
+    latest = cartridge_snapshot.latest_sha(runs) if runs is not None else None
+    try:
+        record = chair.read(runs) if runs is not None else None
+    except (OSError, ValueError):
+        record = None
+    host = record.get("host") if record is not None else None
+    return doctor.cartridge_snapshot_row(held, latest, host if isinstance(host, str) else None)
 
 
 def _doctor_dash_build_rows(profile: dict | None) -> list[dict]:
@@ -581,6 +599,21 @@ def _doctor_dash_build_rows(profile: dict | None) -> list[dict]:
     dev_install = setup_migrate.read_venv_source(checkout) == checkout
     dash_present = Path(install_exec.clone_dir(locs.installs, "dash")).is_dir()
     return [doctor.dash_build_row(dev_install, dash_present, shutil.which("cargo") is not None)]
+
+
+def _doctor_worker_unit_rows(profile: dict | None) -> list[dict]:
+    """Edge. The `worker unit` row: this machine's hosts row (named by its hostname, as `cox host` registers it) and
+    whether the worker's service file exists; none without a profile or a workspace."""
+    from agent_tools import worker_service
+
+    workspace = (profile or {}).get("workspace_dir")
+    if not isinstance(workspace, str):
+        return []
+    runs = Path(workspace).expanduser() / "runs"
+    rows = run_store.hosts(runs) if runs.is_dir() else []
+    active, capacity = doctor.this_host_inputs(rows, socket.gethostname())
+    unit = worker_service.service_file(sys.platform, Path.home())
+    return [doctor.worker_unit_row(active, capacity, unit is not None and unit.is_file())]
 
 
 def _doctor_running_install_rows(profile: dict | None) -> list[dict]:
@@ -806,6 +839,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_notify_queue_rows(profile),
         *_doctor_worker_role_rows(profile),
         *_doctor_dash_build_rows(profile),
+        *_doctor_worker_unit_rows(profile),
         *_doctor_running_install_rows(profile),
         *_doctor_extras_rows(),
         *_doctor_tmpdir_rows(profile),

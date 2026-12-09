@@ -73,6 +73,19 @@ def test_status_says_who_holds_a_claim_and_when_one_has_lapsed():
     assert worker_cli.status_lines([], [], NOW) == ["the phase queue is empty", "", "no worker has registered"]
 
 
+def test_status_shows_the_cartridge_snapshot_each_worker_s_own_last_launch_built_with():
+    workers = [
+        {"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "abc123" * 8},
+        {"name": "w2", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "def456" * 8},
+        {"name": "w3", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": ""},
+    ]
+    assert worker_cli.status_lines([], workers, NOW)[-3:] == [
+        f"worker w1: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges abc123abc123",
+        f"worker w2: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges def456def456",
+        f"worker w3: up, 1 lane(s), [], beat {NOW} (0s ago)",
+    ]
+
+
 def test_status_reads_a_worker_s_standing_from_its_beat_age_not_its_stored_state():
     stale = {"name": "host-b", "state": "up", "lanes": 1, "capabilities_json": ["docker"], "beat_at": "2026-11-20T09:58:00Z"}
     gone = {"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": ["docker"], "beat_at": "2026-11-17T10:00:00Z",
@@ -440,6 +453,15 @@ def test_a_lanes_smoke_is_the_last_smoke_row_its_own_run_wrote_with_its_reason()
     assert worker.lane_facts([], [], "p1", None, [failed, passed], "r2").smoke is None  # another run's are not its own
     assert worker.lane_facts([], [], "p1", None, [{"run_id": "r1", "ok": 0, "result_json": None}], "r1").smoke == (
         phase_pick.SmokeSeen(False, "the phase smoke was not recorded", 0))
+
+
+def test_a_smoke_row_that_says_it_is_reviewable_gives_a_smoke_that_is_and_a_row_without_the_key_does_not():
+    row = _smoke("r1", 0, reason="the phase smoke failed: wiring")
+    assert worker.lane_facts([], [], "p1", None, [row], "r1").smoke == phase_pick.SmokeSeen(
+        False, "the phase smoke failed: wiring", 0)
+    reviewable = {**row, "result_json": {**row["result_json"], "reviewable": True}}
+    assert worker.lane_facts([], [], "p1", None, [reviewable], "r1").smoke == phase_pick.SmokeSeen(
+        False, "the phase smoke failed: wiring", 0, reviewable=True)
 
 
 def test_a_harness_fault_counts_every_harness_fault_of_the_phase_at_that_tip():

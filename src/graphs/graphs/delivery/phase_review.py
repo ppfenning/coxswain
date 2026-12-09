@@ -3,8 +3,8 @@
     review_phase -> review_adversary -> [arbitrate] -> emit
 
 The phase lane (L6) builds a phase's tasks without a review each: a task is planned, built, checked and rolled up
-onto the phase branch, and the phase is reviewed once, after its smoke has passed at the branch's tip. This graph is
-that review. Its reviewer, adversary and arbiter are lifecycle-propose's own (`_review_round`), under the same tier
+onto the phase branch, and the phase is reviewed once, after its smoke has run at the branch's tip, passed or failed
+for real (an approve over a failed smoke is written as a quarantine). This graph is that review. Its reviewer, adversary and arbiter are lifecycle-propose's own (`_review_round`), under the same tier
 arithmetic and arbitration trigger, lifted from one task's patch to the branch's diff against its base. The smoke's
 checks fill the slot a build's `commands_run` fills there, so the reviewers meet them under the sentence that says
 the harness ran them.
@@ -36,6 +36,7 @@ from graphs._contract import require, require_cartridge, review_tier
 from graphs._spec import GraphSpec, Need
 from graphs.delivery.lifecycle_patch import _change_facts, _file_chunks, patch_parses
 from graphs.delivery.lifecycle_review import _NodeFailure, _review_round
+from graphs.delivery.prior_rulings import Ruling, prior_rulings_block
 from runner.protocol import NodeRunner
 
 __all__ = ["GRAPH_NAME", "SPEC", "run"]
@@ -46,7 +47,10 @@ _PHASE_VERDICTS = {"approve": "approve", "revise": "revise"}  # anything else qu
 
 QUESTIONS = (
     "Review the whole phase, not one task: the diff below is its branch against its base, every task and revision "
-    "together. Answer two questions, and name the file that proves each answer.\n"
+    "together. The lane has run the smoke files the goal or an earlier round names at this tip, and its result is the "
+    "phase smoke evidence; never ask the builder to quote a smoke run, since its sandbox cannot run one. When a named "
+    "file's row failed, that is a finding on the code or test, quoting the row's tail; when it has no row, the lane has "
+    "nothing to read, and the finding asks for a lane rerun of that file and names it. Answer two questions, and name the file that proves each answer.\n"
     "1. Does the phase meet its goal? Judge against the goal, not the task list: tasks that each passed their own "
     "checks can still not add up, and 'every task finished' is not the goal being met.\n"
     "2. Does it carry fat? Code the goal does not need: a helper written twice, a function or module nothing the "
@@ -54,19 +58,60 @@ QUESTIONS = (
     "changed. Each is a finding with its file.\n"
     "approve: the goal is met and there is no fat. revise: one revision of the branch fixes every finding; say "
     "exactly what to change, file by file, since the findings are the revision task. reject: the goal is missed in a "
-    "way one revision cannot fix; the rationale is the reason the phase is quarantined."
+    "way one revision cannot fix; the rationale is the reason the phase is quarantined. When the smoke failed, the "
+    "failing tests are a finding to fix in one revision, and the phase is never approved with a failing smoke."
 )
+
+_IDS_CAP = 700  # characters of failing ids kept per check
+_TEXT_CAP = 1100  # characters of failure text per check; the summary line adds about 300 more
+_TAIL_LINES = 15
+
+
+def _as_lines(value: Any) -> list[str]:
+    """Non-blank lines of a string, or of each item of a list; anything else has none."""
+    if isinstance(value, str):
+        parts = value.splitlines()
+    elif isinstance(value, (list, tuple)):
+        parts = [line for item in value for line in str(item).splitlines()]
+    else:
+        parts = []
+    return [p.rstrip() for p in parts if p.strip()]
+
+
+def _failure_text(check: Mapping[str, Any]) -> str:
+    """What names the failing tests: failed ids one per line, a flaky line, the output's last lines; capped."""
+    flaky = _as_lines(check.get("flaky"))
+    flake_block = f"flaky (passed on re-run, not a failure): {', '.join(flaky)[:200]}" if flaky else ""
+    if check.get("passed") is True:
+        return flake_block
+    ids = "\n".join(_as_lines(check.get("failed")))[:_IDS_CAP]
+    ids_block = f"failing tests:\n{ids}" if ids else ""
+    tail = "\n".join(_as_lines(check.get("output_tail"))[-_TAIL_LINES:])
+    room = _TEXT_CAP - len(ids_block) - len(flake_block) - len("output tail:\n") - 2
+    tail_block = f"output tail:\n{tail[-room:]}" if tail and room > 0 else ""
+    return "\n".join(block for block in (ids_block, flake_block, tail_block) if block)
+
+
+def _counts(check: Mapping[str, Any]) -> str:
+    """`13 passed, 1 skipped`: a check's non-zero counts, empty when it has none."""
+    counts = check.get("counts")
+    return ", ".join(f"{n} {k}" for k, n in counts.items() if n) if isinstance(counts, Mapping) else ""
+
+
+def _smoke_output(check: Mapping[str, Any]) -> str:
+    """How a check came out: pass or fail and exit, its outcome, its counts, then what names its failing or flaky
+    tests and the tail of one that failed (`_failure_text`)."""
+    head = f"{'passed' if check.get('passed') is True else 'failed'} (exit {check.get('exit_code')})"
+    outcome = " ".join(str(check.get("outcome") or "").split())[:300]
+    text = _failure_text(check)
+    return ": ".join([head, *(part for part in (outcome, _counts(check)) if part)]) + (f"\n{text}" if text else "")
 
 
 def _smoke_rows(smoke: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The smoke's checks as harness_verify evidence rows: the command and how it came out."""
     checks = [c for c in smoke.get("checks") or [] if isinstance(c, Mapping)]
-    rows = [
-        {"source": "harness_verify", "command": str(c.get("cmd") or c.get("name") or ""),
-         "output": f"{'passed' if c.get('passed') is True else 'failed'} (exit {c.get('exit_code')})"
-                   + (f": {' '.join(str(c.get('outcome')).split())[:300]}" if c.get("outcome") else "")}
-        for c in checks
-    ]
+    rows = [{"source": "harness_verify", "command": str(c.get("cmd") or c.get("name") or ""),
+             "output": _smoke_output(c)} for c in checks]
     verdict = str(smoke.get("verdict") or "")
     return rows or ([{"source": "harness_verify", "command": "phase smoke", "output": verdict}] if verdict else [])
 
@@ -87,6 +132,8 @@ INITIATIVE_QUESTIONS = (
 def _ticket(args: Mapping[str, Any]) -> str:
     previous = [p for p in args.get("previous") or [] if isinstance(p, Mapping)]
     asked = "".join(f"\nRound {p.get('round')} said {p.get('verdict')}: {p.get('reason')}" for p in previous)
+    rulings = tuple(Ruling(int(p.get("round") or 0), tuple(str(e) for e in p["ordered"])) for p in previous if p.get("ordered"))
+    ordered = f"\n{prior_rulings_block(rulings)}" if rulings else ""
     whole = args.get("scope") == "initiative"
     subject = "initiative" if whole else "phase"
     return "\n".join([
@@ -94,7 +141,9 @@ def _ticket(args: Mapping[str, Any]) -> str:
          f"Phase {args['phase']} of initiative {args.get('initiative') or ''}, review round {args.get('round') or 1}."),
         f"THE {subject.upper()}'S GOAL, which is what you are judging against:\n{args.get('goal') or ''}",
         *([f"Its tasks: {', '.join(str(t) for t in args.get('tasks') or [])}"] if args.get("tasks") else []),
-        *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}"] if asked else []),
+        *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}{ordered}"] if asked else []),
+        *(["Fat its phases were approved with at their round cap, left standing (judge the goal, not these):\n"
+           + "\n".join(f"- {line}" for line in fat)] if (fat := args.get("fat_left")) else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,
     ])
 
