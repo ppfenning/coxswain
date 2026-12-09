@@ -438,7 +438,11 @@ def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
 
 
 def take_parent_forward_at_claim(ctx: Ctx, items: list[EpicItem], *, fetch_required: bool = True) -> str | None:
-    """Edge. Fetch origin, then take the parent forward; why the phase waits, else None. A failed fetch waits only if `fetch_required`."""
+    """Edge. Fetch origin, then take the parent forward as `bring_forward` does (a merge, never a rebase); why the claimed phase waits, else None.
+
+    The run-start take-forward ran before this phase was claimed, and the parent may have moved since. A fetch that
+    fails holds the phase when `fetch_required`: the parent's tip is unknown, so a merge would be of a stale ref. A retry
+    passes False, because it never needed the network before and a held retry would spend nothing. No origin remote, no fetch."""
     if ctx.store is None or ctx.initiative_branch is None:
         return None
     remotes_ok, remotes = git_in("-C", str(ctx.repo), "remote")

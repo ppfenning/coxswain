@@ -26,14 +26,15 @@ from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
     repo,
 )
 from tests.test_epic_stale_branch import (
+    INTEGRATE,
     ParentMoves,
     Resolves,
-    first_then,
-    lands_on_origin,
-    main_commit,
-    with_origin,
+    _commit_on_main,
+    _first_then,
+    _lands_on_origin,
+    _with_origin,
 )
-from tests.test_epic_stale_branch import rectify_builds as builds_of
+from tests.test_epic_stale_branch import _builds as builds_of
 from tests.test_epic_waves import Gated
 
 INIT = "init/demo-initiative"
@@ -197,14 +198,32 @@ class Retried(ParentMoves):
 BROKEN = {"t1-probe": new_file_patch("t1-probe.txt", "broken"), "t2-bench": new_file_patch("t2-bench.txt")}
 
 
+class ResolvesBench(Retried):
+    """The integrate task's builder resolves the conflict in t2-bench.txt, replacing it, markers and all, with `ok`."""
+
+    def run(self, *, role, tier=None, hints=None, schema, prompt, context=(), thread=None, budget_usd=None, task=None,
+            wait_if_paused=None):
+        if role == "build" and task == RECTIFY:
+            with self.lock:
+                self.calls.append({"role": role, "prompt": prompt, "task": task})
+            lines = git("show", f"{INTEGRATE}:t2-bench.txt", cwd=self.repo).splitlines()
+            patch = (
+                "diff --git a/t2-bench.txt b/t2-bench.txt\n--- a/t2-bench.txt\n+++ b/t2-bench.txt\n"
+                f"@@ -1,{len(lines)} +1 @@\n" + "".join(f"-{line}\n" for line in lines) + "+ok\n"
+            )
+            return {"patch": patch, "summary": "resolved", "files_touched": ["t2-bench.txt"], "commands_run": []}
+        return super().run(role=role, tier=tier, schema=schema, prompt=prompt, context=context, thread=thread,
+                           budget_usd=budget_usd, task=task, wait_if_paused=wait_if_paused)
+
+
 def t1_builds(runner: Runner) -> int:
     return sum(1 for p in builds(runner) if "t1-probe" in p)
 
 
 def test_a_retry_after_the_parent_gained_a_fix_runs_on_a_phase_branch_that_holds_it(repo, cart, tmp_path) -> None:  # noqa: F811
     cart["landing_areas"]["checks"] = LINT
-    bare = with_origin(repo, tmp_path)
-    runner = Retried(repo, BROKEN, during=lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
+    bare = _with_origin(repo, tmp_path)
+    runner = Retried(repo, BROKEN, during=_lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
 
     result, _ = drive(repo, cart, tmp_path, store=one_store(), runner=runner, work=initiative(two_phases=False))
 
@@ -232,7 +251,7 @@ def test_a_retry_on_a_branch_that_is_already_current_changes_nothing_and_builds_
 
 def test_a_retry_whose_fetch_fails_builds_on_the_old_base_and_is_not_quarantined(repo, cart, tmp_path, capsys) -> None:  # noqa: F811
     cart["landing_areas"]["checks"] = LINT
-    bare = with_origin(repo, tmp_path)
+    bare = _with_origin(repo, tmp_path)
     runner = Retried(repo, BROKEN, during=lambda: shutil.rmtree(bare))
 
     result, _ = drive(repo, cart, tmp_path, store=one_store(), runner=runner, work=initiative(two_phases=False))
@@ -244,7 +263,7 @@ def test_a_retry_whose_fetch_fails_builds_on_the_old_base_and_is_not_quarantined
 
 def test_a_retry_whose_parent_cannot_be_taken_forward_is_held_names_the_conflict_and_spends_no_attempt(repo, cart, tmp_path, capsys) -> None:  # noqa: F811
     cart["landing_areas"]["checks"] = LINT
-    bare = with_origin(repo, tmp_path)
+    bare = _with_origin(repo, tmp_path)
     store = one_store()
     one = initiative(two_phases=False)
     t1, t2 = one["items"]
@@ -252,7 +271,7 @@ def test_a_retry_whose_parent_cannot_be_taken_forward_is_held_names_the_conflict
     assert git("show", f"{INIT}:t2-bench.txt", cwd=repo) == "ok"
 
     work = {**one, "items": [t1, {**t2, "state": "approved", "merged": True}]}
-    runner = Retried(repo, BROKEN, during=lands_on_origin(bare, tmp_path, "t2-bench.txt", "main wrote this too\n"))
+    runner = Retried(repo, BROKEN, during=_lands_on_origin(bare, tmp_path, "t2-bench.txt", "main wrote this too\n"))
     result, _ = drive(repo, cart, tmp_path, store=store, run_id="epic-2", runner=runner, work=work)
 
     held = (
@@ -260,9 +279,24 @@ def test_a_retry_whose_parent_cannot_be_taken_forward_is_held_names_the_conflict
         f"integrate task {RECTIFY} resolves it first, so no phase builds on the old base"
     )
     assert held in capsys.readouterr().out
-    assert result["quarantined"] == [] and not any(t["id"] == "t1-probe" for t in result["tasks"])
+    reason = held.removeprefix("t1-probe held before its retry: ")
+    row = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert row["status"] == "held" and row["reason"] == reason and not row.get("quarantine")
+    assert {"check": "fix loop re-entry", "output": f"held, not re-entered: {reason}"} in row["evidence"]
+    assert result["quarantined"] == [] and "refix" not in row
+    assert next(r for r in store_queue.read(store.conn, "demo-initiative") if r["task_id"] == "t1-probe")["state"] == "ready"
+    assert next(p for p in result["phases"] if p["phase"] != "integrate")["status"] != "complete"
     assert t1_builds(runner) == 1 and len(runner.seen) == 1, "no re-entry built"
     assert [r["task_id"] for r in store_queue.read(store.conn, "demo-initiative") if r["phase"] == "integrate"] == [RECTIFY]
+
+    # The held task is still ready: once the integrate task has merged, the next run builds it, on a base that holds main.
+    good = {"t1-probe": new_file_patch("t1-probe.txt"), "t2-bench": BROKEN["t2-bench"]}
+    drive(repo, cart, tmp_path, store=store, run_id="epic-3", runner=ResolvesBench(repo, good), work=work)
+    assert is_ancestor(repo, "origin/main", INIT)
+    result, runner = drive(repo, cart, tmp_path, store=store, run_id="epic-4", runner=Retried(repo, good), work=work)
+    assert t1_builds(runner) == 1 and result["quarantined"] == []
+    assert is_ancestor(repo, "origin/main", P1)
+    assert next(t for t in result["tasks"] if t["id"] == "t1-probe")["state"] == "approved"
 
 
 class FailsOnce(Resolves):
@@ -284,9 +318,9 @@ class FailsOnce(Resolves):
 
 def test_a_retry_in_the_integrate_phase_builds_again_and_is_not_held_on_its_own_task(repo, cart, tmp_path) -> None:  # noqa: F811
     store = one_store()
-    first, second = first_then()
+    first, second = _first_then()
     drive(repo, cart, tmp_path, store=store, run_id="epic-1", work=first)
-    main_commit(repo, "t1-probe.txt", "main wrote this too\n")
+    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
 
     runner = FailsOnce(repo, {"t2-bench": new_file_patch("t2-bench.txt")})
     result, _ = drive(repo, cart, tmp_path, store=store, run_id="epic-2", work=second, runner=runner)
