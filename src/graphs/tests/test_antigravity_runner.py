@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
+import runner.antigravity_runner as ar
 from harness.runners import build_runner
 from runner.antigravity_runner import (
     KEYRING_BUS_ENV,
@@ -168,3 +171,22 @@ def test_a_profile_naming_the_antigravity_runner_builds_it(tmp_path):
     assert isinstance(runner, AntigravityRunner)
     assert runner.repo_dir == (tmp_path / "r").resolve()
     assert runner.command == "agy"
+
+
+# `agy --help` as the operator recorded it from the installed CLI (1.5.25, 2026-12-08). The builder sandbox cannot run
+# agy, so this file is the evidence that every flag the runner sends exists, with the values the runner uses.
+AGY_HELP = Path(__file__).parent / "fixtures" / "agy-1.5.25-help.txt"
+
+
+def test_every_flag_the_runner_sends_is_in_the_recorded_agy_help():
+    help_text = AGY_HELP.read_text(encoding="utf-8")
+    flags = set(re.findall(r"^\s+(-{1,2}[a-z][a-z-]*)\b", help_text, flags=re.M))
+    sent = {ar.FLAG_PRINT, ar.FLAG_OUTPUT_FORMAT, ar.FLAG_JSON_SCHEMA, ar.FLAG_MODEL, ar.FLAG_EFFORT, ar.FLAG_MODE,
+            ar.FLAG_ADD_DIR, ar.FLAG_PRINT_TIMEOUT}
+    assert sent <= flags, sorted(sent - flags)
+    output_line = next(line for line in help_text.splitlines() if line.strip().startswith(ar.FLAG_OUTPUT_FORMAT))
+    assert ar.OUTPUT_JSON in output_line and ar.OUTPUT_STREAM in output_line
+    mode_line = next(line for line in help_text.splitlines() if line.strip().startswith(ar.FLAG_MODE))
+    assert ar.READ_ONLY_MODE in mode_line
+    timeout_line = next(line for line in help_text.splitlines() if line.strip().startswith(ar.FLAG_PRINT_TIMEOUT))
+    assert "0s" in timeout_line, "the time limit takes a duration with a unit, as the runner sends `<n>s`"
