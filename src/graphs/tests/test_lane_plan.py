@@ -18,14 +18,6 @@ def test_no_more_start_than_the_threads_free_and_none_without_a_thread():
     assert lane_plan.next_tasks(DAG, set(), set(), 0) == []
 
 
-def test_only_a_revision_phase_reads_the_notes_of_the_initiative_s_other_tasks():
-    items = [{"id": "t2", "phase": "p1", "state": "done"}, {"id": "t1", "phase": "p1", "state": "ready"},
-             {"id": "t3", "phase": "p1", "state": "dropped"}, {"id": "t4", "phase": "", "state": "ready"}]
-    for phase in ("revise-1", "fix-2"):
-        assert list(phase_lane.ruling_items(phase, items)) == ["t1", "t2"]
-    assert phase_lane.ruling_items("p1", items) == {}
-
-
 def test_a_need_outside_the_phase_is_an_earlier_phase_and_never_waits():
     assert lane_plan.next_tasks({"t4": ("p0-task",)}, set(), set(), 2) == ["t4"]
 

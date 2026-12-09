@@ -402,8 +402,7 @@ def _review_prompt(sandbox, repo, tmp_path, initiative: str, phase: str, kind: s
                     fence=Fence(lambda: open_store(sandbox.store_url, AT), claim, log.append, lambda: None),
                     phase_worktree=repo.path, branch="init/ship", base_sha=base, items=items, log=log.append,
                     open_conn=lambda: open_store(sandbox.store_url, AT), goal="the goal",
-                    rows_phase=initiative_review.rounds_phase(phase) if whole else None,
-                    initiative_items=phase_lane.ruling_items(phase, list(items.values())))
+                    rows_phase=initiative_review.rounds_phase(phase) if whole else None)
         held = review_loop.rounds_of(store_phases.review_rounds(conn, initiative, initiative_review.ROUNDS_PHASE)) if whole else ()
         assert phase_lane._review(lane, held, number, tip, review_loop.Progress(), 0.0), log
         return "\n".join(c["prompt"] for c in runner.calls)
@@ -467,7 +466,8 @@ def test_a_revise_phase_s_review_and_the_initiative_review_are_given_the_operato
 
 def test_run_gives_a_revise_phase_s_review_the_initiative_s_other_notes_and_an_ordinary_phase_s_review_none(sandbox, repo, tmp_path):
     """`_run` itself, not a hand-built Lane: the review of `revise-1` carries the initiative round's edit and the ruling
-    in t1's note, a task of another phase that only `initiative_items` brings; `p2`'s review carries neither."""
+    in t1's note, a task of another phase that only `initiative_items` brings; `p2`'s review carries neither, since
+    `rulings_for` gives an ordinary phase ''."""
     conn = open_store(sandbox.store_url, AT)
     try:
         put_round(conn, round_row(initiative="ship", phase="", round_=7, verdict="revise", reason="out of scope",
@@ -504,11 +504,10 @@ def _args(claim, block):
 
 def test_a_revise_lane_s_review_args_carry_the_stored_initiative_round_and_the_revise_item_s_operator_ruling(stored):
     conn, items = stored
-    # `_run` gives a lane the tasks of its own phase (`items`: rev-1 only) and, for a revision phase, every task of the
-    # initiative (`initiative_items`: t1 too), and `_review` reads the rulings from the latter, so t1's note reaches it.
+    # `_run` gives a lane the tasks of its own phase (`items`: rev-1 only) and every task of the initiative
+    # (`initiative_items`: t1 too), and `_review` reads the rulings from the latter, so t1's note reaches the review.
     assert [str(t["id"]) for t in phase_lane.phase_tasks(items, "revise-1")] == ["rev-1"]
-    held = phase_lane.ruling_items("revise-1", items)
-    assert phase_lane.ruling_items("p1", items) == {}
+    held = {str(t["id"]): t for t in phase_lane.initiative_tasks(items)}
     claim = phase_lane.LaneClaim("ship", "revise-1", "w1", 1)
     args = _args(claim, phase_lane.rulings_for(conn, claim, held))
     assert f"initiative round 1 ordered: {EDIT}" in args["rulings"]
@@ -524,7 +523,7 @@ def test_what_the_initiative_review_ordered_before_the_chair_reopened_it_still_r
     conn, items = stored
     put_round(conn, round_row(initiative="ship", phase="", round_=2, verdict=review_loop.REOPENED, reason="operator hold",
                               worker="chair", decided_at=AT))
-    held = phase_lane.ruling_items("revise-1", items)
+    held = {str(t["id"]): t for t in phase_lane.initiative_tasks(items)}
     claim = phase_lane.LaneClaim("ship", "revise-1", "w1", 1)
     assert f"initiative round 1 ordered: {EDIT}" in phase_lane.rulings_for(conn, claim, held).splitlines()
 

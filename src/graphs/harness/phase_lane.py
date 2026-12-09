@@ -284,12 +284,6 @@ def initiative_tasks(items: Sequence[Mapping[str, Any]]) -> list[Mapping[str, An
                   key=lambda i: str(i["id"]))
 
 
-def ruling_items(phase: str, items: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
-    """Pure. The tasks a phase's review reads operator rulings from beyond its own: the initiative's, by id, for a
-    revision phase, and none for any other phase."""
-    return {str(t["id"]): t for t in initiative_tasks(items)} if is_revision_phase(phase) else {}
-
-
 def missing_rollups(done: Mapping[str, str], stored: Sequence[Mapping[str, object]], phase: str) -> dict[str, str]:
     """Pure. The tasks git shows rolled up whose roll-up commit has no `rollup` step row in any run: a lane that died
     between its push and its row. The lane claiming next writes those rows."""
@@ -491,8 +485,8 @@ class Lane:
     # The phase its phase-level rows and review rounds are written under: the claim's, except the initiative review's,
     # which are the initiative's own (`initiative_review.rounds_phase`: phase '').
     rows_phase: str | None = None
-    # Every task of the initiative (`ruling_items`), where `items` holds only the phase's own: a revision phase's
-    # review reads the operator's rulings from the notes of the tasks it reworks. Built for revision phases only.
+    # Every task of the initiative (`initiative_tasks`), where `items` holds only the phase's own: a revision phase's
+    # review reads the operator's rulings from the notes of the tasks it reworks. Empty where `items` is already that.
     initiative_items: Mapping[str, Mapping[str, Any]] = field(default_factory=dict[str, Mapping[str, Any]])
 
     @property
@@ -1011,8 +1005,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     held = review_loop.episode(rounds)
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
     with lane.store_lock:
-        whole = c.phase == initiative_review.QUEUE_PHASE
-        rulings = rulings_for(lane.conn, c, lane.items if whole else lane.initiative_items)
+        rulings = rulings_for(lane.conn, c, lane.initiative_items or lane.items)
         fat = (initiative_review.fat_left(store_phases.phase_rounds(lane.conn, c.initiative))
                if c.phase == initiative_review.QUEUE_PHASE else [])
         filed = store_phases.intake_titles(
@@ -1526,7 +1519,7 @@ def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequ
     budget = row.get("budget_usd")
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, base_sha, {str(t["id"]): t for t in tasks}, log,
                 open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
-                initiative_items=ruling_items(claim.phase, items))
+                initiative_items={str(t["id"]): t for t in initiative_tasks(items)})
     try:
         _origin_progress(lane, tip)
         order = [str(t["id"]) for t in tasks]
