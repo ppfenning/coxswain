@@ -145,7 +145,7 @@ from harness.epic_triage import (
     triage_failure_hold,
     triage_initiative_context,
 )
-from harness.epic_types import BuildRecord, EpicItem, PhaseRecord, Quarantine, as_list, as_mapping
+from harness.epic_types import BuildRecord, EpicItem, PhaseRecord, Quarantine, TaskEntry, as_list, as_mapping
 from harness.escalate import escalate_self_modification
 from harness.gate import apply_arm_for, gate
 from harness.handoff import plan_context
@@ -1029,6 +1029,7 @@ def run_phase_tasks(
 
     surviving: list[str] = []
     escalated: set[str] = set()
+    held_tasks: dict[str, TaskEntry] = {}
 
     for result in sorted(results, key=lambda r: str(r.get("ticket"))):
         task = str(result.get("ticket"))
@@ -1091,6 +1092,23 @@ def run_phase_tasks(
 
         build = build_task(ctx, phase=phase, task=task, result=result, verify=verify_of(by_id, task))
         final, build = refix_task(ctx, by_id, phase=phase, task=task, result=result, build=build)
+        if held := build.get("held"):
+            # Held, not quarantined: the task stays ready and builds on the next run, once the integrate task has landed.
+            # Its row is added to the record after the merge bookkeeping, which has nothing to say about a task that never merged.
+            held_tasks[task] = {
+                "id": task,
+                "phase": phase,
+                "branch": ctx.scratch_branch(task),
+                "evidence": build["evidence"],
+                "quarantine": None,
+                "governance_hits": [],
+                "draft": None,
+                "merged": False,
+                "status": "held",
+                "reason": held,
+            }
+            print(f"  {task} held before its retry: {held}")
+            continue
         build["result"] = final
         built[task] = build
         if "checks" in build:
@@ -1205,7 +1223,7 @@ def run_phase_tasks(
         open_in_phase(
             fresh_items,
             phase,
-            {str(r.get("ticket")) for r in results} | {str(q["id"]) for q in quarantined} | {str(i["id"]) for i in earlier},
+            {str(r.get("ticket")) for r in results} - set(held_tasks) | {str(q["id"]) for q in quarantined} | {str(i["id"]) for i in earlier},
             ctx.land_at,
         )
         if validated and results
@@ -1448,6 +1466,7 @@ def run_phase_tasks(
                 if task_record["id"] == task:
                     task_record["state"] = "approved"
 
+    record["task_records"].extend(held_tasks.values())
     record_tasks(ctx, phase, record["task_records"], quarantined)
 
     record["status"], reason = phase_status(

@@ -56,7 +56,7 @@ def test_a_retry_whose_parent_gain_collides_with_the_phase_branch_is_held_not_re
 
     assert (launchable.sandbox.home / "main-moved").exists(), log[-3000:]
     assert "merging main into it conflicts in notes/t1.txt" in log, log[-3000:]
-    assert "2 phase(s) complete" not in log and "1 task(s) quarantined" in log, log[-3000:]
+    assert "2 phase(s) complete" not in log and "0 task(s) quarantined" in log, log[-3000:]
     assert launchable.sandbox.git(repo.path, "show", f"epic/{INITIATIVE}/p1:notes/t1.txt") == "ok"
 
 
