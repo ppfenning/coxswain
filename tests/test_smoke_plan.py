@@ -728,4 +728,3 @@ def test_the_git_only_lists_cover_the_four_behaviours_once_each():
     named = plan.GIT_ONLY_BEHAVIOURS
     assert {"push after merge", "re-merge", "roll-up", "resume from task commits"} <= set(named)
     assert all(plan.split_node_id(node)[0].startswith("smoke/") for nodes in named.values() for node in nodes)
-
