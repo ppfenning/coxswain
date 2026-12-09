@@ -33,9 +33,9 @@ def test_the_host_list_line_has_no_account_when_none_is_given():
     assert "account" not in host_cmd.format_host_list([HOST_A], NOW, None, {})[0]
 
 
-def test_the_profile_hosts_account_carries_to_the_same_named_row_host():
-    hosts = host_cmd.host_rows_to_lane_hosts([HOST_A], [LaneHost("host-a", "x", "/w", "claude:work")])
-    assert hosts[0].account == "claude:work"
+def test_the_host_list_line_reads_unknown_for_a_host_the_profile_does_not_name():
+    line = host_cmd.format_host_list([HOST_A], NOW, None, {"host-a": None})[0]
+    assert line == "host-a  active  cap 8  beat 2m ago  login ok  account unknown  cartridges none recorded"
 
 
 def test_an_unreachable_host_line_reads_last_seen_not_beat():

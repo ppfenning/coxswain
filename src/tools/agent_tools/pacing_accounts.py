@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from agent_tools.lane_hosts import LaneHost
 
-__all__ = ["DEFAULT_ACCOUNT", "AccountRefusal", "host_account", "parse_account_key"]
+__all__ = ["DEFAULT_ACCOUNT", "AccountRefusal", "accounts_by_host", "host_account", "parse_account_key"]
 
 DEFAULT_ACCOUNT = "claude:default"
 
@@ -33,8 +33,18 @@ def parse_account_key(text: object) -> str | AccountRefusal:
     )
 
 
-def host_account(host_name: str, profile_hosts: Sequence[LaneHost], local_name: str, local_account: str | None) -> str:
-    """The key `host_name` spends: the local machine's own account, else the same-named profile host's, else the default."""
-    local = local_account if host_name == local_name and isinstance(parse_account_key(local_account), str) else None
+def host_account(host_name: str, profile_hosts: Sequence[LaneHost], local_name: str, local_account: str | None) -> str | None:
+    """The key `host_name` spends: the local machine's own account, else the same-named profile host's. The local
+    machine falls back to the default; a remote host the profile does not name is None, never a guessed default."""
     named = next((h.account for h in profile_hosts if h.name == host_name), None)
-    return local or named or DEFAULT_ACCOUNT
+    if host_name != local_name:
+        return named
+    own = local_account if isinstance(parse_account_key(local_account), str) else None
+    return own or named or DEFAULT_ACCOUNT
+
+
+def accounts_by_host(
+    host_names: Sequence[str], profile_hosts: Sequence[LaneHost], local_name: str, local_account: str | None
+) -> dict[str, str | None]:
+    """`{host name: host_account}` for each name, in order."""
+    return {name: host_account(name, profile_hosts, local_name, local_account) for name in host_names}
