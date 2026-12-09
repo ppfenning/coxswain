@@ -9,7 +9,11 @@ weight in every worker's kept window. These causes have a reader that looks past
 - no_run: the no-run streak since a task's last land or requeue (`chair_facts_derive`).
 
 The cause lives in `action_json`, read with `->>`, which Postgres and SQLite both accept. The window's SQL is the one
-filter: the chair keeps what that statement returns, so there is no second copy of the rule in Python to drift."""
+filter: the chair keeps what that statement returns, so there is no second copy of the rule in Python to drift.
+
+One cache per host was considered and not built. Each queue worker is its own process (`cox chair worker --kind K`,
+`chair_queue`), so the workers cannot share an `ActionsCache`. It stays per process, and the bound above is what cuts
+the memory. The belief that the workers share one process, and so one cache, is wrong."""
 
 from agent_tools.chair_types import DEADLOCK_CAUSE, HELD_FILE_CAUSE, STALE_CHECKOUT_CAUSE
 
@@ -37,4 +41,3 @@ def kept_needs_sql() -> str:
 def kept_needs_params() -> tuple[str, ...]:
     """Pure. The bind values of `kept_needs_sql`, in its marker order."""
     return (NEEDS_CHAIR, *sorted(KEPT_CAUSES))
-

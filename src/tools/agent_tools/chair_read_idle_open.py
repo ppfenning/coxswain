@@ -60,7 +60,7 @@ def open_idle_stall(
 def read_idle_open(ws: Path, actions: Sequence[Mapping[str, object]] | None = None) -> tuple[str | None, str | None]:
     """Edge. Never raises: no store, no table, an unreadable courier file or a database error gives (None, None).
 
-    `actions` is the tick's shared `FactsDeps.actions()` rows. `needs_chair` is a kept kind, so the window never drops an open row."""
+    `actions` is the tick's shared `FactsDeps.actions()` rows. The window keeps an old `needs_chair` row only for the causes in `chair_kept_causes.KEPT_CAUSES`, and the idle-stall causes are among them, so it never drops an open row."""
     try:
         # None is the caller that has not been wired to the shared rows yet; it still reads its own.
         rows = actions if actions is not None else read_chair_actions(ws / "runs")

@@ -1,28 +1,34 @@
 """The kept chair_actions window: when a tick tops it up from its newest rows, and when it reads the whole window again.
 
-The store is a list of rows; the two readers below answer from it exactly as the window's SQL does (`actions_query`,
-`window_tail_query`), so every expectation is the store's own answer. `count_and_tail_on` runs that query on SQLite."""
+The store is a list of rows; each read loads them into a SQLite table and answers with the window's own SQL
+(`actions_query`, `count_and_tail_on`), so the window rule is stated once, in that SQL, and no test copies it."""
 
+import json
+import sqlite3
 from datetime import UTC, datetime, timedelta
 
 from agent_tools.chair_action_rows import FrozenRow
 from agent_tools.chair_actions_cache import ActionsCache, kept_from, tail_bound, topped_up
-from agent_tools.chair_kept_causes import KEPT_CAUSES
-from agent_tools.chair_read_stale import _KEPT_KINDS, actions_cutoff
+from agent_tools.chair_read_stale import _KEPT_KINDS, actions_cutoff, actions_query, count_and_tail_on
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 
 
 def row(ts: str, kind: str = "status", target: str = "i1", holder: str = "chair", cause: str = "") -> dict[str, object]:
+    """`cause` is the needs_chair cause the window's SQL reads out of `action_json`."""
     doc = {"kind": kind, **({"cause": cause} if cause else {})}
     return {"ts": ts, "holder": holder, "kind": kind, "target": target, "status": "done", "action_json": doc}
 
 
-def in_window(r: dict[str, object], cutoff: str) -> bool:
-    """The window's rule: a recent row, a row of a kept kind, or a needs_chair row of a kept cause, at any age."""
-    doc = r["action_json"]
-    kept_need = r["kind"] == "needs_chair" and isinstance(doc, dict) and doc.get("cause") in KEPT_CAUSES
-    return str(r["ts"]) >= cutoff or r["kind"] in _KEPT_KINDS or kept_need
+def _sqlite_store(rows):
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.execute("CREATE TABLE chair_actions (ts TEXT, epoch INTEGER, holder TEXT, kind TEXT, target TEXT, status TEXT, "
+                 "reason TEXT, action_json TEXT, PRIMARY KEY (ts, holder, kind, target))")
+    for r in rows:
+        conn.execute("INSERT INTO chair_actions VALUES (?, 1, ?, ?, ?, ?, '', ?)",
+                     (r["ts"], r["holder"], r["kind"], r["target"], r["status"], json.dumps(r["action_json"])))
+    return conn
 
 
 class Store:
@@ -35,15 +41,14 @@ class Store:
 
     def full(self, runs_dir, now, window_days):
         self.sent.append("full")
-        cutoff = actions_cutoff(now, window_days)
-        return [dict(r) for r in self.rows if in_window(r, cutoff)]
+        sql, params = actions_query("?", now, window_days)
+        return [dict(r) for r in _sqlite_store(self.rows).execute(sql, params).fetchall()]
 
     def tail(self, runs_dir, cutoff, since):
         self.sent.append(f"tail {since}")
         if self.tail_fails:
             return None
-        window = [r for r in self.rows if in_window(r, cutoff)]
-        return len(window), [dict(r) for r in window if str(r["ts"]) >= since]
+        return count_and_tail_on(_sqlite_store(self.rows), "?", cutoff, since)
 
 
 def cache_on(store: Store) -> ActionsCache:
@@ -148,20 +153,6 @@ class Counted:
         return self.conn.execute(sql, params)
 
 
-def _sqlite_store(rows):
-    import json
-    import sqlite3
-
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    conn.execute("CREATE TABLE chair_actions (ts TEXT, epoch INTEGER, holder TEXT, kind TEXT, target TEXT, status TEXT, "
-                 "reason TEXT, action_json TEXT, PRIMARY KEY (ts, holder, kind, target))")
-    for r in rows:
-        conn.execute("INSERT INTO chair_actions VALUES (?, 1, ?, ?, ?, ?, '', ?)",
-                     (r["ts"], r["holder"], r["kind"], r["target"], r["status"], json.dumps(r["action_json"])))
-    return conn
-
-
 def test_the_count_and_the_tail_come_from_one_statement_so_one_snapshot():
     """Two statements could see two stores: a row committed between them is counted but not read, and so hides a late
     older row the tail missed. One statement reads one snapshot, so the count is always of the rows it returned beside."""
@@ -172,7 +163,7 @@ def test_the_count_and_the_tail_come_from_one_statement_so_one_snapshot():
     cutoff = actions_cutoff(NOW, 7)
     count, tail = count_and_tail_on(conn, "?", cutoff, "2026-11-18T10:45:00")
     assert conn.statements == 1
-    assert count == len([r for r in rows if in_window(r, cutoff)]) == 4
+    assert count == 4
     assert [r["target"] for r in tail] == ["i2", "i3"]
     assert set(tail[0]) == {"ts", "epoch", "holder", "kind", "target", "status", "reason", "action_json"}
 
@@ -183,3 +174,32 @@ def test_an_empty_tail_still_carries_the_count():
     conn = Counted(_sqlite_store(BASE))
     assert count_and_tail_on(conn, "?", actions_cutoff(NOW, 7), "2026-11-19T00:00:00") == (3, [])
     assert count_and_tail_on(Counted(_sqlite_store([])), "?", actions_cutoff(NOW, 7), "") == (0, [])
+
+
+def test_the_bounded_rule_holds_fewer_rows_than_keeping_every_needs_chair_row():
+    """The same seeded store read through `ActionsCache` twice: once with `needs_chair` kept at any age, as `_KEPT_KINDS`
+    had it, once with the window's own SQL, which keeps an old needs_chair row only for a kept cause."""
+    old = "2026-09-01T00:00:00Z"
+    rows = [
+        *[row(old, "needs_chair", f"kept{n}", cause="no_run") for n in range(3)],
+        *[row(old, "needs_chair", f"stall{n}", cause="idle_stall") for n in range(2)],
+        *[row(old, "needs_chair", f"steer{n}", cause="steer_deferred") for n in range(4)],
+        *[row(old, "needs_chair", f"lapsed{n}", cause="login_lapsed") for n in range(3)],
+        row("2026-11-17T09:00:00Z", "needs_chair", "r1", cause="steer_deferred"),
+        row("2026-11-17T10:00:00Z", "needs_chair", "r2", cause="no_run"),
+        row("2026-11-17T11:00:00Z", "needs_chair", "r3", cause="idle_stall"),
+        row(old, "status", "old-status"),
+    ]
+    conn = _sqlite_store(rows)
+
+    def old_rule(runs_dir, now, window_days):
+        kinds = ("needs_chair", *_KEPT_KINDS)
+        sql = f"SELECT * FROM chair_actions WHERE ts >= ? OR kind IN ({', '.join('?' * len(kinds))})"
+        return [dict(r) for r in conn.execute(sql, (actions_cutoff(now, window_days), *kinds)).fetchall()]
+
+    def new_rule(runs_dir, now, window_days):
+        sql, params = actions_query("?", now, window_days)
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+    assert len(ActionsCache(full=old_rule).read(None, NOW, 7)) == 15
+    assert len(ActionsCache(full=new_rule).read(None, NOW, 7)) == 8
