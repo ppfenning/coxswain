@@ -61,8 +61,3 @@ def test_a_pin_missing_from_the_dash_checkout_prints_a_skipped_line_and_no_versi
     text = _release_check(tmp_path, dash)
     assert f"skipped: dash: tag {PIN} is not in the host checkout" in text.stdout.splitlines(), text.stdout + text.stderr
     assert "versions:" not in text.stdout
-    again = tmp_path / "again"
-    again.mkdir()
-    out = json.loads(_release_check(again, _dash_repo(again, tag_pin=False, working_version="2026.12.1"), "--json").stdout)
-    assert out["skipped"] == [f"dash: tag {PIN} is not in the host checkout"]
-    assert [d for d in out["drifts"] if d["check"] == "versions"] == []

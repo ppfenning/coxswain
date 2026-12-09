@@ -104,11 +104,9 @@ def check_notes_page(facts: Mapping) -> list[Drift]:
     return release_check_notes.check_notes(facts) + check_notes_blanks(facts)
 
 
-def cargo_at_pin(name: str, tag: str, working_text: str | None, tag_text: str | None) -> tuple[Mapping, str | None]:
-    """`(Cargo mapping to compare, skip reason)`: the Cargo.toml read at the manifest `tag` wins over the working
-    tree, so a checkout a release ahead or behind the pin reports no drift; a tag that cannot be read skips the row."""
-    if working_text is None:
-        return {}, None
+def cargo_at_pin(name: str, tag: str, tag_text: str | None) -> tuple[Mapping, str | None]:
+    """`(Cargo mapping to compare, skip reason)`: the Cargo.toml read at the manifest `tag`, so a checkout a
+    release ahead or behind the pin reports no drift; a tag that cannot be read skips the row."""
     if tag_text is None:
         return {}, f"{name}: tag {tag} is not in the host checkout"
     try:
@@ -127,9 +125,9 @@ def _git_show_cargo(checkout: str, tag: str) -> str | None:
 
 
 def _pinned_cargo(name: str, checkout: str, tag: str) -> tuple[Mapping, str | None]:
-    path = Path(checkout) / "Cargo.toml"
-    text = path.read_text() if path.exists() else None
-    return cargo_at_pin(name, tag, text, _git_show_cargo(checkout, tag) if text is not None else None)
+    if not (Path(checkout) / "Cargo.toml").exists():
+        return {}, None
+    return cargo_at_pin(name, tag, _git_show_cargo(checkout, tag))
 
 
 def gather_version_facts(manifest: Mapping, manifest_path: str, component_dirs: Mapping[str, str], umbrella: str) -> dict:
@@ -158,7 +156,7 @@ def gather_version_facts(manifest: Mapping, manifest_path: str, component_dirs: 
         "components": components,
         "component_pyprojects": {name: read(Path(d) / "pyproject.toml") for name, d in component_dirs.items()},
         "component_cargos": {name: read(Path(d) / "Cargo.toml") for name, d in component_dirs.items()},
-        "pinned_cargos": {name: cargo for name, (cargo, reason) in pinned.items() if reason is None and cargo},
+        "pinned_cargos": {name: cargo for name, (cargo, reason) in pinned.items() if reason is None and (Path(component_dirs[name]) / "Cargo.toml").exists()},
         "versions_skipped": {name: reason for name, (_, reason) in pinned.items() if reason is not None},
         "umbrella_pyproject": read(Path(umbrella) / "pyproject.toml"),
     }
