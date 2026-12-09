@@ -287,9 +287,10 @@ def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]])
     network = isinstance(result, Mapping) and result.get("network_fault") is True
     host = _host_of(row)
     timeouts = sum(1 for r in smokes if _timed_out(r) and _host_of(r) == host) if host and _timed_out(row) else 0
+    reviewable = isinstance(result, Mapping) and result.get("reviewable") is True
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
                                 reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts,
-                                network)
+                                network, reviewable=reviewable)
 
 
 @dataclass(frozen=True)
