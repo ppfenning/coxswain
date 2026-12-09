@@ -144,6 +144,21 @@ def test_plan_to_rows_puts_repo_on_initiative_row() -> None:
     assert rows[1:] == plan_to_rows(PLAN, "idea")[1:]
 
 
+def test_plan_to_rows_puts_epic_and_target_branch_on_initiative_row() -> None:
+    rows = plan_to_rows({**PLAN, "epic": "epic-a", "target_branch": "release"}, "idea")
+    assert rows[0]["extra"]["epic"] == "epic-a"
+    assert rows[0]["extra"]["target_branch"] == "release"
+    assert epic_of_row(rows[0]) == "epic-a"
+    assert target_branch_of_row(rows[0]) == "release"
+    assert rows[1:] == plan_to_rows(PLAN, "idea")[1:]
+
+
+def test_plan_to_rows_without_epic_and_target_branch_is_unchanged() -> None:
+    expected = plan_to_rows(PLAN, "idea")[0]["extra"]
+    assert "epic" not in expected and "target_branch" not in expected
+    assert plan_to_rows({**PLAN, "epic": "", "target_branch": ""}, "idea")[0]["extra"] == expected
+
+
 def test_plan_to_rows_without_repo_has_no_repo_key() -> None:
     assert "repo" not in plan_to_rows(PLAN, "idea")[0]["extra"]
     assert "repo" not in plan_to_rows({**PLAN, "repo": ""}, "idea")[0]["extra"]

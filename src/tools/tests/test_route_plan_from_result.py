@@ -82,6 +82,16 @@ def test_plan_carries_repo_and_defaults_to_empty():
     assert route.plan_from_result(RESULT, "init-a", "A", "b")["repo"] == ""
 
 
+def test_plan_carries_epic_and_target_branch():
+    plan = route.plan_from_result(RESULT, "init-a", "A", "b", epic="epic-a", target_branch="release")
+    assert (plan["epic"], plan["target_branch"]) == ("epic-a", "release")
+
+
+def test_plan_epic_and_target_branch_default_to_empty():
+    plan = route.plan_from_result(RESULT, "init-a", "A", "b")
+    assert (plan["epic"], plan["target_branch"]) == ("", "")
+
+
 def test_initiative_with_repo_replaces_an_existing_line():
     expected = "---\nid: init-a\ntitle: A\nrepo: /new\nintake: intake/n.md\n---\n\nbody\n"
     assert route.initiative_with_repo(INITIATIVE, "/new") == expected
