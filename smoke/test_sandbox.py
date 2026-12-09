@@ -19,6 +19,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import pytest
+
 from harness.lane_pytest_tmp import lane_scratch_dir, run_scratch_root
 from smoke import plan
 from smoke.conftest import ROOT, _process_table, lane_layout, lane_temp_root
@@ -63,6 +65,37 @@ def test_stopping_a_stopped_child_takes_its_own_children_with_it(sandbox):
     assert child.proc.poll() is not None
     _until(lambda: _gone(grandchild), "the grandchild to be gone")
     child.stop()  # a second stop of a gone group is harmless
+
+
+SLEEP = ["sleep", "600"]
+
+
+def test_a_second_stop_does_not_signal_a_pgid_another_process_may_hold_now(sandbox):
+    stopped = sandbox.spawn(SLEEP)
+    bystander = sandbox.spawn(SLEEP)
+    stopped.stop()
+    stopped.pgid = bystander.pgid  # the pid the kernel reused, as far as the second stop can tell
+
+    stopped.stop()
+
+    assert stopped.stopped
+    assert bystander.proc.poll() is None
+
+
+def test_one_child_failing_to_stop_leaves_no_later_child_running(sandbox):
+    survivor = sandbox.spawn(SLEEP)
+    failing = sandbox.spawn(SLEEP)  # popped first
+    real_pgid, failing.pgid = failing.pgid, 2**70  # `os.killpg` raises OverflowError, which is not suppressed
+    try:
+        with pytest.raises(OverflowError):
+            sandbox.stop_children()
+    finally:
+        failing.pgid = real_pgid
+        failing.stopped = False
+        failing.stop()
+
+    assert survivor.proc.poll() is not None
+    assert not sandbox.children
 
 
 # Seconds a loaded machine may take to start the installed `cox` and to stop it: the setup waits, not the case's point.
