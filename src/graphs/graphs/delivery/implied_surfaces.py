@@ -10,7 +10,7 @@ import re
 from collections.abc import Collection, Sequence
 from typing import NamedTuple
 
-__all__ = ["complete_surfaces", "implied_paths", "split_implied"]
+__all__ = ["complete_surfaces", "split_implied"]
 
 TIMINGS = "smoke/timings.json"
 
@@ -18,9 +18,13 @@ TIMINGS = "smoke/timings.json"
 class _Rule(NamedTuple):
     new_file: re.Pattern[str]
     implied: tuple[str, ...]
-    checkpoint: bool  # the checkpoint does not count these paths as outside the surfaces
+    # True: the checkpoint excuses these paths here. False: `lifecycle_patch.TEST_ADJACENT` already excuses them,
+    # so the smoke rule is False only while `smoke/timings.json` stays in that set. Dropping it from the set re-scopes
+    # a correct build; setting this True as well excuses the path twice. A test ties the two lists together.
+    checkpoint: bool
 
 
+# The cli rule names this monorepo's layout and is inert in any other repository.
 RULES = (
     _Rule(
         re.compile(r"src/tools/agent_tools/cli_[^/]+\.py"),

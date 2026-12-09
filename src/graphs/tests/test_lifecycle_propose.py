@@ -10,6 +10,7 @@ import pytest
 
 from graphs._contract import ContractViolation
 from graphs.delivery import (
+    implied_surfaces,
     lifecycle_checkpoints,
     lifecycle_patch,
     lifecycle_propose,
@@ -1323,8 +1324,27 @@ def test_an_unrelated_file_beside_the_implied_ones_still_re_scopes(tmp_path) -> 
 
 def test_a_resume_is_not_refused_for_the_implied_registry_and_readme() -> None:
     stop = _checkpoint_stop(_IMPLIED_PATCH)
-    ok, why = lifecycle_checkpoints._continue_ok(stop, surfaces=_NEW_CLI_SURFACES, continuations=0)
-    assert "outside the task's surfaces" not in why
+    assert lifecycle_checkpoints._continue_ok(stop, surfaces=_NEW_CLI_SURFACES, continuations=0) == (True, "")
+
+
+def test_a_resume_is_still_refused_for_an_unrelated_file_beside_the_implied_ones() -> None:
+    stop = _checkpoint_stop(_IMPLIED_PATCH + "--- a/src/other.py\n+++ b/src/other.py\n+x\n")
+    assert lifecycle_checkpoints._continue_ok(stop, surfaces=_NEW_CLI_SURFACES, continuations=0) == (
+        False,
+        "partial work touches src/other.py outside the task's surfaces: re-scope the task",
+    )
+
+
+def test_every_rule_the_checkpoint_skips_is_excused_by_test_adjacent() -> None:
+    """A rule with checkpoint=False leans on TEST_ADJACENT; one with checkpoint=True must not, or it is excused twice."""
+    skipped = [path for rule in implied_surfaces.RULES if not rule.checkpoint for path in rule.implied]
+    counted = [path for rule in implied_surfaces.RULES if rule.checkpoint for path in rule.implied]
+    assert skipped == ["smoke/timings.json"]
+    assert all(path in lifecycle_patch.TEST_ADJACENT for path in skipped)
+    assert not any(path in lifecycle_patch.TEST_ADJACENT for path in counted)
+    assert lifecycle_patch._files_outside_surfaces(
+        ["smoke/test_foo.py", "smoke/timings.json"], ["smoke/test_foo.py (new)"]
+    ) == []
 
 
 def test_touched_paths_names_a_deleted_file_by_its_old_path_not_dev_null():
