@@ -2,23 +2,10 @@
 
 from __future__ import annotations
 
-from harness.role_runner import RoleRunner, host_role_maps, resolve_provider, routed_providers
+from harness.role_runner import RoleRunner, host_role_maps, routed_providers
 
 BASE = {"review_charter": "gemini.yaml", "validate_phase": "gemini.yaml"}
 HOSTS = {"host-a": {"review_charter": "claude.yaml", "build": "other.yaml"}}
-
-
-def test_resolve_provider_by_role_and_host() -> None:
-    table = [
-        ("validate_phase", "host-a", "gemini.yaml"),  # base only, on a host with its own map
-        ("validate_phase", "host-b", "gemini.yaml"),  # base only, on a host with none
-        ("review_charter", "host-a", "claude.yaml"),  # the host's entry beats the base
-        ("review_charter", "host-b", "gemini.yaml"),  # another host keeps the base
-        ("decompose", "host-a", None),  # in neither map
-        ("build", "host-a", "other.yaml"),  # host only
-        ("build", "host-b", None),  # host only, asked on another host
-    ]
-    assert [resolve_provider(role, host, BASE, HOSTS) for role, host, _ in table] == [want for _, _, want in table]
 
 
 def test_routed_providers_lists_every_role_a_map_names_for_the_host() -> None:

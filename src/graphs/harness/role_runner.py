@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-__all__ = ["RoleRunner", "host_role_maps", "resolve_provider", "routed_providers"]
+__all__ = ["RoleRunner", "host_role_maps", "routed_providers"]
 
 ROLE_PROVIDERS = "role_providers"
 HOST_PROVIDERS = "host_providers"
@@ -27,17 +27,6 @@ def host_role_maps(profile: Mapping[str, Any]) -> tuple[dict[str, str], dict[str
         {str(k): str(v) for k, v in (roles or {}).items()},
         {str(h): {str(k): str(v) for k, v in m.items()} for h, m in (hosts or {}).items()},
     )
-
-
-def resolve_provider(
-    role: str,
-    host: str,
-    role_providers: Mapping[str, str],
-    host_providers: Mapping[str, Mapping[str, str]],
-) -> str | None:
-    """Pure. The provider `role` runs on at `host`: the host's own map first, then `role_providers`, else None
-    (the default runner). A host is matched by its exact name."""
-    return host_providers.get(host, {}).get(role) or role_providers.get(role)
 
 
 def routed_providers(
