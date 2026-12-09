@@ -479,3 +479,30 @@ def test_the_gave_up_notice_is_told_once(tmp_path, store_at):
         assert chair_phase_queue.gave_up_alarms([store_phases.get_row(conn, "ship", "p1")]) == []  # next tick: told
     finally:
         conn.close()
+
+
+CAP_ROUNDS = [
+    {"round": 1, "verdict": "revise", "reason": "dup", "head_sha": "h1", "decided_at": "2026-11-20T08:00:00Z"},
+    {"round": 2, "verdict": "revise", "reason": "dup", "head_sha": "h2", "decided_at": "2026-11-20T08:30:00Z"},
+    {"round": 3, "verdict": "quarantine", "reason": "revision budget spent: dup", "head_sha": "h3",
+     "decided_at": "2026-11-20T09:00:00Z"},
+]
+OURS = {"Cox-Initiative": ["ship"], "Cox-Phase": ["p1"]}
+
+
+def test_a_cap_quarantine_whose_branch_gained_a_phase_commit_is_queued_for_one_final_review():
+    stored = [_stored("p1", state="finished", outcome="quarantined", epoch=2)]
+    moved = {"ship/p1": [{"sha": "h4" * 6, "at": "2026-11-20T09:30:00Z", "trailers": OURS}]}
+    assert chair_phase_queue.final_reviews(stored, {"ship/p1": CAP_ROUNDS}, moved) == [
+        {"op": "final_review", "initiative": "ship", "phase": "p1", "epoch": 2, "round": 3,
+         "reason": "the branch moved to h4h4h4h4h4h4 after round 3 quarantined it at the revision cap: one final "
+                   "review of the new tip"}]
+    foreign = {"ship/p1": [{"sha": "h4", "at": "2026-11-20T09:30:00Z", "trailers": {"Cox-Phase": ["p2"]}}]}
+    assert chair_phase_queue.final_reviews(stored, {"ship/p1": CAP_ROUNDS}, foreign) == []
+    assert chair_phase_queue.final_reviews(stored, {"ship/p1": CAP_ROUNDS}, {}) == []  # the branch did not move
+    granted = [*CAP_ROUNDS, {"round": 4, "verdict": "final review", "reason": "moved"}]
+    assert chair_phase_queue.final_reviews(stored, {"ship/p1": granted}, moved) == []  # granted once already
+    goal = [{**CAP_ROUNDS[2], "round": 1, "reason": "the goal is missed"}]
+    assert chair_phase_queue.final_reviews(stored, {"ship/p1": goal}, moved) == []  # not at the cap
+    approved = [_stored("p1", state="finished", outcome="approved", epoch=2)]
+    assert chair_phase_queue.final_reviews(approved, {"ship/p1": CAP_ROUNDS}, moved) == []

@@ -41,7 +41,9 @@ The phase lane reviews its own phase (L6, `harness.review_loop`), and the chair 
 - approved: each task is approved at its roll-up commit (`approvals`, through `store_api.approve_on`);
 - quarantined: each of its open tasks is quarantined with the review's reason (`quarantines`), marked with the cause
   triage reads (`chair_phase_quarantine.MARK_KEY`), so the work goes to triage rather than straight back to a lane.
-Neither phase is wanted again while its tasks wait for that write.
+Neither phase is wanted again while its tasks wait for that write. A phase quarantined at its revision cap whose
+branch gained a commit of its own since (`cap_tip_moved.tip_moved`) is queued once for a final review of the new tip
+(`final_reviews`): one more round in the same episode, not a new budget, and its outcome is final.
 
 A new-model initiative assembled on its initiative branch is reviewed as a whole before its pull request
 (`chair_initiative_review`, D2): its one `initiative_review` row, the revision phase a `revise` round asks for, and the
@@ -64,7 +66,7 @@ from agent_tools.chair_types import Action, ActionKind, Facts, InitiativeFacts
 from agent_tools.lane_prereqs import DOCKER_CAPABILITY
 from agent_tools.queue_rows import launchable_by_tick
 from core.intake import URGENT_KINDS
-from harness import initiative_review, phase_pick, review_loop
+from harness import cap_tip_moved, initiative_review, phase_pick, review_loop
 
 BAND_URGENT = 0  # an initiative whose intake was filed as a hotfix or a bug
 BAND = 1  # every other phase
@@ -304,7 +306,7 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
     return out
 
 
-PINNED_OPS = frozenset({"insert", "reopen", "review", initiative_review.REREVIEW_OP})  # the writes that make a row ready to build
+PINNED_OPS = frozenset({"insert", "reopen", "review", initiative_review.REREVIEW_OP, review_loop.FINAL_REVIEW_OP})  # the writes that make a row ready to build
 
 
 def pins(changes: Sequence[dict[str, object]]) -> bool:
@@ -416,6 +418,41 @@ def quarantines(stored: Sequence[Row], tasks: Sequence[Row]) -> list[dict[str, o
     return out
 
 
+def _commit(row: Row) -> cap_tip_moved.Commit:
+    raw = row.get("trailers")
+    found: Mapping[str, object] = cast("Mapping[str, object]", raw) if isinstance(raw, Mapping) else {}
+    trailers: dict[str, tuple[str, ...]] = {}
+    for key, values in found.items():
+        listed: Sequence[object] = cast("Sequence[object]", values) if isinstance(values, list) else (values,)
+        trailers[str(key)] = tuple(str(v) for v in listed)
+    return cap_tip_moved.Commit(str(row.get("sha") or ""), str(row.get("at") or ""), trailers)
+
+
+def final_reviews(stored: Sequence[Row], rounds: Mapping[str, Sequence[Row]],
+                  commits: Mapping[str, Sequence[Row]]) -> list[dict[str, object]]:
+    """The `final_review` changes (`review_loop.FINAL_REVIEW_OP`): one for each row finished quarantined whose rounds
+    (`rounds`, keyed `<initiative>/<phase>`) end on a cap quarantine (`cap_tip_moved.cap_quarantine`) and whose branch
+    gained a commit of the phase since (`commits`, `cap_tip_moved.tip_moved`). Each names the round it follows and
+    the epoch read, so the store queues it only while that round is still the last; a quarantine whose final review
+    was granted, or whose branch did not move, gets nothing and keeps its reason."""
+    out: list[dict[str, object]] = []
+    for row in sorted(stored, key=_key):
+        initiative, phase = _key(row)
+        key = f"{initiative}/{phase}"
+        if row.get("state") != "finished" or row.get("outcome") != "quarantined" or key not in rounds:
+            continue
+        quarantine = cap_tip_moved.cap_quarantine(rounds[key])
+        listed = [_commit(c) for c in commits.get(key) or ()]
+        if quarantine is None or not cap_tip_moved.tip_moved(quarantine, listed, initiative, phase):
+            continue
+        tip = listed[0].sha[:12] if listed else ""
+        out.append({"op": review_loop.FINAL_REVIEW_OP, "initiative": initiative, "phase": phase,
+                    "epoch": row.get("claim_epoch", 0), "round": quarantine.round,
+                    "reason": f"the branch moved to {tip} after round {quarantine.round} quarantined it at the revision "
+                              "cap: one final review of the new tip"})
+    return out
+
+
 def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     """One `approve_phase_tasks` action for the tasks of phases that finished approved (`approvals`), one
     `queue_phases` action with the tick's changes and the task quarantines of phases that finished quarantined
@@ -447,7 +484,9 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     placed = placements(wanted, queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
                         queue.get("priorities") or {}, leaving)
     wanted = ordered(wanted, placed)
-    found = [*changes(wanted, queue["rows"], now, held, held_phases, closed, stopped, placed), *quarantine, *reviews]
+    finals = final_reviews(queue["rows"], queue.get("quarantined_rounds") or {}, queue.get("cap_commits") or {})
+    found = [*changes(wanted, queue["rows"], now, held, held_phases, closed, stopped, placed), *quarantine, *reviews,
+             *finals]
     out: list[Action] = []
     if approve:
         names = ", ".join(f"{a['initiative']}/{a['task_id']}@{a['commit'][:12]}" for a in approve)

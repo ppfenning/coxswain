@@ -859,3 +859,27 @@ def test_intake_titles_names_only_the_titles_a_filed_intake_row_carries(conn):
     both = ["Cleanup after phase p1 of ship", "Cleanup after phase p2 of ship"]
     assert store_phases.intake_titles(conn, both) == {"Cleanup after phase p1 of ship"}
     assert store_phases.intake_titles(conn, []) == set()
+
+
+def test_final_review_readies_a_cap_quarantine_once_in_the_same_episode(conn):
+    from harness.store_steps import put_round, round_row
+
+    store_phases.apply_changes(conn, [_change()], "chair-loop")
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    for number, verdict in ((1, "revise"), (2, "revise"), (3, "quarantine")):
+        put_round(conn, round_row(initiative="ship", phase="p1", round_=number, verdict=verdict, head_sha="h3",
+                                  reason="revision budget spent: dup" if verdict == "quarantine" else "dup",
+                                  decided_at=AT))
+    store_phases.finish(conn, claim, "w1", "quarantined", "revision budget spent: dup")
+    final = {"op": "final_review", "initiative": "ship", "phase": "p1", "epoch": claim.epoch, "round": 3,
+             "reason": "the branch moved"}
+    assert store_phases.apply_changes(conn, [{**final, "round": 2}], "chair-loop") == 0  # not the last round
+    assert store_phases.apply_changes(conn, [final], "chair-loop") == 1
+    row = store_phases.get_row(conn, "ship", "p1")
+    assert (row["state"], row["outcome"], row["attempts"], row["reason"]) == ("ready", "", 0, "the branch moved")
+    rounds = store_phases.review_rounds(conn, "ship", "p1")
+    assert [(r["round"], r["verdict"]) for r in rounds] == [(1, "revise"), (2, "revise"), (3, "quarantine"),
+                                                            (4, "final review")]  # no `reopened`: the same episode
+    assert rounds[2]["decided_at"] == AT and rounds[2]["head_sha"] == "h3"
+    assert store_phases.apply_changes(conn, [final], "chair-loop") == 0  # a repeat changes nothing
+    assert len(store_phases.review_rounds(conn, "ship", "p1")) == 4

@@ -590,6 +590,16 @@ def phase_review_facts(
     return _read(url, lambda c: (store_phases.rollup_rows(c, initiatives), store_phases.task_commits(c, initiatives)))
 
 
+def quarantined_rounds(
+    url: str, phases: Sequence[tuple[str, str]],
+) -> dict[str, list[dict[str, object]]] | Failed | NotAvailable:
+    """The review rounds (`store_phases.review_rounds`, every episode's) of each of `phases`, keyed
+    `<initiative>/<phase>`, in one connection: what the chair asks `cap_tip_moved.cap_quarantine` of a phase finished
+    quarantined."""
+    wanted = sorted(set(phases))
+    return _read(url, lambda c: {f"{i}/{p}": store_phases.review_rounds(c, i, p) for i, p in wanted})
+
+
 def initiative_review_facts(
     url: str, initiatives: Sequence[str],
 ) -> tuple[list[Mapping[str, object]], dict[str, list[dict[str, object]]]] | Failed | NotAvailable:

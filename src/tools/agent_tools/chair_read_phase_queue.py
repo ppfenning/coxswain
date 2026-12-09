@@ -1,13 +1,19 @@
 """The tick's read of the phase queue: the stored `phase_queue` rows, the lane-prerequisite gate, and which
 initiatives are on the phase model or closed, and each one's `target_release`, explicit priority and intake `kind`
-(the queue's order, `chair_phase_queue.order`), from the work-item rows the tick already read (no second read); and,
-for the initiative review (D2), the phase initiatives' landing records and their own review rounds."""
+(the queue's order, `chair_phase_queue.order`), from the work-item rows the tick already read (no second read); for
+the initiative review (D2), the phase initiatives' landing records and their own review rounds; and, for each phase
+finished quarantined at its revision cap, its review rounds and the commits its branch gained since (`cap_commits`),
+which `chair_phase_queue.final_reviews` decides on."""
 
-from collections.abc import Mapping, Sequence
+import os
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from agent_tools import chair_capacity, queue_rows, release_gate, run_store
+from agent_tools import bounded_run, chair_capacity, queue_rows, release_gate, repo_path, run_store
 from agent_tools.chair_types import PhaseQueueFacts
+
+GitRun = Callable[[list[str]], tuple[int, str]]  # argv after `git` -> (exit code, output); the edge's only door to git
 
 
 def initiative_sets(heads: Sequence[Mapping[str, object]]) -> tuple[list[str], list[str]]:
@@ -40,10 +46,53 @@ def initiative_priorities(heads: Sequence[Mapping[str, object]]) -> dict[str, in
     return out
 
 
-def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: Sequence[Mapping[str, object]]) -> PhaseQueueFacts:
+def run_git(argv: list[str]) -> tuple[int, str]:
+    """Edge. `git <argv>` under the bounded default timeout: (exit code, stdout)."""
+    done: subprocess.CompletedProcess[str] = bounded_run.completed(["git", *argv], capture_output=True, text=True)
+    return done.returncode, done.stdout
+
+
+def quarantined_phases(rows: Sequence[Mapping[str, object]]) -> list[tuple[str, str]]:
+    """Pure. The (initiative, phase) of each stored row finished quarantined, the initiative review's row left out."""
+    from harness import phase_pick
+
+    return sorted((str(r.get("initiative")), str(r.get("phase"))) for r in rows
+                  if r.get("state") == "finished" and r.get("outcome") == "quarantined"
+                  and r.get("phase") != phase_pick.REVIEW_PHASE)
+
+
+def cap_commits(rounds: Mapping[str, Sequence[Mapping[str, object]]], repo_of: Callable[[str], str],
+                git: GitRun) -> dict[str, list[dict[str, object]]]:
+    """Edge. For each `<initiative>/<phase>` of `rounds` that ends on a cap quarantine whose final review is not
+    granted yet (`cap_tip_moved.cap_quarantine`), the commits its branch gained since, as origin holds it: fetched into
+    the initiative's repository (`repo_of`) as `refs/remotes/origin/epic/<initiative>/<phase>`, then listed
+    (`cap_tip_moved.log_args`). A phase with no repository, or whose fetch or log fails, is left out: nothing moved."""
+    from harness import cap_tip_moved, landing_ops
+
+    out: dict[str, list[dict[str, object]]] = {}
+    for key, rows in sorted(rounds.items()):
+        initiative, _, phase = key.rpartition("/")
+        quarantine = cap_tip_moved.cap_quarantine(rows)
+        recorded = repo_of(initiative) if quarantine is not None and not quarantine.extra_used else ""
+        if quarantine is None or not recorded:
+            continue
+        clone = repo_path.expand(recorded, os.path.expanduser("~"))
+        branch = landing_ops.phase_branch(initiative, phase)
+        remote = f"refs/remotes/origin/{branch}"
+        fetched, _ = git(["-C", clone, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{remote}"])
+        listed, text = git(["-C", clone, *cap_tip_moved.log_args(quarantine, remote)]) if fetched == 0 else (1, "")
+        if listed == 0:
+            out[key] = [{"sha": c.sha, "at": c.at, "trailers": {k: list(v) for k, v in c.trailers.items()}}
+                        for c in cap_tip_moved.parse_log(text)]
+    return out
+
+
+def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: Sequence[Mapping[str, object]],
+                     repo_of: Callable[[str], str] | None = None, git: GitRun = run_git) -> PhaseQueueFacts:
     """Edge. `work_rows` is the tick's own cached read of `work_items`. When `phase_queue` cannot be read the fact says
     so (`readable` False): the phase model is still known from `work_rows`, so the old-model gate holds, and the
-    planner writes nothing to a queue it could not read."""
+    planner writes nothing to a queue it could not read. Without `repo_of` (initiative to its repository) no branch
+    is read, so no cap quarantine gets a final review."""
     from harness import store_api
 
     phase, closed = initiative_sets(work_rows)
@@ -54,8 +103,11 @@ def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: S
     rollups, tasks = review if not isinstance(review, unread) else ([], [])
     whole = store_api.initiative_review_facts(url, phase)  # unread: no record is assembled, so no review is planned
     records, rounds = whole if not isinstance(whole, unread) else ([], {})
+    stored = rows if not isinstance(rows, unread) else []
+    held = store_api.quarantined_rounds(url, quarantined_phases(stored)) if repo_of is not None else {}
+    quarantined = held if not isinstance(held, unread) else {}
     return {
-        "rows": rows if not isinstance(rows, unread) else [],
+        "rows": stored,
         "readable": not isinstance(rows, unread) and not isinstance(review, unread),
         "lane_prereqs": chair_capacity.chair_lane_prereqs(profile),
         "phase_initiatives": phase, "closed": closed, "tasks": tasks, "rollups": rollups,
@@ -63,4 +115,6 @@ def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: S
         "releases": release_gate.initiative_values(work_rows, "target_release"),
         "priorities": initiative_priorities(work_rows),
         "kinds": release_gate.initiative_values(work_rows, "kind"),
+        "quarantined_rounds": quarantined,
+        "cap_commits": cap_commits(quarantined, repo_of, git) if repo_of is not None else {},
     }

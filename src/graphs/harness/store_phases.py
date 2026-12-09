@@ -131,6 +131,10 @@ def _new_row(change: Mapping[str, object], by: str, now: str) -> tuple[object, .
     return tuple(values[c] for c in PHASE_COLUMNS)
 
 
+def _whole(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) -> bool:
     """`insert` adds a ready row and leaves an existing one alone. `update` rewrites a waiting or ready row's
     requirements and order, never a claimed one's. `reopen` makes a finished or withdrawn row ready again, only while
@@ -154,7 +158,10 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     row's reason is still the one the chair saw (`seen`), so a worker's claim or release meanwhile is never touched.
     A `reopen` of the initiative review's row (`phase_pick.REVIEW_PHASE`) leaves it `waiting`, not ready, while a row of
     its initiative holds it (`phase_pick.review_held`), a task with no queue row yet included; `release` makes a
-    `waiting` row ready once nothing does.
+    `waiting` row ready once nothing does. `final_review` makes ready again a row finished quarantined at the
+    revision cap whose branch moved since (`cap_tip_moved`): only while its last round is still the quarantine the
+    chair saw (`round`), at the epoch it saw, and it writes the `review_loop.FINAL_REVIEW` row one past that round
+    instead of closing the episode, so the rounds spent still count and the next lane reviews the new tip once.
     Each is conditional on the state it moves from, so a repeat changes nothing. `insert`, `reopen`, `review` and
     `rereview` stamp the `cartridge_sha` the change carries, so a phase queued again builds with the snapshot
     published for that queue; a change with none leaves the row's sha as it was."""
@@ -209,6 +216,19 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             f"AND outcome = 'revised' AND claim_epoch = {p}",
             (reason, now, now, by, *pin_args, initiative, phase, change.get("epoch", 0)),
         ) == 1
+    if op == review_loop.FINAL_REVIEW_OP:
+        if last_round(conn, str(initiative), str(phase)) != (_whole(change.get("round")), "quarantine"):
+            return False
+        moved = conn.execute(
+            f"UPDATE phase_queue SET state = 'ready', outcome = '', reason = {p}, ready_at = {p}, attempts = 0, "
+            f"updated_at = {p}, updated_by = {p}{pin_sql} WHERE initiative = {p} AND phase = {p} AND state = 'finished' "
+            f"AND outcome = 'quarantined' AND claim_epoch = {p}",
+            (reason, now, now, by, *pin_args, initiative, phase, change.get("epoch", 0)),
+        ) == 1
+        if moved:
+            put_round(conn, round_row(initiative=str(initiative), phase=str(phase), round_=_whole(change.get("round")) + 1,
+                                      verdict=review_loop.FINAL_REVIEW, reason=str(reason), worker=by, decided_at=now))
+        return moved
     if op == "release":
         return conn.execute(
             f"UPDATE phase_queue SET state = 'ready', reason = {p}, ready_at = {p}, updated_at = {p}, updated_by = {p} "
@@ -517,9 +537,10 @@ def last_round(conn: Connection, initiative: str, phase: str) -> tuple[int, str]
 
 def review_rounds(conn: Connection, initiative: str, phase: str) -> list[Row]:
     """Edge. Every review round of the phase, every episode's, oldest first, as {round, verdict, reason, head_sha,
-    revision_json (decoded), cost_usd, run_id}: what `review_loop.rounds_of` reads."""
+    revision_json (decoded), cost_usd, run_id, decided_at}: what `review_loop.rounds_of` and
+    `cap_tip_moved.cap_quarantine` read."""
     p = conn.dialect.placeholder
-    columns = ("round", "verdict", "reason", "head_sha", "revision_json", "cost_usd", "run_id")
+    columns = ("round", "verdict", "reason", "head_sha", "revision_json", "cost_usd", "run_id", "decided_at")
     rows = conn.query_all(
         f"SELECT {', '.join(columns)} FROM review_rounds WHERE initiative = {p} AND phase = {p} ORDER BY round",
         (initiative, phase),

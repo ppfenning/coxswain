@@ -43,6 +43,9 @@ __all__ = [
     "BUDGET_SPENT",
     "CAP",
     "FAT_LEFT",
+    "FINAL_PREFIX",
+    "FINAL_REVIEW",
+    "FINAL_REVIEW_OP",
     "QUARANTINE_TASK",
     "REOPENED",
     "REVIEW_CAUSE",
@@ -50,6 +53,7 @@ __all__ = [
     "Round",
     "Step",
     "episode",
+    "final",
     "next",
     "recorded",
     "revision_id",
@@ -62,6 +66,9 @@ CAP = 3  # review rounds an episode may hold
 REOPENED = "reopened"  # the chair's row that closes an episode when it reopens the phase
 BUDGET_SPENT = "revision budget spent"
 APPROVED_FAILING = "the review approved a phase whose smoke had failed"
+FINAL_REVIEW = "final review"  # the chair's row that grants a cap quarantine whose tip moved one more round
+FINAL_REVIEW_OP = "final_review"  # the `queue_phases` change that queues it (`store_phases`)
+FINAL_PREFIX = f"{BUDGET_SPENT} after the final review of the moved tip"  # how that round's quarantine starts
 FAT_LEFT = f"{BUDGET_SPENT}, only fat left: "  # the reason an approve at the cap starts with; the initiative review reads it
 # The chair's reaction to a quarantined phase: one `queue_phases` change per task (`store_api.phase_changes_on`), whose
 # quarantine carries the cause triage reads, the review's.
@@ -134,9 +141,15 @@ def episode(rounds: Sequence[Round]) -> tuple[Round, ...]:
     return tuple(r for r in ordered[opened + 1:] if r.verdict != REOPENED)
 
 
-def _afford(held: int, spent: float, cap: int, budget: float) -> bool:
-    """Whether one more revision, and the round after it, fit: fewer than `cap` rounds held and money left."""
-    return held < cap and not (budget > 0 and spent >= budget)
+def final(rounds: Sequence[Round]) -> bool:
+    """Whether the episode holds the chair's `FINAL_REVIEW` row: its next round is the last one, and buys no revision."""
+    return any(r.verdict == FINAL_REVIEW for r in episode(rounds))
+
+
+def _afford(held: Sequence[Round], spent: float, cap: int, budget: float) -> bool:
+    """Whether one more revision, and the round after it, fit: fewer than `cap` rounds held, money left, and no final
+    review granted this episode."""
+    return len(held) < cap and not (budget > 0 and spent >= budget) and not final(held)
 
 
 def next(rounds: Sequence[Round], progress: Progress, cap: int = CAP, spent: float = 0.0, budget: float = 0.0) -> Step:
@@ -145,14 +158,14 @@ def next(rounds: Sequence[Round], progress: Progress, cap: int = CAP, spent: flo
     - The episode's last round approved or quarantined: `finish` with that outcome (a quarantine with its reason).
     - It said revise: once git holds its revision, the next round (`smoke` first, until the smoke passed at the new
       tip, then `review`); before, `build_revision`, while the budget still buys one; once it does not, `finish`
-      quarantined, `BUDGET_SPENT`.
-    - No round yet this episode: round one past the last row (`smoke`, then `review`)."""
+      quarantined, `BUDGET_SPENT`. After a `FINAL_REVIEW` row it never does.
+    - The last row is `FINAL_REVIEW`, or no round yet this episode: round one past the last row (`smoke`, then `review`)."""
     held = episode(rounds)
     last = held[-1] if held else None
     if last is not None and last.verdict in _FINISHED:
         return Step("finish", last.number, _FINISHED[last.verdict], last.reason if last.verdict == "quarantine" else "")
     if last is not None and last.verdict == "revise" and last.number not in progress.revisions:
-        if not _afford(len(held), spent, cap, budget):
+        if not _afford(held, spent, cap, budget):
             return Step("finish", last.number, "quarantined", BUDGET_SPENT)
         return Step("build_revision", last.number)
     upcoming = max((r.number for r in rounds), default=0) + 1
@@ -191,7 +204,8 @@ def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, pr
     left = None if smoke_failed else deferred_fat(_findings(output or {}), _upheld_objections(output or {}))
     if left is not None:
         return "approve", f"{FAT_LEFT}{deferred_fat_text(left)}", left
-    return "quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT, None
+    spent_text = FINAL_PREFIX if final(rounds) else BUDGET_SPENT
+    return "quarantine", f"{spent_text}: {reason}" if reason else spent_text, None
 
 
 def revision_id(phase: str, number: int) -> str:

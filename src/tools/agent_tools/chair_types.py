@@ -635,6 +635,10 @@ class PhaseQueueFacts(TypedDict):
     # initiative to its explicit priority (`work_items.priority`, higher first): the docket's, `cox route priority`
     priorities: NotRequired[dict[str, int]]
     kinds: NotRequired[dict[str, str]]  # initiative to its intake's `kind` (`core.intake.KINDS`): a hotfix or bug goes first
+    # `<initiative>/<phase>` of each row finished quarantined to its review rounds (`store_phases.review_rounds`)
+    quarantined_rounds: NotRequired[dict[str, list[dict[str, object]]]]
+    # the same key to the commits its branch gained since a cap quarantine (`chair_read_phase_queue.cap_commits`)
+    cap_commits: NotRequired[dict[str, list[dict[str, object]]]]
 
 
 class Facts(TypedDict):
