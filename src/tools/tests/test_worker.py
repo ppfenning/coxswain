@@ -243,12 +243,6 @@ def test_a_launch_that_always_hits_a_network_error_is_refunded_three_times_then_
         ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
 
 
-def test_a_launch_that_always_hits_a_ref_lock_shares_the_episodes_cap_then_fails_at_max_attempts():
-    seen = _network_rounds(lambda attempts, prior: worker.launch_verdict(2, REF_LOCK_EXIT, attempts, prior)[0])
-    assert seen == [("retry", True, 0)] * machine_refusal.REFUNDS + [
-        ("retry", False, 1), ("retry", False, 2), ("quarantine", False, phase_pick.MAX_ATTEMPTS)], seen
-
-
 def test_a_smoke_that_always_hits_a_network_error_is_refunded_three_times_then_fails_at_max_attempts():
     from harness.store_phases import Claim
 

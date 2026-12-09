@@ -10,23 +10,13 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from harness.ref_lock_fault import REF_LOCK_TEXT
+from harness.ref_lock_fault import is_ref_lock_text
 
 Run = Callable[[list[str]], tuple[int, str]]
 
 LOCK_NAME = "cox-fetch.lock"
 RETRIES = 3
 BACKOFF_BASE_SECONDS = 0.2
-
-
-# git 2.53 reports the same two-fetchers race as "fetching ref <ref> failed: reference already exists".
-_RACED_REF_TEXT = "failed: reference already exists"
-
-
-def is_ref_lock_failure(out: str) -> bool:
-    """True when git's output says another fetch held or raced it for a ref, the one failure a retry can cure."""
-    lowered = out.lower()
-    return REF_LOCK_TEXT in lowered or ("fetching ref" in lowered and _RACED_REF_TEXT in lowered)
 
 
 def backoff_seconds(retry: int) -> float:
@@ -36,7 +26,7 @@ def backoff_seconds(retry: int) -> float:
 
 def next_wait(code: int, out: str, retry: int) -> float | None:
     """Seconds to wait before retry number `retry` after a fetch that gave `code` and `out`; None when it is not to be retried."""
-    return backoff_seconds(retry) if code != 0 and is_ref_lock_failure(out) and retry <= RETRIES else None
+    return backoff_seconds(retry) if code != 0 and is_ref_lock_text(out) and retry <= RETRIES else None
 
 
 def git_dir_of(repo: str, run: Run) -> Path | None:
