@@ -8,6 +8,8 @@ the local forge (which never pushes an initiative branch itself, so every push s
   lane host building the next phase could not see it. The merge is now on origin before the record says merged.
 - **No re-merge of a moved phase.** A phase recorded merged was rebuilt, and its branch on origin then carried the real
   change. The lander merges it again, and the initiative branch on origin holds it.
+- **A pull request that names no issue.** With `tracker: github-projects` the lander syncs the initiative's issue
+  before it opens the pull request, and the body reads `Closes #<n>`. Run against a fake `gh` first on PATH.
 - **Two "merge phase" commits.** The lander's copy of the branch held its own merge commit of a phase beside origin's.
   With the same tree it is reset to origin's and the next phase merges; with a different tree the initiative is held,
   and the chair is told once, naming both commits.
@@ -15,10 +17,14 @@ the local forge (which never pushes an initiative branch itself, so every push s
 
 from __future__ import annotations
 
+import json
+import re
+from dataclasses import replace
 from pathlib import Path
 
 from smoke import plan
 from smoke.test_lander_lanes import _git, _in_flight, _origin_git, _profile_with_cartridge, _record, _repository
+from smoke.test_route_sync_project import FIELDS
 
 
 def _origin_tip(sandbox, origin: Path, branch: str) -> str:
@@ -162,3 +168,88 @@ def test_a_second_merge_commit_with_other_work_holds_the_initiative_and_names_bo
     inbox = sandbox.cox("courier", "inbox", "--label", "chair")
     assert inbox.returncode == 0 and inbox.stdout.count(f"this clone's {local[:12]}") == 1, inbox.stdout + inbox.stderr
     assert _origin_tip(sandbox, origin, "init/ship") == published and _git(sandbox, repo, "rev-parse", "init/ship") == local
+
+
+# Answers what the lander and `route sync` ask of gh. Issue numbers count up from 41; the body of `pr create` is kept.
+LANDER_GH = """#!/bin/sh
+if [ "$1 $2" = "pr create" ]; then
+  echo "pr create" >> @LOG@
+  prev=""
+  for a in "$@"; do
+    [ "$prev" = "--body" ] && printf '%s' "$a" > @BODY@
+    prev="$a"
+  done
+  echo "https://github.com/acme/app/pull/9"
+  exit 0
+fi
+printf '%s\\n' "$*" >> @LOG@
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "issue list") echo '[]' ;;
+  "issue create")
+    n=$(( $(cat @COUNT@ 2>/dev/null || echo 40) + 1 ))
+    echo "$n" > @COUNT@
+    echo "https://github.com/acme/app/issues/$n" ;;
+  "pr list") echo '[]' ;;
+  "project view") echo '{"id": "PVT_1"}' ;;
+  "project field-list") cat @FIELDS@ ;;
+  "project item-list") echo '{"items": []}' ;;
+  "project item-add") echo '{"id": "PVTI_1"}' ;;
+  "api graphql") echo '{"data": {"node": {"parent": null}}}' ;;
+  api*) echo "NODE_1" ;;
+esac
+exit 0
+"""
+
+
+def _on_github(sandbox, tmp_path: Path, repo: Path, origin: Path, *, tracker: bool):
+    """`sandbox` with a fake `gh` first on PATH, the profile on the github forge (and the tracker, when `tracker`), and
+    the clone's origin url reading as a GitHub one while git still pushes to the bare origin. (sandbox, gh log, PR body file)."""
+    fakes, log, body = tmp_path / "fakebin", tmp_path / "gh.log", tmp_path / "gh.body"
+    fakes.mkdir()
+    fields = tmp_path / "gh.fields"
+    fields.write_text(json.dumps(FIELDS), encoding="utf-8")
+    script = LANDER_GH
+    for key, value in {"@LOG@": log, "@BODY@": body, "@COUNT@": tmp_path / "gh.count", "@FIELDS@": fields}.items():
+        script = script.replace(key, str(value))
+    (fakes / "gh").write_text(script, encoding="utf-8")
+    (fakes / "gh").chmod(0o755)
+    profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    keys = "forge: github\n" + ("tracker: github-projects\ntracker_project: org-a/7\n" if tracker else "")
+    profile.write_text(profile.read_text(encoding="utf-8") + keys, encoding="utf-8")
+    _git(sandbox, repo, "config", "remote.origin.url", "https://github.com/acme/app.git")
+    _git(sandbox, repo, "config", f"url.{origin}.insteadOf", "https://github.com/acme/app.git")
+    return replace(sandbox, env={**sandbox.env, "PATH": f"{fakes}:{sandbox.env['PATH']}"}), log, body
+
+
+def test_the_opened_pull_request_names_the_issue_the_lander_synced_for_its_initiative(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    _in_flight(sandbox, repo, "app", "ship")
+    with_gh, log, body = _on_github(sandbox, tmp_path, repo, origin, tracker=True)
+
+    done = with_gh.cox("lander", "once")
+
+    assert done.returncode == 0 and "opened the pull request for ship" in done.stdout, done.stdout + done.stderr
+    calls = log.read_text(encoding="utf-8").splitlines()
+    created = [c for c in calls if c.startswith("issue create ")]
+    assert len(created) == 1, calls  # the initiative's own issue, from the one-item sync
+    assert re.search(r"^Closes #41$", body.read_text(encoding="utf-8"), re.M), body.read_text(encoding="utf-8")
+    # The workspace's board is its files: the sync writes the number to the initiative file, which the port reads back.
+    assert "issue: 41" in (sandbox.workspace / "work" / "ship" / "initiative.md").read_text(encoding="utf-8")
+    assert calls.count("pr create") == 1 and any(c.startswith("project item-add 7 --owner org-a ") for c in calls), calls
+
+
+def test_with_no_tracker_the_opened_pull_request_names_no_issue_and_gh_creates_none(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    _in_flight(sandbox, repo, "app", "ship")
+    with_gh, log, body = _on_github(sandbox, tmp_path, repo, origin, tracker=False)
+
+    done = with_gh.cox("lander", "once")
+
+    assert done.returncode == 0 and "opened the pull request for ship" in done.stdout, done.stdout + done.stderr
+    calls = log.read_text(encoding="utf-8").splitlines()
+    text = body.read_text(encoding="utf-8")
+    assert "Closes #" not in text and "Part of #" not in text, text
+    assert not [c for c in calls if c.startswith(("issue ", "project "))], calls

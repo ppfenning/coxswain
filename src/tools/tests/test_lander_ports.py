@@ -90,6 +90,12 @@ def test_head_issue_reads_the_initiatives_own_row_and_only_a_number() -> None:
     assert lander_ports.head_issue([task]) is None
 
 
+def test_file_issue_reads_the_front_matter_issue_and_only_a_number() -> None:
+    assert lander_ports.file_issue({"issue": "41"}) == "41"
+    assert lander_ports.file_issue({"issue": "TBD"}) is None
+    assert lander_ports.file_issue({}) is None
+
+
 def test_the_sync_port_runs_nothing_when_no_tracker_is_configured(ws: Path, ports) -> None:
     before = sorted(p.name for p in ws.rglob("*") if p.is_file())
     assert ports.sync_issue("demo") is None

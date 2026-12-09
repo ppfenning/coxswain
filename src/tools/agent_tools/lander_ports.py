@@ -166,6 +166,13 @@ def head_issue(rows: Sequence[Mapping[str, object]]) -> str | None:
     return str(issue) if issue and str(issue).isdigit() else None
 
 
+def file_issue(fields: Mapping[str, object]) -> str | None:
+    """Pure. The `issue:` of an initiative file's front matter as a string, or None when it has none or is not a number.
+    A workspace whose board is its files has no initiative row, so the sync writes the number only here."""
+    issue = fields.get("issue")
+    return str(issue) if issue and str(issue).isdigit() else None
+
+
 def pr_merged_verdict(listed: Sequence[Mapping[str, object]] | str) -> tuple[bool, str]:
     """Pure. Whether the branch's pull request merged, from the forge's listing of every PR whose head it is."""
     if isinstance(listed, str):
@@ -658,7 +665,7 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
             code = cli._route_sync(sync)
         if code != 0:
             log(f"lander: route sync of {initiative} exited {code}: {(out.getvalue().strip().splitlines() or [''])[-1]}")
-        return head_issue(store_queue.read(store, initiative))
+        return head_issue(store_queue.read(store, initiative)) or file_issue(_frontmatter(work / initiative / "initiative.md"))
 
     def notify(kind: str, fields: Mapping[str, object]) -> None:
         initiative = str(fields.get("initiative") or "")

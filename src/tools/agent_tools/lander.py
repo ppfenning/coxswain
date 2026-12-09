@@ -1033,6 +1033,9 @@ def meta_with_issue(meta: LandMeta, issue: str | None) -> LandMeta:
     return {**meta, "initiative": {**(meta.get("initiative") or {}), "issue": issue}}
 
 
+# The lander opens two kinds of pull request and no other: an initiative's (`lander_pr.push_and_open`, reached from
+# `_open_pr`) and an epic stack's (`ports.forge.open_pr` in the epic roll-up, whose body lists member initiatives and
+# carries no item). A phase is merged into `init/<initiative>` locally and has no pull request, so this is the one link.
 def _synced_meta(ports: Ports, initiative: str, meta: LandMeta) -> LandMeta:
     """`meta` carrying the issue the sync port finds, asked only when the initiative has none. A failed sync is logged and never blocks the pull request."""
     if (meta.get("initiative") or {}).get("issue"):
