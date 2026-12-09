@@ -73,6 +73,19 @@ def test_status_says_who_holds_a_claim_and_when_one_has_lapsed():
     assert worker_cli.status_lines([], [], NOW) == ["the phase queue is empty", "", "no worker has registered"]
 
 
+def test_status_shows_the_cartridge_snapshot_each_worker_s_own_last_launch_built_with():
+    workers = [
+        {"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "abc123" * 8},
+        {"name": "w2", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "def456" * 8},
+        {"name": "w3", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": ""},
+    ]
+    assert worker_cli.status_lines([], workers, NOW)[-3:] == [
+        f"worker w1: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges abc123abc123",
+        f"worker w2: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges def456def456",
+        f"worker w3: up, 1 lane(s), [], beat {NOW} (0s ago)",
+    ]
+
+
 def test_status_reads_a_worker_s_standing_from_its_beat_age_not_its_stored_state():
     stale = {"name": "host-b", "state": "up", "lanes": 1, "capabilities_json": ["docker"], "beat_at": "2026-11-20T09:58:00Z"}
     gone = {"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": ["docker"], "beat_at": "2026-11-17T10:00:00Z",

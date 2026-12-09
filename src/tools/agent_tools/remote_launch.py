@@ -6,9 +6,11 @@ import re
 import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import NamedTuple
 
 from agent_tools import base_branch, bounded_run, lane_toolchain, repo_path
+from agent_tools.cartridge_snapshot import snapshot_dir
 from agent_tools.host_cmd import ChairHead, sync_argvs
 from agent_tools.lane_hosts import LaneHost
 from agent_tools.remote_argv import (
@@ -209,9 +211,15 @@ def launch_plan(
     A `tier_ceiling` or `effort_ceiling` is passed to that last command; `fit_ceilings` adds `--fit-ceilings`, so only the chair's verdict is fitted on the host.
     With a `cartridge_sha` (the chair published its cartridges to the store) nothing is copied for them: the two
     rsync steps give way to one ssh step, after the harness sync so the host's `cox` knows the command, in which
-    the host writes that snapshot itself."""
+    the host writes that snapshot itself into `<workspace>/runs/cartridge-snapshots/<sha12>` (`snapshot_dir`). The
+    launch builds from that directory (`--cartridges-dir`), never from the workspace `cartridges`."""
     place = locate if locate is not None else (lambda path: f"{host.ssh}:{path}")
     workspace = host.workspace_dir.rstrip("/")
+    snapshot: str | None = None
+    fetch_steps: list[list[str]] = []
+    if cartridge_sha is not None:
+        snapshot = str(snapshot_dir(Path(workspace) / "runs", cartridge_sha))
+        fetch_steps = [ssh_argv(host.ssh, cartridges_fetch_argv(cartridge_sha, snapshot))]
     src = f"work/{initiative}"
     remote_dir = f"{workspace}/{src}"
     if graph == "decompose":
@@ -225,7 +233,7 @@ def launch_plan(
         launch_step = ssh_argv(
             host.ssh,
             decompose_launch_argv(
-                f"{workspace}/{intake}", initiative, run_id, label, chair_courier=chair_courier,
+                f"{workspace}/{intake}", initiative, run_id, label, chair_courier=chair_courier, cartridges_dir=snapshot,
                 tier_ceiling=tier_ceiling, effort_ceiling=effort_ceiling, fit_ceilings=fit_ceilings,
             ),
         )
@@ -236,17 +244,12 @@ def launch_plan(
         launch_step = ssh_argv(
             host.ssh,
             launch_argv(
-                remote_dir, run_id, label, phase, chair_courier=chair_courier,
+                remote_dir, run_id, label, phase, chair_courier=chair_courier, cartridges_dir=snapshot,
                 tier_ceiling=tier_ceiling, effort_ceiling=effort_ceiling, fit_ceilings=fit_ceilings,
             ),
         )
     else:
         raise ValueError(f"unknown graph {graph!r}: a remote launch plan covers epic and decompose")
-    fetch_steps = (
-        []
-        if cartridge_sha is None
-        else [ssh_argv(host.ssh, cartridges_fetch_argv(cartridge_sha, f"{workspace}/{cartridges or 'cartridges'}"))]
-    )
     cartridge_steps = (
         []
         if cartridges is None or cartridge_sha is not None

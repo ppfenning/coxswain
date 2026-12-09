@@ -304,6 +304,20 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
     return out
 
 
+PINNED_OPS = frozenset({"insert", "reopen", "review", initiative_review.REREVIEW_OP})  # the writes that make a row ready to build
+
+
+def pins(changes: Sequence[dict[str, object]]) -> bool:
+    """Whether any of `changes` queues a phase to build (`PINNED_OPS`): only then is a snapshot published for them."""
+    return any(c.get("op") in PINNED_OPS for c in changes)
+
+
+def pin_changes(changes: Sequence[dict[str, object]], sha: str | None) -> list[dict[str, object]]:
+    """New changes: each write that queues a phase again carries `sha`, the snapshot published for this queue. All
+    unchanged when `sha` is None (nothing was published)."""
+    return [{**c, "cartridge_sha": sha} if sha is not None and c.get("op") in PINNED_OPS else c for c in changes]
+
+
 def lost_runs(stored: Sequence[Row], now: str) -> list[Action]:
     """The lost runs as of `now`, the tick's own clock: each claimed row whose lease lapsed (`phase_pick.lapsed`), whose
     claims have not run out (that one is exhausted instead), and whose reason is not the mark yet. For each, a

@@ -371,7 +371,8 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
             if not stop(old):
                 return f"the older lane {old.run_id} (pid {old.pid}) did not stop"
         argv = worker.launch_argv(claim.initiative, claim.phase, run_id,
-                                  worker.launch_label(chair.read(runs_dir), f"worker:{name}"), name, claim.epoch)
+                                  worker.launch_label(chair.read(runs_dir), f"worker:{name}"), name, claim.epoch,
+                                  str(claim.row.get("cartridge_sha") or ""))
         argv[0] = shutil.which("cox") or argv[0]
         launches_dir.mkdir(parents=True, exist_ok=True)
         try:

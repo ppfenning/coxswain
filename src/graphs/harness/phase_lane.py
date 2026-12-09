@@ -100,6 +100,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from graphs._contract import ContractViolation
+from graphs.delivery.review_fat import not_carried
 from harness import (
     initiative_review,
     lane_feedback,
@@ -111,6 +112,7 @@ from harness import (
     phase_pick,
     repo_cache,
     review_loop,
+    smoke_proof,
     store_phases,
 )
 from harness.artifacts import mark_missing, scrub_tails, step_artifacts, tail_secrets
@@ -129,6 +131,7 @@ from harness.epic_build import (
     verify_of,
 )
 from harness.epic_context import Ctx, git_in, git_raw
+from harness.epic_fat_followup import file_phase_fat_follow_up
 from harness.epic_types import as_list
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
@@ -238,12 +241,13 @@ def smoke_due(failed: Mapping[str, str], stopping: bool) -> bool:
 
 def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: LaneClaim, number: int, goal: str,
                 tasks: Sequence[str], patch: str, smoke: Mapping[str, object],
-                held: Sequence[review_loop.Round], rulings: str = "") -> dict[str, Any]:
+                held: Sequence[review_loop.Round], rulings: str = "", fat_left: Sequence[str] = ()) -> dict[str, Any]:
     """Pure. The `phase-review` graph's arguments for review round `number`: its graph run (`<run>:<phase>-review-N`,
     the task its model calls are recorded under), the phase's goal and tasks, the branch's diff against its base, the
     smoke at the tip, what the episode's earlier rounds said, and the rulings block (`rulings.review_rulings`) when
     there is one: the initiative rounds' ordered edits and the operator's rulings. The initiative review's claim
-    (`initiative_review.QUEUE_PHASE`) reviews the whole initiative: its run is `<run>:initiative-review-N`."""
+    (`initiative_review.QUEUE_PHASE`) reviews the whole initiative: its run is `<run>:initiative-review-N`, and
+    `fat_left` names the fat its phases were approved with at their round cap."""
     return {
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
         "initiative": claim.initiative, "phase": claim.phase, "round": number, "goal": goal, "tasks": list(tasks),
@@ -252,6 +256,7 @@ def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: L
                       "ordered": review_loop.ordered_of(r.revision)} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
         **({"rulings": rulings} if rulings else {}),
+        **({"fat_left": list(fat_left)} if fat_left else {}),
     }
 
 
@@ -871,12 +876,21 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     worktree's is (`link_venv`), for `uv run` and `.venv/bin/...` lines. The gate lock is the shared checkout's, the
     one every lane and the lander of this repository take on this machine.
 
+    A smoke file the goal or an earlier round's reason or revision names, and the phase worktree holds, runs as one more
+    check (`named_smoke_checks`), so a revise phase with no level gate still has a row for it. A named file missing at
+    the tip (a typo, a file the revision deleted) adds nothing. Only the level checks gate the lane
+    (`gated`): a failed named check is a failed check in the row, which the next review reads.
+
     The lane runs it once every task has rolled up; L6 runs it again after each revision, with that round's number."""
     c, ctx = lane.claim, lane.ctx
     shared = lane.shared or ctx
-    checks = ctx.level_checks
-    cmds = [str(check.get("cmd") or "") for check in checks]
     started = lane.now()
+    with lane.store_lock:
+        rounds = review_loop.rounds_of(store_phases.review_rounds(lane.conn, c.initiative, c.phase))
+    named = [text for r in review_loop.episode(rounds) for text in (r.reason, str(r.revision.get("body") or ""))]
+    kept = [f for f in smoke_proof.smoke_files(lane.goal, *named) if (lane.phase_worktree / f).is_file()]
+    checks = lane_smoke.named_smoke_checks(ctx.level_checks, kept)  # the files the goal or a review names, at the tip
+    cmds = [str(check.get("cmd") or "") for check in checks]
     with lane.store_lock:
         prior = lane_smoke.reusable(store_phases.smoke_rows(lane.conn, c.initiative, c.phase), tip, cmds, c.worker)
     results: list[dict[str, object]] = []
@@ -903,7 +917,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                                               log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
-        smoke = lane_smoke.outcome(results)
+        smoke = lane_smoke.gated(results)
         result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results)
     row = step_row(run_id=ctx.run_id, step=step_key("phase", "", "smoke", round_), initiative=c.initiative,
                    phase=c.phase, task_id="", kind="smoke", round_=round_, ok=smoke.ok, verdict=smoke.verdict,
@@ -912,6 +926,8 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     written = lane.put([row], {"checks": results})
     lane.log(f"lane: the phase smoke at {tip[:12]} {smoke.verdict}"
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
+             + ("; the smoke files a review named failed, for the review to read"
+                if lane_smoke.named_failed(results) else "")
              + ("" if written else "; its row was not written, the claim is gone"))
     return smoke.ok and written
 
@@ -975,8 +991,13 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     titles = [f"{t}: {item.get('title') or t}" for t, item in lane.items.items() if item.get("kind") != "revision"]
     with lane.store_lock:
         rulings = rulings_for(lane.conn, c, lane.initiative_items or lane.items)
+        fat = (initiative_review.fat_left(store_phases.phase_rounds(lane.conn, c.initiative))
+               if c.phase == initiative_review.QUEUE_PHASE else [])
+        filed = store_phases.intake_titles(
+            lane.conn, [initiative_review.cleanup_title(line.partition(": ")[0], c.initiative) for line in fat])
+    carried = initiative_review.carried_lines(fat, filed, c.initiative)
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
-                       _smoke_at(lane, tip, number), held, rulings)
+                       _smoke_at(lane, tip, number), held, rulings, fat)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)
@@ -996,8 +1017,9 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
         return False
     cost = pending_usd + _cost(lane, [f"{c.phase}-review-{number}"])
     spent = sum(r.cost_usd for r in held) + cost
-    verdict, reason = review_loop.recorded(rounds, number, str(result.get("verdict") or ""), str(result.get("reason") or ""),
-                                           progress, spent=spent, budget=lane.budget)
+    verdict, reason, left = review_loop.recorded(rounds, number, str(result.get("verdict") or ""),
+                                                 str(result.get("reason") or ""), progress, spent=spent,
+                                                 budget=lane.budget, output=result)
     revision = ({} if verdict != "revise" else review_loop.revision_task(number, result) if lane.rows_phase is None
                 else initiative_review.revision_task(c.initiative, number, result))
     decided = round_row(initiative=c.initiative, phase=lane.scope, round_=number, verdict=verdict, reason=reason,
@@ -1006,6 +1028,12 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     written = lane.put(rows, result, rounds=[decided])
     lane.log(f"lane: review round {number} at {tip[:12]}: {verdict}" + (f": {' '.join(reason.split())[:300]}" if reason else "")
              + ("" if written else "; not written, the claim is gone"))
+    # A cap approval over fat: the fat is filed as an intake, the `left` that built the approval's reason. The
+    # initiative review files its own too, minus the fat whose phase has a filed intake (`carried`). A recorded
+    # reason alone is not carried: a phase whose filing failed, or whose lane died after the round, is filed here.
+    # The round is written before the intake, and a filing that fails never touches the approval.
+    if written and left is not None and (path := file_phase_fat_follow_up(ctx, c.phase, not_carried(left, carried))):
+        lane.log(f"lane: filed the fat the review left at the cap: {path}")
     return written
 
 
