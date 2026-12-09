@@ -15,6 +15,9 @@ import pytest
 from harness import landing_store, store_queue
 from harness.store_migrate import open_store
 from harness.store_write import Store
+from tests.epic_origin_support import builds as builds_of
+from tests.epic_origin_support import commit_on_main as another_commits_on_main
+from tests.epic_origin_support import first_then, lands_on_origin, with_origin
 from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
     Runner,
     cart,
@@ -25,16 +28,7 @@ from tests.test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
     new_file_patch,
     repo,
 )
-from tests.test_epic_stale_branch import (
-    INTEGRATE,
-    ParentMoves,
-    Resolves,
-    _commit_on_main,
-    _first_then,
-    _lands_on_origin,
-    _with_origin,
-)
-from tests.test_epic_stale_branch import _builds as builds_of
+from tests.test_epic_stale_branch import INTEGRATE, ParentMoves, Resolves
 from tests.test_epic_waves import Gated
 
 INIT = "init/demo-initiative"
@@ -222,8 +216,8 @@ def t1_builds(runner: Runner) -> int:
 
 def test_a_retry_after_the_parent_gained_a_fix_runs_on_a_phase_branch_that_holds_it(repo, cart, tmp_path) -> None:  # noqa: F811
     cart["landing_areas"]["checks"] = LINT
-    bare = _with_origin(repo, tmp_path)
-    runner = Retried(repo, BROKEN, during=_lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
+    bare = with_origin(repo, tmp_path)
+    runner = Retried(repo, BROKEN, during=lands_on_origin(bare, tmp_path, "moved.md", "moved\n"))
 
     result, _ = drive(repo, cart, tmp_path, store=one_store(), runner=runner, work=initiative(two_phases=False))
 
@@ -249,21 +243,26 @@ def test_a_retry_on_a_branch_that_is_already_current_changes_nothing_and_builds_
     assert next(t for t in result["tasks"] if t["id"] == "t1-probe")["refix"] == ["revise"]
 
 
-def test_a_retry_whose_fetch_fails_builds_on_the_old_base_and_is_not_quarantined(repo, cart, tmp_path, capsys) -> None:  # noqa: F811
+def test_a_retry_whose_fetch_fails_is_held_not_quarantined_and_spends_no_attempt(repo, cart, tmp_path, capsys) -> None:  # noqa: F811
     cart["landing_areas"]["checks"] = LINT
-    bare = _with_origin(repo, tmp_path)
+    bare = with_origin(repo, tmp_path)
+    store = one_store()
     runner = Retried(repo, BROKEN, during=lambda: shutil.rmtree(bare))
 
-    result, _ = drive(repo, cart, tmp_path, store=one_store(), runner=runner, work=initiative(two_phases=False))
+    result, _ = drive(repo, cart, tmp_path, store=store, runner=runner, work=initiative(two_phases=False))
 
-    assert "fetch" in capsys.readouterr().out.lower()
-    assert result["quarantined"] == [] and t1_builds(runner) == 2
-    assert next(t for t in result["tasks"] if t["id"] == "t1-probe")["refix"] == ["revise"]
+    assert "git fetch origin failed" in capsys.readouterr().out
+    row = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert row["status"] == "held" and row["reason"].startswith("git fetch origin failed") and not row.get("quarantine")
+    assert {"check": "fix loop re-entry", "output": f"held, not re-entered: {row['reason']}"} in row["evidence"]
+    assert result["quarantined"] == [] and "refix" not in row
+    assert next(r for r in store_queue.read(store.conn, "demo-initiative") if r["task_id"] == "t1-probe")["state"] == "ready"
+    assert t1_builds(runner) == 1 and len(runner.seen) == 1, "no re-entry built"
 
 
 def test_a_retry_whose_parent_cannot_be_taken_forward_is_held_names_the_conflict_and_spends_no_attempt(repo, cart, tmp_path, capsys) -> None:  # noqa: F811
     cart["landing_areas"]["checks"] = LINT
-    bare = _with_origin(repo, tmp_path)
+    bare = with_origin(repo, tmp_path)
     store = one_store()
     one = initiative(two_phases=False)
     t1, t2 = one["items"]
@@ -271,7 +270,7 @@ def test_a_retry_whose_parent_cannot_be_taken_forward_is_held_names_the_conflict
     assert git("show", f"{INIT}:t2-bench.txt", cwd=repo) == "ok"
 
     work = {**one, "items": [t1, {**t2, "state": "approved", "merged": True}]}
-    runner = Retried(repo, BROKEN, during=_lands_on_origin(bare, tmp_path, "t2-bench.txt", "main wrote this too\n"))
+    runner = Retried(repo, BROKEN, during=lands_on_origin(bare, tmp_path, "t2-bench.txt", "main wrote this too\n"))
     result, _ = drive(repo, cart, tmp_path, store=store, run_id="epic-2", runner=runner, work=work)
 
     held = (
@@ -318,9 +317,9 @@ class FailsOnce(Resolves):
 
 def test_a_retry_in_the_integrate_phase_builds_again_and_is_not_held_on_its_own_task(repo, cart, tmp_path) -> None:  # noqa: F811
     store = one_store()
-    first, second = _first_then()
+    first, second = first_then()
     drive(repo, cart, tmp_path, store=store, run_id="epic-1", work=first)
-    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+    another_commits_on_main(repo, "t1-probe.txt", "main wrote this too\n")
 
     runner = FailsOnce(repo, {"t2-bench": new_file_patch("t2-bench.txt")})
     result, _ = drive(repo, cart, tmp_path, store=store, run_id="epic-2", work=second, runner=runner)

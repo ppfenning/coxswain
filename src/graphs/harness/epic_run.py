@@ -202,8 +202,8 @@ def run_epic(
         if is_initiative(ctx.land_at):
             # Before any phase: the initiative branch is cut from its parent and recorded, so every phase forks from it.
             ctx = replace(ctx, initiative_branch=start_initiative(ctx, initiative))
-            # Before the phase graph is fixed: a rectify task filed here is in this run's items, so the integrate phase
-            # builds in this run. One filed at a claim waits for the next run. The result is not read: each claim holds itself.
+            # The result is not read: each claim holds itself. A rectify task filed here is in this run's items, so the integrate
+            # phase builds in this run; test_a_parent_that_conflicts_files_an_integrate_task... fails without this call.
             bring_forward(ctx, items)
 
         parents = phase_parents(items)
