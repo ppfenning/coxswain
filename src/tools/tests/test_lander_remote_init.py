@@ -396,6 +396,23 @@ def test_each_phase_the_lander_merges_is_on_origin_before_it_is_recorded_merged(
     assert lg.is_ancestor(hosts.lane, merge_sha(hosts, "p1"), "refs/heads/init/i")
 
 
+def test_a_push_of_a_copy_origin_is_ahead_of_is_attempted_and_its_refusal_reported_not_called_published(hosts: Hosts) -> None:
+    """The merge, PR and adopt paths publish through `publish_initiative`: a stale copy is not told "pushed"."""
+    hosts.lane_starts([task("a", "p1")])
+    hosts.lane_builds("p1")
+    assert lander_merges(hosts, "p1").status == "done"
+    published = origin_tip(hosts)
+    stale = run(hosts.home, "rev-parse", f"{published}^1")
+    run(hosts.home, "update-ref", "refs/heads/init/i", stale)
+    hosts.forge.calls.clear()
+
+    why = lander_base.publish_initiative(hosts.ports, hosts.home, "init/i")
+
+    assert ("push", "init/i") in hosts.forge.calls, "the forge is asked to push, as for any other copy"
+    assert why is not None and why.startswith("push of init/i to origin failed"), why
+    assert origin_tip(hosts) == published, "origin's newer tip is untouched"
+
+
 def test_a_merge_origin_refuses_is_unwound_and_not_recorded_until_a_later_pass_pushes_it(hosts: Hosts) -> None:
     hosts.lane_starts([task("a", "p1")])
     hosts.lane_builds("p1")

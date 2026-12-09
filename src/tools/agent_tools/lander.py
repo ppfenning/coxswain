@@ -1134,7 +1134,14 @@ def _open_pr(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], meta:
 
 
 def _published(ports: Ports, repo: Path, branch: str) -> tuple[bool, str]:
-    """Edge. (True, "") once origin holds `branch`, else (False, why): a forge that keeps a branch local is followed by a git push."""
+    """Edge. (True, "") once origin holds `branch`, else (False, why): a forge that keeps a branch local is followed by a git push.
+
+    Only the integrate send-back publishes through here. A builder may have pushed its resolution onto the branch since the
+    last pass, so origin holds this copy's tip and more: a push would be refused and has nothing to add."""
+    local_tip = lg.rev(repo, f"refs/heads/{branch}")
+    ref, _ = fetch_origin(repo, branch)
+    if local_tip and ref and local_tip != lg.rev(repo, ref) and lg.is_ancestor(repo, local_tip, ref):
+        return True, ""
     why = publish_initiative(ports, repo, branch)
     return why is None, why or ""
 
