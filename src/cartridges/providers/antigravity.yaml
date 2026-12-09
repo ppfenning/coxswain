@@ -6,10 +6,15 @@
 # one `agy -p ... --output-format json` session on that login, so there is no
 # API key and the subscription pays.
 #
-# Only roles that read the world have tool grants here, and only read tools:
-# the runner refuses any write grant until the sandbox phase, so none is
-# listed. Tool names stay the claude-code vocabulary. unknown: the names `agy`
-# itself uses for its tools.
+# Only the five review roles are listed, with read tools only: the runner
+# refuses any write grant until the sandbox phase. Tool names stay the
+# claude-code vocabulary. unknown: the names `agy` itself uses for its tools.
+#
+# Limit: the runner sends only `--mode plan`. These `tools` lists are never
+# passed to agy; they only feed the runner's write refusal. Whether plan mode
+# lets a reviewer run the read-only check commands it runs today is
+# unknown: not measured on a lane host. Until it is, treat a reviewer's check
+# runs on agy as unverified when comparing outcomes with the Claude rounds.
 #
 # Review roles on agy, every other role on claude-code: a host's own provider
 # profile (the one the harness is given) names this file per role, and only
@@ -21,7 +26,7 @@
 #     review_adversary: <checkout>/src/cartridges/providers/antigravity.yaml
 #     validate_phase:   <checkout>/src/cartridges/providers/antigravity.yaml
 #     validate_chunk:   <checkout>/src/cartridges/providers/antigravity.yaml
-# The initiative review runs the phase review graph, so review_phase covers it.
+# The initiative review runs the phase review graph under the review_phase role.
 #
 # Changing anything here resets autonomy streaks (see base policy): a track
 # record earned on one runner is not a track record on another.
@@ -62,49 +67,17 @@ effort:
   standard:  high
   deep:      high
 
-tier_overrides:
-  build: standard
-  scope_epic: cheap
-
 defaults:
-  plan:            reason
-  build:           reason
-  review_charter:  reason
+  review_charter:   reason
   review_adversary: reason
-  arbitrate:       judge
-  triage_classify: extract
-  evidence_verify: judge
-  plan_alternative: reason
-  plan_arbitrate:  judge
-  plan_adversary:  judge
-  style_pass:      reason
-  sweep_plan:      judge
-  sweep_build:     reason
-  decompose:       reason
-  dispatch:        reason
-  handoff:         reason
-  reconcile:       reason
-  retro:           judge
-  scope_epic:      reason
-  triage:          judge
-  validate_chunk:  reason
-  validate_phase:  judge
-  review_phase:    reason
-  merge_tasks:     reason
+  review_phase:     reason
+  validate_chunk:   reason
+  validate_phase:   judge
 
 tools:
   # Read the world, change nothing. Reviewers run with `--mode plan`.
-  decompose:        [Read, Grep, Glob]
-  plan:             [Read, Grep, Glob]
-  plan_alternative: [Read, Grep, Glob]
-  plan_arbitrate:   [Read, Grep, Glob]
-  plan_adversary:   [Read, Grep, Glob]
-  sweep_plan:       [Read, Grep, Glob]
   review_charter:   [Read, Grep, Glob]
   review_phase:     [Read, Grep, Glob]
   review_adversary: [Read, Grep, Glob]
-  arbitrate:        [Read, Grep, Glob]
-  evidence_verify:  [Read, Grep, Glob]
-  reconcile:        [Read, Grep, Glob]
-  retro:            [Read, Grep, Glob]
-  merge_tasks:      [Read, Grep, Glob]
+  validate_phase:   [Read, Grep, Glob]
+  validate_chunk:   [Read, Grep, Glob]

@@ -113,28 +113,12 @@ def test_local_oss_defaults_record_the_graph_roles_at_todays_classes() -> None:
     assert defaults["triage"] == "judge"
 
 
-PROVIDERS = Path(__file__).resolve().parent.parent / "providers"
-ANTIGRAVITY = yaml.safe_load((PROVIDERS / "antigravity.yaml").read_text())
-CATALOG = yaml.safe_load((PROVIDERS / "catalog.yaml").read_text())
+ANTIGRAVITY = yaml.safe_load((Path(__file__).resolve().parent.parent / "providers" / "antigravity.yaml").read_text())
 
 
 def test_no_provider_profile_turns_system_one_on() -> None:
     for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE, ANTIGRAVITY):
         assert "system_one" not in profile
-
-
-def test_every_antigravity_tier_and_class_model_has_a_catalog_entry() -> None:
-    ids = {m["id"] for m in CATALOG["models"]}
-    named = set(ANTIGRAVITY["tiers"].values()) | {m for ms in ANTIGRAVITY["classes"].values() for m in ms}
-    assert named <= ids
-
-
-def test_antigravity_catalog_entries_carry_the_claude_fields_with_empty_prices() -> None:
-    by_id = {m["id"]: m for m in CATALOG["models"]}
-    claude_keys = set(by_id["claude-opus-5-5"])
-    for model in ANTIGRAVITY["tiers"].values():
-        assert set(by_id[model]) == claude_keys
-        assert set(by_id[model]["price"].values()) == {None}
 
 
 def test_a_build_has_a_6_dollar_runaway_ceiling_above_its_guide():

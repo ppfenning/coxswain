@@ -33,7 +33,9 @@ from typing import TypedDict, cast
 from harness import store_traces
 from harness.store_dialect import SQLITE, SQLITE_BUSY_TIMEOUT_MS, Cell, Connection, Json, JsonObject, connect, json_load
 from harness.store_migrate import accepts, check_version, newer_descriptions, newer_refusal
-from runner.claude_cost import CLAUDE_CODE_PROVIDER
+
+# The provider of a row with no `provider` key: written before the key existed, or by a runner that never stamps it.
+UNKNOWN_PROVIDER = "unknown"
 
 __all__ = [
     "StoreVersionError",
@@ -297,10 +299,10 @@ def cost_by_model(conn: Connection, run_id: str) -> list[Row]:
 
 
 def call_provider(call: Mapping[str, Json]) -> str:
-    """The provider a call row names, at its top level or in `detail_json`; a row from before the key existed is claude-code."""
+    """The provider a call row names, at its top level or in `detail_json`; a row without the key is `unknown`."""
     detail = call.get("detail_json")
     named = call.get("provider") or (detail.get("provider") if isinstance(detail, dict) else None)
-    return named if isinstance(named, str) and named else CLAUDE_CODE_PROVIDER
+    return named if isinstance(named, str) and named else UNKNOWN_PROVIDER
 
 
 def calls(conn: Connection, run_id: str, role: str | None = None) -> list[Row]:

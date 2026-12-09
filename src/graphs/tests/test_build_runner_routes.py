@@ -32,6 +32,19 @@ def test_a_routed_review_role_runs_on_its_profile_and_a_builder_on_the_default(t
     assert [c["role"] for c in runner.calls] == ["build", "review_phase"]
 
 
+def test_the_five_review_roles_route_and_the_write_roles_keep_the_default(tmp_path) -> None:
+    """The initiative review runs the phase review graph, so `review_phase` is its role."""
+    review_roles = ["review_phase", "review_adversary", "review_charter", "validate_phase", "validate_chunk"]
+    _scripted(tmp_path, "reviewers", {role: {"from": "reviewers"} for role in review_roles})
+    default = _scripted(tmp_path, "main", {role: {"from": "default"} for role in ["build", "decompose", "plan"]},
+                        role_providers=dict.fromkeys(review_roles, "reviewers.yaml"))
+    runner = build_runner(scripted=None, provider_profile=default)
+
+    answers = {role: dict(runner.run(role=role, schema=SCHEMA, prompt="p")) for role in [*review_roles, "build", "decompose", "plan"]}
+    assert answers == {**{role: {"from": "reviewers"} for role in review_roles},
+                       **{role: {"from": "default"} for role in ["build", "decompose", "plan"]}}
+
+
 def test_a_role_providers_block_that_names_no_file_refuses(tmp_path) -> None:
     with pytest.raises(ValueError, match="role_providers"):
         build_runner(scripted=None, provider_profile=_scripted(tmp_path, "main", {}, role_providers={"build": ""}))

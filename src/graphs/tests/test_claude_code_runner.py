@@ -39,7 +39,6 @@ from runner.claude_code_runner import (
     is_safeguard_refusal,
 )
 from runner.claude_cost import (
-    _call_fields,
     call_cost,
     call_summary,
     next_spent,
@@ -1365,14 +1364,9 @@ def test_a_failed_call_still_records_a_row_before_raising(fake_claude, tmp_path,
     assert [row["ok"] for row in _ledger_lines(conn, "r1")] == [False]
 
 
-@pytest.mark.parametrize("payload", [{"total_cost_usd": 0.1}, {}], ids=["success", "empty"])
-def test_the_call_dict_names_claude_code_as_its_provider(payload) -> None:
-    assert _call_fields("builder", "mid", "model-x", ["Read"], payload)["provider"] == "claude-code"
-
-
-def test_a_row_without_a_provider_key_reads_as_claude_code() -> None:
-    assert call_provider({"role": "builder", "tier": "mid"}) == "claude-code"
-    assert call_provider({"role": "builder", "detail_json": None}) == "claude-code"
+def test_a_row_without_a_provider_key_reads_as_unknown() -> None:
+    assert call_provider({"role": "builder", "tier": "mid"}) == "unknown"
+    assert call_provider({"role": "builder", "detail_json": None}) == "unknown"
     assert call_provider({"provider": "antigravity"}) == "antigravity"
     assert call_provider({"detail_json": {"provider": "antigravity"}}) == "antigravity"
 

@@ -134,6 +134,14 @@ def test_rows_statuses_ok_drift_missing_extra():
     assert by_name["extra-thing"] == ("extra-thing", None, "v9.9.9", "extra")
 
 
+def test_the_doctor_step_names_the_manifests_provider_command_and_says_the_login_is_not_checked():
+    manifest = {**_manifest(), "providers": {"gemini": {"status": "supported", "command": "agy"}}}
+    steps = install.plan(manifest, _facts(provider_cli_on_path=False), _options(provider="gemini"))
+    doctor_step = next(s for s in steps if s["kind"] == "doctor")
+    assert doctor_step["detail"] == "run cox setup doctor; provider CLI agy on PATH: False; its login is not checked"
+    assert "login" not in next(s for s in install.plan(_manifest(), _facts(), _options()) if s["kind"] == "doctor")["detail"]
+
+
 def test_doctor_step_names_provider_cli_on_path_from_facts_in_both_directions():
     for on_path in (True, False):
         steps = install.plan(_manifest(), _facts(provider_cli_on_path=on_path), _options())
