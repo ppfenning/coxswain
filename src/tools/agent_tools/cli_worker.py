@@ -45,23 +45,6 @@ def _activate_again(a: argparse.Namespace, name: str) -> int:
     return code
 
 
-def _worker_hosts(a: argparse.Namespace) -> int:
-    """`cox worker hosts`: one line per host, with the claims a draining host still holds. Reads the store, writes nothing."""
-    _, runs_dir, rc = _leader_runs_dir_or_refuse(a)
-    if runs_dir is None or rc is not None:
-        return 1 if rc is None else rc
-    from agent_tools import worker_ports  # heavy: kept off every other command's import path
-
-    reading = worker_ports.read_claims(runs_dir)
-    if reading is None:
-        print("worker hosts: the store could not be read, so no host's claims are known")
-        return 1
-    local = socket.gethostname()
-    for row in reading.hosts:
-        print(worker_restart.status_line(row, worker_restart.claim_runs(str(row.get("name")), local, reading) or []))
-    return 0
-
-
 def _worker_restart(
     a: argparse.Namespace,
     clock: Callable[[], float] = time.monotonic,

@@ -179,8 +179,7 @@ cox lander service [--install] [--status] [--interval INTERVAL] [--environment-f
 cox lander release INITIATIVE [--profile PROFILE]   lift a new-model merge hold so the next pass tries the merge again
 cox worker run [--name NAME] [--capability TOKEN] [--lanes LANES] [--lease-s SECONDS] [--profile PROFILE]   claim and run phases until interrupted
 cox worker once [--name NAME] [--capability TOKEN] [--lanes LANES] [--lease-s SECONDS] [--profile PROFILE]   one claim pass, then run what it claimed to its end
-cox worker status [--json] [--profile PROFILE]   every queued phase with its claim, and every registered worker
-cox worker hosts [--profile PROFILE]   every host with its state, and the claims a draining host still holds
+cox worker status [--json] [--profile PROFILE]   every queued phase with its claim, every registered worker, and every host with the claims a draining one holds
 cox worker checkout URL DEST [--branch BRANCH] [--base BASE] [--json]   clone a repository here, borrowing objects from this machine's git mirror
 cox worker restart [NAME] --unit UNIT [--when-idle] [--timeout SECONDS] [--profile PROFILE]   drain this host, wait for its lanes to end, restart the worker, then activate the host
 cox worker forget NAME [--force] [--profile PROFILE]   mark a dead worker's row stopping, so the next start of its name takes it over

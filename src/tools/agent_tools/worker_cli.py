@@ -65,6 +65,19 @@ def draining_claims(
     return {n: worker_restart.claims_held(h, local, reading) for n, h in hosts.items() if states.get(h) == "draining"}
 
 
+def host_lines(reading: worker_restart.Reading | None, local: str) -> list[str]:
+    """Pure. One `worker_restart.status_line` per hosts row; none when the store could not be read."""
+    hosts = reading.hosts if reading else []
+    return [worker_restart.status_line(h, worker_restart.claim_runs(str(h.get("name")), local, reading) or []) for h in hosts]
+
+
+def host_rows(reading: worker_restart.Reading | None, local: str) -> list[dict[str, object]]:
+    """Pure. The `--json` form of `host_lines`: each host's name, state and claim run names (None when unknown)."""
+    hosts = reading.hosts if reading else []
+    return [{"name": h.get("name"), "state": h.get("state"), "claims": worker_restart.claim_runs(str(h.get("name")), local, reading)}
+            for h in hosts]
+
+
 def status_lines(
     phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str,
     draining: Mapping[str, int | None] | None = None,
@@ -172,13 +185,14 @@ def cmd_status(a: argparse.Namespace) -> int:
         phases, workers, now = store.call(worker_ports.status)
     finally:
         store.close()
+    reading, local = worker_ports.read_claims(ws / "runs"), socket.gethostname()
     if a.json:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
-        print(json.dumps({"now": now, "phases": shown, "workers": workers}, indent=2, default=str))
+        print(json.dumps({"now": now, "phases": shown, "workers": workers, "hosts": host_rows(reading, local)}, indent=2, default=str))
     else:
-        runs_dir = ws / "runs"
-        draining = draining_claims(workers, worker_ports.read_claims(runs_dir), socket.gethostname(), worker_identity.machine_id(ws))
-        print("\n".join(status_lines(phases, workers, now, draining)))
+        draining = draining_claims(workers, reading, local, worker_identity.machine_id(ws))
+        hosts = host_lines(reading, local)
+        print("\n".join(status_lines(phases, workers, now, draining) + (["", *hosts] if hosts else [])))
     return 0
 
 

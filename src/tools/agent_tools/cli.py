@@ -1126,13 +1126,9 @@ WORKER_COMMANDS = [
         _WORKER_ARGS, "agent_tools.cli:_worker_once", False, (), defaults={"profile": None},
     ),
     commands.Command(
-        "status", "worker", "every queued phase with its claim, and every registered worker",
+        "status", "worker", "every queued phase with its claim, every registered worker, and every host with the claims a draining one holds",
         (commands.Arg(("--json",), {"action": "store_true", "help": "print the status as JSON"}), _PROFILE_ARG),
         "agent_tools.cli:_worker_status", False, (), defaults={"profile": None},
-    ),
-    commands.Command(
-        "hosts", "worker", "every host with its state, and the claims a draining host still holds",
-        (_PROFILE_ARG,), "agent_tools.cli:_worker_hosts", False, (), defaults={"profile": None},
     ),
     commands.Command(
         "checkout", "worker", "clone a repository here, borrowing objects from this machine's git mirror", (

@@ -56,7 +56,7 @@ def claims_held(name: str, local: str, reading: Reading | None) -> int | None:
 
 
 def status_line(row: Mapping[str, object], runs: Sequence[str]) -> str:
-    """One host's line for `cox worker hosts`. `runs` is what `claim_runs` found. A draining host with claims shows their count and runs, one with none shows drained."""
+    """One host's line for `cox worker status`. `runs` is what `claim_runs` found. A draining host with claims shows their count and runs, one with none shows drained."""
     name, state = str(row.get("name")), str(row.get("state"))
     if state != "draining":
         return f"{name}  {state}"
