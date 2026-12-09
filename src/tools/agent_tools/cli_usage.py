@@ -7,10 +7,12 @@ import dataclasses
 import datetime
 import json
 import math
+import sys
 from pathlib import Path
 
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_lazy import pacing, route, run_store, usage_meter, usage_window
+from agent_tools.pacing_accounts import DEFAULT_ACCOUNT, parse_account_key
 
 _USAGE_ASSESS_EXIT = {"go": 0, "go_degraded": 0, "hold": 3, "stop": 4}
 
@@ -81,13 +83,14 @@ def _resolved_pacing_policy(runs_dir: Path) -> pacing.Policy:
 
 def _chair_meter(
     local: usage_meter.Meter | None, now: datetime.datetime, runs_dir,
+    account: str = DEFAULT_ACCOUNT,
 ) -> tuple[usage_meter.Meter | None, str]:
     """A fresh local reading is 'meter' and beats any store row, including a newer-looking row from an older plan;
-    else a store row under 15 minutes old is 'meter, store'; else the local reading (stale, or None) with 'est',
-    so a stale local reading is still carried forward by `usable_percentage`."""
+    else `account`'s newest store row under 15 minutes old is 'meter, store'; else the local reading (stale, or None)
+    with 'est', so a stale local reading is still carried forward by `usable_percentage`."""
     if local is not None and usage_meter.fresh(local, now):
         return local, "meter"
-    doc = run_store.latest_chair_meter(Path(runs_dir))
+    doc = run_store.newest_meter_per_account(Path(runs_dir)).get(account)
     chair = usage_meter.parse(doc) if doc else None
     # A naive `observed_at` cannot be compared with an aware `now`; `fresh` would raise, so it is not adopted.
     if (
@@ -147,15 +150,23 @@ def _profile_month(runs_dir, profile: dict, now: datetime.datetime, min_elapsed_
 def _usage_assessment(
     runs_dir, window_ceiling_usd: float | None = None, weekly_ceiling_usd: float | None = None,
     weekly_reset: str | None = None, monthly_budget_usd: float | None = None, budget_timezone: str | None = None,
+    account: str = DEFAULT_ACCOUNT, local_account: str = DEFAULT_ACCOUNT,
 ) -> pacing.Assessment:
     """Computed once via the gatherer and shared by every surface that
     narrates it: `usage assess`, `route context`'s docket line, and `route
     launch`'s gate all call this so the same window yields the same reason.
+    The meter read is `account`'s: this host's status-line file when `account`
+    is `local_account`, the host's own, else only the store row its own host
+    published. The learned ceilings belong to the default account's plan, so
+    only its reading reconciles or calibrates them.
     """
     now = datetime.datetime.now(datetime.UTC)
     reset = usage_window.parse_weekly_reset(weekly_reset)
-    meter, source = _chair_meter(usage_meter.read(), now, runs_dir)
-    _reconcile_ceilings(meter, source, runs_dir)
+    local = usage_meter.read() if account == local_account else None
+    meter, source = _chair_meter(local, now, runs_dir, account)
+    learns = account == DEFAULT_ACCOUNT
+    if learns:
+        _reconcile_ceilings(meter, source, runs_dir)
     policy = _resolved_pacing_policy(Path(runs_dir))
     month = _month_for(runs_dir, now, monthly_budget_usd, budget_timezone, weekly_reset, policy.min_elapsed_fraction)
     if (
@@ -167,7 +178,7 @@ def _usage_assessment(
         return pacing.assess(usage_meter.unlimited_window(now), policy, now, month=month)
     usage = usage_window.read_usage(runs_dir, now, reset)
     # Calibration divides spend up to `now` by the reading's percentage, so only a fresh local reading may write it.
-    calibrate = source == "meter"
+    calibrate = source == "meter" and learns
 
     if meter is not None and meter.five_hour is None:
         # This plan has no five-hour limit: no estimate fallback, no ceiling read, nothing to calibrate.
@@ -222,6 +233,10 @@ def _usage_assessment(
 
 
 def _usage_assess(a: argparse.Namespace) -> int:
+    account = DEFAULT_ACCOUNT if a.account is None else parse_account_key(a.account)
+    if not isinstance(account, str):
+        print(f"usage assess: {account.reason}", file=sys.stderr)
+        return 2
     # Resolved the same tolerant way `_route_context` resolves its profile:
     # a missing or unreadable profile just means no ceiling, not a raise.
     text = _read_text_or_none(_profile_path(a))
@@ -229,9 +244,14 @@ def _usage_assess(a: argparse.Namespace) -> int:
         profile = route.parse_profile(text) if text is not None else {}
     except route.ProfileError:
         profile = {}
+    own = profile.get("account")
+    local_account = DEFAULT_ACCOUNT if own is None else parse_account_key(own)
+    if not isinstance(local_account, str):
+        print(f"usage assess: profile {local_account.reason}", file=sys.stderr)
+        return 2
     result = _usage_assessment(
         a.runs_dir, profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-        profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+        profile.get("monthly_budget_usd"), profile.get("budget_timezone"), account, local_account,
     )
     if a.json:
         d = dataclasses.asdict(result)

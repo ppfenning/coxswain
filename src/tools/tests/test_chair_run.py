@@ -1,4 +1,5 @@
 import copy
+import json
 import os
 import signal
 import threading
@@ -30,6 +31,7 @@ from agent_tools.chair_run import (
     tick_timed,
 )
 from agent_tools.ci_gate import CiGate
+from agent_tools.cli_chair import _meter_accounts
 from agent_tools.forge_status import StatusReader
 from agent_tools.notify_core import NotifyConfig
 from agent_tools.notify_dispatch import dispatch
@@ -586,6 +588,23 @@ def test_a_fresh_meter_reading_is_recorded_once_with_the_docs_fields():
     assert (action["five_hour"], action["seven_day"], action["observed_at"]) == (
         doc["five_hour"], doc["seven_day"], doc["observed_at"],
     )
+
+
+def test_the_chairs_meter_action_carries_the_default_account_key():
+    rig = Rig()
+    tick(replace(rig.deps(), meter_doc=lambda: _meter_doc(5)), False, NOW)
+    (action,) = _meter_actions(rig)
+    assert action["account"] == "claude:default"
+
+
+def test_a_local_claude_work_account_publishes_its_fresh_status_line_file_keyed_claude_work(tmp_path):
+    rig, path = Rig(), tmp_path / "rate-limits.json"
+    path.write_text(json.dumps(_meter_doc(5)))
+    accounts = _meter_accounts((), "host-a", "claude:work")
+    tick(replace(rig.deps(), meter_doc=lambda: json.loads(path.read_text()), meter_accounts=lambda: accounts), False, NOW)
+    (action,) = _meter_actions(rig)
+    assert action["account"] == "claude:work"
+    assert action["seven_day"] == _meter_doc(5)["seven_day"]
 
 
 def test_a_fresh_reading_with_a_null_five_hour_records_a_meter_action_with_none():

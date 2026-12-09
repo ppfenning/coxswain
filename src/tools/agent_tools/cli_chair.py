@@ -19,6 +19,7 @@ from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, S
 from pathlib import Path
 from typing import Any
 
+from agent_tools import pacing_accounts
 from agent_tools.cli_board import _chair_export_hook
 from agent_tools.cli_common import _initiative_texts, _read_text_or_none, _stored_work_items, workspace_git_on
 from agent_tools.cli_land import _check_capacity, _read_epics
@@ -683,6 +684,16 @@ def _takes_cache(read: Callable[..., list[dict]], cache: object) -> Callable[...
     return (lambda *args, **kwargs: read(*args, cache=cache, **kwargs)) if takes else read
 
 
+def _meter_accounts(
+    parsed_hosts: object, local: str, local_account: str | None,
+) -> tuple[str, ...]:
+    """Pure. The account the chair publishes this host's status-line reading under: the local host's own, alone.
+    A remote host's account is published by that host. A malformed local account is refused at the host edge."""
+    hosts = () if isinstance(parsed_hosts, lane_hosts.LaneHostError) else parsed_hosts
+    account = pacing_accounts.host_account(local, hosts, local, local_account)
+    return () if account is None else (account,)
+
+
 def _chair_run_deps(
     runs_dir: Path, profile: dict, session: str, pid: int, host: str, dry_run: bool, echo: Callable[[str], None],
     profile_path: Path, mode: str, worker_epoch: Callable[[], int] | None = None,
@@ -1324,7 +1335,12 @@ def _chair_run_deps(
 
     chat = None if dry_run or not ws.is_dir() else _chat_deps(ws)
 
+    local_account = profile.get("account")
+    refused = local_account is not None and isinstance(pacing_accounts.parse_account_key(local_account), pacing_accounts.AccountRefusal)
+    accounts = _meter_accounts(parsed_hosts, host, None if refused else local_account)
+
     return chair_run.RunDeps(
+        meter_accounts=lambda: accounts,
         chat=chat,
         wait=wake,
         checkout_state=checkout_state, started_checkout=started_checkout, lands_in_flight=lands_in_flight,

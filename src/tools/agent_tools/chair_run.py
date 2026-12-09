@@ -51,6 +51,7 @@ from agent_tools.notify_cards import card_events, pending_cards
 from agent_tools.notify_core import Event, NotifyConfig
 from agent_tools.notify_dispatch import dispatch
 from agent_tools.notify_events import events_from_tick
+from agent_tools.pacing_accounts import DEFAULT_ACCOUNT
 from core.jsontypes import is_dict, is_list
 
 __all__ = [
@@ -81,6 +82,7 @@ __all__ = [
     "gate_now",
     "land_sink",
     "lane_checkout_step",
+    "meter_action",
     "next_gate_record",
     "no_lands_in_flight",
     "no_lands_to_stop",
@@ -112,15 +114,20 @@ Perform = Callable[[list[Action], chair_exec.Deps, Callable[[], int], bool], lis
 PlanHeld = Callable[[Facts, datetime, CiGate], TickPlan]
 
 
-def _read_meter_doc() -> dict[str, object] | None:
-    """The raw JSON of the local meter file, so a fresh reading forwards unchanged; None when `usage_meter.read` finds none."""
-    if usage_meter.read() is None:
+def _read_meter_doc(path: Path = usage_meter.DEFAULT_PATH) -> dict[str, object] | None:
+    """The raw JSON of this host's status-line file, so a fresh reading forwards unchanged; None when `usage_meter.read` finds none."""
+    if usage_meter.read(path) is None:
         return None
     try:
-        doc: object = json.loads(usage_meter.DEFAULT_PATH.read_text())
+        doc: object = json.loads(path.read_text())
     except (OSError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
         return None
     return doc if is_dict(doc) else None
+
+
+def _default_meter_accounts() -> tuple[str, ...]:
+    """The account a chair with no profile account publishes under: the default account alone."""
+    return (DEFAULT_ACCOUNT,)
 
 
 def no_lands_to_stop() -> None:
@@ -278,7 +285,8 @@ class RunDeps:
     gather: Gather = gather_facts
     plan: PlanTick = plan_tick
     perform: Perform = chair_exec.perform
-    meter_doc: Callable[[], dict[str, object] | None] = _read_meter_doc
+    meter_doc: Callable[[], dict[str, object] | None] = _read_meter_doc  # this host's own status-line reading
+    meter_accounts: Callable[[], tuple[str, ...]] = _default_meter_accounts  # the local host's account, the reading's key
     stop_lands: Callable[[], object] = no_lands_to_stop
     install_sigterm: Callable[[], Callable[[], object]] = sigterm_as_interrupt
     runs_dir: Path | None = None  # None writes no tick status to the lease
@@ -479,7 +487,8 @@ def as_holder(facts: Facts, force: bool = False) -> Facts:
 
 
 def publish_meter(deps: RunDeps, dry_run: bool, now: datetime) -> None:
-    """Record the local meter reading as a `meter` action when it is fresh; nothing raised here leaves the tick."""
+    """Record this host's own status-line reading, when fresh, as a `meter` action keyed with the local host's account.
+    Another account's figure is published by its own host; nothing raised here leaves the tick."""
     if dry_run:
         return
     with contextlib.suppress(Exception):
@@ -487,11 +496,17 @@ def publish_meter(deps: RunDeps, dry_run: bool, now: datetime) -> None:
         meter = None if doc is None else usage_meter.parse(doc)
         if doc is None or meter is None or not usage_meter.fresh(meter, now):
             return
-        # `status` is required: the store's record-action refuses a line without ts, epoch, kind and status.
-        deps.exec_deps.record({
-            "kind": "meter", "status": "recorded",
-            "five_hour": doc.get("five_hour"), "seven_day": doc["seven_day"], "observed_at": doc["observed_at"],
-        })
+        for account in deps.meter_accounts():
+            deps.exec_deps.record(meter_action(doc, account))
+
+
+def meter_action(doc: Mapping[str, object], account: str) -> dict[str, object]:
+    """Pure. The `meter` action recording `doc`, the raw reading of `account`, as that account's figure.
+    `status` is required: the store's record-action refuses a line without ts, epoch, kind and status."""
+    return {
+        "kind": "meter", "status": "recorded", "account": account,
+        "five_hour": doc.get("five_hour"), "seven_day": doc.get("seven_day"), "observed_at": doc["observed_at"],
+    }
 
 
 def pull_step(deps: RunDeps, dry_run: bool) -> str:

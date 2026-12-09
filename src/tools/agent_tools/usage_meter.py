@@ -1,5 +1,7 @@
 """Reads the claude-code status-line rate-limit JSON into a `Meter` and turns an entry into a `pacing.Window`.
-A `Meter.five_hour` of None means this plan has no five-hour limit, not a missing reading."""
+A `Meter.five_hour` of None means this plan has no five-hour limit, not a missing reading.
+The file is this host's own reading, whatever account the host spends; another account's figure is the store row
+its own host's chair or worker publishes."""
 
 from __future__ import annotations
 
@@ -67,7 +69,7 @@ def _entry(doc: dict) -> MeterEntry:
 
 def parse(doc: dict[str, Any]) -> Meter | None:
     """A null or absent `five_hour` parses to `five_hour=None`: the plan has no five-hour limit.
-    A malformed non-null `five_hour`, a bad `seven_day` or a bad `observed_at` returns None."""
+    A malformed non-null `five_hour`, a missing or bad `seven_day` or a bad `observed_at` returns None."""
     five_hour_doc = doc.get("five_hour")
     try:
         return Meter(
@@ -118,6 +120,7 @@ def unlimited_window(now: datetime) -> pacing.Window:
 
 
 def read(path: Path = DEFAULT_PATH) -> Meter | None:
+    """The reading at `path`; None when it is absent, unreadable or malformed."""
     try:
         doc = json.loads(path.read_text())
     except (OSError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError

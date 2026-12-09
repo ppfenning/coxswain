@@ -493,7 +493,7 @@ SESSION_GROUP = commands.Group(
 USAGE_GROUP = commands.Group(
     name="usage", help="spend pacing against the ceiling for the current window",
     description="Spend pacing against the ceiling for the current window.",
-    epilog="examples:\n  cox usage assess\n  cox usage assess --json --runs-dir runs",
+    epilog="examples:\n  cox usage assess\n  cox usage assess --json --runs-dir runs\n  cox usage assess --account claude:work",
 )
 USAGE_COMMANDS = [
     commands.Command(
@@ -502,6 +502,7 @@ USAGE_COMMANDS = [
             commands.Arg(("--json",), {"action": "store_true"}),
             commands.Arg(("--runs-dir",), {"default": "runs"}),
             commands.Arg(("--profile",), {"help": "the routing profile naming the window ceiling (default: ~/.config/agent-tools/profile.yaml or $AGENT_TOOLS_PROFILE)"}),
+            commands.Arg(("--account",), {"metavar": "PROVIDER:LABEL", "help": "read this account's meter, e.g. claude:work (default: claude:default)"}),
         ),
         "agent_tools.cli:_usage_assess", False, (),
     ),
