@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from graphs.delivery.prior_rulings import OVERRULE_RULE, Ruling, ruling_lines
 from harness import initiative_review
-from harness.rulings import is_revision_phase, operator_rulings, review_rulings, ruling_block, task_rulings
+from harness.rulings import is_revision_phase, operator_rulings, review_rulings, ruling_block
 
 ROUNDS = [
     {"round": 1, "revision": {"ordered": ["a.py: drop the cache", "b.py: remove the retry shim"]}},
@@ -30,14 +30,6 @@ def test_a_label_prefixes_each_ruling_line_and_none_leaves_them_as_they_were() -
 
 def test_only_note_lines_that_begin_operator_and_contain_ruling_are_rulings() -> None:
     assert operator_rulings(NOTES) == ["Operator ruling: keep the shim removed.", "Operator ruling two: no retries."]
-
-
-def test_a_task_s_operator_ruling_field_is_read_after_its_note_lines() -> None:
-    note = "Fix it.\n  Operator round-3 ruling: files outside the goal stay byte-equal\nthe operator ruled"
-    tasks = [{"body": note, "operator_ruling": " Operator ruling: keep main's fixture "}, {"operator_ruling": ""}]
-    assert task_rulings(tasks) == [
-        "Operator round-3 ruling: files outside the goal stay byte-equal", "Operator ruling: keep main's fixture"
-    ]
 
 
 def test_no_edit_and_no_ruling_is_an_empty_block() -> None:
