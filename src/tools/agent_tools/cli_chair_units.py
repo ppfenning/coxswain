@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, cast
 from agent_tools.cli_lazy import bounded_run, chair_queue_units, chair_service
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from agent_tools.chair_queue_units import Step, UnitInputs
 
 __all__ = [
@@ -252,6 +254,19 @@ def _qu_worker_rows(runs_dir: Path) -> tuple[list[dict[str, object]], str, str]:
     return rows, stamp, ""
 
 
+def _qu_waiting(runs_dir: Path, now: datetime) -> tuple[list[tuple[str, tuple[str, ...]]], str]:
+    """Edge, read-only. The ready tasks held past a pass by another initiative's unmet task, and the problem when the
+    store's work items cannot be read: the status says so instead of showing an empty section."""
+    from agent_tools import run_store
+    from agent_tools.chair_status import held_by_cross_needs
+
+    try:
+        rows = run_store.work_items(runs_dir)
+    except Exception as exc:  # the status is a read; any failure is its answer
+        return [], f"{type(exc).__name__}: {exc}"
+    return held_by_cross_needs(rows, now), ""
+
+
 def _qu_unit_states(platform: str, home: Path, run: Runner) -> dict[str, str] | None:
     """Edge. What the service manager says of the tick's unit and the queue workers' units that are installed: the
     systemd state, or on macOS whether the agent is loaded. None on a platform with neither."""
@@ -298,7 +313,9 @@ def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     kind_rows = [r for r in rows if r.name != LEASE_NAME]
     workers, worker_now, worker_problem = _qu_worker_rows(runs_dir)
     units = _qu_unit_states(sys.platform, Path.home(), run)
-    print("\n".join(status.status_lines(queued, chair_row, kind_rows, now, units, workers, worker_now, worker_problem)))
+    waiting, waiting_problem = _qu_waiting(runs_dir, now)
+    lines = status.status_lines(queued, chair_row, kind_rows, now, units, workers, worker_now, worker_problem, waiting, waiting_problem)
+    print("\n".join(lines))
     by_kind = {r.name.removeprefix(LEASE_PREFIX): status.kind_standing(r, now) for r in kind_rows}
     return 0 if status.all_live(queued, by_kind) else 1
 

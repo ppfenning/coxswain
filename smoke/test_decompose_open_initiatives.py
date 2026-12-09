@@ -42,9 +42,10 @@ def _bind_planned_landing(launchable, directory: str) -> None:
     path.write_text(json.dumps({**cartridge, "landing_areas": areas}, indent=2) + "\n", encoding="utf-8")
 
 
-def test_a_decompose_run_gives_the_task_that_edits_another_initiatives_new_file_a_need_on_it(launchable):
+def _decompose_beta(launchable, other: dict[str, str]) -> dict:
+    """Run decompose for initiative beta with `other` as alpha's only task; the one task it plans."""
     sandbox = launchable.sandbox
-    sandbox.write("work/alpha/p1/alpha-t1.md", plan.work_item_text(FIRST, "Add the installer"))
+    sandbox.write("work/alpha/p1/alpha-t1.md", plan.work_item_text(other, "Other initiative's task"))
     _decompose_ready(launchable)
     _bind_planned_landing(launchable, "work")
     result = sandbox.home / "decompose.result.json"
@@ -54,4 +55,21 @@ def test_a_decompose_run_gives_the_task_that_edits_another_initiatives_new_file_
     done = launchable.run(argv, cwd=sandbox.workspace, repo=sandbox.workspace, run_id="dec-1")
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
     (task,) = json.loads(result.read_text(encoding="utf-8"))["tasks"]
+    return task
+
+
+def test_a_decompose_run_gives_the_task_that_edits_another_initiatives_new_file_a_need_on_it(launchable):
+    task = _decompose_beta(launchable, FIRST)
     assert (task["id"], task["needs"]) == ("beta-b1", ["alpha-t1"])
+
+
+def test_a_decompose_run_gives_the_task_that_edits_a_file_a_building_task_changes_a_need_naming_the_file(launchable):
+    task = _decompose_beta(launchable, {**FIRST, "state": "in_progress", "surfaces": f'["{INSTALLER}"]'})
+    assert (task["id"], task["needs"]) == ("beta-b1", ["alpha-t1"])
+    assert f"Cross-initiative need: alpha-t1 also changes {INSTALLER}." in task["body"]
+
+
+def test_a_decompose_run_adds_no_need_for_a_ready_initiative_touching_the_same_file(launchable):
+    task = _decompose_beta(launchable, {**FIRST, "surfaces": f'["{INSTALLER}"]'})
+    assert (task["id"], task["needs"]) == ("beta-b1", [])
+    assert "Cross-initiative need:" not in task["body"]

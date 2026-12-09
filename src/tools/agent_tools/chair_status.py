@@ -10,9 +10,11 @@ oldest item to show; the status says so rather than print a zero that would read
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import cast
 
 from agent_tools.chair_kinds import LEASE_PREFIX, QUEUE_KINDS
 from harness.worker_identity import beat_age_text, worker_view
@@ -87,6 +89,53 @@ def all_live(queued: frozenset[str], kinds: Mapping[str, Standing]) -> bool:
     return all(kinds.get(kind, Standing("absent")).state == "live" for kind in queued)
 
 
+PASS_SECONDS = 300  # one chair pass; a task held longer than this by a cross-initiative need is shown as waiting
+_MET_STATES = frozenset({"done", "dropped"})
+
+
+def _need_ids(value: object) -> list[str]:
+    """Ids in a row's `needs`, a list or its JSON text; anything else reads as none."""
+    parsed = value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return []
+    return [str(n) for n in cast(Sequence[object], parsed)] if isinstance(parsed, (list, tuple)) else []
+
+
+def held_by_cross_needs(
+    rows: Sequence[Mapping[str, object]], now: datetime, pass_s: int = PASS_SECONDS
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Pure. `(task id, blocking ids)` for each ready task whose needs name a task of another initiative that is
+    neither done nor dropped, and whose row has not changed for longer than `pass_s`; ordered by task id.
+
+    A need that names no row at all blocks too. A row with no readable `updated_at` is not shown, as its age is unknown."""
+    state_of = {str(r.get("task_id")): str(r.get("state")) for r in rows}
+    own = {(str(r.get("initiative")), str(r.get("task_id"))) for r in rows}
+    held = [
+        (str(r.get("task_id")), tuple(blocking))
+        for r in rows
+        if str(r.get("state")) == "ready"
+        for blocking in [
+            [n for n in _need_ids(r.get("needs_json") or r.get("needs"))
+             if (str(r.get("initiative")), n) not in own and state_of.get(n) not in _MET_STATES]
+        ]
+        for since in [_at(str(r.get("updated_at") or ""))]
+        if blocking and since is not None and (now - since).total_seconds() > pass_s
+    ]
+    return sorted(held)
+
+
+def waiting_lines(held: Sequence[tuple[str, tuple[str, ...]]], problem: str = "") -> list[str]:
+    """Pure. The `waiting:` section: one line per held task naming its blocking ids; nothing when none is held.
+
+    `problem` is why the rows could not be read, which the status says instead of leaving the section out."""
+    if problem:
+        return [f"waiting: cannot read the store: {problem}"]
+    return ["waiting:", *(f"  {task} waits on {', '.join(ids)}" for task, ids in held)] if held else []
+
+
 def _beat(age_s: int | None) -> str:
     return f"beat {beat_age_text(age_s)} ago" if age_s is not None else "beat unreadable"
 
@@ -117,7 +166,7 @@ def worker_lines(workers: Sequence[Mapping[str, object]], now: str) -> list[str]
 def status_lines(
     queued: frozenset[str], chair: LeaseRow | None, rows: Sequence[LeaseRow], now: datetime,
     units: Mapping[str, str] | None = None, workers: Sequence[Mapping[str, object]] = (), worker_now: str = "",
-    worker_problem: str = "",
+    worker_problem: str = "", waiting: Sequence[tuple[str, tuple[str, ...]]] = (), waiting_problem: str = "",
 ) -> list[str]:
     """Pure. The status: the setting, the chair lease, one line per kind, the phase workers when any are registered, the
     units' states when known, and the queues.
@@ -141,6 +190,7 @@ def status_lines(
     if units is not None:
         lines.append("units:")
         lines.extend(f"  {name}: {state or 'unknown'}" for name, state in units.items())
+    lines.extend(waiting_lines(waiting, waiting_problem))
     lines.append("queues: no depth or oldest age to show; each pass re-derives its kind's work from the store's rows")
     standings = {kind: kind_standing(by_kind.get(kind), now) for kind in QUEUE_KINDS}
     dead = [kind for kind in QUEUE_KINDS if kind in queued and standings[kind].state != "live"]

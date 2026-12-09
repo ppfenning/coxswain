@@ -4,7 +4,6 @@ import pytest
 
 from graphs.delivery import initiative_decompose
 from graphs.delivery.open_initiatives import (
-    deterministic_needs,
     foreign_need_ids,
     open_rows,
     render_open_initiatives,
@@ -27,7 +26,7 @@ ROWS = [
     row(
         "alpha",
         [
-            other("alpha-t1", "planned", [f"{INSTALLER} (new)", "src/a.py"]),
+            other("alpha-t1", "in_progress", [f"{INSTALLER} (new)", "src/a.py"]),
             other("alpha-t2", "done", ["src/done.py (new)"]),
             other("alpha-t3", "dropped", ["src/dropped.py (new)"]),
         ],
@@ -58,32 +57,6 @@ def test_the_section_names_each_initiative_task_and_added_surface() -> None:
         f"  - alpha-t1: {INSTALLER} (added), src/a.py"
     )
     assert render_open_initiatives([]) == ""
-
-
-def test_a_task_naming_a_file_another_initiative_adds_gains_its_task_as_a_need() -> None:
-    got = deterministic_needs([plan_task("b1", [INSTALLER]), plan_task("b2", ["src/other.py"])], OPEN)
-    assert [t["needs"] for t in got] == [["alpha-t1"], []]
-
-
-def test_a_new_marked_surface_in_the_plan_matches_and_a_repeat_adds_nothing() -> None:
-    once = deterministic_needs([plan_task("b1", [f"{INSTALLER} (new)"])], OPEN)
-    assert once[0]["needs"] == ["alpha-t1"]
-    assert deterministic_needs(once, OPEN) == once
-
-
-def test_a_need_the_model_already_wrote_is_not_repeated() -> None:
-    got = deterministic_needs([plan_task("b1", [INSTALLER], ["alpha-t1"])], OPEN)
-    assert got[0]["needs"] == ["alpha-t1"]
-
-
-def test_a_done_or_dropped_task_never_becomes_a_need() -> None:
-    got = deterministic_needs([plan_task("b1", ["src/done.py", "src/dropped.py", "src/gone.py"])], OPEN)
-    assert got[0]["needs"] == []
-
-
-def test_an_initiative_whose_id_shares_a_prefix_with_the_planned_one_still_gets_its_edge() -> None:
-    prefixed = open_rows([row("worker-service", [other("worker-service-t1", "planned", [f"{INSTALLER} (new)"])])])
-    assert deterministic_needs([plan_task("worker-t1", [INSTALLER])], prefixed)[0]["needs"] == ["worker-service-t1"]
 
 
 @pytest.fixture
@@ -132,7 +105,7 @@ def test_a_closed_task_of_another_initiative_adds_no_need_in_the_run(cart) -> No
 
 
 def test_a_foreign_need_the_model_wrote_is_kept_and_an_unknown_one_is_dropped(cart) -> None:
-    tasks = [plan_task("b", ["src/app.py"], ["alpha-t1", "alpha-t2", "ghost-t1"])]
+    tasks = [plan_task("b", ["src/a.py"], ["alpha-t1", "alpha-t2", "ghost-t1"])]
     result = decompose(cart, tasks, rows=ROWS, initiative_id="beta")
     assert by_id(result, "beta-b")["needs"] == ["alpha-t1"]
     assert by_id(result, "beta-b")["needs_dropped"] == ["beta-alpha-t2", "beta-ghost-t1"]
@@ -157,6 +130,6 @@ def test_the_adversary_cannot_strip_a_kept_foreign_need(cart) -> None:
 
 
 def test_an_ordinal_run_keeps_a_foreign_id_unprefixed(cart) -> None:
-    tasks = [plan_task("t1", ["src/app.py"], ["alpha-t1"])]
+    tasks = [plan_task("t1", ["src/a.py"], ["alpha-t1"])]
     result = decompose(cart, tasks, rows=ROWS, initiative_id="beta", task_ids="ordinal")
     assert by_id(result, "beta-t1")["needs"] == ["alpha-t1"]
