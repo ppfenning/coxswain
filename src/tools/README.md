@@ -254,6 +254,14 @@ settled item(s) without an issue`. An item that already has an issue, hand-set
 or not, keeps syncing as before. Set `tracker_backfill: true` in the profile
 to create issues for settled items too. `tracker_scope: all` is unchanged.
 
+`tracker_project: org-a/7` in the profile names the Projects board `cox route
+sync` adds each issue to, as `<org>/<number>`. It is off unless set: with no
+value, sync finds or creates the board by owner and title as before. A
+cartridge's `policy.tracker_project` wins over the profile's, and `--project`
+wins over both. A configured board is never created and its number is not
+written to the sidecar. A value that is not `<org>/<number>` is a profile
+error, and a bad cartridge value makes the sync exit 2 with the reason.
+
 `cox route sync --prune-out-of-scope --dry-run` lists the open task issues
 and cards outside a narrowed scope; without `--dry-run` it closes each issue
 as not planned with a one-line comment and removes its card. Only unsettled

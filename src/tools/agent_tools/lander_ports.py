@@ -7,6 +7,9 @@ point. Nothing here decides anything about landing.
 
 from __future__ import annotations
 
+import argparse
+import contextlib
+import io
 import json
 import os
 import socket
@@ -154,6 +157,20 @@ def task_rows(store_rows: Sequence[Mapping[str, object]], files: Mapping[str, Ma
             "title": str(item.get("title") or ident),
         })
     return rows
+
+
+def head_issue(rows: Sequence[Mapping[str, object]]) -> str | None:
+    """Pure. The issue number on the initiative's own store row, as a string, or None when it has none."""
+    head = next((r for r in rows if r.get("kind") == "initiative"), None)
+    issue = _extra((head or {}).get("extra")).get("issue")
+    return str(issue) if issue and str(issue).isdigit() else None
+
+
+def file_issue(fields: Mapping[str, object]) -> str | None:
+    """Pure. The `issue:` of an initiative file's front matter as a string, or None when it has none or is not a number.
+    A workspace whose board is its files has no initiative row, so the sync writes the number only here."""
+    issue = fields.get("issue")
+    return str(issue) if issue and str(issue).isdigit() else None
 
 
 def pr_merged_verdict(listed: Sequence[Mapping[str, object]] | str) -> tuple[bool, str]:
@@ -637,6 +654,19 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
             log(f"lander: {initiative} was not split: {type(exc).__name__}: {exc}")
             return None
 
+    def sync_issue(initiative: str) -> str | None:
+        """Run the one-item route sync for the initiative (the namespace `_sync_filed_items` builds), then read its
+        issue back from the store row. With no tracker configured nothing runs, so an install that has not opted in is unchanged."""
+        if cli._resolved_tracker(dict(profile), runs_dir) == "none":
+            return None
+        sync = argparse.Namespace(item=f"initiative:{initiative}", workspace=str(ws), dry_run=False, project=None, profile=None)
+        out = io.StringIO()
+        with WORKSPACE_WRITES, contextlib.redirect_stdout(out):
+            code = cli._route_sync(sync)
+        if code != 0:
+            log(f"lander: route sync of {initiative} exited {code}: {(out.getvalue().strip().splitlines() or [''])[-1]}")
+        return head_issue(store_queue.read(store, initiative)) or file_issue(_frontmatter(work / initiative / "initiative.md"))
+
     def notify(kind: str, fields: Mapping[str, object]) -> None:
         initiative = str(fields.get("initiative") or "")
         subject = f"{initiative}" + (f" phase {fields['phase']}" if fields.get("phase") else "") + ": " if initiative else ""
@@ -655,6 +685,6 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
         conn=store, worker=name, now=now_stamp, tasks=tasks, meta=meta, forge=Forge(module), checks=checks,
         mark_merged=lambda initiative, task, tip: None,  # the landing record is the one place that says a phase merged
         mark_done=mark_done, file_rectify=file_rectify, split_blocked=split_blocked, notify=notify, repo=repo_of,
-        fetch=fetch_branch, log=log, resolve_conflict=conflict_resolver(profile, ws),
+        fetch=fetch_branch, sync_issue=sync_issue, log=log, resolve_conflict=conflict_resolver(profile, ws),
     ))
     return ports_ref[0]

@@ -59,6 +59,7 @@
 "smoke/test_release_deploy.py": 0.4,
 "smoke/test_route_edit_names.py": 5.0,
 "smoke/test_route_file_names.py": 5.0,
+"smoke/test_route_sync_project.py": 5.0,
 "smoke/test_route_write_commands.py": 5.3,
 "smoke/test_runs_clean_scope.py": 7.9,
 "smoke/test_runs_write_commands.py": 8.1,

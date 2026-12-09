@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -79,6 +80,69 @@ def test_the_ports_read_the_workspace(ws: Path, ports) -> None:
     assert meta["cartridge"] == {} and meta["epic_issue"] is None
     assert ports.repo({"initiative": "demo", "repo": "/somewhere/else"}) == Path(json.loads(json.dumps(str(ws.parent / "repo"))))
     assert ports.repo({"initiative": "unknown", "repo": "/recorded/path"}) == Path("/recorded/path")
+
+
+def test_head_issue_reads_the_initiatives_own_row_and_only_a_number() -> None:
+    task = {"kind": "task", "extra": {"issue": "5"}}
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {"issue": 41}}]) == "41"
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {}}]) is None
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {"issue": "TBD"}}]) is None
+    assert lander_ports.head_issue([task]) is None
+
+
+def test_file_issue_reads_the_front_matter_issue_and_only_a_number() -> None:
+    assert lander_ports.file_issue({"issue": "41"}) == "41"
+    assert lander_ports.file_issue({"issue": "TBD"}) is None
+    assert lander_ports.file_issue({}) is None
+
+
+def test_the_sync_port_runs_nothing_when_no_tracker_is_configured(ws: Path, ports) -> None:
+    before = sorted(p.name for p in ws.rglob("*") if p.is_file())
+    assert ports.sync_issue("demo") is None
+    assert sorted(p.name for p in ws.rglob("*") if p.is_file()) == before, "no file was written"
+
+
+FAKE_GH = """#!/bin/sh
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "issue list") {issue_list} ;;
+  "issue create") echo "https://github.com/acme/app/issues/51" ;;
+  "project view") echo '{{"id": "PVT_1"}}' ;;
+  "project field-list") echo '{{"fields": [{fields}]}}' ;;
+  "project item-list") echo '{{"items": []}}' ;;
+  "project item-add") echo '{{"id": "PVTI_1"}}' ;;
+esac
+exit 0
+"""
+FIELDS = ",".join(f'{{"id": "F_{name}", "name": "{name}"' + (', "options": [{"id": "O_READY", "name": "Ready"}]' if name == "State" else "") + "}"
+                  for name in ("State", "Phase", "Run", "Cost", "Gate", "PR"))
+
+
+def test_the_sync_port_returns_the_issue_route_sync_wrote_and_logs_a_non_zero_exit(ws: Path, tmp_path: Path, monkeypatch) -> None:
+    from harness import store_queue
+
+    write(ws / "work" / "demo" / "initiative.md", {"id": "demo", "title": "Demo title", "repo": "acme/app"})
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("tracker: github-projects\ntracker_project: org-a/7\n", encoding="utf-8")
+    fakes = tmp_path / "fakebin"
+    fakes.mkdir()
+    monkeypatch.setenv("AGENT_TOOLS_PROFILE", str(profile))
+    monkeypatch.setenv("PATH", f"{fakes}:{os.environ['PATH']}")
+
+    def synced(issue_list: str) -> tuple[str | None, list[str]]:
+        (fakes / "gh").write_text(FAKE_GH.format(issue_list=issue_list, fields=FIELDS), encoding="utf-8")
+        (fakes / "gh").chmod(0o755)
+        lines: list[str] = []
+        made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
+                                  log=lines.append, forge_module=object())
+        try:
+            store_queue.upsert(made.conn, _row("initiative", "demo", initiative="demo", title="Demo title", extra={"id": "demo", "repo": "acme/app"}))
+            return made.sync_issue("demo"), lines
+        finally:
+            made.conn.close()
+
+    assert synced("echo boom >&2; exit 1") == (None, ["lander: route sync of demo exited 1: issue_create: boom"])
+    assert synced("echo '[]'") == ("51", [])
 
 
 def test_the_landing_tables_exist_after_connecting(ports) -> None:

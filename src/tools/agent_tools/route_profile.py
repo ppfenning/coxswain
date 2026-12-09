@@ -39,6 +39,7 @@ _KNOWN_KEYS = {
     "forge",
     "tracker",
     "tracker_scope",  # `all` (default), `epics` or `initiatives`: which items `route sync` mirrors; a cartridge's own `tracker_scope` wins
+    "tracker_project",  # `<org>/<number>`: the Projects board `route sync` adds issues to; off unless set; a cartridge's own `tracker_project` wins
     "tracker_backfill",  # `true` makes `route sync` create issues for settled items under a narrowed `tracker_scope`; absent or `false` starts the board with open items only
     "umbrella_dir",
     "umbrella_clone_dir",  # the working clone the umbrella's lands run in; `umbrella_dir` stays where the installed components live
@@ -57,6 +58,7 @@ INTAKE_STAGES = ("draft", "ready")
 _JSON_KEYS = {"sources", "repo_map", "intake_map"}
 
 TRACKER_SCOPES = ("all", "epics", "initiatives")
+PROJECT_SHAPE = re.compile(r"[^/\s]+/\d+")  # `<org>/<number>`, the board `tracker_project` names
 
 _SPEND_KEYS = {"window_ceiling_usd", "weekly_ceiling_usd", "node_cap_usd", "monthly_budget_usd"}
 _SPEND_TEXT_KEYS = {"weekly_reset", "budget_timezone"}  # `Sun 04:00 America/New_York`, parsed by usage_window.parse_weekly_reset; an IANA zone name
@@ -303,6 +305,8 @@ def _parse_profile(text: str) -> tuple[dict, list[tuple[str, int]]]:
             result[key] = items
         elif key == "tracker_scope" and value not in TRACKER_SCOPES:
             raise ProfileError(f"line {lineno}: {raw_line} (tracker_scope is one of {', '.join(TRACKER_SCOPES)})")
+        elif key == "tracker_project" and not PROJECT_SHAPE.fullmatch(value):
+            raise ProfileError(f"line {lineno}: {raw_line} (tracker_project is <org>/<number>)")
         elif key == "tracker_backfill" and value not in ("true", "false"):
             raise ProfileError(f"line {lineno}: {raw_line} (tracker_backfill is true or false)")
         elif key == "intake_stage":

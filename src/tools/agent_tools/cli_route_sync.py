@@ -756,13 +756,35 @@ def _route_sync_state_path(profile_path: Path) -> Path:
     return profile_path.with_name(profile_path.name + ".route-sync-project")
 
 
+def _configured_project(a: argparse.Namespace) -> tuple[str | None, str | None]:
+    """Edge. `(project, error)`: the cartridge's `policy.tracker_project` over the profile's, `(None, None)` when
+    neither names one. An unresolvable cartridge leaves the profile's value alone, as `_tracker_scope` does."""
+    text = _read_text_or_none(_profile_path(a))
+    try:
+        profile = route.parse_profile(text) if text is not None else {}
+    except route.ProfileError as exc:
+        return None, f"profile unreadable: {exc}"
+    cartridge, _ = _team_cartridge(profile)
+    try:
+        return route_sync.resolve_project(profile.get("tracker_project"), cartridge), None
+    except ValueError as exc:
+        return None, str(exc)
+
+
 def _resolve_sync_project(a: argparse.Namespace, items: list, state_path: Path):
     """`(project, None)` on success, `(None, 2)` after printing the reason.
-    `project` comes back `None` (no error) only for a dry-run preview run
+    Precedence: `--project`, the configured `tracker_project` (never created, never cached), the cached sidecar,
+    then find or create. `project` comes back `None` (no error) only for a dry-run preview run
     before any project exists — nothing to create yet, nothing to preview
     against either."""
     if a.project:
         return a.project, None
+    configured, error = _configured_project(a)
+    if error is not None:
+        print(f"route sync: {error}")
+        return None, 2
+    if configured is not None:
+        return configured, None
     cached = _read_text_or_none(state_path)
     if cached and cached.strip():
         return cached.strip(), None
