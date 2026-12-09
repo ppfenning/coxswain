@@ -36,4 +36,4 @@ def test_an_incoming_beta_is_kept_beside_the_oauth_one_and_never_repeated():
 
 
 def test_an_unknown_provider_has_no_entry():
-    assert inject("gemini", KEY, INCOMING) is None
+    assert inject("nonesuch", KEY, INCOMING) is None
