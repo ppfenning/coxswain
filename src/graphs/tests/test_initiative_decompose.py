@@ -706,6 +706,38 @@ def test_decompose_marks_a_missing_module_new_end_to_end(cart) -> None:
     assert result["tasks"][0]["surfaces"] == ["pkg/b.py (new)"]
 
 
+def test_decompose_completes_the_surfaces_a_new_cli_module_implies(cart) -> None:
+    cli_tree = [
+        {"repo": "g", "path": "src/tools/agent_tools/cli.py"},
+        {"repo": "g", "path": "src/tools/README.md"},
+    ]
+    decomposition = {
+        **DECOMPOSITION,
+        "tasks": [
+            {
+                "id": "t1",
+                "phase": "p1",
+                "title": "a",
+                "body": PROVEN,
+                "needs": [],
+                "surfaces": ["src/tools/agent_tools/cli_foo.py"],
+            }
+        ],
+    }
+    result = initiative_decompose.run(
+        {"run_id": "r", "date": "d", "cartridge": cart, "idea": "x", "tree": cli_tree},
+        ScriptedRunner({"decompose": decomposition}),
+    )
+    assert result["tasks"][0]["surfaces"] == [
+        "src/tools/agent_tools/cli_foo.py (new)",
+        "src/tools/agent_tools/cli.py",
+        "src/tools/README.md",
+    ]
+    lint = result["tasks"][0]["lint"]
+    note = "added to surfaces: src/tools/README.md (implied by src/tools/agent_tools/cli_foo.py, which is a new surface)"
+    assert note in lint
+
+
 def _ordering_run(cart, tasks: list[dict]) -> tuple[dict, dict]:
     decomposition = {**DECOMPOSITION, "tasks": tasks}
     result = initiative_decompose.run(
