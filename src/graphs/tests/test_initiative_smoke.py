@@ -51,7 +51,3 @@ def test_a_file_the_lane_ran_reaches_the_review_input_with_its_row():
         {"path": B, "status": "passed", "failing_ids": [], "source": "lane-run"},
         {"path": C, "status": "skipped", "failing_ids": [], "source": "not-run"}]
 
-
-def test_the_review_input_rows_are_plain_objects():
-    assert s.as_input([SmokeRow(B, "failed", (f"{B}::t",), "lane-run")]) == [
-        {"path": B, "status": "failed", "failing_ids": [f"{B}::t"], "source": "lane-run"}]
