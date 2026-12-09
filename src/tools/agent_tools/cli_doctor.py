@@ -658,7 +658,7 @@ def _drop_ins(unit_dir: Path, *names: str) -> dict[str, str]:
 def _doctor_tmpdir_units(home: Path) -> list[tuple[str, str, list[tuple[str, str]]]]:
     """Edge. Each installed unit that runs lane work, as (name, text, its `*.conf` drop-ins as (name, text)): the
     chair's tick unit, each queue worker's instance of the template (its template's and its own drop-ins) and the
-    lander's on systemd; the chair's and the queue workers' agents on launchd."""
+    lander's on systemd; the chair's, the queue workers' and the lander's agents on launchd."""
     from agent_tools import chair_queue_units, chair_service, lander_cli
 
     template = chair_queue_units.template_path(home)
@@ -668,6 +668,7 @@ def _doctor_tmpdir_units(home: Path) -> list[tuple[str, str, list[tuple[str, str
         *((chair_queue_units.instance_name(kind), None, template_text) for kind in chair_queue_units.QUEUE_KINDS),
         (lander_cli.UNIT_NAME, lander_cli.unit_path(home), None),
         (chair_service.CHAIR_PLIST_NAME, chair_service.chair_plist_path(home), None),
+        (lander_cli.LANDER_PLIST_NAME, lander_cli.plist_path(home), None),
         *((f"{chair_queue_units.plist_label(k)}.plist", chair_queue_units.plist_path(home, k), None)
           for k in chair_queue_units.QUEUE_KINDS),
     ]

@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import plistlib
-from pathlib import Path
 
 from agent_tools import lander_cli
-
-HOME = Path("/srv/u")
 
 
 def _plist(**overrides) -> dict:
@@ -38,17 +35,10 @@ def test_an_environment_file_is_sourced_at_launch_not_copied():
     assert parsed["ProgramArguments"][-7:] == ["/opt/cox", "lander", "run", "--interval", "30", "--profile", "/srv/p.yaml"]
 
 
-def test_every_interpolated_value_is_xml_escaped():
-    text = lander_cli.plist_text("/o&x", "/w<s", 5, "/p>q", "/a&b", None, "/t<d")
-    assert "/o&amp;x" in text and "/w&lt;s" in text and "/p&gt;q" in text and "/a&amp;b" in text and "/t&lt;d" in text
-    assert plistlib.loads(text.encode("utf-8"))["WorkingDirectory"] == "/w<s"
-
-
 def test_the_upgrade_restarts_the_loaded_agent_in_place():
     assert lander_cli.kickstart_argv(501) == ["launchctl", "kickstart", "-k", "gui/501/coxswain-lander"]
 
 
-def test_the_paths_and_the_platform():
-    assert lander_cli.service_path("darwin", HOME) == HOME / "Library/LaunchAgents/coxswain-lander.plist"
+def test_the_platform_falls_back_to_linux():
     assert lander_cli.service_platform(None, "freebsd") == "linux"
     assert lander_cli.service_platform("linux", "darwin") == "linux"

@@ -110,6 +110,16 @@ def test_each_queue_instance_reads_its_templates_drop_ins_and_then_its_own(tmp_p
     assert found["coxswain-chair@watch.service"] == [("tmpdir.conf", "[Service]\nEnvironment=TMPDIR=/var/tmp/all\n")]
 
 
+def test_the_lander_launchd_agent_is_one_of_the_units_doctor_checks(tmp_path):
+    from agent_tools import cli_doctor, lander_cli
+
+    plist = lander_cli.plist_path(tmp_path)
+    plist.parent.mkdir(parents=True)
+    plist.write_text("<plist/>")
+    found = {name: (text, drop_ins) for name, text, drop_ins in cli_doctor._doctor_tmpdir_units(tmp_path)}
+    assert found == {"coxswain-lander.plist": ("<plist/>", [])}
+
+
 def test_a_running_process_started_with_another_tmpdir_warns_until_it_restarts():
     [row] = tmpdir_check.rows([UnitTmpdir("coxswain-lander.service", DEFAULT, DEFAULT, "unit", running="/tmp")],
                               MOUNTS, DEFAULT)

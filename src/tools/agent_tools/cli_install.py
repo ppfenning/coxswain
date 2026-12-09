@@ -599,13 +599,13 @@ def _edge_reload_pending(units: list[str]) -> bool:
     return any(line.strip() == "NeedDaemonReload=yes" for line in out.splitlines())
 
 
-def _edge_restart(units: list[str]) -> str | None:
+def _edge_restart(units: list[str], agent: list[str]) -> str | None:
     """Edge. `try-restart` restarts only the units that are running, so a unit stopped on purpose stays stopped.
+    `agent` is the lander's `launchctl kickstart` argv (`_edge_lander_agent`), or [] for none.
     None on success or with no unit, else why it failed.
 
     The unit files get `KillMode=process` first (`_edge_refresh_units`), so the restart leaves the lands in flight
     running. When that fails nothing is restarted: a restart then would kill them."""
-    agent = _edge_lander_agent()
     if not units and not agent:
         return None
     if units:
@@ -734,8 +734,9 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
         print(f"edge: nothing moved; cox upgrade --to {target} exited {code}")
         return 2
     failure = None if code == 0 else f"cox upgrade --to {target} exited {code}"
-    restarted = failure is None and bool(units or _edge_lander_agent())
-    failure = failure or _edge_restart(units) or _edge_doctor(before, units)
+    agent = _edge_lander_agent() if failure is None else []
+    restarted = failure is None and bool(units or agent)
+    failure = failure or _edge_restart(units, agent) or _edge_doctor(before, units)
     if failure is None:
         _edge_record_write(record_path, head, target, upgrade_edge.UPGRADED)
         print(f"edge: upgraded {head[:12]} -> {target[:12]}")
@@ -748,7 +749,8 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
         print(f"edge: {detail}")
         return 1
     back = _upgrade_move(argparse.Namespace(**{**vars(a), "to": head}))
-    again = (_edge_restart(units) if restarted else None) if back == 0 else f"cox upgrade --to {head} exited {back}"
+    again = ((_edge_restart(units, agent) if restarted else None) if back == 0
+             else f"cox upgrade --to {head} exited {back}")
     outcome = upgrade_edge.ROLLED_BACK if again is None else upgrade_edge.ROLLBACK_FAILED
     detail = failure if again is None else f"{failure}; rolling back failed: {again}"
     _edge_record_write(record_path, head, target, outcome, detail)
@@ -767,8 +769,8 @@ def _edge_resync(a: argparse.Namespace, head: str) -> int:
     units = _edge_units()
     before = _edge_unit_states(units)
     code = _upgrade_move(argparse.Namespace(**{**vars(a), "to": head}))
-    failure = (None if code == 0 else f"cox upgrade --to {head} exited {code}") or _edge_restart(units) or _edge_doctor(
-        before, units)
+    failure = (None if code == 0 else f"cox upgrade --to {head} exited {code}") or _edge_restart(
+        units, _edge_lander_agent()) or _edge_doctor(before, units)
     print(f"edge: resynced {head[:12]}" if failure is None else f"edge: resync of {head[:12]} failed: {failure}")
     return 0 if failure is None else 1
 
