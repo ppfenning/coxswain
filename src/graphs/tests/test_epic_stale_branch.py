@@ -171,6 +171,62 @@ def test_an_integrate_phase_that_keeps_both_sides_of_a_two_sided_conflict_merges
     assert sorted(git("show", f"{INIT}:t1-probe.txt", cwd=repo).splitlines()) == ["main wrote this too", "ok"]
 
 
+def test_a_second_clone_builds_its_integrate_task_in_a_tree_holding_the_conflicted_merge_it_fetched(request, tmp_path) -> None:
+    lander, cartridge = request.getfixturevalue("repo"), request.getfixturevalue("cart")  # the driver's fixtures
+    store = _store()
+    first, second = _first_then()
+    _accept_any_text(lander)
+    drive(lander, cartridge, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
+    _commit_on_main(lander, "t1-probe.txt", "main wrote this too\n")
+    ours = git("show", f"{INIT}:t1-probe.txt", cwd=lander)
+    # The lander's host commits the conflicted merge on the integrate branch, files the task, and origin holds it all.
+    known, why = landing_ops.integrate_base(
+        lander, initiative=INITIATIVE, integrate=INTEGRATE, branch=INIT, parent="main", parent_ref="main", paths=[],
+    )
+    assert (known, why) == (["t1-probe.txt"], "")
+    task = {"id": RECTIFY, "phase": "integrate", "state": "ready", "needs": [], "surfaces": [],
+            "title": "Integrate with main: resolve the conflicts", "body": landing_ops.rectify_body("main", "integrate", known, "")}
+    store_queue.upsert(store.conn, {
+        "kind": "task", "initiative": INITIATIVE, "task_id": RECTIFY, "phase": "integrate", "state": "ready", "needs": [],
+        "surfaces": [], "title": task["title"], "body": task["body"],
+        "extra": {"id": RECTIFY, "phase": "integrate", "conflict_paths": known}, "updated_by": "lander",
+    })
+    origin, builder = tmp_path / "origin.git", tmp_path / "builder"
+    git("clone", "-q", "--bare", str(lander), str(origin), cwd=tmp_path)
+    git("clone", "-q", str(origin), str(builder), cwd=tmp_path)
+    assert INTEGRATE not in git("branch", "--list", INTEGRATE, cwd=builder), "the builder's clone has never seen the branch"
+
+    runner = Resolves(builder, {"t2-bench": new_file_patch("t2-bench.txt")}, rewrite=_keeps_both_sides)
+    result, _ = drive(builder, cartridge, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work={**second, "items": [*second["items"], task]},
+                      runner=runner)
+
+    seen = "\n".join(runner.seen)
+    assert seen.count("<<<<<<< ") == 1 and seen.count(">>>>>>> ") == 1, f"the builder's own tree holds the markers: {seen!r}"
+    assert ours in seen and "main wrote this too" in seen, f"and both sides: {seen!r}"
+    by = {p["phase"]: p for p in result["phases"]}
+    assert by["integrate"]["status"] == "complete" and by["integrate"]["initiative_merge"]["status"] == "merged", repr(by["integrate"])
+    assert sorted(git("show", f"{INIT}:t1-probe.txt", cwd=builder).splitlines()) == sorted([ours, "main wrote this too"])
+
+
+def test_an_integrate_phase_that_leaves_the_markers_in_place_is_not_merged_and_names_the_lines(repo, cart, tmp_path) -> None:  # noqa: F811
+    store = _store()
+    first, second = _first_then()
+    _accept_any_text(repo)
+    drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-1", work=first)
+    before = git("rev-parse", INIT, cwd=repo)
+    _commit_on_main(repo, "t1-probe.txt", "main wrote this too\n")
+
+    runner = Resolves(repo, {"t2-bench": new_file_patch("t2-bench.txt")}, rewrite=lambda lines: [*lines, "a line after the markers"])
+    result, _ = drive(repo, cart, tmp_path, store=store, run_id=f"{INITIATIVE}-2", work=second, runner=runner)
+
+    by = {p["phase"]: p for p in result["phases"]}
+    integrate = by["integrate"]
+    assert integrate["status"] == "partial" and integrate["totals"]["quarantined"] == 1, repr(integrate)
+    assert "nothing was merged" in integrate["reason"] and not integrate.get("initiative_merge"), repr(integrate)
+    assert git("rev-parse", INIT, cwd=repo) == before, "the initiative branch did not move"
+    assert not is_ancestor(repo, INTEGRATE, INIT), "the phase stays unmerged on its branch"
+
+
 def test_a_conflict_while_its_integrate_task_is_still_open_files_no_second_one(repo, cart, tmp_path) -> None:  # noqa: F811
     store = _store()
     first, second = _first_then()
