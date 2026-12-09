@@ -887,6 +887,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                 with repo_gate_lock(shared.repo):
                     results = shared_venv.run_guarded(
                         run_checks, lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
+                        sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
                         log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
                         log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/", record=lambda r: lane.log(f"lane: {r['check']}: {r['output']}"))
             finally:
@@ -1105,6 +1106,7 @@ def _suite(lane: Lane, tip: str, round_: int) -> bool:
             with repo_gate_lock(shared.repo):
                 results = shared_venv.run_guarded(
                     run_checks, lane.phase_worktree, checks, env=env,
+                    sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
                     log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SUITE_SCRATCH,
                     log_prefix=f"checks/{c.phase}/{SUITE_SCRATCH}/", record=lambda r: lane.log(f"lane: {r['check']}: {r['output']}"))
         finally:

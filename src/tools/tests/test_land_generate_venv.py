@@ -22,6 +22,6 @@ def test_generate_amends_with_an_ignored_linked_venv(tmp_path, monkeypatch):
     _git(wt, "add", "-A")
     _git(wt, "commit", "-qm", "task")
     (tmp_path / "venv").mkdir()
-    (wt / ".venv").symlink_to(tmp_path / "venv")
+    (wt / ".venv").symlink_to(tmp_path / "venv")  # only git and an `echo` run against this link, never `uv run`: no UV_NO_SYNC needed
     assert cli._generate_and_amend(wt, None, echo=lambda _: None) == (True, "")
     assert _git(wt, "show", "--name-only", "--format=", "HEAD").split() == [".agent-generate", ".gitignore", "README.md"]

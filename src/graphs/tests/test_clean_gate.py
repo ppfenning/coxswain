@@ -122,7 +122,7 @@ def test_the_lane_gate_runs_the_clean_line_and_hands_the_builder_the_placeholder
     assert [c["cmd"] for c in clean] == [CLEAN]
 
     env = {**os.environ, "COXSWAIN_CLEAN_DENY": re.escape(MACHINE)}
-    results = _gate_checks(repo, clean, env=env)
+    results, _ = _gate_checks(repo, clean, env=env)
     assert [(r["passed"], r["exit_code"]) for r in results] == [(False, 1)]
     feedback = check_feedback(results)
     assert f"tests/test_fetch.py:2: names: '{MACHINE}'" in feedback

@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from harness.epic_build import _gate_checks
 from harness.shared_venv import (
     RESTORED_CHECK,
     SYNC_ARGV,
@@ -107,6 +108,15 @@ def test_run_guarded_returns_the_checks_results_and_records_the_restore(tmp_path
     results = run_guarded(ran, tree, [{"name": "tests"}], sync_argv=_rewrite_sync(home), record=seen.append)
     assert results == [{"name": "tests", "passed": True}]
     assert seen == [restored_row(["tests"], ["agent_tools"], True, "", [])]
+    assert finder_mapping(finder.read_text(encoding="utf-8")) == {"agent_tools": home}
+
+
+def test_the_task_gate_returns_the_restore_row_beside_its_results_and_runs_the_declared_sync(tmp_path: Path) -> None:
+    checkout, tree, finder = _linked(tmp_path, str(tmp_path / "gone" / "agent_tools"))
+    home = str(checkout.resolve() / "src" / "tools" / "agent_tools")
+    results, rows = _gate_checks(tree, [{"name": "tests", "cmd": "true"}], env=None, sync_argv=_rewrite_sync(home))
+    assert [r["name"] for r in results] == ["tests"]
+    assert rows == [restored_row(["tests"], ["agent_tools"], True, "", [])]
     assert finder_mapping(finder.read_text(encoding="utf-8")) == {"agent_tools": home}
 
 

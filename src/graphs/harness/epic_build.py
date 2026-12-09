@@ -106,27 +106,22 @@ def _gate_checks(
     log_dir: Path | None = None,
     log_prefix: str = "",
     sync_argv: Sequence[str] = shared_venv.SYNC_ARGV,
-    venv_rows: list[dict[str, object]] | None = None,
-) -> list[dict[str, object]]:
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     """`run_checks` for a task gate or style pass: a pass on this tree and command is reused and recorded. Each run of
-    checks is followed by `shared_venv.guard`, which re-syncs (`sync_argv`) a shared venv a check moved; its
-    `shared-venv:restored` row goes to `venv_rows`."""
+    checks goes through `shared_venv.run_guarded`, which re-syncs (`sync_argv`) a shared venv a check moved. Returns
+    (results, the `shared-venv:restored` rows)."""
+    rows: list[dict[str, object]] = []
 
-    def guarded(tree: Path, ran: Sequence[Mapping[str, Any]], **kwargs: Any) -> list[dict[str, object]]:
-        results = list(run_checks(tree, ran, **kwargs))
-        rows = shared_venv.guard(tree, [str(c.get("name")) for c in ran], sync_argv)
-        if venv_rows is not None:
-            venv_rows.extend(rows)
-        return results
+    def run(tree: Path, ran: Sequence[Mapping[str, Any]], **kwargs: Any) -> list[dict[str, object]]:
+        return shared_venv.run_guarded(run_checks, tree, ran, sync_argv=sync_argv, record=rows.append, **kwargs)
 
     ledger = _ledger_dir(worktree)
     if ledger is None:
-        return guarded(worktree, checks, env=env, log_dir=log_dir, log_prefix=log_prefix)
-    return list(
-        run_checks_reusing(
-            worktree, checks, ledger_dir=ledger, run=guarded, env=env, log_dir=log_dir, log_prefix=log_prefix
-        )
+        return run(worktree, checks, env=env, log_dir=log_dir, log_prefix=log_prefix), rows
+    results = list(
+        run_checks_reusing(worktree, checks, ledger_dir=ledger, run=run, env=env, log_dir=log_dir, log_prefix=log_prefix)
     )
+    return results, rows
 
 
 def timeout_scale_rows(
@@ -165,9 +160,8 @@ def _scaled_gate_checks(
     factor, problem = scale
     granted = lane_smoke.with_suite_timeout(checks, level_checks)
     timed = lane_smoke.scale_timeouts(granted, factor)
-    venv_rows: list[dict[str, object]] = []
-    results = _gate_checks(
-        worktree, timed, env=env, log_dir=log_dir, log_prefix=log_prefix, sync_argv=sync_argv, venv_rows=venv_rows
+    results, venv_rows = _gate_checks(
+        worktree, timed, env=env, log_dir=log_dir, log_prefix=log_prefix, sync_argv=sync_argv
     )
     grants = lane_smoke.suite_timeout_grants(checks, granted, timed)
     return results, [*timeout_scale_rows(factor, problem, grants), *venv_rows]
@@ -256,6 +250,11 @@ def _scope_record(selection: Mapping[str, object], results: Sequence[Mapping[str
     return {**selection, "tests_run": tests_run, **figures}, row
 
 
+def _venv_result(row: Mapping[str, object]) -> dict[str, object]:
+    """A `shared-venv:restored` row as a level check result: named, and passed, since a restore never fails a level."""
+    return {"name": row["check"], "passed": True, "output": row["output"]}
+
+
 def run_level_checks(ctx: Ctx, phase: str, record: PhaseRecord) -> None:
     """Run the level checks once in the level's worktree, under the repo gate lock, and fold the result into `record`.
 
@@ -265,9 +264,13 @@ def run_level_checks(ctx: Ctx, phase: str, record: PhaseRecord) -> None:
     if not checks:
         return
     log = _ChecksLog(log_dir=ctx.runs_dir / ctx.run_id / "checks" / phase / "level", log_prefix=f"checks/{phase}/level/")
+    moved: list[dict[str, object]] = []
     with repo_gate_lock(ctx.repo):
-        results = shared_venv.run_guarded(run_checks, ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level", gate=True), **log)
-    record["level_checks"] = results
+        results = shared_venv.run_guarded(
+            run_checks, ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level", gate=True),
+            sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=moved.append, **log
+        )
+    record["level_checks"] = [*results, *map(_venv_result, moved)]
     if reason := level_failure_reason(phase, results):
         record["status"], record["reason"] = "partial", reason
 
@@ -300,14 +303,18 @@ def run_level_integration(ctx: Ctx, phase: str, base: str, record: PhaseRecord) 
         return
     scoped = scope_integration(checks, _nul_paths(listing))
     results: list[dict[str, object]] = []
+    moved: list[dict[str, object]] = []
     if scoped.checks and not creation_failure(creation):
         log = _ChecksLog(
             log_dir=ctx.runs_dir / ctx.run_id / "checks" / phase / "level-integration",
             log_prefix=f"checks/{phase}/level-integration/",
         )
         with repo_gate_lock(ctx.repo):
-            results = shared_venv.run_guarded(run_checks, worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration", gate=True), **log)
-    record["level_integration"], record["level_integration_scope"] = results, scoped.selection
+            results = shared_venv.run_guarded(
+                run_checks, worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration", gate=True),
+                sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=moved.append, **log
+            )
+    record["level_integration"], record["level_integration_scope"] = [*results, *map(_venv_result, moved)], scoped.selection
     if reason := _level_integration_reason(phase, creation, results):
         record["status"], record["reason"] = "partial", reason
 
@@ -518,7 +525,10 @@ def _build_task_checked(
     record["lint_fix_checks"] = [c["name"] for c in fixable]
     record["lint_fixed"] = False
     if fixable:
-        shared_venv.run_guarded(run_checks, worktree, fixable, env=env)
+        shared_venv.run_guarded(
+            run_checks, worktree, fixable, env=env, sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
+            record=record["evidence"].append
+        )
         _, dirty = git_in("-C", str(worktree), "status", "--porcelain")
         if dirty:
             git_in(*IDENTITY, "-C", str(worktree), "add", "-A")
@@ -554,7 +564,10 @@ def _build_task_checked(
     # sandbox cannot. Their output is evidence for the reviewers; a failing one
     # never quarantines, so its results stay out of `quarantine_reason`.
     if verify:
-        ran = shared_venv.run_guarded(run_checks, worktree, [{"name": str(i), "cmd": cmd} for i, cmd in enumerate(verify, 1)], env=env)
+        ran = shared_venv.run_guarded(
+            run_checks, worktree, [{"name": str(i), "cmd": cmd} for i, cmd in enumerate(verify, 1)], env=env,
+            sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=record["evidence"].append
+        )
         record["verify"] = ran
         record["evidence"].extend(dict(row) for row in checks_evidence(ran, prefix="verify", always_tail=True))
     return record
@@ -582,7 +595,8 @@ def task_checks(
             else []
         )
         commands = [{"name": f"verify-{i}", "cmd": cmd} for i, cmd in enumerate(verify, 1)]
-        return results, shared_venv.run_guarded(run_checks, worktree, commands, env=env) if commands else []
+        sync = shared_venv.sync_argv_of(ctx.landing_areas)
+        return results, shared_venv.run_guarded(run_checks, worktree, commands, env=env, sync_argv=sync) if commands else []
     finally:
         drop_lane(ctx, phase, label)
 

@@ -68,7 +68,8 @@ def _checks_env(cwd: Path, cores: int = 1, capacity: int | None = None) -> dict[
     when there is neither a venv nor a capacity."""
     from harness.lane_workers import check_env
     venv_bin = Path(cwd) / ".venv" / "bin"
-    base = {**os.environ, "PATH": os.pathsep.join([str(venv_bin), os.environ.get("PATH", "")])} if venv_bin.is_dir() else None
+    # UV_NO_SYNC: a `uv run` in this tree must not sync the shared venv `_link_venv` links to the tree (`harness.worktree.shared_venv_env`, which `agent_tools` cannot import).
+    base = {**os.environ, "PATH": os.pathsep.join([str(venv_bin), os.environ.get("PATH", "")]), "UV_NO_SYNC": "1"} if venv_bin.is_dir() else None
     capped = check_env(base if base is not None else os.environ, cores, capacity)
     return capped if capped is not None else base
 

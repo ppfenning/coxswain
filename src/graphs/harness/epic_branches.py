@@ -440,7 +440,11 @@ def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
 
     def run(tree: Path) -> tuple[bool, str]:
         with repo_gate_lock(ctx.repo):
-            results = shared_venv.run_guarded(run_checks, tree, checks, env=checks_env(ctx, {}, phase, "@merge"))
+            results = shared_venv.run_guarded(
+                run_checks, tree, checks, env=checks_env(ctx, {}, phase, "@merge"),
+                sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
+                record=lambda row: print(f"  {row['check']}: {row['output']}"),
+            )
         return (not (reason := level_failure_reason(phase, results))), reason
 
     return run

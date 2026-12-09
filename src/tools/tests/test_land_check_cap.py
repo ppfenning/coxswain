@@ -25,6 +25,7 @@ def test_a_venv_worktree_keeps_its_path_prefix_beside_the_variable(tmp_path: Pat
     assert env is not None
     assert env["PATH"].startswith(f"{tmp_path / '.venv' / 'bin'}{cli.os.pathsep}")
     assert env["PYTEST_XDIST_AUTO_NUM_WORKERS"] == "4"
+    assert env["UV_NO_SYNC"] == "1"
     assert cli._run_checks([("tests", PRINT_WORKERS)], tmp_path, 20, 5) == (True, "1 checks passed (xdist workers: 4)")
 
 
