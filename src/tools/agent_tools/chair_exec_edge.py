@@ -37,6 +37,7 @@ from agent_tools.chair_exec_land import (
     TargetUnreadable,
     delete_branches_with,
     initiative_row,
+    kind_base,
     local_repo_path,
     run_argv,
     run_argv_split,
@@ -378,6 +379,16 @@ def _carry_ports(
     return git, forge, _StoreEdge(runs_dir, workspace, action, forge, now)
 
 
+def _kind_base_edge(runs_dir: Path, base_by_kind_for: Callable[[Action], Mapping[str, object] | None], action: Action) -> str:
+    """Edge. The `--base` of an epic launch: its queue row's kind, own target and epic, with the map for its repo."""
+    row = initiative_row(action.get("initiative", ""), run_store.read_queue(runs_dir, action.get("initiative", "")))
+    if row is None:
+        return ""
+    return kind_base(
+        queue_rows.kind_of_row(row), base_by_kind_for(action), queue_rows.target_branch_of_row(row), queue_rows.epic_of_row(row)
+    )
+
+
 def _target_branch_edge(
     runs_dir: Path, workspace: Path, cartridge_target: str | None, initiative: str, base_by_kind: Mapping[str, object] | None = None,
 ) -> str | None:
@@ -450,6 +461,7 @@ def edge_deps(
     cartridge_target: str | None = None,
     lane_capacity: int | None = None,
     base_by_kind: Mapping[str, object] | None = None,
+    launch_base_by_kind: Callable[[Action], Mapping[str, object] | None] | None = None,
 ) -> Deps:
     """Edge. The real bundle: subprocess for cox and git, chair.acquire_lease for the lease.
 
@@ -457,6 +469,8 @@ def edge_deps(
     unset, only the initiative row and its epic file name one.
 
     `base_by_kind` is the cartridge's `landing_areas.base_by_kind`: an initiative whose row carries a `kind` in it targets that branch.
+
+    `launch_base_by_kind` gives an action's `base_by_kind` as its repo reads it, overlay included; unset, `base_by_kind` serves.
 
     `lane_capacity` is the lane cap the carry's `.agent-checks` run under; None leaves them uncapped.
 
@@ -501,6 +515,7 @@ def edge_deps(
         home=home,
         carry_ports=partial(_carry_ports, runs_dir, workspace, repo_for, lambda: datetime.now(UTC).isoformat(), home, target_branch, capacity=lane_capacity),
         target_branch=target_branch,
+        kind_base=partial(_kind_base_edge, runs_dir, launch_base_by_kind or (lambda action: base_by_kind)),
         rebase_port=lambda action: _RebaseEdge(action.get("repo") or repo_for(action)),
         phase_states=lambda initiative, phase: phase_task_states(run_store.work_items(runs_dir, initiative), phase),
         temp_root=Path(tempfile.gettempdir()),

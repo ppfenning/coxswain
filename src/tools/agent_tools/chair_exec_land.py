@@ -65,7 +65,6 @@ class Result(TypedDict):
     commit: NotRequired[str]  # a landed land's origin/main commit, from land_commit; set only when landed() was True
     landed_commits: NotRequired[list[partial_land.LandedCommit]]  # a partial_land's every landed task commit, any status
     already_landed: NotRequired[bool]  # a land_phase whose phase branch is gone with every task done; never escalated
-    base: NotRequired[str]  # a dry-run local epic launch's `--base` (`launch_base`), the branch it would cut from
 
 
 class LandSink(Protocol):
@@ -172,6 +171,7 @@ class Deps:
     # None when it cannot be read this tick (a failed store read): the miss is then recorded with no fingerprint,
     # which the facts read as no change to the backoff.
     intake_fingerprint: Callable[[str], str | None] = _no_intake_id
+    kind_base: Callable[[Action], str] | None = None  # an epic launch's `--base`: its kind's `base_by_kind` entry, or ""
 
 
 def resolved_target(
@@ -222,17 +222,28 @@ def target_branch_of(deps: Deps, initiative: str) -> str | None:
     return read(initiative) if read is not None and initiative else None
 
 
+def kind_base(kind: str | None, base_by_kind: Mapping[str, object] | None, own_target: str | None, epic: str | None) -> str:
+    """Pure. The `base_by_kind` entry for `kind`, only for an initiative with no own `target_branch:` and no epic; else "".
+    An initiative with either resolves its base in `route launch`, which also forks a stacked epic and holds an unknown stack."""
+    if not kind or own_target or epic:
+        return ""
+    try:
+        return resolved_target(None, None, None, kind, base_by_kind) or ""
+    except ValueError:  # a bad map entry: `route launch` refuses it
+        return ""
+
+
 LOCAL_EPIC_LAUNCHES = ("relaunch", "retry", "launch_epic")
 
 
 def launch_base(deps: Deps, action: Action) -> str:
-    """The `--base` a local epic launch passes: the initiative's resolved target, else "". A remote launch resolves its own,
-    and `route launch` refuses an explicit `--base` there; an unreadable target is left for `route launch` to refuse."""
-    initiative = action.get("initiative", "")
-    if action.get("kind") not in LOCAL_EPIC_LAUNCHES or not initiative or action.get("host"):
+    """The `--base` a local epic launch passes: its kind's `base_by_kind` entry, else "" so `route launch` resolves it as before.
+    A remote launch resolves its own, and `route launch` refuses an explicit `--base` there."""
+    read = getattr(deps, "kind_base", None)
+    if read is None or action.get("kind") not in LOCAL_EPIC_LAUNCHES or not action.get("initiative") or action.get("host"):
         return ""
     try:
-        return target_branch_of(deps, initiative) or ""
+        return read(action)
     except TargetUnreadable:
         return ""
 
