@@ -38,7 +38,9 @@ class _Feed:
         self.proc = spawned.proc
         self.lines: queue.Queue[str] = queue.Queue()
         self.recent: collections.deque[str] = collections.deque(maxlen=40)  # `spawn` merges stderr into stdout
-        threading.Thread(target=self._read, daemon=True).start()
+        reader = threading.Thread(target=self._read, daemon=True)
+        spawned.reader = reader  # `Spawned.stop` joins it before it closes the pipe the thread reads
+        reader.start()
 
     def _read(self) -> None:
         for line in self.proc.stdout:

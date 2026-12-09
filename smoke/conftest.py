@@ -22,6 +22,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import urllib.error
@@ -388,22 +389,31 @@ class Spawned:
     def __init__(self, proc: subprocess.Popen[str]) -> None:
         self.proc = proc
         self.pgid = proc.pid
+        self.stopped = False
+        # a thread reading `proc.stdout`, set by its owner; `stop` joins it before it closes the pipe
+        self.reader: threading.Thread | None = None
 
     def stop(self) -> None:
         """SIGCONT (a stopped group, state `T`, holds SIGTERM pending), SIGTERM, a bounded wait, then SIGKILL to the
-        group. Safe to call twice and on a group that is already gone."""
+        group. A second call does nothing: the leader is reaped, so its pgid may belong to another process by then."""
+        if self.stopped:
+            return
+        self.stopped = True
         self._signal(signal.SIGCONT)
         self._signal(signal.SIGTERM)
         with contextlib.suppress(subprocess.TimeoutExpired):
             self.proc.wait(timeout=STOP_GRACE_S)
         self._signal(signal.SIGKILL)  # always: the leader may be gone while a child ignored SIGTERM
         self.proc.wait(timeout=STOP_GRACE_S)
+        if self.reader is not None:
+            self.reader.join(timeout=STOP_GRACE_S)  # the group is dead, so the pipe is at EOF and the reader returns
         for pipe in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
             if pipe is not None:
                 pipe.close()
 
     def _signal(self, sig: signal.Signals) -> None:
-        with contextlib.suppress(ProcessLookupError):  # the group is already gone
+        # gone already; macOS answers EPERM, not ESRCH, for an exited leader that is not yet reaped
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(self.pgid, sig)
 
 
@@ -435,9 +445,16 @@ class Sandbox:
         return child
 
     def stop_children(self) -> None:
-        """Stop every child `spawn` started, the `sandbox` fixture's teardown."""
+        """Stop every child `spawn` started, the `sandbox` fixture's teardown. One child failing to stop does not leave
+        the later ones running; the first failure is raised once every child has had its turn."""
+        first: Exception | None = None
         while self.children:
-            self.children.pop().stop()
+            try:
+                self.children.pop().stop()
+            except Exception as exc:
+                first = first or exc
+        if first is not None:
+            raise first
 
     def cox(self, *args: str, cwd: Path | None = None, timeout: float = 120) -> subprocess.CompletedProcess[str]:
         """Run the installed `cox` the way a person would, from `cwd` (default the sandbox home)."""
