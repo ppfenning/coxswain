@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from graphs.delivery.initiative_decompose import _with_concrete_needs
-from graphs.delivery.open_initiatives import CROSS_NEED_CAP, concrete_overlap_needs, cross_need_line
+from graphs.delivery.open_initiatives import CROSS_NEED_CAP, added_file_needs, concrete_overlap_needs, cross_need_line
 
 _FILE = "src/pkg/mod.py"
 
@@ -60,6 +60,26 @@ def test_wiring_replaces_a_written_foreign_id_and_leaves_own_needs() -> None:
     assert out["needs"] == ["mine-a", "other-a"]
     assert out["body"] == f"Do it.\n\nCross-initiative need: other-a also changes {_FILE}."
     assert task["needs"] == ["mine-a", "other-b"]
+
+
+def test_a_ready_task_that_adds_the_file_is_an_added_file_need() -> None:
+    rows = [_t("o-2", "ready", f"{_FILE} (new)"), _t("o-1", "todo", f"{_FILE} (new)"), _t("o-3", "ready", _FILE)]
+    assert added_file_needs([_FILE], rows) == [{"id": "o-1", "file": _FILE}, {"id": "o-2", "file": _FILE}]
+
+
+def test_wiring_keeps_the_edge_to_a_ready_task_that_adds_the_file() -> None:
+    rows = [{"id": "other", "tasks": [_t("other-a", "ready", f"{_FILE} (new)")]}]
+    task = {"id": "mine-a", "body": "Do it.", "needs": ["other-a"], "surfaces": [_FILE]}
+    (out,) = _with_concrete_needs([task], rows)
+    assert out["needs"] == ["other-a"]
+    assert out["body"] == f"Do it.\n\nCross-initiative need: other-a also changes {_FILE}."
+
+
+def test_wiring_fills_the_cap_after_the_added_file_needs() -> None:
+    building = [_t(f"o-{n}", "in_progress", _FILE) for n in (1, 2, 3)]
+    rows = [{"id": "other", "tasks": [_t("o-0", "ready", f"{_FILE} (new)"), *building]}]
+    (out,) = _with_concrete_needs([{"id": "mine-a", "needs": [], "surfaces": [_FILE]}], rows)
+    assert out["needs"] == ["o-0", "o-1", "o-2"]
 
 
 def test_wiring_adds_nothing_for_a_queued_overlap() -> None:

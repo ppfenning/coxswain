@@ -44,6 +44,8 @@ from graphs.delivery.decompose_size import (
 )
 from graphs.delivery.decompose_split import split_foreign
 from graphs.delivery.open_initiatives import (
+    CROSS_NEED_CAP,
+    added_file_needs,
     concrete_overlap_needs,
     cross_need_line,
     deterministic_needs,
@@ -776,15 +778,21 @@ def _drop_foreign_needs(tasks: list[dict[str, Any]], keep: Collection[str] = fro
 
 
 def _with_concrete_needs(tasks: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """New task dicts; foreign ids are replaced by the concrete-overlap needs, each explained by one body line.
+    """New task dicts; foreign ids are replaced by the added-file needs and then the concrete-overlap needs.
 
-    The own initiative's `needs` are untouched, and a foreign id is written as the other task's own id.
+    Each is explained by one body line. A task that adds a file this task edits always stays a need, in any state;
+    an in_progress or approved task sharing a path fills what is left of `CROSS_NEED_CAP`. The own initiative's
+    `needs` are untouched, and a foreign id is written as the other task's own id.
     """
     foreign = foreign_need_ids(rows)
     candidates = [t for row in rows for t in row["tasks"]]
 
     def one(task: Mapping[str, Any]) -> dict[str, Any]:
-        kept = concrete_overlap_needs(task.get("surfaces") or [], candidates)
+        surfaces = task.get("surfaces") or []
+        added = added_file_needs(surfaces, candidates)
+        taken = {n["id"] for n in added}
+        shared = [n for n in concrete_overlap_needs(surfaces, candidates) if n["id"] not in taken]
+        kept = [*added, *shared[: max(0, CROSS_NEED_CAP - len(added))]]
         own = [str(n) for n in task.get("needs") or [] if str(n) not in foreign]
         lines = "\n".join(cross_need_line(n) for n in kept)
         body = str(task.get("body") or "")

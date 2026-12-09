@@ -11,6 +11,7 @@ from typing import Any
 
 __all__ = [
     "CROSS_NEED_CAP",
+    "added_file_needs",
     "concrete_overlap_needs",
     "cross_need_line",
     "deterministic_needs",
@@ -83,6 +84,19 @@ def concrete_overlap_needs(surfaces: Sequence[Any], candidates: Sequence[Mapping
         if file is not None
     ]
     return [{"id": cid, "file": file} for _, cid, file in sorted(found, key=lambda f: f[:2])[:CROSS_NEED_CAP]]
+
+
+def added_file_needs(surfaces: Sequence[Any], candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """`{id, file}` per task, in any open state, that adds a file `surfaces` names, ordered by id.
+
+    The file is absent from a checkout until that task lands, so the edge is an ordering constraint, not an overlap.
+    """
+    paths = [_path(s) for s in surfaces]
+    found = [
+        (str(c["id"]), next((p for p in paths if f"{p}{_NEW}" in {str(s) for s in c.get("surfaces") or []}), None))
+        for c in candidates
+    ]
+    return [{"id": cid, "file": file} for cid, file in sorted(found, key=lambda f: f[0]) if file is not None]
 
 
 def cross_need_line(need: Mapping[str, str]) -> str:
