@@ -96,6 +96,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, fields, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -665,6 +666,10 @@ def _tip_tasks(lane: Lane, tip: str) -> dict[str, str]:
     return dict(lane_progress.read(text, lane.claim.initiative, lane.claim.phase).done) if ok else {}
 
 
+def _log_venv_row(lane: Lane, row: Mapping[str, object]) -> None:
+    lane.log(f"lane: {row['check']}: {row.get('output', '')}")
+
+
 def _collide(lane: Lane, task: str, base: str, tip: str, diff: str) -> lane_merge.Merge | None:
     """Edge. The task's change does not apply onto the phase tip: merge it with what landed there (`lane_merge.resolve`)
     in a scratch worktree of the checkout the tasks build in, holding both sides, with the `merge_tasks` seat, then
@@ -696,7 +701,7 @@ def _collide(lane: Lane, task: str, base: str, tip: str, diff: str) -> lane_merg
         results, verified, rows = task_checks(TaskCtx.of(home, since), worktree, phase=c.phase, label=f"@merge-{side}",
                                               verify=verify_of(lane.items, side))
         for row in rows:
-            lane.log(f"lane: {row['check']}: {row.get('output', '')}")
+            _log_venv_row(lane, row)
         return results, verified
 
     shared, why = _share_base(lane, f"@merge-{task}", tip)
@@ -892,7 +897,7 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
                         run_checks, lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
                         sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
                         log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
-                        log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/", record=lambda r: lane.log(f"lane: {r['check']}: {r['output']}"))
+                        log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/", record=partial(_log_venv_row, lane))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
         smoke = lane_smoke.gated(results)
@@ -1111,7 +1116,7 @@ def _suite(lane: Lane, tip: str, round_: int) -> bool:
                     run_checks, lane.phase_worktree, checks, env=env,
                     sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
                     log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SUITE_SCRATCH,
-                    log_prefix=f"checks/{c.phase}/{SUITE_SCRATCH}/", record=lambda r: lane.log(f"lane: {r['check']}: {r['output']}"))
+                    log_prefix=f"checks/{c.phase}/{SUITE_SCRATCH}/", record=partial(_log_venv_row, lane))
         finally:
             drop_lane(ctx, c.phase, SUITE_SCRATCH)
     suite = lane_smoke.outcome(results, prefix=initiative_review.SUITE_FAILED)

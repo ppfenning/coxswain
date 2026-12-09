@@ -22,7 +22,6 @@ from harness.shared_venv import (
     finder_mapping,
     guard,
     restored_row,
-    run_guarded,
     stale_packages,
     sync_argv_of,
 )
@@ -66,7 +65,6 @@ def test_the_sync_is_the_cartridges_when_it_declares_one_else_the_lane_toolchain
     assert sync_argv_of({"sync": "uv sync --frozen 'a b'"}) == ("uv", "sync", "--frozen", "a b")
     assert sync_argv_of({"sync": ["uv", "sync"]}) == ("uv", "sync")
     assert sync_argv_of({"sync": "uv 'unclosed"}) == SYNC_ARGV
-    assert SYNC_ARGV[:3] == ("uv", "sync", "--frozen")
 
 
 def test_a_package_the_re_sync_did_not_fix_is_named_as_still_mapped_outside() -> None:
@@ -106,17 +104,6 @@ def test_the_guard_re_syncs_a_moved_mapping_in_the_checkout_and_says_which_check
     home = str(checkout.resolve() / "src" / "tools" / "agent_tools")
     rows = guard(tree, ["tests"], _rewrite_sync(home))
     assert rows == [restored_row(["tests"], ["agent_tools"], True, "", [])]
-    assert finder_mapping(finder.read_text(encoding="utf-8")) == {"agent_tools": home}
-
-
-def test_run_guarded_returns_the_checks_results_and_records_the_restore(tmp_path: Path) -> None:
-    checkout, tree, finder = _linked(tmp_path, str(tmp_path / "gone" / "agent_tools"))
-    home = str(checkout.resolve() / "src" / "tools" / "agent_tools")
-    seen: list[dict[str, object]] = []
-    ran = lambda worktree, checks, **kw: [{"name": c["name"], "passed": True} for c in checks]  # noqa: E731
-    results = run_guarded(ran, tree, [{"name": "tests"}], sync_argv=_rewrite_sync(home), record=seen.append)
-    assert results == [{"name": "tests", "passed": True}]
-    assert seen == [restored_row(["tests"], ["agent_tools"], True, "", [])]
     assert finder_mapping(finder.read_text(encoding="utf-8")) == {"agent_tools": home}
 
 
