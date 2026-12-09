@@ -20,12 +20,12 @@ def _git(repo: Path, *args: str) -> None:
     )
 
 
-def _dash_repo(tmp_path: Path, *, tag_pin: bool, working_version: str) -> Path:
+def _dash_repo(tmp_path: Path, *, tag_pin: bool, working_version: str, pinned_version: str = "2026.12.2") -> Path:
     dash = tmp_path / "dash"
     dash.mkdir()
     _git(dash, "init", "-q")
     cargo = dash / "Cargo.toml"
-    cargo.write_text('[package]\nname = "dash"\nversion = "2026.12.2"\n')
+    cargo.write_text(f'[package]\nname = "dash"\nversion = "{pinned_version}"\n')
     _git(dash, "add", "Cargo.toml")
     _git(dash, "commit", "-q", "-m", "release")
     if tag_pin:
@@ -54,6 +54,14 @@ def test_the_dash_cargo_is_compared_at_the_pin_whatever_the_working_tree_holds(t
         out = json.loads(done.stdout)
         assert [d for d in out["drifts"] if d["check"] == "versions"] == [], (working, done.stdout, done.stderr)
         assert out["skipped"] == [], (working, done.stdout)
+
+
+def test_a_dash_cargo_at_the_pin_that_disagrees_with_the_manifest_is_a_versions_drift(tmp_path):
+    dash = _dash_repo(tmp_path, tag_pin=True, working_version="2026.12.2", pinned_version="2026.12.1")
+    done = _release_check(tmp_path, dash, "--json")
+    drifts = [d for d in json.loads(done.stdout)["drifts"] if d["check"] == "versions"]
+    assert len(drifts) == 1, done.stdout + done.stderr
+    assert "is 2026.12.1, manifest wants 2026.12.2" in drifts[0]["correction"]
 
 
 def test_a_pin_missing_from_the_dash_checkout_prints_a_skipped_line_and_no_versions_drift(tmp_path):

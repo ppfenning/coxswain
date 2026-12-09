@@ -1,5 +1,6 @@
 import json
 import subprocess
+from pathlib import Path
 
 from devtools import cli, release_check, release_check_cli, release_check_manifest, release_check_notes
 from devtools.release_check import Drift, facts_plan, render, run_checks, to_json
@@ -182,8 +183,7 @@ def test_gather_version_facts_reads_each_components_cargo_toml_off_disk_empty_wh
         "dash": {"package": {"name": "coxswain-dash", "version": "0.1.0"}},
         "cox": {},
     }
-    assert facts["pinned_cargos"] == {}
-    assert facts["versions_skipped"] == {}
+    assert "pinned_cargos" not in facts
 
 
 def _dash_repo(tmp_path, committed: dict[str, str], tag: str = "v0.2.0"):
@@ -202,8 +202,8 @@ def _dash_repo(tmp_path, committed: dict[str, str], tag: str = "v0.2.0"):
 def _gather_at_pin(tmp_path, dash, tag: str = "v0.2.0") -> dict:
     (tmp_path / "coxswain").mkdir(exist_ok=True)
     manifest = {"coxswain": {"version": "0.2.0"}, "components": {"dash": {"tag": tag}}}
-    return release_check.gather_version_facts(
-        manifest, "manifest.toml", {"dash": str(dash)}, str(tmp_path / "coxswain"), read_at_pin=True)
+    return release_check.gather_version_facts_at_pin(
+        manifest, "manifest.toml", {"dash": str(dash)}, str(tmp_path / "coxswain"))
 
 
 def test_gather_version_facts_at_the_pin_reads_the_cargo_toml_at_the_tag_not_the_working_tree(tmp_path):
@@ -243,23 +243,42 @@ def test_gather_version_facts_at_the_pin_says_when_git_is_not_installed(tmp_path
     assert _gather_at_pin(tmp_path, dash)["versions_skipped"] == {"dash": "dash: git is not installed"}
 
 
-def test_to_report_carries_the_skip_reasons_under_a_skipped_key():
-    assert release_check.to_report([], 7, ["dash: tag v1 is not in the host checkout"]) == {
-        "checks_run": 7, "drifts": [], "skipped": ["dash: tag v1 is not in the host checkout"]}
+def test_gather_version_facts_at_the_pin_reports_a_drift_when_the_cargo_toml_at_the_tag_disagrees(tmp_path):
+    dash = _dash_repo(tmp_path, {"Cargo.toml": '[package]\nversion = "0.1.0"\n'})
+    facts = _gather_at_pin(tmp_path, dash)
+    drifts = release_check.check_versions({**facts, "umbrella_pyproject": {"project": {"version": "0.2.0"}}})
+    assert [(d.check, Path(d.b_file).name) for d in drifts] == [("versions", "Cargo.toml")]
+    assert "is 0.1.0, manifest wants 0.2.0" in drifts[0].correction
+
+
+def test_check_versions_compares_the_cargo_at_the_pin_not_the_working_tree_one():
+    def facts(pinned: str, working: str) -> dict:
+        return {
+            "expected_version": "0.2.0",
+            "manifest_path": "manifest.toml",
+            "components": {"dash": {"tag": "v0.2.0"}},
+            "component_pyprojects": {"dash": {}},
+            "component_cargos": {"dash": {"package": {"version": working}}},
+            "pinned_cargos": {"dash": {"package": {"version": pinned}}},
+        }
+
+    assert len(release_check.check_versions(facts(pinned="0.1.0", working="0.2.0"))) == 1
+    assert release_check.check_versions(facts(pinned="0.2.0", working="0.1.0")) == []
 
 
 def test_cargo_at_pin_parses_the_cargo_text_read_at_the_tag():
-    assert release_check.cargo_at_pin("dash", "v0.2.0", '[package]\nversion = "0.2.0"\n') == (
+    assert release_check.cargo_at_pin("dash", "v0.2.0", '[package]\nversion = "0.2.0"\n', None) == (
         {"package": {"version": "0.2.0"}}, None)
 
 
 def test_cargo_at_pin_names_the_tag_when_it_is_not_in_the_checkout():
-    assert release_check.cargo_at_pin("dash", "v2026.12.2", None) == (
+    assert release_check.cargo_at_pin(
+        "dash", "v2026.12.2", None, "tag v2026.12.2 is not in the host checkout") == (
         {}, "dash: tag v2026.12.2 is not in the host checkout")
 
 
 def test_cargo_at_pin_skips_a_cargo_toml_at_the_tag_that_is_not_toml():
-    assert release_check.cargo_at_pin("dash", "v0.2.0", "not = = toml") == (
+    assert release_check.cargo_at_pin("dash", "v0.2.0", "not = = toml", None) == (
         {}, "dash: Cargo.toml at tag v0.2.0 is not valid TOML")
 
 

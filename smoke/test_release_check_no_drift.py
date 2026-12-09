@@ -3,6 +3,12 @@
 The exit code says nothing here: `_release_check` returns 0 whether or not it found drift, so only the JSON it
 prints can fail. `notes_citation` needs a dash checkout beside the clone, so it is left out; every other check
 reads only this repository.
+
+Not everything here reads dash at the manifest pin. Only the `versions` row does, through `git show <pin>:Cargo.toml`
+(see smoke/test_release_check_dash_pin.py). `gather_notes_facts` still reads git history in the host's dash
+checkout, so `notes_citation` can drift with the host and stays filtered out below. `gather_page_facts` reads
+publish.yml, pyproject.toml and README.md from the host's dash checkout and runs `uv build` there, but only when
+publish.yml exists; unknown: whether dash carries a publish.yml, so whether any row of it can differ by host.
 """
 
 import json
