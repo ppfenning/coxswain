@@ -27,6 +27,7 @@ case "$1 $2" in
     n=$(( $(cat {count} 2>/dev/null || echo 40) + 1 ))
     echo "$n" > {count}
     echo "https://github.com/acme/app/issues/$n" ;;
+  "pr list") echo '[]' ;;
   "project view") echo '{{"id": "PVT_1"}}' ;;
   "project field-list") cat {fields} ;;
   "project item-list") echo '{{"items": []}}' ;;

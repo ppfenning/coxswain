@@ -24,7 +24,7 @@ from pathlib import Path
 
 from smoke import plan
 from smoke.test_lander_lanes import _git, _in_flight, _origin_git, _profile_with_cartridge, _record, _repository
-from smoke.test_route_sync_project import FIELDS
+from smoke.test_route_sync_project import FAKE_GH, FIELDS
 
 
 def _origin_tip(sandbox, origin: Path, branch: str) -> str:
@@ -170,35 +170,17 @@ def test_a_second_merge_commit_with_other_work_holds_the_initiative_and_names_bo
     assert _origin_tip(sandbox, origin, "init/ship") == published and _git(sandbox, repo, "rev-parse", "init/ship") == local
 
 
-# Answers what the lander and `route sync` ask of gh. Issue numbers count up from 41; the body of `pr create` is kept.
-LANDER_GH = """#!/bin/sh
-if [ "$1 $2" = "pr create" ]; then
-  echo "pr create" >> @LOG@
+# The route-sync fake gh answers everything but `pr create`, which this snippet runs first to keep the PR body.
+PR_CREATE = """if [ "$1 $2" = "pr create" ]; then
+  echo "pr create" >> {log}
   prev=""
   for a in "$@"; do
-    [ "$prev" = "--body" ] && printf '%s' "$a" > @BODY@
+    [ "$prev" = "--body" ] && printf '%s' "$a" > {body}
     prev="$a"
   done
   echo "https://github.com/acme/app/pull/9"
   exit 0
 fi
-printf '%s\\n' "$*" >> @LOG@
-case "$1 $2" in
-  "auth status") exit 0 ;;
-  "issue list") echo '[]' ;;
-  "issue create")
-    n=$(( $(cat @COUNT@ 2>/dev/null || echo 40) + 1 ))
-    echo "$n" > @COUNT@
-    echo "https://github.com/acme/app/issues/$n" ;;
-  "pr list") echo '[]' ;;
-  "project view") echo '{"id": "PVT_1"}' ;;
-  "project field-list") cat @FIELDS@ ;;
-  "project item-list") echo '{"items": []}' ;;
-  "project item-add") echo '{"id": "PVTI_1"}' ;;
-  "api graphql") echo '{"data": {"node": {"parent": null}}}' ;;
-  api*) echo "NODE_1" ;;
-esac
-exit 0
 """
 
 
@@ -209,9 +191,7 @@ def _on_github(sandbox, tmp_path: Path, repo: Path, origin: Path, *, tracker: bo
     fakes.mkdir()
     fields = tmp_path / "gh.fields"
     fields.write_text(json.dumps(FIELDS), encoding="utf-8")
-    script = LANDER_GH
-    for key, value in {"@LOG@": log, "@BODY@": body, "@COUNT@": tmp_path / "gh.count", "@FIELDS@": fields}.items():
-        script = script.replace(key, str(value))
+    script = "#!/bin/sh\n" + PR_CREATE.format(log=log, body=body) + FAKE_GH.format(log=log, count=tmp_path / "gh.count", fields=fields)
     (fakes / "gh").write_text(script, encoding="utf-8")
     (fakes / "gh").chmod(0o755)
     profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
