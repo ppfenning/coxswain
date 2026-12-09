@@ -7,17 +7,22 @@ from datetime import UTC, datetime, timedelta
 
 from agent_tools.chair_action_rows import FrozenRow
 from agent_tools.chair_actions_cache import ActionsCache, kept_from, tail_bound, topped_up
+from agent_tools.chair_kept_causes import KEPT_CAUSES
 from agent_tools.chair_read_stale import _KEPT_KINDS, actions_cutoff
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 
 
-def row(ts: str, kind: str = "status", target: str = "i1", holder: str = "chair") -> dict[str, object]:
-    return {"ts": ts, "holder": holder, "kind": kind, "target": target, "status": "done", "action_json": {"kind": kind}}
+def row(ts: str, kind: str = "status", target: str = "i1", holder: str = "chair", cause: str = "") -> dict[str, object]:
+    doc = {"kind": kind, **({"cause": cause} if cause else {})}
+    return {"ts": ts, "holder": holder, "kind": kind, "target": target, "status": "done", "action_json": doc}
 
 
 def in_window(r: dict[str, object], cutoff: str) -> bool:
-    return str(r["ts"]) >= cutoff or r["kind"] in _KEPT_KINDS
+    """The window's rule: a recent row, a row of a kept kind, or a needs_chair row of a kept cause, at any age."""
+    doc = r["action_json"]
+    kept_need = r["kind"] == "needs_chair" and isinstance(doc, dict) and doc.get("cause") in KEPT_CAUSES
+    return str(r["ts"]) >= cutoff or r["kind"] in _KEPT_KINDS or kept_need
 
 
 class Store:
@@ -49,11 +54,14 @@ def as_set(rows) -> list[tuple]:
     return sorted((r["ts"], r["holder"], r["kind"], r["target"]) for r in rows)
 
 
-BASE = [row("2026-11-17T09:00:00Z"), row("2026-11-18T11:00:00Z", target="i2"), row("2026-09-01T00:00:00Z", "needs_chair")]
+BASE = [
+    row("2026-11-17T09:00:00Z"), row("2026-11-18T11:00:00Z", target="i2"), row("2026-09-01T00:00:00Z", "needs_chair", cause="no_run"),
+]
+OLD_UNKEPT_NEED = row("2026-09-02T00:00:00Z", "needs_chair", cause="steer_deferred")  # outside the window, like an old status row
 
 
 def test_the_first_read_is_the_whole_window_and_a_quiet_tick_only_tails_it():
-    store = Store(BASE + [row("2026-09-01T00:00:00Z", "status")])  # an old status row is outside the window
+    store = Store(BASE + [row("2026-09-01T00:00:00Z", "status"), OLD_UNKEPT_NEED])  # old status and unkept rows are outside
     cache = cache_on(store)
     first = cache.read(None, NOW, 7)
     second = cache.read(None, NOW, 7)
@@ -159,7 +167,7 @@ def test_the_count_and_the_tail_come_from_one_statement_so_one_snapshot():
     older row the tail missed. One statement reads one snapshot, so the count is always of the rows it returned beside."""
     from agent_tools.chair_read_stale import count_and_tail_on
 
-    rows = BASE + [row("2026-09-01T00:00:00Z", "status"), row("2026-11-18T11:30:00Z", target="i3")]
+    rows = BASE + [row("2026-09-01T00:00:00Z", "status"), OLD_UNKEPT_NEED, row("2026-11-18T11:30:00Z", target="i3")]
     conn = Counted(_sqlite_store(rows))
     cutoff = actions_cutoff(NOW, 7)
     count, tail = count_and_tail_on(conn, "?", cutoff, "2026-11-18T10:45:00")

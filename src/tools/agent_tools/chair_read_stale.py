@@ -12,6 +12,7 @@ from typing import Any
 
 from agent_tools import run_store
 from agent_tools.chair_facts import HARNESS_CAUSE, LAUNCH_KINDS, Key, task_key
+from agent_tools.chair_kept_causes import kept_needs_params, kept_needs_sql
 from agent_tools.chair_read_attempts import read_attempts
 from agent_tools.chair_read_quarantined import WorkFiles, attempts_on_current_body, item_body, read_work_items
 from agent_tools.chair_revert_watch import RESOLVED_KIND, WATCH_KIND
@@ -22,10 +23,11 @@ Row = Mapping[str, object]
 
 _EXCLUDED_STATES = frozenset({"done", "dropped", "draft"})
 ACTIONS_WINDOW_DAYS = 7
-# Read at any age: needs_chair dedupes decompose_stalled for good, steer_clear plus launches make the steer streak,
-# and a revert_watch stays pending, and its verdict counts, however long ago it was recorded. A stall alarm stays raised
-# until its clear, so a stall standing longer than the window is not raised again (chair_stall_alarm.open_alarms).
-_KEPT_KINDS = ("needs_chair", "steer_clear", *sorted(LAUNCH_KINDS), WATCH_KIND, RESOLVED_KIND, *sorted(ALARM_KINDS))
+# Read at any age: steer_clear plus launches make the steer streak, and a revert_watch stays pending, and its verdict
+# counts, however long ago it was recorded. A stall alarm stays raised until its clear, so a stall standing longer than
+# the window is not raised again (chair_stall_alarm.open_alarms). A needs_chair row is kept past the window only for a
+# cause some reader reads at any age (`chair_kept_causes.KEPT_CAUSES`).
+_KEPT_KINDS = ("steer_clear", *sorted(LAUNCH_KINDS), WATCH_KIND, RESOLVED_KIND, *sorted(ALARM_KINDS))
 
 
 def _iso(value: object) -> str:
@@ -73,17 +75,23 @@ def actions_cutoff(now: datetime, window_days: int = ACTIONS_WINDOW_DAYS) -> str
 
 
 def _window_sql() -> str:
-    return f"(ts >= {{p}} OR kind IN ({', '.join(['{p}'] * len(_KEPT_KINDS))}))"
+    """Pure. The window's WHERE clause; `_window_params` binds its markers in order."""
+    return f"(ts >= {{p}} OR kind IN ({', '.join(['{p}'] * len(_KEPT_KINDS))}) OR {kept_needs_sql()})"
+
+
+def _window_params(cutoff: str) -> tuple[str, ...]:
+    """Pure. The bind values of `_window_sql` for the window opening on `cutoff`."""
+    return (cutoff, *_KEPT_KINDS, *kept_needs_params())
 
 
 def actions_query(token: str, now: datetime | None, window_days: int = ACTIONS_WINDOW_DAYS) -> tuple[str, tuple[str, ...]]:
     """The `chair_actions` SELECT and its bind values. With `now`, rows from `window_days` back, by date prefix so
-    every ISO `ts` form sorts right, plus every row of `_KEPT_KINDS`; with no `now`, every row."""
+    every ISO `ts` form sorts right, plus every row of `_KEPT_KINDS` and every needs_chair row of a kept cause
+    (`chair_kept_causes`); with no `now`, every row."""
     if now is None:
         return "SELECT * FROM chair_actions", ()
-    marks = ", ".join(["{p}"] * len(_KEPT_KINDS))
     cutoff = actions_cutoff(now, window_days)
-    return run_store.sql_for(f"SELECT * FROM chair_actions WHERE ts >= {{p}} OR kind IN ({marks})", token), (cutoff, *_KEPT_KINDS)
+    return run_store.sql_for(f"SELECT * FROM chair_actions WHERE {_window_sql()}", token), _window_params(cutoff)
 
 
 WINDOW_COUNT = "window_rows"  # the count column `window_tail_query` adds to each row
@@ -102,7 +110,7 @@ def window_tail_query(token: str, cutoff: str, since: str) -> tuple[str, tuple[s
         f"SELECT c.{WINDOW_COUNT}, t.* FROM (SELECT count(*) AS {WINDOW_COUNT} FROM chair_actions WHERE {window}) AS c "
         f"LEFT JOIN (SELECT * FROM chair_actions WHERE {window} AND ts >= {{p}}) AS t ON 1 = 1"
     )
-    return run_store.sql_for(sql, token), (cutoff, *_KEPT_KINDS, cutoff, *_KEPT_KINDS, since)
+    return run_store.sql_for(sql, token), (*_window_params(cutoff), *_window_params(cutoff), since)
 
 
 def count_and_tail_on(conn: Any, token: str, cutoff: str, since: str) -> tuple[int, list[dict[str, object]]]:
