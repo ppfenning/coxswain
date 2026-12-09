@@ -18,8 +18,8 @@ from typing import Any
 
 from harness import bounded_proc
 
-# The lane toolchain's own frozen sync of the checkout's one venv (`agent_tools.setup_install.SYNC_ARGV`); a
-# cartridge's `landing_areas.sync` replaces it.
+# The one definition of the frozen sync of the checkout's venv; `agent_tools.setup_install` imports it. A cartridge's
+# `landing_areas.sync` replaces it.
 SYNC_ARGV = ("uv", "sync", "--frozen", "--all-extras", "--inexact", "-q")
 RESTORED_CHECK = "shared-venv:restored"
 _FINDER_GLOB = "lib/python*/site-packages/__editable__*_finder.py"

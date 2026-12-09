@@ -15,7 +15,7 @@ from core.jsontypes import is_list
 from core.manifest import append_ledger, build_manifest, gate_diff
 from graphs._contract import proposal
 from graphs.delivery import rescue_review
-from harness import rescue_checks, rescue_select
+from harness import rescue_checks, rescue_select, shared_venv
 from harness.autonomy import split_by_policy
 from harness.checks import HARNESS_FAULT_PREFIX
 from harness.epic_batch import draft_note, item_path, quarantine_task, state_move_apply, unkept_work
@@ -749,6 +749,7 @@ def rescue_task(ctx: Ctx, item: Mapping[str, object], *, phase: str) -> dict[str
             apply=apply,
             workdir=ctx.worktree_root / ctx.run_id,
             env=checks_env(ctx, {}, phase, f"@rescue-{task}"),
+            sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
         )
     finally:
         # A rescue is one task under a run id of its own, so the run's whole temp directory goes with it.

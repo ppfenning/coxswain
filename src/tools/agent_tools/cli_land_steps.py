@@ -86,6 +86,16 @@ def _git_common_dir(cwd: Path) -> Path | None:
 
 
 def _run_checks(checks: list[tuple[str, str]], cwd: Path, cores: int = 1, capacity: int | None = None) -> tuple[bool, str]:
+    """`_run_checks_in` followed by the shared venv's guard: when a check left the `.venv` that `cwd` links to mapped
+    outside its checkout, it is re-synced and the `shared-venv:restored` row ends the detail. The cartridge's own sync
+    is not in a land step, so the lane toolchain's `SYNC_ARGV` runs. `guard` does nothing when `cwd` links no venv."""
+    from harness import shared_venv
+    ok, detail = _run_checks_in(checks, cwd, cores, capacity)
+    rows = shared_venv.guard(Path(cwd), [name for name, _ in checks])
+    return ok, "\n".join([detail, *(f"{row['check']}: {row['output']}" for row in rows)])
+
+
+def _run_checks_in(checks: list[tuple[str, str]], cwd: Path, cores: int = 1, capacity: int | None = None) -> tuple[bool, str]:
     """Each `(name, shell line)` pair in order, run by a shell in `cwd` as the builders run it (`harness.checks`),
     stopping at the first launch error or failure and naming it by `name`, never by its command.
 

@@ -9,6 +9,7 @@ gives the same refusal when the lane gate's own clean line fails after approval.
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -104,6 +105,7 @@ def clean_gate_outcome(
     entries = clean_checks(checks)
     if not entries or not repo_dir:
         return None, "none"
+    from harness import shared_venv
     from harness.checks import run_checks
     from harness.worktree import apply_patch, create_worktree, link_venv, remove_worktree
 
@@ -120,6 +122,8 @@ def clean_gate_outcome(
             if not applied:
                 return None, "none"
             results = run_checks(worktree, entries)
+            for row in shared_venv.guard(worktree, [str(e.get("name")) for e in entries]):
+                print(f"{row['check']}: {row['output']}", file=sys.stderr)
             findings = tuple(
                 found
                 for found in (clean_finding(r.get("exit_code"), r.get("output_tail") or "") for r in results)

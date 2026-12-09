@@ -308,21 +308,33 @@ def phase_gate_env(environ: Mapping[str, str], repo: Path, tmp: Path, cores: int
     return stated_check_env(env, cores) or env
 
 
-def _run_phase_gate(repo: Path, tree: Path, checks: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+def _run_phase_gate(
+    repo: Path,
+    tree: Path,
+    checks: Sequence[Mapping[str, object]],
+    sync_argv: Sequence[str],
+    record: Callable[[dict[str, object]], None],
+) -> list[dict[str, object]]:
     """Edge. The phase gate's checks in the lander's scratch `tree`, as the lane runs its smoke: the tree's `.venv`
     linked to the repo's (`link_venv`, for `uv run` and `.venv/bin/...` lines) and `phase_gate_env` over this process's
     environment. The checks' TMPDIR is a directory of its own under the system temp directory, as a lane's is
-    (`epic_branches.run_scratch`), removed once they finish: what a smoke installs never outlives the gate."""
+    (`epic_branches.run_scratch`), removed once they finish: what a smoke installs never outlives the gate. A check
+    that moved the shared venv's editable install is put back (`shared_venv.run_guarded`, re-running `sync_argv`) and
+    the row goes to `record`."""
     import shutil
     import tempfile
 
+    from harness import shared_venv
     from harness.checks import run_checks
     from harness.worktree import link_venv
 
     link_venv(repo, tree)
     tmp = Path(tempfile.mkdtemp(prefix="lander-tmp-"))
     try:
-        return run_checks(tree, checks, env=phase_gate_env(os.environ, repo, tmp, os.cpu_count() or 1))
+        return shared_venv.run_guarded(
+            run_checks, tree, checks, env=phase_gate_env(os.environ, repo, tmp, os.cpu_count() or 1),
+            sync_argv=sync_argv, record=record,
+        )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -333,7 +345,10 @@ def run_gate(repo: Path, tree: Path, gate: str, landing: Mapping[str, object], e
     `lander.PHASE_GATE` is the new model's level gate: the cartridge's `level_checks`, then the `# level: phase`
     section of the tree's own `.agent-checks` (L2), run in the lane's environment (`_run_phase_gate`). Every other gate
     reads the cartridge's list alone and runs in this process's environment, under the repo's venv as every gate is:
-    the tree's `.venv` linked to it (`link_venv`), so `run_checks` puts its bin first and uv never syncs it."""
+    the tree's `.venv` linked to it (`link_venv`), so `run_checks` puts its bin first and uv never syncs it. Every gate
+    is followed by the shared venv's guard: a `shared-venv:restored` row it records leads a passing gate's detail, so
+    the land log names the check that moved the install."""
+    from harness import shared_venv
     from harness.check_gate import gate_checks, tree_gate_checks
     from harness.checks import run_checks
     from harness.worktree import link_venv
@@ -345,12 +360,25 @@ def run_gate(repo: Path, tree: Path, gate: str, landing: Mapping[str, object], e
         return True, ""
     if gate != lander.PHASE_GATE:
         link_venv(repo, tree)
-    results = _run_phase_gate(repo, tree, checks) if gate == lander.PHASE_GATE else run_checks(tree, checks)
+    rows: list[dict[str, object]] = []
+    sync = shared_venv.sync_argv_of(landing)
+    results = (
+        _run_phase_gate(repo, tree, checks, sync, rows.append)
+        if gate == lander.PHASE_GATE
+        else shared_venv.run_guarded(run_checks, tree, checks, sync_argv=sync, record=rows.append)
+    )
+    restored = [f"{row['check']}: {row['output']}" for row in rows]
     failed = [r for r in results if not r.get("passed")]
     if not failed:
-        return True, ""
+        return True, "\n".join(restored)
     return False, "\n\n".join(
-        f"{r.get('name')}: {r.get('cmd')}\n{str(r.get('excerpt') or r.get('output_tail') or r.get('error') or '').strip()}" for r in failed
+        [
+            *restored,
+            *(
+                f"{r.get('name')}: {r.get('cmd')}\n{str(r.get('excerpt') or r.get('output_tail') or r.get('error') or '').strip()}"
+                for r in failed
+            ),
+        ]
     )
 
 

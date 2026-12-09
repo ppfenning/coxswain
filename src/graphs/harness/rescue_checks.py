@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from harness import bounded_proc
+from harness import bounded_proc, shared_venv
 from harness.checks import HARNESS_FAULT_PREFIX, all_passed, quarantine_reason, run_checks
 from harness.worktree import registry_lock
 
@@ -66,6 +66,7 @@ def _verify_in(
     checks: Sequence[Mapping[str, Any]],
     apply: Callable[[Path, str], str | None],
     env: Mapping[str, str] | None,
+    sync_argv: Sequence[str],
 ) -> dict[str, Any]:
     try:
         error = apply(worktree, patch)
@@ -73,11 +74,12 @@ def _verify_in(
         return _outcome(False, False, [], f"{HARNESS_FAULT_PREFIX} apply raised: {exc!r}")
     if error is not None:
         return _outcome(False, False, [], f"patch did not apply: {error}")
+    restored: list[dict[str, object]] = []
     try:
-        results = run_checks(worktree, checks, env=env)
+        results = shared_venv.run_guarded(run_checks, worktree, checks, env=env, sync_argv=sync_argv, record=restored.append)
     except ValueError as exc:
         return _outcome(True, False, [], f"{HARNESS_FAULT_PREFIX} {exc}")
-    rows = evidence_rows(results)
+    rows = [*evidence_rows(results), *({k: str(v) for k, v in row.items()} for row in restored)]
     if all_passed(results):
         return _outcome(True, True, rows, "all checks passed")
     return _outcome(True, False, rows, _failure_reason(results))
@@ -92,6 +94,7 @@ def verify_patch(
     apply: Callable[[Path, str], str | None],
     workdir: Path,
     env: Mapping[str, str] | None = None,
+    sync_argv: Sequence[str] = shared_venv.SYNC_ARGV,
 ) -> dict[str, Any]:
     """Empty `checks` is refused, since nothing run is not evidence; the worktree is always removed.
 
@@ -106,7 +109,7 @@ def verify_patch(
             added = _git(repo, "worktree", "add", "--detach", str(worktree), base_ref)
         if added.returncode != 0:
             return _outcome(False, False, [], f"{HARNESS_FAULT_PREFIX} worktree add failed: {added.stderr.strip()}")
-        return _verify_in(worktree, patch, checks, apply, env)
+        return _verify_in(worktree, patch, checks, apply, env, sync_argv)
     finally:
         with registry_lock(repo):
             _git(repo, "worktree", "remove", "--force", str(worktree))
