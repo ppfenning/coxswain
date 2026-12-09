@@ -5,7 +5,8 @@ the land row are seeded as the lander leaves them after a conflict (`_send_back_
 record `conflicted` by a `conflict` with the tip it was met at, its integrate task filed, the row failed with the
 conflict error. README.md really differs on main and on the branch, so only the lander's one re-check of a conflicted
 record (`recheck_conflicted`) decides when the conflict is gone; a push that does not clear it still requeues the land.
-What is asserted is what those commands print and store.
+The resolution is pushed from the lander's own clone in the first case and from a second clone in the last conflict
+case, where the lander's init/ship is stale. What is asserted is what those commands print and store.
 """
 from __future__ import annotations
 
@@ -155,4 +156,34 @@ def test_a_land_its_gate_checks_failed_is_not_requeued_and_shows_no_conflict_adv
     assert (_record(sandbox, "ship")["state"], _task_state(sandbox)) == ("conflicted", "ready")
     status = lander(sandbox, "status")
     assert f"{LAND}: failed, waiting 0m, 1 attempt(s): {CHECKS}" in status, status
+    assert RETRY not in status, status
+
+
+def test_a_resolution_pushed_from_another_clone_is_seen_by_one_pass_which_clears_requeues_and_opens_the_pr(sandbox, tmp_path):
+    repo, tip = conflicted_land(sandbox, tmp_path)
+    # Another machine's clone resolves the conflict and pushes; the lander's clone keeps the old tip, so the pass must
+    # judge the tip origin holds (2026-12-06).
+    other = tmp_path / "other"
+    _git(sandbox, tmp_path, "clone", "--quiet", str(tmp_path / "app.git"), str(other))
+    _git(sandbox, other, "checkout", "--quiet", "init/ship")
+    _git(sandbox, other, "merge", "--quiet", "--no-edit", "-s", "ours", "origin/main")
+    _git(sandbox, other, "push", "--quiet", "origin", "init/ship")
+    pushed = _git(sandbox, other, "rev-parse", "init/ship")
+    assert _git(sandbox, repo, "rev-parse", "refs/heads/init/ship") == tip != pushed, "the lander's branch is stale"
+
+    moved = lander(sandbox, "once")
+
+    assert moved[:4] == [
+        "ship: main now merges cleanly into init/ship; the conflict is cleared",
+        "ship: dropped integrate task ship-t2",
+        "sweep: requeued ship to land: main no longer conflicts with init/ship",
+        "opened the pull request for ship: local forge: no pull request",
+    ], moved
+    row = _item(sandbox, LAND)
+    assert (row["state"], row["attempts"], row["reason"]) == ("queued", 0, "sweep"), row
+    assert (_record(sandbox, "ship")["state"], _task_state(sandbox)) == ("pr_open", "dropped")
+    assert _git(sandbox, repo, "rev-parse", "refs/heads/init/ship") == pushed, "the lander's branch was brought forward"
+    status = lander(sandbox, "status")
+    assert status[:2] == ["ship: pr_open on init/ship -> main  local forge: no pull request",
+                          "  phases: integrate merged, p1 merged"], status
     assert RETRY not in status, status
