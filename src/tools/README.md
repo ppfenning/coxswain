@@ -196,6 +196,9 @@ cox host beat [NAME]   record this machine's versions and claude login in the ta
 cox host login NAME {true,false,none} [--reason REASON] [--failures FAILURES]   store a host's login state without touching its beat time
 cox host doctor NAME   the table's line for a host, then its doctor over ssh
 cox host sync NAME   bring a host's checkouts to the commits this machine runs (fetch, then fast-forward or check out)
+cox proxy serve [--accounts ACCOUNTS] [--tokens TOKENS] [--host HOST] [--port PORT] [--upstream UPSTREAM]   forward a lane's provider requests with the account's credential; the first path segment names the provider
+cox proxy enroll NAME [--tokens TOKENS]   issue a host a token and print it once
+cox proxy revoke NAME [--tokens TOKENS]   remove a host's token; its requests are refused from the next one
 cox router select --role ROLE [--db DB] [--profile PROFILE] [--json]   the effective tier for a role under the profile's router: off|shadow|on flag
 cox steward propose [--db DB] [--profile PROFILE] [--json]   write each candidate clearing the evidence bar as a new intake file; never edits a provider profile
 cox steward draft [--profile PROFILE] [--json]   write each grounded proposal in intake as a draft initiative under work/, list those that exist or could not be grounded

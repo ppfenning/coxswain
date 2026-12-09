@@ -95,6 +95,7 @@ _PARTS = (
     "agent_tools.cli_launcher",
     "agent_tools.cli_views",
     "agent_tools.cli_host",
+    "agent_tools.cli_proxy",
     "agent_tools.cli_chair",
     "agent_tools.cli_chair_service",
     "agent_tools.cli_chair_units",
@@ -700,6 +701,38 @@ STATS_COMMANDS = [
 ]
 
 
+PROXY_GROUP = commands.Group(
+    name="proxy", help="the provider proxy: serve it, enroll a host's token, revoke it",
+    description="The provider proxy holds the provider accounts on one always-on host and forwards a lane's requests "
+                "with the account's credential in place of the host token.",
+    epilog="examples:\n  cox proxy enroll host-a\n  cox proxy serve --port 8787\n  cox proxy revoke host-a",
+)
+_PROXY_TOKENS = commands.Arg(("--tokens",), {"default": "~/.config/agent-tools/proxy-tokens.json", "help": "the tokens file, mode 0600"})
+PROXY_COMMANDS = [
+    commands.Command(
+        "serve", "proxy", "forward a lane's provider requests with the account's credential; the first path segment names the provider",
+        (
+            commands.Arg(("--accounts",), {"default": "~/.config/agent-tools/proxy-accounts.json", "help": "the accounts file; refused unless its mode is 0600"}),
+            _PROXY_TOKENS,
+            commands.Arg(("--host",), {"default": "127.0.0.1"}),
+            commands.Arg(("--port",), {"type": int, "default": 8787, "help": "0 picks a free port; the one chosen is printed"}),
+            commands.Arg(("--upstream",), {"help": "send every request to this base URL instead of the provider's own"}),
+        ),
+        "agent_tools.cli:_proxy_serve", False, (),
+    ),
+    commands.Command(
+        "enroll", "proxy", "issue a host a token and print it once",
+        (commands.Arg(("name",), {"help": "the host's name"}), _PROXY_TOKENS),
+        "agent_tools.cli:_proxy_enroll", False, (),
+    ),
+    commands.Command(
+        "revoke", "proxy", "remove a host's token; its requests are refused from the next one",
+        (commands.Arg(("name",), {"help": "the host's name"}), _PROXY_TOKENS),
+        "agent_tools.cli:_proxy_revoke", False, (),
+    ),
+]
+
+
 LAKE_GROUP = commands.Group(
     name="lake", help="the Iceberg lake: sync the run store and traces into it, query it, check it",
     description="The Iceberg lake: sync the run store and traces into it, query it with SQL, and check it. Needs the optional extra `lake`.",
@@ -845,6 +878,9 @@ def build_parser() -> argparse.ArgumentParser:
     commands.build_parser(rows, [group], sub)
 
     group, rows = _table_entry("host")
+    commands.build_parser(rows, [group], sub)
+
+    group, rows = _table_entry("proxy")
     commands.build_parser(rows, [group], sub)
 
     group, rows = _table_entry("courier")
@@ -1499,6 +1535,7 @@ COMMAND_TABLE: list[tuple[commands.Group, list[commands.Command]]] = _dispatch_t
     (LANDER_GROUP, LANDER_COMMANDS),
     (WORKER_GROUP, WORKER_COMMANDS),
     (HOST_GROUP, HOST_COMMANDS),
+    (PROXY_GROUP, PROXY_COMMANDS),
     (ROUTER_GROUP, ROUTER_COMMANDS),
     (STEWARD_GROUP, STEWARD_COMMANDS),
     (SETUP_GROUP, SETUP_COMMANDS),
