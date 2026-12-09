@@ -3,7 +3,7 @@ the rule that keeps every old-model action off a phase initiative."""
 
 from datetime import UTC, datetime
 
-from agent_tools import chair_phase_queue
+from agent_tools import chair_phase_queue, chair_read_phase_queue
 from agent_tools.chair_plan import plan_tick
 from agent_tools.chair_plan_fill import less_phase_ready
 from agent_tools.chair_read_phase_queue import initiative_sets
@@ -506,3 +506,38 @@ def test_a_cap_quarantine_whose_branch_gained_a_phase_commit_is_queued_for_one_f
     assert chair_phase_queue.final_reviews(stored, {"ship/p1": goal}, moved) == []  # not at the cap
     approved = [_stored("p1", state="finished", outcome="approved", epoch=2)]
     assert chair_phase_queue.final_reviews(approved, {"ship/p1": CAP_ROUNDS}, moved) == []
+
+
+def _git(fetch=0, log=(0, "")):
+    """A fake `git` for `cap_commits`: the fetch answers `fetch`, the log answers `log`."""
+    return lambda argv: (fetch, "") if "fetch" in argv else log
+
+
+def _repo(initiative):
+    return "repos/ship" if initiative == "ship" else ""
+
+
+def test_cap_commits_lists_the_commits_a_cap_quarantine_s_branch_gained_and_leaves_out_what_cannot_be_read():
+    rounds = {"ship/p1": CAP_ROUNDS}
+    moved = "h4\x1f2026-11-20T09:30:00Z\x1fCox-Initiative: ship\nCox-Phase: p1\n\x1e"
+    assert chair_read_phase_queue.cap_commits(rounds, _repo, _git(log=(0, moved))) == {
+        "ship/p1": [{"sha": "h4", "at": "2026-11-20T09:30:00Z", "trailers": OURS}]}
+    assert chair_read_phase_queue.cap_commits(rounds, _repo, _git(log=(0, ""))) == {"ship/p1": []}  # not moved
+    assert chair_read_phase_queue.cap_commits(rounds, _repo, _git(fetch=128)) == {}  # fetch failed
+    assert chair_read_phase_queue.cap_commits(rounds, _repo, _git(log=(128, ""))) == {}  # log failed
+    assert chair_read_phase_queue.cap_commits({"other/p1": CAP_ROUNDS}, _repo, _git(log=(0, moved))) == {}  # no repo
+
+
+def test_a_quarantine_older_than_a_day_shows_under_needs_you_flagged_when_its_tip_moved():
+    now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
+    row = {"initiative": "ship", "phase": "p1", "state": "finished", "outcome": "quarantined",
+           "updated_at": "2026-11-20T09:00:00Z", "reason": "revision budget spent: dup"}
+    moved = {"ship/p1": [{"sha": "h4", "at": "2026-11-20T09:30:00Z", "trailers": OURS}]}
+    assert chair_phase_queue.needs_you([row], {"ship/p1": CAP_ROUNDS}, moved, now) == [
+        "ship/p1: quarantined 19d ago [tip moved: `cox worker reopen ship/p1` queues its final review]: "
+        "revision budget spent: dup"]
+    assert chair_phase_queue.needs_you([row], {"ship/p1": CAP_ROUNDS}, {}, now) == [
+        "ship/p1: quarantined 19d ago: revision budget spent: dup"]  # no commits read: shown, unflagged
+    fresh = {**row, "updated_at": "2026-12-09T00:00:00Z"}
+    assert chair_phase_queue.needs_you([fresh], {"ship/p1": CAP_ROUNDS}, moved, now) == []  # under a day
+    assert chair_phase_queue.needs_you([{**row, "outcome": "approved"}], {}, moved, now) == []

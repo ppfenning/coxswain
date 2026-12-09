@@ -13,6 +13,7 @@ import os
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -271,10 +272,27 @@ def _qu_unit_states(platform: str, home: Path, run: Runner) -> dict[str, str] | 
     return None
 
 
+def _qu_needs_you(profile: Mapping[str, object] | None, runs_dir: Path, now: datetime) -> list[str]:
+    """Edge. The needs-you lines of the quarantines older than a day (`chair_phase_queue.needs_you`); none when the
+    phase queue cannot be read."""
+    from agent_tools import chair_phase_queue, chair_read_phase_queue, run_store
+    from agent_tools.cli_runs import _repo_for
+    from harness import store_api
+
+    stored = store_api.phase_queue_rows(run_store.store_url_for(runs_dir))
+    if isinstance(stored, (store_api.Failed, store_api.NotAvailable)):
+        return []
+    ws = Path(str((profile or {}).get("workspace_dir") or ".")).expanduser()
+    repo_for = _repo_for(ws, os.path.expanduser("~"))
+    rounds, commits = chair_read_phase_queue.quarantine_facts(
+        run_store.store_url_for(runs_dir), stored, lambda initiative: repo_for({"initiative": initiative}))
+    return chair_phase_queue.needs_you(stored, rounds, commits, now)
+
+
 def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     """Edge. `cox chair status` (`chair_status`): exit 0 when every kind `chair.queues` lists has a live worker, 1 when
     one does not, 2 when the store or the profile cannot be read."""
-    from datetime import UTC, datetime
+    from datetime import UTC
 
     from agent_tools import chair_status as status
     from agent_tools.chair import LEASE_NAME
@@ -298,7 +316,9 @@ def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     kind_rows = [r for r in rows if r.name != LEASE_NAME]
     workers, worker_now, worker_problem = _qu_worker_rows(runs_dir)
     units = _qu_unit_states(sys.platform, Path.home(), run)
-    print("\n".join(status.status_lines(queued, chair_row, kind_rows, now, units, workers, worker_now, worker_problem)))
+    needs_you = _qu_needs_you(_profile, runs_dir, now)
+    print("\n".join(status.status_lines(queued, chair_row, kind_rows, now, units, workers, worker_now, worker_problem,
+                                        needs_you)))
     by_kind = {r.name.removeprefix(LEASE_PREFIX): status.kind_standing(r, now) for r in kind_rows}
     return 0 if status.all_live(queued, by_kind) else 1
 

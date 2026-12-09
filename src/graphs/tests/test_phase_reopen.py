@@ -70,3 +70,10 @@ def test_a_release_names_each_failed_phase_it_leaves_and_the_reopen_that_retries
     assert phase_reopen.release_hints("ship", ["p1", "p2"]) == [
         "release: phase ship/p1 is finished failed; reopen it with `cox worker reopen ship/p1 --reason ...`",
         "release: phase ship/p2 is finished failed; reopen it with `cox worker reopen ship/p2 --reason ...`"]
+
+
+def test_the_final_review_note_says_the_branch_moved_and_the_phase_is_queued():
+    after = _row(state="ready", outcome="")
+    assert phase_reopen.note("ship", "p1", "final_review", _row(outcome="quarantined"), after) == (
+        "worker: ship/p1 was quarantined at the revision cap and its branch moved since; it is queued for one "
+        "final review of the new tip (now ready)")

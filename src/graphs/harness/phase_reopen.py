@@ -8,7 +8,9 @@ attempts at 0, claimable at once, and a reopen from `finished` ends the last rev
 initiative review's row that resets its round cap too. Nothing on the phase branch is touched: the next claim resumes
 from the tasks' trailers there (`lane_progress.resume_plan`) and builds only what is missing.
 
-A phase finished quarantined is refused: triage owns it. Its review's quarantine reaches its tasks through the
+A phase finished quarantined at its revision cap whose branch gained a commit of its own since is queued for its one
+final review instead (`worker_cli.cmd_reopen`, through `chair_phase_queue.final_reviews`). Any other quarantined phase is
+refused: triage owns it. Its review's quarantine reaches its tasks through the
 chair (`chair_phase_queue.quarantines`), and the chair reopens the row itself once triage readies them; an operator's
 reopen would race that write and give the tasks two owners.
 
@@ -30,7 +32,10 @@ REOPENABLE = frozenset({"failed"})  # the outcomes an operator may reopen
 # phase of the new model. claimed: a worker holds it. approved: it finished approved. quarantined: it finished
 # quarantined, and triage owns it. other: any other state or outcome (waiting, built, withdrawn, an initiative review
 # finished revised), which the chair moves.
-Verdict = Literal["reopen", "already", "absent", "claimed", "approved", "quarantined", "other"]
+#
+# final_review: a quarantined phase that `cox worker reopen` queued for its one final review, because it was quarantined
+# at the revision cap and its branch tip moved since (`cap_tip_moved`). `verdict` never returns it: the edge decides it.
+Verdict = Literal["reopen", "already", "absent", "claimed", "approved", "quarantined", "final_review", "other"]
 
 type Row = Mapping[str, object]
 
@@ -90,6 +95,8 @@ def note(initiative: str, phase: str, found: Verdict, prior: Row | None, after: 
         "approved": f"worker: {key} finished approved; there is nothing to retry; nothing changed",
         "quarantined": f"worker: {key} finished quarantined: triage owns it, and the chair reopens it once its tasks "
                        "are ready again; nothing changed",
+        "final_review": f"worker: {key} was quarantined at the revision cap and its branch moved since; it is queued "
+                        f"for one final review of the new tip (now {(after or {}).get('state')})",
         "other": f"worker: {key} is {was.get('state')}{' ' + str(was['outcome']) if was.get('outcome') else ''}, "
                  "not finished failed; the chair moves it; nothing changed",
     }[found]

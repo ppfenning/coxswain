@@ -57,6 +57,7 @@ never build, wipe or land the same phase.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from datetime import UTC, datetime
 from itertools import count
 from typing import cast
 
@@ -450,6 +451,39 @@ def final_reviews(stored: Sequence[Row], rounds: Mapping[str, Sequence[Row]],
                     "epoch": row.get("claim_epoch", 0), "round": quarantine.round,
                     "reason": f"the branch moved to {tip} after round {quarantine.round} quarantined it at the revision "
                               "cap: one final review of the new tip"})
+    return out
+
+
+QUARANTINE_AGE_S = 86400  # a quarantine older than this shows in `cox chair status` under needs-you
+
+
+def _age_s(stamp: object, now: datetime) -> float | None:
+    try:
+        then = datetime.fromisoformat(str(stamp).strip().replace(" ", "T"))
+    except ValueError:
+        return None
+    return (now - (then if then.tzinfo else then.replace(tzinfo=UTC))).total_seconds()
+
+
+def needs_you(stored: Sequence[Row], rounds: Mapping[str, Sequence[Row]], commits: Mapping[str, Sequence[Row]],
+              now: datetime) -> list[str]:
+    """The `cox chair status` needs-you lines: one for each phase row finished quarantined for more than a day
+    (`QUARANTINE_AGE_S`, its `updated_at` against `now`), flagged `tip moved` when it is a cap quarantine whose branch
+    gained a commit of the phase since (`cap_tip_moved.tip_moved`). A phase with no commits read shows, unflagged."""
+    out: list[str] = []
+    for row in sorted(stored, key=_key):
+        initiative, phase = _key(row)
+        key = f"{initiative}/{phase}"
+        age = _age_s(row.get("updated_at"), now)
+        if row.get("state") != "finished" or row.get("outcome") != "quarantined" or phase == phase_pick.REVIEW_PHASE:
+            continue
+        if age is None or age <= QUARANTINE_AGE_S:
+            continue
+        quarantine = cap_tip_moved.cap_quarantine(rounds.get(key) or ())
+        moved = quarantine is not None and cap_tip_moved.tip_moved(
+            quarantine, [_commit(c) for c in commits.get(key) or ()], initiative, phase)
+        flag = f" [tip moved: `cox worker reopen {key}` queues its final review]" if moved else ""
+        out.append(f"{key}: quarantined {int(age // 86400)}d ago{flag}: {row.get('reason') or 'no reason recorded'}")
     return out
 
 

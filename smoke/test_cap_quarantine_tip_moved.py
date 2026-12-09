@@ -56,7 +56,9 @@ def test_a_cap_quarantine_whose_branch_gained_a_phase_commit_is_reviewed_once_mo
     assert [r[:2] for r in _rounds(sandbox)] == [(1, "revise"), (2, "revise"), (3, "quarantine")]
 
     answer = _push_answer(sandbox, repo)
-    _tick(sandbox)
+    reopened = sandbox.cox("worker", "reopen", f"{INITIATIVE}/{PHASE}", "--reason", "answered", timeout=120)  # not the tick
+    assert reopened.returncode == 0, reopened.stdout + reopened.stderr
+    assert "queued for one final review" in reopened.stdout, reopened.stdout
     row = _row(sandbox)
     assert (row["state"], row["attempts"]) == ("ready", 0), row
     assert row["reason"].startswith(f"the branch moved to {answer[:12]} after round 3"), row

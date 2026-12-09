@@ -186,9 +186,27 @@ def _os_user() -> str:
         return "operator"
 
 
+def _final_review(store: worker_ports.Store, ws: Path, key: tuple[str, str], prior: Mapping[str, object], by: str,
+                  dry_run: bool) -> bool:
+    """Edge. Queue the one final review of a phase finished quarantined at its revision cap whose branch moved since:
+    the chair's own decision (`chair_phase_queue.final_reviews`) over this phase's rounds and branch commits
+    (`chair_read_phase_queue.cap_commits`). True when it is queued, or would be with `dry_run`."""
+    from agent_tools import chair_phase_queue, chair_read_phase_queue
+    from agent_tools.cli_runs import _repo_for
+
+    rounds = store.call(lambda c: {f"{key[0]}/{key[1]}": store_phases.review_rounds(c, *key)})
+    repo_for = _repo_for(ws, os.path.expanduser("~"))
+    commits = chair_read_phase_queue.cap_commits(rounds, lambda initiative: repo_for({"initiative": initiative}))
+    changes = chair_phase_queue.final_reviews([prior], rounds, commits)
+    if not changes or dry_run:
+        return bool(changes)
+    return store.call(lambda c: store_phases.apply_changes(c, changes, by)) > 0
+
+
 def cmd_reopen(a: argparse.Namespace) -> int:
     """`cox worker reopen INITIATIVE/PHASE --reason WHY`: put a phase that finished failed back to ready
-    (`store_phases.reopen_phase`). Exit 0 when it is ready afterwards (reopened now, or ready already), 1 when it was
+    (`store_phases.reopen_phase`), or queue the one final review of a phase quarantined at its revision cap whose
+    branch moved since. Exit 0 when it is ready or queued afterwards (reopened now, or ready already), 1 when it was
     refused, 2 on a bad target or no profile."""
     key = phase_reopen.target(str(a.target))
     if key is None:
@@ -204,6 +222,15 @@ def cmd_reopen(a: argparse.Namespace) -> int:
     try:
         done = store.call(
             lambda c: store_phases.reopen_phase(c, *key, by, str(a.reason), dry_run=bool(a.dry_run), cartridge_sha=sha))
+        if done.verdict == "quarantined" and done.prior is not None and _final_review(
+                store, ws, key, done.prior, by, bool(a.dry_run)):
+            if a.dry_run:
+                print(f"worker: dry run: {key[0]}/{key[1]} was quarantined at the revision cap and its branch moved "
+                      "since; it would be queued for one final review; nothing written")
+                return 0
+            after = store.call(lambda c: store_phases.get_row(c, *key))
+            print(phase_reopen.note(*key, "final_review", done.prior, after))
+            return 0
     finally:
         store.close()
     if a.dry_run and done.verdict == "reopen":

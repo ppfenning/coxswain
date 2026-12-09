@@ -117,14 +117,15 @@ def worker_lines(workers: Sequence[Mapping[str, object]], now: str) -> list[str]
 def status_lines(
     queued: frozenset[str], chair: LeaseRow | None, rows: Sequence[LeaseRow], now: datetime,
     units: Mapping[str, str] | None = None, workers: Sequence[Mapping[str, object]] = (), worker_now: str = "",
-    worker_problem: str = "",
+    worker_problem: str = "", needs_you: Sequence[str] = (),
 ) -> list[str]:
     """Pure. The status: the setting, the chair lease, one line per kind, the phase workers when any are registered, the
     units' states when known, and the queues.
 
     `rows` are the `chair:<kind>` lease rows; `units` maps a unit (or launchd label) to its state, None when the
     platform has none to read. `workers` are the `workers` rows and `worker_now` the store's stamp they are aged on;
-    `worker_problem` is why they could not be read, which the status says instead of leaving the section out."""
+    `worker_problem` is why they could not be read, which the status says instead of leaving the section out.
+    `needs_you` are the lines of the quarantines that wait for a person (`chair_phase_queue.needs_you`)."""
     by_kind = {row.name.removeprefix(LEASE_PREFIX): row for row in rows if row.name.startswith(LEASE_PREFIX)}
     listed = ", ".join(k for k in QUEUE_KINDS if k in queued) or "none (the tick plans every kind)"
     lines = [
@@ -142,6 +143,8 @@ def status_lines(
         lines.append("units:")
         lines.extend(f"  {name}: {state or 'unknown'}" for name, state in units.items())
     lines.append("queues: no depth or oldest age to show; each pass re-derives its kind's work from the store's rows")
+    if needs_you:
+        lines.extend(["needs you:", *(f"  {line}" for line in needs_you)])
     standings = {kind: kind_standing(by_kind.get(kind), now) for kind in QUEUE_KINDS}
     dead = [kind for kind in QUEUE_KINDS if kind in queued and standings[kind].state != "live"]
     if dead:

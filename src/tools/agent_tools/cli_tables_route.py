@@ -603,8 +603,9 @@ WORKER_REOPEN = commands.Command(
         "0 attempts, the reason and who reopened it are recorded on the row, and its review starts a new episode. "
         "Nothing on the phase branch is touched, so the next claim builds only the tasks still missing. Reopening a "
         "failed initiative-review row starts a new episode too, so its round cap starts again from zero.\n"
-        "A quarantined phase is refused: triage owns it, and the chair reopens it once its tasks are ready again. A "
-        "claimed phase, an approved one and a phase that is not on the new model are refused too. A phase already "
+        "A phase quarantined at its revision cap whose branch gained a commit of its own since is queued for one "
+        "final review of the new tip. Any other quarantined phase is refused: triage owns it, and the chair reopens "
+        "it once its tasks are ready again. A claimed phase, an approved one and a phase that is not on the new model are refused too. A phase already "
         "ready is left as it is."
     ),
 )
