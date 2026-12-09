@@ -10,13 +10,13 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import monotonic
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from core import workstore
 from core.jsontypes import is_dict, is_mapping
 from graphs.delivery.budget_estimate import estimate_budget
 from graphs.delivery.lifecycle_propose import DEFAULT_FIX_ATTEMPTS
-from harness import lane_smoke, pool_edge, warm_pool
+from harness import lane_smoke, pool_edge, shared_venv, warm_pool
 from harness.check_deps import load_dep_map
 from harness.check_gate import repo_gate_lock
 from harness.check_reuse import run_checks_reusing
@@ -105,14 +105,26 @@ def _gate_checks(
     env: Mapping[str, str] | None = None,
     log_dir: Path | None = None,
     log_prefix: str = "",
+    sync_argv: Sequence[str] = shared_venv.SYNC_ARGV,
+    venv_rows: list[dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
-    """`run_checks` for a task gate or style pass: a pass on this tree and command is reused and recorded."""
+    """`run_checks` for a task gate or style pass: a pass on this tree and command is reused and recorded. Each run of
+    checks is followed by `shared_venv.guard`, which re-syncs (`sync_argv`) a shared venv a check moved; its
+    `shared-venv:restored` row goes to `venv_rows`."""
+
+    def guarded(tree: Path, ran: Sequence[Mapping[str, Any]], **kwargs: Any) -> list[dict[str, object]]:
+        results = list(run_checks(tree, ran, **kwargs))
+        rows = shared_venv.guard(tree, [str(c.get("name")) for c in ran], sync_argv)
+        if venv_rows is not None:
+            venv_rows.extend(rows)
+        return results
+
     ledger = _ledger_dir(worktree)
     if ledger is None:
-        return list(run_checks(worktree, checks, env=env, log_dir=log_dir, log_prefix=log_prefix))
+        return guarded(worktree, checks, env=env, log_dir=log_dir, log_prefix=log_prefix)
     return list(
         run_checks_reusing(
-            worktree, checks, ledger_dir=ledger, run=run_checks, env=env, log_dir=log_dir, log_prefix=log_prefix
+            worktree, checks, ledger_dir=ledger, run=guarded, env=env, log_dir=log_dir, log_prefix=log_prefix
         )
     )
 
@@ -144,15 +156,21 @@ def _scaled_gate_checks(
     scale: tuple[float, str],
     log_dir: Path,
     log_prefix: str,
+    sync_argv: Sequence[str] = shared_venv.SYNC_ARGV,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
     """`_gate_checks` with `scale` (the factor and its problem, `worker_timeout_scale`) on each timeout: (results,
-    `checks:timeouts` rows). A whole-smoke check first takes the phase smoke's timeout (`level_checks`) when its own is
-    smaller, then the factor multiplies it. Results keep the unscaled names and commands, and the reuse ledger keys on them."""
+    `checks:timeouts` rows, then any `shared-venv:restored` row). A whole-smoke check first takes the phase smoke's
+    timeout (`level_checks`) when its own is smaller, then the factor multiplies it. Results keep the unscaled names
+    and commands, and the reuse ledger keys on them."""
     factor, problem = scale
     granted = lane_smoke.with_suite_timeout(checks, level_checks)
     timed = lane_smoke.scale_timeouts(granted, factor)
-    results = _gate_checks(worktree, timed, env=env, log_dir=log_dir, log_prefix=log_prefix)
-    return results, timeout_scale_rows(factor, problem, lane_smoke.suite_timeout_grants(checks, granted, timed))
+    venv_rows: list[dict[str, object]] = []
+    results = _gate_checks(
+        worktree, timed, env=env, log_dir=log_dir, log_prefix=log_prefix, sync_argv=sync_argv, venv_rows=venv_rows
+    )
+    grants = lane_smoke.suite_timeout_grants(checks, granted, timed)
+    return results, [*timeout_scale_rows(factor, problem, grants), *venv_rows]
 
 
 def _reused_names(results: Sequence[Mapping[str, object]]) -> list[str]:
@@ -516,13 +534,13 @@ def _build_task_checked(
 
     if ctx.checks:
         scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
-        results, timeout_rows = _scaled_gate_checks(
+        results, gate_rows = _scaled_gate_checks(
             worktree, scoped, env=env, level_checks=ctx.level_checks, scale=worker_timeout_scale(),
-            **_checks_log(ctx, phase, task)
+            sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), **_checks_log(ctx, phase, task)
         )
         record["checks"] = results
         record["evidence"].extend(dict(row) for row in checks_evidence(results))
-        record["evidence"].extend(timeout_rows)
+        record["evidence"].extend(gate_rows)
         scope, row = _scope_record(selection, results)
         scope["reused"] = _reused_names(results)
         record["check_scope"] = scope
@@ -558,7 +576,7 @@ def task_checks(
         results = (
             _scaled_gate_checks(
                 worktree, scoped, env=env, level_checks=ctx.level_checks, scale=worker_timeout_scale(),
-                **_checks_log(ctx, phase, label)
+                sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), **_checks_log(ctx, phase, label)
             )[0]
             if scoped
             else []
@@ -689,9 +707,10 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
         build_field["patch"] = folded + "\n"
     scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
     try:
-        results, timeout_rows = _scaled_gate_checks(
+        results, gate_rows = _scaled_gate_checks(
             worktree, scoped, env=_lane_checks_env(ctx, phase, task), level_checks=ctx.level_checks,
-            scale=worker_timeout_scale(), **_checks_log(ctx, phase, task)
+            scale=worker_timeout_scale(), sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
+            **_checks_log(ctx, phase, task)
         )
     finally:
         _remove_scratch(ctx, phase, task)
@@ -705,7 +724,7 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
         *(row for row in build["evidence"] if not str(row.get("check")).startswith("checks:")),
         {"check": "style_pass", "output": f"edit applied after approval, not reviewed: {', '.join(paths)}"},
         *(dict(row) for row in checks_evidence(results)),
-        *timeout_rows,
+        *gate_rows,
         {"check": "checks:scope", "output": f"style pass: {scope_row}"},
     ]
     build["quarantine"] = quarantine_reason(results)

@@ -1,0 +1,140 @@
+"""The shared venv's editable-install guard: the finder mapping read with literal text, and the guard on a real
+linked tree whose sync is a real command."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from harness.shared_venv import (
+    RESTORED_CHECK,
+    SYNC_ARGV,
+    finder_mapping,
+    guard,
+    restored_row,
+    stale_packages,
+    sync_argv_of,
+)
+
+CHECKOUT = "/srv/lanes/coxswain"
+UNDER = (
+    "import sys\n"
+    "MAPPING: dict[str, str] = {'agent_tools': '/srv/lanes/coxswain/src/tools/agent_tools', "
+    "'harness': '/srv/lanes/coxswain/src/graphs/harness'}\n"
+    "NAMESPACES: dict[str, list[str]] = {'providers': ['/srv/lanes/coxswain/src/cartridges/providers']}\n"
+)
+MOVED = (
+    "MAPPING: dict[str, str] = {'agent_tools': "
+    "'/var/tmp/pytest-of-u/pytest-0/popen-gw5/test_render_r0/clone/src/tools/agent_tools', "
+    "'harness': '/srv/lanes/coxswain/src/graphs/harness'}\n"
+)
+
+
+def test_a_mapping_under_the_checkout_names_no_package() -> None:
+    mapping = finder_mapping(UNDER)
+    assert mapping == {
+        "agent_tools": "/srv/lanes/coxswain/src/tools/agent_tools",
+        "harness": "/srv/lanes/coxswain/src/graphs/harness",
+    }
+    assert stale_packages(mapping, CHECKOUT) == []
+
+
+def test_a_mapping_into_a_deleted_temp_clone_names_the_package() -> None:
+    assert stale_packages(finder_mapping(MOVED), CHECKOUT) == ["agent_tools"]
+
+
+def test_a_sibling_whose_name_starts_like_the_checkout_is_outside_it() -> None:
+    assert stale_packages({"core": "/srv/lanes/coxswain-old/src/cartridges/core"}, CHECKOUT) == ["core"]
+
+
+def test_a_text_with_no_mapping_gives_none() -> None:
+    assert finder_mapping("NAMESPACES = {}\n") == {}
+    assert finder_mapping("MAPPING = {'a': \n") == {}
+    assert finder_mapping("MAPPING = make()\n") == {}
+    assert finder_mapping("MAPPING = ['a']\n") == {}
+    assert stale_packages({}, CHECKOUT) == []
+
+
+def test_a_plain_assignment_reads_too() -> None:
+    assert finder_mapping("MAPPING = {'core': '/srv/lanes/coxswain/src/cartridges/core'}\n") == {
+        "core": "/srv/lanes/coxswain/src/cartridges/core"
+    }
+
+
+def test_resolve_is_applied_to_both_sides() -> None:
+    aliases = {"/lanes/coxswain": CHECKOUT, "/lanes/coxswain/src/tools/agent_tools": "/srv/lanes/coxswain/src/tools/agent_tools"}
+    assert stale_packages({"agent_tools": "/lanes/coxswain/src/tools/agent_tools"}, "/lanes/coxswain", lambda p: aliases.get(p, p)) == []
+
+
+def test_the_sync_is_the_cartridges_when_it_declares_one_else_the_lane_toolchains() -> None:
+    assert sync_argv_of({}) == SYNC_ARGV
+    assert sync_argv_of({"sync": ""}) == SYNC_ARGV
+    assert sync_argv_of({"sync": "uv sync --frozen 'a b'"}) == ("uv", "sync", "--frozen", "a b")
+    assert sync_argv_of({"sync": ["uv", "sync"]}) == ("uv", "sync")
+    assert sync_argv_of({"sync": "uv 'unclosed"}) == SYNC_ARGV
+    assert SYNC_ARGV[:3] == ("uv", "sync", "--frozen")
+
+
+def test_the_row_names_the_checks_the_packages_and_the_outcome() -> None:
+    assert restored_row(["tests"], ["agent_tools"], True, "", []) == {
+        "check": RESTORED_CHECK,
+        "output": "the checks tests left agent_tools mapped outside the checkout; "
+        "re-synced, and the mapping is back under the checkout",
+    }
+    assert restored_row(["lint", "tests"], ["agent_tools", "core"], False, "lock is stale", ["agent_tools"])["output"] == (
+        "the checks lint, tests left agent_tools, core mapped outside the checkout; the re-sync failed: lock is stale"
+    )
+    assert restored_row([], ["core"], True, "", ["core"])["output"] == (
+        "the checks (none) left core mapped outside the checkout; re-synced, but core still map outside the checkout"
+    )
+
+
+# --- the guard, on a real linked tree --------------------------------------------------------------------------------
+
+
+def _linked(tmp_path: Path, mapping_to: str) -> tuple[Path, Path, Path]:
+    """A checkout with a venv holding one finder that maps `agent_tools` to `mapping_to`, and a tree linking to it."""
+    checkout, tree = tmp_path / "checkout", tmp_path / "tree"
+    finder = checkout / ".venv" / "lib" / "python3.12" / "site-packages" / "__editable___pkg_0_finder.py"
+    finder.parent.mkdir(parents=True)
+    finder.write_text(f"MAPPING: dict[str, str] = {{'agent_tools': {mapping_to!r}}}\n", encoding="utf-8")
+    tree.mkdir()
+    (tree / ".venv").symlink_to(checkout / ".venv")
+    return checkout, tree, finder
+
+
+def _rewrite_sync(target: str) -> tuple[str, ...]:
+    """A real sync command that writes the finder's mapping back to `target`, run in the checkout."""
+    code = (
+        "import pathlib, sys; f = next(pathlib.Path('.venv').glob('lib/python*/site-packages/__editable__*_finder.py')); "
+        "f.write_text('MAPPING = ' + repr({'agent_tools': sys.argv[1]}) + chr(10))"
+    )
+    return (sys.executable, "-c", code, target)
+
+
+def test_the_guard_re_syncs_a_moved_mapping_in_the_checkout_and_says_which_check_moved_it(tmp_path: Path) -> None:
+    gone = str(tmp_path / "gone" / "clone" / "src" / "tools" / "agent_tools")
+    checkout, tree, finder = _linked(tmp_path, gone)
+    home = str(checkout.resolve() / "src" / "tools" / "agent_tools")
+    rows = guard(tree, ["tests"], _rewrite_sync(home))
+    assert rows == [restored_row(["tests"], ["agent_tools"], True, "", [])]
+    assert finder_mapping(finder.read_text(encoding="utf-8")) == {"agent_tools": home}
+
+
+def test_a_failed_re_sync_is_a_row_saying_so(tmp_path: Path) -> None:
+    _, tree, _ = _linked(tmp_path, str(tmp_path / "gone" / "agent_tools"))
+    (row,) = guard(tree, ["tests"], (sys.executable, "-c", "import sys; sys.exit('no lock')"))
+    assert row["check"] == RESTORED_CHECK
+    assert str(row["output"]).endswith("the re-sync failed: no lock")
+
+
+def test_an_intact_mapping_an_unlinked_tree_or_a_venv_with_no_finder_add_no_row(tmp_path: Path) -> None:
+    checkout, tree, finder = _linked(tmp_path, "")
+    finder.write_text(f"MAPPING = {{'agent_tools': {str(checkout / 'src' / 'agent_tools')!r}}}\n", encoding="utf-8")
+    fails = (sys.executable, "-c", "raise SystemExit(1)")
+    assert guard(tree, ["tests"], fails) == []
+    finder.unlink()
+    assert guard(tree, ["tests"], fails) == []
+    plain = tmp_path / "plain"
+    (plain / ".venv").mkdir(parents=True)
+    assert guard(plain, ["tests"], fails) == []
