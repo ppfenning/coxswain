@@ -79,6 +79,12 @@ def _recorded_chair_model(runs_dir: Path) -> str:
     return model if isinstance(model, str) else ""
 
 
+def intake_str(fields: Mapping[str, object], key: str) -> str:
+    """The intake's `key` when its front matter gives a string, else "": a block list or a missing key names nothing."""
+    value = fields.get(key)
+    return value if isinstance(value, str) else ""
+
+
 def phase_launchable(phase: str | None, landing_state: str | None) -> bool:
     """Whether a phase outside the decomposed ones may launch: `integrate`, which the lander files, for a conflicted initiative."""
     return phase == INTEGRATE_PHASE and landing_state == "conflicted"
@@ -614,7 +620,7 @@ def _route_launch(a: argparse.Namespace) -> int:
             return 1
         plan = route.plan_from_result(
             result, a.initiative_id, idea_fields.get("title", ""), idea_body, repo=idea_fields["repo"],
-            epic=idea_fields.get("epic", ""), target_branch=idea_fields.get("target_branch", ""),
+            epic=intake_str(idea_fields, "epic"), target_branch=intake_str(idea_fields, "target_branch"),
         )
         rows_code, rows_lines = route.decompose_into_rows(runs_dir, idea_path.stem, lambda _intake: plan, lane_model)
         for line in rows_lines:

@@ -34,6 +34,7 @@
 "smoke/test_decompose_how_proven.py": 6.0,
 "smoke/test_decompose_open_initiatives.py": 5.0,
 "smoke/test_decompose_store_carries_target_branch.py": 8.0,
+"smoke/test_decompose_store_keeps_target_branch.py": 5.0,
 "smoke/test_doctor_lane_prereqs.py": 1.2,
 "smoke/test_doctor_running_install.py": 0.9,
 "smoke/test_doctor_warm_postgres.py": 9.9,
