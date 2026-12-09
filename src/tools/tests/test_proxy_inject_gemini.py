@@ -1,6 +1,11 @@
 from agent_tools.proxy_accounts import Account
 from agent_tools.proxy_inject import inject
-from agent_tools.proxy_inject_gemini import GEMINI_API_UPSTREAM, GEMINI_CODE_ASSIST_UPSTREAM, inject_gemini
+from agent_tools.proxy_inject_gemini import (
+    GEMINI_API_UPSTREAM,
+    GEMINI_CODE_ASSIST_UPSTREAM,
+    accounts_for_path,
+    inject_gemini,
+)
 
 KEY = Account(id="gemini-a", provider="gemini", kind="api_key", secret="fake-gemini-key-a")
 OAUTH = Account(id="gemini-b", provider="gemini", kind="oauth", secret="fake-gemini-oauth-b")
@@ -25,11 +30,17 @@ def test_an_api_key_account_sets_the_api_key_header_on_the_api_upstream_and_drop
     assert headers == {"content-type": "application/json", "x-goog-api-key": "fake-gemini-key-a"}
 
 
-def test_the_host_token_never_reaches_the_outgoing_headers():
-    for account in (KEY, OAUTH):
-        _, headers = inject_gemini(account, INCOMING)
-        assert "fake-host-token" not in headers.values() and "fake-lane-key" not in headers.values()
-
-
 def test_the_provider_table_reaches_the_gemini_adapter():
     assert inject("gemini", OAUTH, INCOMING) == inject_gemini(OAUTH, INCOMING)
+
+
+def test_a_code_assist_path_keeps_only_oauth_accounts():
+    assert accounts_for_path((KEY, OAUTH), "/v1internal:streamGenerateContent?alt=sse") == (OAUTH,)
+
+
+def test_an_api_path_keeps_only_api_key_accounts():
+    assert accounts_for_path((KEY, OAUTH), "/v1beta/models/m:streamGenerateContent?alt=sse") == (KEY,)
+
+
+def test_a_code_assist_path_with_only_an_api_key_account_keeps_none():
+    assert accounts_for_path((KEY,), "/v1internal:generateContent") == ()
