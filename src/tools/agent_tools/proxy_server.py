@@ -2,9 +2,10 @@
 
 The first path segment names the provider and is stripped before forwarding: a lane sets ANTHROPIC_BASE_URL to the
 proxy's URL plus `/claude`. The host token is checked on every request against the tokens file as it is on disk, so a
-revoke takes effect on a running server. A request body is read by its Content-Length; a chunked request is refused
-with a 411 and a bad Content-Length with a 400. Only GET and POST are served, which is all the model CLIs send. Once the
-upstream's status line is sent, an upstream failure ends the stream there: the lane sees a truncated body, never a
+revoke takes effect on a running server. The token's host must also be a row of the store's hosts table, read at most
+every 30 seconds; a host the store no longer lists gets a 403. A request body is read by its Content-Length; a chunked
+request is refused with a 411 and a bad Content-Length with a 400. Only GET and POST are served, which is all the model
+CLIs send. Once the upstream's status line is sent, an upstream failure ends the stream there: the lane sees a truncated body, never a
 second response written inside it.
 """
 
@@ -12,13 +13,14 @@ from __future__ import annotations
 
 import http.client
 import json
+import time
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agent_tools import proxy_tokens
+from agent_tools import proxy_hosts, proxy_tokens
 from agent_tools.proxy_accounts import Account, accounts_for
 from agent_tools.proxy_inject import inject
 
@@ -77,11 +79,15 @@ def route_request(
     entries: tuple[proxy_tokens.TokenEntry, ...],
     accounts: tuple[Account, ...],
     upstream_override: str | None,
+    rows: Sequence[Mapping[str, object]],
 ) -> Forward | Refusal:
-    """Authenticate the host token, pick the provider's first account, and say where the request goes and with what."""
+    """Authenticate the host token, require its host among the store's hosts `rows`, and say where the request goes."""
     token = bearer_of(headers)
-    if token is None or proxy_tokens.verify(entries, token) is None:
+    host = None if token is None else proxy_tokens.verify(entries, token)
+    if host is None:
         return Refusal(401, "unknown or revoked host token")
+    if not proxy_hosts.is_listed_host(host, rows):
+        return Refusal(403, f"host {host} is not a listed lane host")
     provider, rest = split_provider(path)
     candidates = accounts_for(accounts, provider)
     if not candidates:
@@ -98,11 +104,22 @@ class ProxyServer(ThreadingHTTPServer):
 
     def __init__(
         self, address: tuple[str, int], accounts: tuple[Account, ...], tokens_path: Path, upstream_override: str | None,
+        rows_source: Callable[[], list[dict[str, object]]],
     ) -> None:
         super().__init__(address, _Handler)
         self.accounts = accounts
         self.tokens_path = tokens_path
         self.upstream_override = upstream_override
+        self._rows_source = rows_source
+        self._rows: list[dict[str, object]] = []
+        self._rows_at: float | None = None
+
+    def host_rows(self) -> list[dict[str, object]]:
+        """The store's hosts rows, read again once the last read is 30 seconds old. An unreadable store gives no rows."""
+        now = time.monotonic()
+        if not proxy_hosts.rows_fresh(self._rows_at, now):
+            self._rows, self._rows_at = self._rows_source(), now
+        return self._rows
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -120,7 +137,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _handle(self) -> None:
         entries = proxy_tokens.load_tokens(self.server.tokens_path) or ()
         headers = dict(self.headers.items())
-        decision = route_request(self.path, headers, entries, self.server.accounts, self.server.upstream_override)
+        decision = route_request(
+            self.path, headers, entries, self.server.accounts, self.server.upstream_override, self.server.host_rows(),
+        )
         length = request_body_length(headers)
         if isinstance(length, Refusal):
             self.close_connection = True  # the body is unread, so this connection cannot carry another request

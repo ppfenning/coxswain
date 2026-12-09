@@ -125,10 +125,9 @@ def _post(port: int, token: str) -> http.client.HTTPResponse:
     return conn.getresponse()
 
 
-def test_a_enrolled_host_reaches_the_upstream_with_the_account_credential_and_a_revoked_one_does_not(install, tmp_path):
-    env, tokens = _env(install, tmp_path / "home"), tmp_path / "tokens.json"
-    (tmp_path / "home").mkdir()
-    enrolled = _cox(install, env, "proxy", "enroll", "host-a", "--tokens", str(tokens))
+def test_a_enrolled_host_reaches_the_upstream_with_the_account_credential_and_a_revoked_one_does_not(sandbox, tmp_path):
+    install, env, tokens = sandbox.install, listed_env(sandbox), tmp_path / "tokens.json"
+    enrolled = _cox(install, env, "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store", sandbox.store_url)
     assert enrolled.returncode == 0, enrolled.stderr
     token = enrolled.stdout.strip()
     assert len(bytes.fromhex(token)) >= 32 and token not in tokens.read_text(encoding="utf-8")
@@ -162,16 +161,23 @@ def _raw(port: int, request: bytes) -> bytes:
     return received
 
 
-def _enroll(install, env: dict[str, str], tokens: Path) -> str:
-    enrolled = _cox(install, env, "proxy", "enroll", "host-a", "--tokens", str(tokens))
+def listed_env(sandbox) -> dict[str, str]:
+    """The sandbox's environment without any provider login, with host-a listed in its store's hosts table."""
+    listed = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "upsert", "host-a",
+                             "--ssh", "host-a", "--capacity", "1", "--by", "smoke")
+    assert listed.returncode == 0, listed.stdout + listed.stderr
+    return {k: v for k, v in sandbox.env.items() if not k.startswith(("ANTHROPIC", "CLAUDE"))}
+
+
+def _enroll(sandbox, env: dict[str, str], tokens: Path) -> str:
+    enrolled = _cox(sandbox.install, env, "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store", sandbox.store_url)
     assert enrolled.returncode == 0, enrolled.stderr
     return enrolled.stdout.strip()
 
 
-def test_an_upstream_that_drops_mid_body_truncates_the_stream_and_a_chunked_request_is_a_411(install, tmp_path):
-    env, tokens = _env(install, tmp_path / "home"), tmp_path / "tokens.json"
-    (tmp_path / "home").mkdir()
-    token = _enroll(install, env, tokens)
+def test_an_upstream_that_drops_mid_body_truncates_the_stream_and_a_chunked_request_is_a_411(sandbox, tmp_path):
+    install, env, tokens = sandbox.install, listed_env(sandbox), tmp_path / "tokens.json"
+    token = _enroll(sandbox, env, tokens)
     head = f"POST /claude/v1/truncate HTTP/1.1\r\nHost: proxy\r\nAuthorization: Bearer {token}\r\n".encode()
     with _fake_upstream() as upstream, _serving(install, env, _accounts_file(tmp_path, 0o600), tokens, upstream.url) as port:
         cut = _raw(port, head + b"Content-Length: 2\r\n\r\n{}")
@@ -183,10 +189,9 @@ def test_an_upstream_that_drops_mid_body_truncates_the_stream_and_a_chunked_requ
         assert len(upstream.requests) == 1
 
 
-def test_an_oauth_account_reaches_the_upstream_as_a_bearer_with_the_oauth_beta(install, tmp_path):
-    env, tokens = _env(install, tmp_path / "home"), tmp_path / "tokens.json"
-    (tmp_path / "home").mkdir()
-    token = _enroll(install, env, tokens)
+def test_an_oauth_account_reaches_the_upstream_as_a_bearer_with_the_oauth_beta(sandbox, tmp_path):
+    install, env, tokens = sandbox.install, listed_env(sandbox), tmp_path / "tokens.json"
+    token = _enroll(sandbox, env, tokens)
     accounts = _accounts_file(tmp_path, 0o600, oauth_first=True)
     with _fake_upstream() as upstream, _serving(install, env, accounts, tokens, upstream.url) as port:
         upstream.release.set()
