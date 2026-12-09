@@ -26,6 +26,7 @@ from harness.epic_records import (
     epic_log,
     fence_reason,
     is_stale_epoch,
+    log_row,
     quarantine_row,
     save_task_result,
     utc_now,
@@ -289,8 +290,7 @@ def trim_phase(ctx: Ctx, phase: str) -> str | None:
                 checks_ok = all_passed(
                     shared_venv.run_guarded(
                         run_checks, after_tree, ctx.checks, env=checks_env(ctx, {}, phase, "@trim"),
-                        sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
-                        record=lambda row: print(f"  {row['check']}: {row['output']}"),
+                        sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=log_row,
                     )
                 ) if ctx.checks else True
                 if not (coverage_floor_holds(before, after) and checks_ok):

@@ -575,28 +575,31 @@ def _build_task_checked(
 
 def task_checks(
     ctx: Ctx, worktree: Path, *, phase: str, label: str, verify: Sequence[str] = ()
-) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
     """The task gate's cheap checks, narrowed to what `worktree`'s HEAD changes against `ctx.phase_branch(phase)`, and
     a task's `verify` commands, run there in the lane environment of `label` (its scratch, log and database name; an
-    `@`-name, so never a task id's): (check results, verify results). How the phase lane's merge agent checks each
-    colliding task on the merged tree (`phase_lane._collide`). Its scratch and any lane database are dropped after."""
+    `@`-name, so never a task id's): (check results, verify results, the gate's rows then any `shared-venv:restored`
+    row of the verify run), the rows for the caller to log, since no task record carries them. How the phase lane's
+    merge agent checks each colliding task on the merged tree (`phase_lane._collide`) and a settle checks a task with
+    nothing to change (`epic_phase`). Its scratch and any lane database are dropped after."""
     lane = lane_env(ctx.test_database, ctx.run_id, phase, label)
     if lane:
         ctx.lane_names[(phase, label)] = database_name(next(iter(lane.values())))
     try:
         env = _lane_checks_env(ctx, phase, label)
         scoped = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)[0] if ctx.checks else []
-        results = (
+        sync = shared_venv.sync_argv_of(ctx.landing_areas)
+        results, rows = (
             _scaled_gate_checks(
                 worktree, scoped, env=env, level_checks=ctx.level_checks, scale=worker_timeout_scale(),
-                sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), **_checks_log(ctx, phase, label)
-            )[0]
+                sync_argv=sync, **_checks_log(ctx, phase, label)
+            )
             if scoped
-            else []
+            else ([], [])
         )
         commands = [{"name": f"verify-{i}", "cmd": cmd} for i, cmd in enumerate(verify, 1)]
-        sync = shared_venv.sync_argv_of(ctx.landing_areas)
-        return results, shared_venv.run_guarded(run_checks, worktree, commands, env=env, sync_argv=sync) if commands else []
+        ran = shared_venv.run_guarded(run_checks, worktree, commands, env=env, sync_argv=sync, record=rows.append) if commands else []
+        return results, ran, rows
     finally:
         drop_lane(ctx, phase, label)
 

@@ -693,8 +693,11 @@ def _collide(lane: Lane, task: str, base: str, tip: str, diff: str) -> lane_merg
     def check(worktree: Path, since: str, side: str) -> tuple[lane_merge.Results, lane_merge.Results]:
         if lane.stopping():  # no check starts once the lane is stopping; none ran, so the merge is not taken
             return (), ()
-        return task_checks(TaskCtx.of(home, since), worktree, phase=c.phase, label=f"@merge-{side}",
-                           verify=verify_of(lane.items, side))
+        results, verified, rows = task_checks(TaskCtx.of(home, since), worktree, phase=c.phase, label=f"@merge-{side}",
+                                              verify=verify_of(lane.items, side))
+        for row in rows:
+            lane.log(f"lane: {row['check']}: {row.get('output', '')}")
+        return results, verified
 
     shared, why = _share_base(lane, f"@merge-{task}", tip)
     opened, detail = lane_rollup.open_phase_worktree(home.repo, scratch, tip) if shared else (False, why)
