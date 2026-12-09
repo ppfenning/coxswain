@@ -36,11 +36,10 @@ def ruling_block(rulings: Sequence[Ruling], operator: Sequence[str]) -> str:
 
 
 def task_rulings(tasks: Iterable[Mapping[str, object]]) -> list[str]:
-    """The tasks' operator rulings, each once, in order: the note lines of a task's `body`, then its `operator_ruling`
-    field when it has one."""
-    found = (line for task in tasks
-             for line in (*operator_rulings(str(task.get("body") or "")), str(task.get("operator_ruling") or "").strip()))
-    return list(dict.fromkeys(line for line in found if line))
+    """The tasks' operator rulings, each once, in order: the note lines of each task's `body`. A work file has no
+    dedicated ruling field; `read_item` keeps none."""
+    found = (line for task in tasks for line in operator_rulings(str(task.get("body") or "")))
+    return list(dict.fromkeys(found))
 
 
 def review_rulings(
