@@ -11,11 +11,19 @@ the profile it writes always names the shipped
 | --- | --- | --- |
 | Claude Code | supported | The `claude` CLI on `PATH`, and the per-tier model, effort and budget ceiling for each seat. |
 | Codex | planned | A profile still needs to name the Codex CLI on `PATH` and map Coxswain's seat tiers to Codex's own model and budget controls. |
-| Gemini | planned | A profile still needs to name the Gemini CLI on `PATH` and map Coxswain's seat tiers to Gemini's model and budget controls. |
+| Gemini | supported (review roles) | `providers/antigravity.yaml` drives the Antigravity CLI `agy` on `PATH`, read-only, with the per-tier model; a team's profile routes the review roles to it with `role_providers`. |
 | local | experimental | `providers/local-oss.yaml` declares the capabilities the harness reads and maps the `cheap` tier to a local OpenAI-compatible endpoint, with `standard` and `deep` still on Claude; no runner drives it yet, so the install works only as a declaration. |
 
-Only Claude Code is installable today. `cox install --provider` refuses any
-other name: `provider 'codex' is 'planned', not supported`.
+For `gemini`, `status = "supported"` routes the review roles (phase review,
+initiative review, review adversary, charter review, validate) to
+`providers/antigravity.yaml` through `role_providers`. The runner sends only
+`--mode plan`; whether plan mode lets a reviewer run the read-only check
+commands it runs today is not measured, so treat reviewer check runs on `agy`
+as unverified when comparing outcomes with Claude rounds. `cox install
+--provider gemini` checks that `agy` is on `PATH` (the manifest's `command`);
+neither it nor `cox setup doctor` checks the `agy` login. `cox install --provider`
+refuses a name that is not supported: `provider 'codex' is 'planned', not
+supported`.
 
 A team's own profile lives outside the checkout, in `<home>/providers/` or
 the workspace; see [The provider profile](index.md#the-provider-profile).

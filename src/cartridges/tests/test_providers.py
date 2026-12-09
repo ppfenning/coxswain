@@ -113,8 +113,11 @@ def test_local_oss_defaults_record_the_graph_roles_at_todays_classes() -> None:
     assert defaults["triage"] == "judge"
 
 
+ANTIGRAVITY = yaml.safe_load((Path(__file__).resolve().parent.parent / "providers" / "antigravity.yaml").read_text())
+
+
 def test_no_provider_profile_turns_system_one_on() -> None:
-    for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE):
+    for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE, ANTIGRAVITY):
         assert "system_one" not in profile
 
 

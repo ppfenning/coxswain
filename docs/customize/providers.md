@@ -30,15 +30,21 @@ to use:
 ```
 claude-code = { status = "supported", profile = "providers/claude-code.yaml" }
 codex       = { status = "planned" }
-gemini      = { status = "planned" }
+gemini      = { status = "supported", profile = "providers/antigravity.yaml" }
 local       = { status = "experimental", profile = "providers/local-oss.yaml" }
 ```
 
-Only `claude-code` is `status = "supported"` today. `local` is
+`claude-code` is `status = "supported"` for every role. `gemini` is
+`supported` for the review roles only: its profile,
+`providers/antigravity.yaml`, drives the Antigravity CLI `agy` read-only,
+and a team's profile puts review_phase, review_charter, review_adversary,
+validate_phase and validate_chunk on it with `role_providers`, each role
+naming that profile file; every other role stays on the team's own
+runner. `local` is
 `status = "experimental"`: its profile, `providers/local-oss.yaml`, declares
 its capabilities and puts the `cheap` tier on a local OpenAI-compatible
-endpoint, but no runner drives it yet. The others are `status = "planned"`
-and have no profile to point at.
+endpoint, but no runner drives it yet. `codex` is `status = "planned"`
+and has no profile to point at.
 
 ## Where the profile lives
 

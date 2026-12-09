@@ -172,8 +172,11 @@ def plan(manifest: Mapping, facts: Mapping, options: Mapping) -> list[dict]:
                     for step in _binary_step(name, spec, facts, channel)]
     setup_install_step = {"kind": "setup_install", "component": "setup_install",
                            "detail": f"channel={channel} team={options.get('team')} workspace={options.get('workspace')}"}
+    named_command = providers[provider].get("command")
+    cli_note = f" {named_command}" if named_command else ""
+    login_note = "; its login is not checked" if named_command else ""
     doctor_step = {"kind": "doctor", "component": "doctor",
-                   "detail": f"run cox setup doctor; provider CLI on PATH: {facts.get('provider_cli_on_path')}"}
+                   "detail": f"run cox setup doctor; provider CLI{cli_note} on PATH: {facts.get('provider_cli_on_path')}{login_note}"}
     desktop_steps = [_desktop_step(name, spec) for name, spec in requested if spec.get("path")]
     return checkout_steps + binary_steps + [setup_install_step, doctor_step] + desktop_steps
 

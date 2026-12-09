@@ -61,3 +61,30 @@ models:
     effort: [low, medium, high]
     classes: [extract]
     context_window: 200000
+
+  # antigravity.yaml's models. A subscription meters no dollars, so every price
+  # field is null and the loader reads the row as unpriced (zero). Ids from `agy models` on agy 1.5.25 (owner ruling 2026-12-07); the effort is
+  # part of the id. carbon lists no xhigh there.
+  - id: gemini-4-neon-low
+    aliases: []
+    provider: google
+    price: {input: null, output: null, cache_write: null, cache_read: null}
+    effort: [low, medium, high, xhigh]
+    classes: [extract]
+    context_window: null
+
+  - id: gemini-4-carbon-high
+    aliases: []
+    provider: google
+    price: {input: null, output: null, cache_write: null, cache_read: null}
+    effort: [low, medium, high]
+    classes: [reason]
+    context_window: null
+
+  - id: gemini-4-hydrogen-high
+    aliases: []
+    provider: google
+    price: {input: null, output: null, cache_write: null, cache_read: null}
+    effort: [low, medium, high, xhigh]
+    classes: [judge, frontier]
+    context_window: null
