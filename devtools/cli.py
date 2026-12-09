@@ -1798,8 +1798,8 @@ def _release_check(a: argparse.Namespace) -> int:
         **release_check_index.gather_release_index_facts(umbrella),
     }
     drifts = release_check.run_checks(facts)
-    rendered = release_check.render(drifts, len(release_check.CHECKS))
-    print(json.dumps({"checks_run": len(release_check.CHECKS), "drifts": release_check.to_json(drifts)}) if a.json else rendered)
+    skipped = list(facts.get("versions_skipped", {}).values())
+    print(json.dumps(release_check.to_report(drifts, len(release_check.CHECKS), skipped)) if a.json else release_check.render(drifts, len(release_check.CHECKS), skipped))
     return 0
 
 
