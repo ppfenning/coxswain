@@ -20,6 +20,19 @@ def test_two_valid_entries_parse_in_order():
     )
 
 
+def test_an_entry_naming_an_account_carries_it_and_one_without_has_none():
+    assert parse_lane_hosts({"lane_hosts": [{**A, "account": "claude:work"}, B]}) == (
+        LaneHost("a", "me@a.example", "/work/a", "claude:work"),
+        LaneHost("b", "me@b.example", "/work/b"),
+    )
+    assert parse_lane_hosts({"lane_hosts": [A]})[0].account is None
+
+
+def test_a_bad_account_key_is_a_lane_host_error():
+    message = _msg(parse_lane_hosts({"lane_hosts": [{**A, "account": "has space"}]}))
+    assert "lane_hosts[0]" in message and "account" in message
+
+
 def test_parsing_leaves_the_input_unchanged():
     profile = {"lane_hosts": [dict(A)]}
     parse_lane_hosts(profile)

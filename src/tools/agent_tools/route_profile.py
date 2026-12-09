@@ -50,6 +50,7 @@ _KNOWN_KEYS = {
     "lane_tmpdir",  # the TMPDIR the chair, queue and lander units give their lanes; unit_tmpdir.DEFAULT_TEMPLATE when absent
     "upgrade_channel",  # `stable` (default: release tags) or `edge` (the newest green commit on main); cox upgrade reads it
     "intake_map",  # JSON: the `PullMap` label names a pull maps onto an intake's stage, priority, epic and target release
+    "account",  # `provider:label`, the account this machine's lanes spend; pacing_accounts.host_account reads it, claude:default when absent
 }
 
 INTAKE_STAGES = ("draft", "ready")

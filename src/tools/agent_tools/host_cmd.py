@@ -176,14 +176,21 @@ def _display_state(row: Row, live_by_host: Mapping[str, int]) -> str:
     return "drained" if state == "draining" and live_by_host.get(str(row["name"]), 0) == 0 else state
 
 
-def host_line(row: Row, now: datetime.datetime, live_by_host: Mapping[str, int] | None = None) -> str:
+def host_line(
+    row: Row, now: datetime.datetime, live_by_host: Mapping[str, int] | None = None, accounts: Mapping[str, str | None] | None = None
+) -> str:
     state = _display_state(row, live_by_host or {})
     age = _age(row.get("beat_at"), now)
     # Failed unreachable checks do not stamp beat_at, so it is the last time the host itself was seen.
     cartridges = f"cartridges {snapshot_label(row)}"
+    held = accounts or {}
+    name = str(row["name"])
+    # Breadcrumb: smoke tests read the line's end as `cartridges <sha>`, so the account sits before it.
+    # A name present with None is a host the profile does not name: it reads `unknown`, never a guessed default.
+    tail = f"account {held[name] or 'unknown'}  {cartridges}" if name in held else cartridges
     if state == "unreachable":
-        return f"{row['name']}  unreachable  cap {row['capacity']}  last seen {age}  login {_login(row)}  {cartridges}"
-    return f"{row['name']}  {state}  cap {row['capacity']}  beat {age}  login {_login(row)}  {cartridges}"
+        return f"{row['name']}  unreachable  cap {row['capacity']}  last seen {age}  login {_login(row)}  {tail}"
+    return f"{row['name']}  {state}  cap {row['capacity']}  beat {age}  login {_login(row)}  {tail}"
 
 
 def env_rows(row: Row) -> list[str]:
@@ -211,8 +218,10 @@ def doctor_line(row: Row | None, now: datetime.datetime) -> str:
     return "\n".join([table, *env_rows(row)])
 
 
-def format_host_list(rows: Sequence[Row], now: datetime.datetime, live_by_host: Mapping[str, int] | None = None) -> list[str]:
-    return [host_line(r, now, live_by_host) for r in rows]
+def format_host_list(
+    rows: Sequence[Row], now: datetime.datetime, live_by_host: Mapping[str, int] | None = None, accounts: Mapping[str, str | None] | None = None
+) -> list[str]:
+    return [host_line(r, now, live_by_host, accounts) for r in rows]
 
 
 def add_argv(name: str, ssh: str, capacity: int, weight: int, capabilities: str, by: str) -> list[str]:

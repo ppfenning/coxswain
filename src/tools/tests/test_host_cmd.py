@@ -24,6 +24,20 @@ def test_the_host_list_line_has_state_capacity_beat_age_and_login():
     assert host_cmd.format_host_list([HOST_A], NOW) == ["host-a  active  cap 8  beat 2m ago  login ok  cartridges none recorded"]
 
 
+def test_the_host_list_line_shows_the_account_a_host_names():
+    line = host_cmd.format_host_list([HOST_A], NOW, None, {"host-a": "claude:work"})[0]
+    assert line == "host-a  active  cap 8  beat 2m ago  login ok  account claude:work  cartridges none recorded"
+
+
+def test_the_host_list_line_has_no_account_when_none_is_given():
+    assert "account" not in host_cmd.format_host_list([HOST_A], NOW, None, {})[0]
+
+
+def test_the_host_list_line_reads_unknown_for_a_host_the_profile_does_not_name():
+    line = host_cmd.format_host_list([HOST_A], NOW, None, {"host-a": None})[0]
+    assert line == "host-a  active  cap 8  beat 2m ago  login ok  account unknown  cartridges none recorded"
+
+
 def test_an_unreachable_host_line_reads_last_seen_not_beat():
     row = {**HOST_A, "name": "gone", "state": "unreachable", "beat_at": "2026-09-24T12:00:00+00:00"}
     line = host_cmd.format_host_list([row], NOW)[0]

@@ -163,7 +163,53 @@ def test_a_worker_that_built_from_a_stale_copy_shows_the_snapshot_it_built_with_
     built, _ = _beat_after_a_stale_worker_built(launchable)
     listed = launchable.sandbox.cox("host", "list")
     line = next(row for row in listed.stdout.splitlines() if row.startswith(socket.gethostname()))
-    assert line.endswith(f"cartridges {built[:12]}"), listed.stdout
+    assert line.endswith(f"account claude:default  cartridges {built[:12]}"), listed.stdout
+
+
+def _profile_with(sandbox, text):
+    """Append `text` to the sandbox's routing profile."""
+    path = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+
+def _lane_hosts_text(sandbox, name, account):
+    return f"lane_hosts:\n  - name: {name}\n    ssh: {name}.invalid\n    workspace_dir: {sandbox.workspace}\n    account: {account}\n"
+
+
+def test_the_host_list_shows_the_account_the_profile_names_for_each_listed_host(sandbox):
+    here = socket.gethostname()
+    for name in (here, "host-b"):
+        added = sandbox.cox("host", "add", name, "--ssh", f"{name}.invalid", "--capacity", "1")
+        assert added.returncode == 0, added.stdout + added.stderr
+    _profile_with(sandbox, _lane_hosts_text(sandbox, "host-b", "claude:work"))
+    listed = sandbox.cox("host", "list")
+    assert listed.returncode == 0, listed.stdout + listed.stderr
+    lines = {row.split()[0]: row for row in listed.stdout.splitlines() if row.strip()}
+    assert "account claude:default  cartridges" in lines[here], listed.stdout
+    assert "account claude:work  cartridges" in lines["host-b"], listed.stdout
+
+
+def test_the_host_list_names_a_remote_host_the_profile_does_not_name_as_unknown(sandbox):
+    added = sandbox.cox("host", "add", "host-b", "--ssh", "host-b.invalid", "--capacity", "1")
+    assert added.returncode == 0, added.stdout + added.stderr
+    listed = sandbox.cox("host", "list")
+    assert "account unknown  cartridges" in listed.stdout and "claude:default" not in listed.stdout, listed.stdout
+
+
+def test_the_host_list_refuses_a_profile_whose_account_is_malformed(sandbox):
+    added = sandbox.cox("host", "add", "host-b", "--ssh", "host-b.invalid", "--capacity", "1")
+    assert added.returncode == 0, added.stdout + added.stderr
+    _profile_with(sandbox, _lane_hosts_text(sandbox, "host-b", "'bad key'"))
+    listed = sandbox.cox("host", "list")
+    assert listed.returncode != 0 and "lane_hosts[0] account" in listed.stdout + listed.stderr, listed.stdout + listed.stderr
+
+
+def test_the_host_list_refuses_a_profile_whose_top_level_account_is_malformed(sandbox):
+    added = sandbox.cox("host", "add", "host-b", "--ssh", "host-b.invalid", "--capacity", "1")
+    assert added.returncode == 0, added.stdout + added.stderr
+    _profile_with(sandbox, "account: 'bad key'\n")
+    listed = sandbox.cox("host", "list")
+    assert listed.returncode != 0 and "must be provider:label" in listed.stdout + listed.stderr, listed.stdout + listed.stderr
 
 
 def _doctor_row(sandbox):
@@ -215,7 +261,7 @@ def test_a_remote_style_fetch_into_the_snapshot_directory_is_what_the_host_list_
     assert beat.returncode == 0, beat.stdout + beat.stderr
     listed = sandbox.cox("host", "list")
     line = next(row for row in listed.stdout.splitlines() if row.startswith(name))
-    assert line.endswith(f"cartridges {built[:12]}"), listed.stdout
+    assert line.endswith(f"account claude:default  cartridges {built[:12]}"), listed.stdout
     row = _doctor_row(sandbox)
     assert f"{name} holds cartridges" not in row["detail"], row
 
