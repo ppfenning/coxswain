@@ -19,6 +19,7 @@ from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, S
 from pathlib import Path
 from typing import Any
 
+from agent_tools import pacing_accounts
 from agent_tools.cli_board import _chair_export_hook
 from agent_tools.cli_common import _initiative_texts, _read_text_or_none, _stored_work_items, workspace_git_on
 from agent_tools.cli_land import _check_capacity, _read_epics
@@ -683,6 +684,17 @@ def _takes_cache(read: Callable[..., list[dict]], cache: object) -> Callable[...
     return (lambda *args, **kwargs: read(*args, cache=cache, **kwargs)) if takes else read
 
 
+def _meter_accounts(
+    parsed_hosts: object, local: str, local_account: str | None,
+) -> tuple[str, ...]:
+    """Pure. The account keys the chair publishes a figure for: the local host's first, then each other host's, once each.
+    A malformed local account is refused at the host edge, so only the default stays."""
+    hosts = () if isinstance(parsed_hosts, lane_hosts.LaneHostError) else parsed_hosts
+    names = [local, *(h.name for h in hosts)]
+    keys = pacing_accounts.accounts_by_host(names, hosts, local, local_account).values()
+    return tuple(dict.fromkeys(k for k in keys if k is not None))
+
+
 def _chair_run_deps(
     runs_dir: Path, profile: dict, session: str, pid: int, host: str, dry_run: bool, echo: Callable[[str], None],
     profile_path: Path, mode: str, worker_epoch: Callable[[], int] | None = None,
@@ -1324,7 +1336,12 @@ def _chair_run_deps(
 
     chat = None if dry_run or not ws.is_dir() else _chat_deps(ws)
 
+    local_account = profile.get("account")
+    refused = local_account is not None and isinstance(pacing_accounts.parse_account_key(local_account), pacing_accounts.AccountRefusal)
+    accounts = _meter_accounts(parsed_hosts, host, None if refused else local_account)
+
     return chair_run.RunDeps(
+        meter_accounts=lambda: accounts,
         chat=chat,
         wait=wake,
         checkout_state=checkout_state, started_checkout=started_checkout, lands_in_flight=lands_in_flight,

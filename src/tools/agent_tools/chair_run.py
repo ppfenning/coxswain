@@ -114,15 +114,21 @@ Perform = Callable[[list[Action], chair_exec.Deps, Callable[[], int], bool], lis
 PlanHeld = Callable[[Facts, datetime, CiGate], TickPlan]
 
 
-def _read_meter_doc() -> dict[str, object] | None:
-    """The raw JSON of the local meter file, so a fresh reading forwards unchanged; None when `usage_meter.read` finds none."""
-    if usage_meter.read() is None:
+def _read_meter_doc(account: str) -> dict[str, object] | None:
+    """The raw JSON of `account`'s meter file, so a fresh reading forwards unchanged; None when `usage_meter.read` finds none."""
+    path = usage_meter.meter_path(account)
+    if path is None or usage_meter.read(path) is None:
         return None
     try:
-        doc: object = json.loads(usage_meter.DEFAULT_PATH.read_text())
+        doc: object = json.loads(path.read_text())
     except (OSError, ValueError):  # ValueError covers JSONDecodeError and UnicodeDecodeError
         return None
     return doc if is_dict(doc) else None
+
+
+def _default_meter_accounts() -> tuple[str, ...]:
+    """The accounts a chair with no host table publishes: the default account alone."""
+    return (DEFAULT_ACCOUNT,)
 
 
 def no_lands_to_stop() -> None:
@@ -280,7 +286,8 @@ class RunDeps:
     gather: Gather = gather_facts
     plan: PlanTick = plan_tick
     perform: Perform = chair_exec.perform
-    meter_doc: Callable[[], dict[str, object] | None] = _read_meter_doc
+    meter_doc: Callable[[str], dict[str, object] | None] = _read_meter_doc
+    meter_accounts: Callable[[], tuple[str, ...]] = _default_meter_accounts  # the account keys this host publishes a figure for
     stop_lands: Callable[[], object] = no_lands_to_stop
     install_sigterm: Callable[[], Callable[[], object]] = sigterm_as_interrupt
     runs_dir: Path | None = None  # None writes no tick status to the lease
@@ -481,23 +488,22 @@ def as_holder(facts: Facts, force: bool = False) -> Facts:
 
 
 def publish_meter(deps: RunDeps, dry_run: bool, now: datetime) -> None:
-    """Record the local meter reading as a `meter` action when it is fresh; nothing raised here leaves the tick."""
+    """Record each configured account's meter reading as a `meter` action when it is fresh; nothing raised here leaves the tick."""
     if dry_run:
         return
-    with contextlib.suppress(Exception):
-        doc = deps.meter_doc()
-        meter = None if doc is None else usage_meter.parse(doc)
-        if doc is None or meter is None or not usage_meter.fresh(meter, now):
-            return
-        # `_read_meter_doc` reads `rate-limits.json`, the default account's file, so this reading is that account's.
-        deps.exec_deps.record(meter_action(doc))
+    for account in deps.meter_accounts():
+        with contextlib.suppress(Exception):
+            doc = deps.meter_doc(account)
+            meter = None if doc is None else usage_meter.parse(doc)
+            if doc is not None and meter is not None and usage_meter.fresh(meter, now):
+                deps.exec_deps.record(meter_action(doc, account))
 
 
-def meter_action(doc: Mapping[str, object]) -> dict[str, object]:
-    """Pure. The `meter` action recording `doc`, the raw default-account reading, as that account's figure.
+def meter_action(doc: Mapping[str, object], account: str) -> dict[str, object]:
+    """Pure. The `meter` action recording `doc`, the raw reading of `account`, as that account's figure.
     `status` is required: the store's record-action refuses a line without ts, epoch, kind and status."""
     return {
-        "kind": "meter", "status": "recorded", "account": DEFAULT_ACCOUNT,
+        "kind": "meter", "status": "recorded", "account": account,
         "five_hour": doc.get("five_hour"), "seven_day": doc.get("seven_day"), "observed_at": doc["observed_at"],
     }
 

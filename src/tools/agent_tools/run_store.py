@@ -53,7 +53,7 @@ def __getattr__(name: str) -> tuple[type[BaseException], ...]:
 __all__ = [
     "LEASE_SNAPSHOT_S", "Lane", "ParquetCheck", "TracesUnavailable", "all_phase_manifests", "artifacts_root_for", "attempt_causes", "attempt_causes_for", "build_counts",
     "call_events", "call_from_row", "connect_readonly", "cost_since", "db_error_types", "efficiency_rows", "gate_call_rows",
-    "harness_store_api", "hosts", "json_cell", "last_call_at", "latest_chair_meter", "lease", "lease_name_for", "lease_table_for", "live_lanes", "newest_meter_per_account", "newest_per_account", "open_store", "parquet_readable", "phase_manifests", "phase_names", "remote_lanes", "resolve_run_id", "run_ids", "run_spans",
+    "harness_store_api", "hosts", "json_cell", "last_call_at", "lease", "lease_name_for", "lease_table_for", "live_lanes", "newest_meter_per_account", "newest_per_account", "open_store", "parquet_readable", "phase_manifests", "phase_names", "remote_lanes", "resolve_run_id", "run_ids", "run_spans",
     "run_started", "runs_columns", "sql_for", "sqlite_path", "store_url_for", "store_usages", "summarize", "task_verdict_rows", "traces_root_for", "usage", "usages",
 ]
 
@@ -634,27 +634,6 @@ def cost_since(runs_dir: Path, since: str, until: str | None = None) -> float | 
         return None
     finally:
         conn.close()
-
-
-def latest_chair_meter(runs_dir: Path) -> dict | None:
-    """Edge. The newest `meter` row's `action_json` as a dict; None for no store, no row, a store error, or a non-object."""
-    try:
-        opened = open_store(runs_dir)
-    except (*db_error_types(), RuntimeError):  # an unreachable Postgres, or psycopg not installed
-        return None
-    if opened is None:
-        return None
-    conn, token = opened
-    try:
-        sql = sql_for("SELECT action_json FROM chair_actions WHERE kind = {p} ORDER BY ts DESC LIMIT 1", token)
-        row = conn.execute(sql, ("meter",)).fetchone()
-    except db_error_types():
-        return None
-    finally:
-        conn.close()
-    # Postgres rows are `dict_row`, so the cell is read by name, never `row[0]`; `json_cell` takes text or a decoded dict.
-    doc = json_cell(row["action_json"]) if row is not None else None
-    return doc if isinstance(doc, dict) else None
 
 
 RECENT_METER_ROWS = 200  # the chair and each worker publish at most once a minute: hours of rows for a few accounts

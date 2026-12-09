@@ -113,54 +113,6 @@ METER_DOC = {
 }
 
 
-def test_latest_chair_meter_returns_the_three_keys_of_its_one_row(tmp_path):
-    chair_actions_table(tmp_path, {"kind": "meter", "ts": "2026-09-29T00:00:00+00:00", "action_json": json.dumps(METER_DOC)})
-    assert run_store.latest_chair_meter(tmp_path) == METER_DOC
-
-
-def test_latest_chair_meter_returns_the_row_with_the_newer_ts(tmp_path):
-    older = {**METER_DOC, "five_hour": {"used_percentage": 1.0, "resets_at": 1780000000}}
-    chair_actions_table(
-        tmp_path,
-        {"kind": "meter", "ts": "2026-09-29T00:00:00+00:00", "action_json": json.dumps(older)},
-        {"kind": "meter", "ts": "2026-09-29T00:05:00+00:00", "action_json": json.dumps(METER_DOC)},
-    )
-    assert run_store.latest_chair_meter(tmp_path) == METER_DOC
-
-
-def test_latest_chair_meter_ignores_a_newer_row_of_another_kind(tmp_path):
-    chair_actions_table(
-        tmp_path,
-        {"kind": "meter", "ts": "2026-09-29T00:00:00+00:00", "action_json": json.dumps(METER_DOC)},
-        {"kind": "housekeeping", "ts": "2026-09-29T00:05:00+00:00", "action_json": "{}"},
-    )
-    assert run_store.latest_chair_meter(tmp_path) == METER_DOC
-
-
-def test_latest_chair_meter_is_none_with_no_meter_row(tmp_path):
-    chair_actions_table(tmp_path, {"kind": "housekeeping", "ts": "2026-09-29T00:00:00+00:00", "action_json": "{}"})
-    assert run_store.latest_chair_meter(tmp_path) is None
-
-
-def test_latest_chair_meter_is_none_without_a_store(tmp_path):
-    assert run_store.latest_chair_meter(tmp_path) is None
-
-
-class _DictRowConn:
-    """Postgres's shape: a `dict_row` with `action_json` already decoded, and no integer index."""
-
-    def execute(self, sql, params):
-        return types.SimpleNamespace(fetchone=lambda: {"action_json": METER_DOC})
-
-    def close(self):
-        pass
-
-
-def test_latest_chair_meter_reads_a_postgres_dict_row_with_a_decoded_cell(monkeypatch, tmp_path):
-    monkeypatch.setattr(run_store, "open_store", lambda runs_dir: (_DictRowConn(), "%s"))
-    assert run_store.latest_chair_meter(tmp_path) == METER_DOC
-
-
 def test_last_call_at_maps_each_run_to_its_own_newest_ts(tmp_path):
     store(
         tmp_path,
@@ -1152,7 +1104,6 @@ def test_newest_meter_per_account_returns_one_row_per_account_key(tmp_path):
 def test_newest_meter_per_account_reads_a_row_with_no_key_as_the_default_account(tmp_path):
     chair_actions_table(tmp_path, _meter_row(None, "2026-09-29T00:00:00+00:00", 10.0))
     assert run_store.newest_meter_per_account(tmp_path)["claude:default"]["seven_day"]["used_percentage"] == 10.0
-    assert run_store.latest_chair_meter(tmp_path)["seven_day"]["used_percentage"] == 10.0
 
 
 def test_newest_meter_per_account_is_empty_with_no_store(tmp_path):

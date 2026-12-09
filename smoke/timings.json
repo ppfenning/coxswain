@@ -1,4 +1,5 @@
 {
+"smoke/test_account_meter.py": 3.0,
 "smoke/test_artifacts_store.py": 43.5,
 "smoke/test_builder_deletes_a_file.py": 5.0,
 "smoke/test_cartridge_writers_keep_comments.py": 7.7,
