@@ -721,6 +721,22 @@ def test_a_symlinked_asdf_data_dir_with_a_trailing_slash_still_warns_on_its_shim
     assert rows["uv shim"]["warn"] is True and str(shim) in rows["uv shim"]["detail"]
 
 
+def test_a_uv_symlinked_to_a_file_named_mise_warns_through_the_cli(tmp_path, monkeypatch, capsys):
+    profile, *_ = _good_setup(tmp_path, monkeypatch)
+    mise = tmp_path / "mise-home" / "bin" / "mise"
+    _write_executable(mise, "#!/bin/sh\n")
+    path_dir = tmp_path / "path-dir"
+    path_dir.mkdir()
+    (path_dir / "uv").symlink_to(mise)
+    monkeypatch.setenv("ASDF_DATA_DIR", str(tmp_path / ".asdf"))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(path_dir), os.environ["PATH"]]))
+    rc = main(["setup", "doctor", "--profile", str(profile), "--json"])
+    rows = {r["check"]: r for r in json.loads(capsys.readouterr().out)["rows"]}
+    assert rc == 0
+    assert rows["uv shim"]["ok"] is True and rows["uv shim"]["warn"] is True
+    assert str(path_dir / "uv") in rows["uv shim"]["detail"]
+
+
 def test_without_uv_on_path_the_uv_shim_row_is_ok(tmp_path, monkeypatch, capsys):
     profile, *_ = _good_setup(tmp_path, monkeypatch)
     main(["setup", "doctor", "--profile", str(profile), "--json"])
