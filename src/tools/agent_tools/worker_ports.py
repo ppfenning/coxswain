@@ -507,7 +507,8 @@ def read_claims(runs_dir: Path) -> worker_restart.Reading | None:
     None when any of them could not be read."""
     store = Store(runs_dir)
     try:
-        phases, now = store.call(lambda c: (store_phases.list_rows(c), store_phases.store_now(c)))
+        phases, now, workers = store.call(
+            lambda c: (store_phases.list_rows(c), store_phases.store_now(c), store_phases.list_workers(c)))
     except Exception:  # an unreachable or unmigrated store is "unknown", never "no claims"
         return None
     finally:
@@ -515,4 +516,4 @@ def read_claims(runs_dir: Path) -> worker_restart.Reading | None:
     leased = run_store.host_leases(runs_dir, now)
     if leased is None:
         return None
-    return worker_restart.Reading(leased[0], leased[1], phases, now)
+    return worker_restart.Reading(leased[0], leased[1], phases, now, workers)

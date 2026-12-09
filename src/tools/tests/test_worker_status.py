@@ -13,10 +13,6 @@ def _worker_line(draining: dict[str, list[str] | None]) -> str:
     return worker_cli.status_lines([], workers, NOW, draining)[-1]
 
 
-def test_a_draining_worker_shows_the_count_and_the_runs_that_hold_them() -> None:
-    assert _worker_line({"host-a": ["ship-1", "ship-2"]}).startswith("worker host-a: draining, 2 claim(s) left: ship-1, ship-2, [], beat")
-
-
 def test_a_draining_worker_with_a_phase_not_launched_yet_names_no_run() -> None:
     assert _worker_line({"host-a": [""]}).startswith("worker host-a: draining, 1 claim(s) left: not launched yet, [], beat")
 

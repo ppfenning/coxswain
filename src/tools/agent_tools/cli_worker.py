@@ -62,6 +62,9 @@ def _worker_restart(
         print("refused: a plain restart kills the worker's lanes and every phase it holds loses an attempt; "
               "pass --when-idle to drain first")
         return 1
+    if a.timeout < 0:
+        print("refused: --timeout must be 0 or more seconds")
+        return 1
     argv = worker_restart.restart_argv(platform, a.unit, os.getuid())
     if not argv:
         print(worker_restart.unsupported_line(platform))
@@ -70,6 +73,7 @@ def _worker_restart(
     if runs_dir is None or rc is not None:
         return 1 if rc is None else rc
     from agent_tools import worker_ports  # heavy: kept off every other command's import path
+    from harness import worker_identity
 
     local = socket.gethostname()
     name = a.name or local
@@ -85,7 +89,10 @@ def _worker_restart(
     try:
         started = clock()
         while True:
-            remaining = worker_restart.claims_held(name, local, worker_ports.read_claims(runs_dir))
+            reading = worker_ports.read_claims(runs_dir)
+            owners = worker_restart.machine_workers(reading, worker_identity.machine_id(runs_dir.parent))
+            runs = worker_restart.claim_runs(name, local, reading, owners)
+            remaining = None if runs is None else len(runs)
             print(worker_restart.wait_line(name, remaining))
             decision = worker_restart.wait_decision(remaining, clock() - started, a.timeout)
             if decision != "wait":

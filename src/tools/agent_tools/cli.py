@@ -1147,7 +1147,7 @@ WORKER_COMMANDS = [
             commands.Arg(("name",), {"nargs": "?", "default": None, "help": "the host to drain and restart; only this machine's own host name is accepted (default)"}),
             commands.Arg(("--unit",), {"required": True, "help": "the worker's service: the systemd user unit (without .service) or the launchd label"}),
             commands.Arg(("--when-idle",), {"action": "store_true", "help": "required: a plain restart kills the lanes"}),
-            commands.Arg(("--timeout",), {"type": int, "default": 3600, "metavar": "SECONDS", "help": "give up waiting after this long (default: 3600)"}),
+            commands.Arg(("--timeout",), {"type": int, "default": 3600, "metavar": "SECONDS", "help": "give up waiting after this long, then activate again without restarting (default: 3600); 0 restarts only if the host holds no claim at the first poll"}),
             _PROFILE_ARG,
         ),
         "agent_tools.cli:_worker_restart", False, (), defaults={"profile": None},
