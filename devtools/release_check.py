@@ -5,8 +5,9 @@ network — `cli.py` gathers the facts named by `facts_plan` and calls in."""
 from __future__ import annotations
 
 import dataclasses
+import subprocess
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from devtools import release, release_check_cli, release_check_notes
@@ -31,7 +32,8 @@ def check_versions(facts: Mapping) -> list[Drift]:
     (the manifest's `coxswain.version`, gathered by `gather_version_facts`); a
     component whose manifest `tag` is not `v<expected>` is pinned and compares against its own `tag` instead (advisory).
     A component with no pyproject.toml version (an empty or missing `component_pyprojects` entry) compares its
-    `component_cargos` entry's `[package].version` instead."""
+    `component_cargos` entry's `[package].version` instead; a `pinned_cargos` entry (the Cargo.toml read at the
+    component's manifest tag) replaces it. A component named in `versions_skipped` (its tag could not be read) is not compared."""
     expected = facts.get("expected_version")
     if expected is None:
         return []
@@ -49,8 +51,9 @@ def check_versions(facts: Mapping) -> list[Drift]:
     umbrella_drift = mismatch("umbrella", umbrella_file, umbrella_found)
 
     pinned = {name for name, spec in facts.get("components", {}).items() if spec.get("tag") != f"v{expected}"}
+    skipped = facts.get("versions_skipped", {})
     pyprojects = facts.get("pyprojects", {})
-    cargos = facts.get("component_cargos", {})
+    cargos = {**facts.get("component_cargos", {}), **facts.get("pinned_cargos", {})}
 
     def found_version(name: str, pyproject: Mapping | None) -> tuple[str, str | None]:
         """`(file, version)`: the pyproject.toml's version, else the Cargo.toml's
@@ -65,7 +68,7 @@ def check_versions(facts: Mapping) -> list[Drift]:
     component_drifts = [
         d
         for name, pyproject in facts.get("component_pyprojects", {}).items()
-        if name not in pinned
+        if name not in pinned and name not in skipped
         for d in [mismatch(name, *found_version(name, pyproject))]
         if d is not None
     ]
@@ -101,16 +104,61 @@ def check_notes_page(facts: Mapping) -> list[Drift]:
     return release_check_notes.check_notes(facts) + check_notes_blanks(facts)
 
 
-def gather_version_facts(manifest: Mapping, manifest_path: str, component_dirs: Mapping[str, str], umbrella: str) -> dict:
+def cargo_at_pin(name: str, tag: str, tag_text: str | None, why: str | None = None) -> tuple[Mapping, str | None]:
+    """`(Cargo mapping to compare, skip reason)`: the Cargo.toml read at the manifest `tag`, so a checkout a
+    release ahead or behind the pin reports no drift; text that could not be read skips the row, for `why`."""
+    if tag_text is None:
+        return {}, f"{name}: {why or f'tag {tag} is not in the host checkout'}"
+    try:
+        return tomllib.loads(tag_text), None
+    except tomllib.TOMLDecodeError:
+        return {}, f"{name}: Cargo.toml at tag {tag} is not valid TOML"
+
+
+def _git_show_cargo(checkout: str, tag: str) -> tuple[str | None, str | None]:
+    """`(Cargo.toml as committed at `tag`, why it could not be read)`; exactly one of the two is None."""
+
+    def git(*argv: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", checkout, *argv], capture_output=True, text=True)
+
+    try:
+        shown = git("show", f"{tag}:Cargo.toml")
+        if shown.returncode == 0:
+            return shown.stdout, None
+        if git("rev-parse", "--git-dir").returncode != 0:
+            return None, "host checkout is not a git repository"
+        if git("rev-parse", "--verify", "--quiet", f"{tag}^{{commit}}").returncode != 0:
+            return None, f"tag {tag} is not in the host checkout"
+        return None, f"Cargo.toml is not in tag {tag}"
+    except OSError:
+        return None, "git is not installed"
+
+
+def _pinned_cargo(name: str, checkout: str, tag: str) -> tuple[Mapping, str | None] | None:
+    """None when the checkout has no Cargo.toml, so there is nothing to pin; else `cargo_at_pin`'s pair."""
+    if not (Path(checkout) / "Cargo.toml").exists():
+        return None
+    return cargo_at_pin(name, tag, *_git_show_cargo(checkout, tag))
+
+
+def gather_version_facts(manifest: Mapping, manifest_path: str, component_dirs: Mapping[str, str], umbrella: str,
+                         read_at_pin: bool = False) -> dict:
     """Edge for `check_versions`: the manifest's declared version, and each
     component's and the umbrella's pyproject.toml read off disk (`{}` when
-    absent), plus each component's Cargo.toml read the same way into
-    `component_cargos` — the fact a Rust-only component's `[package].version`
-    is read from, since it carries no pyproject.toml at all."""
+    absent), plus each component's working-tree Cargo.toml in `component_cargos` — the fact a
+    Rust-only component's `[package].version` is read from, since it carries no
+    pyproject.toml at all, and the version `release` bumps from. With `read_at_pin`, a component with a manifest `tag`
+    and a Cargo.toml also has it read from git at that tag into `pinned_cargos`, which `check_versions`
+    compares; when it cannot be read the component lands in `versions_skipped` (name to reason) and is not
+    compared. Without it neither is filled, so the release gate measures the working tree and loses no row."""
 
     def read(path: Path) -> dict:
         return tomllib.loads(path.read_text()) if path.exists() else {}
 
+    components = manifest.get("components", {})
+    pinned = {name: found
+              for name, d in component_dirs.items() if read_at_pin and components.get(name, {}).get("tag")
+              for found in [_pinned_cargo(name, d, components[name]["tag"])] if found is not None}
     version = manifest.get("coxswain", {}).get("version")
     # Both `release` and `release-check` gather here, so the one notes read for the blank check lives at this edge.
     notes_path = Path(umbrella) / "docs" / "releases" / f"{version}.md" if version else None
@@ -118,9 +166,11 @@ def gather_version_facts(manifest: Mapping, manifest_path: str, component_dirs: 
         "notes_text": notes_path.read_text() if notes_path and notes_path.exists() else "",
         "expected_version": version,
         "manifest_path": manifest_path,
-        "components": manifest.get("components", {}),
+        "components": components,
         "component_pyprojects": {name: read(Path(d) / "pyproject.toml") for name, d in component_dirs.items()},
         "component_cargos": {name: read(Path(d) / "Cargo.toml") for name, d in component_dirs.items()},
+        "pinned_cargos": {name: cargo for name, (cargo, reason) in pinned.items() if reason is None},
+        "versions_skipped": {name: reason for name, (_, reason) in pinned.items() if reason is not None},
         "umbrella_pyproject": read(Path(umbrella) / "pyproject.toml"),
     }
 
@@ -137,19 +187,24 @@ def _side(file: str, line: int | None) -> str:
     return f"{file}:{line}" if line is not None else file
 
 
-def render(drifts: list[Drift], checks_run: int) -> str:
+def render(drifts: list[Drift], checks_run: int, skipped: Sequence[str] = ()) -> str:
+    """The drift report, then one `skipped: <reason>` line per row a check could not measure."""
     if checks_run == 0:
         return "no checks registered: nothing measured"
-    if not drifts:
-        return f"no drift ({checks_run} checks)"
-    return "\n".join(
+    report = f"no drift ({checks_run} checks)" if not drifts else "\n".join(
         f"{d.check}: {_side(d.a_file, d.a_line)} <-> {_side(d.b_file, d.b_line)} — {d.correction}"
         for d in drifts
     )
+    return "\n".join([report, *(f"skipped: {reason}" for reason in skipped)])
 
 
 def to_json(drifts: list[Drift]) -> list[dict]:
     return [dataclasses.asdict(d) for d in drifts]
+
+
+def to_report(drifts: list[Drift], checks_run: int, skipped: Sequence[str]) -> dict:
+    """The `--json` payload: the drifts as plain dicts, and the skip reasons under `skipped`."""
+    return {"checks_run": checks_run, "drifts": to_json(drifts), "skipped": list(skipped)}
 
 
 # The folders that were their own repositories through 0.47.0. They ship in this checkout now, never
