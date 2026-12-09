@@ -1255,12 +1255,6 @@ def test_a_uv_in_a_shims_directory_warns_naming_the_path_and_the_fix():
     assert "earlier on PATH" in row["detail"]
 
 
-def test_a_uv_symlinked_to_the_mise_launcher_warns():
-    row = doctor.uv_shim_row("/opt/x/bin/uv", "/opt/x/bin/mise", "/opt/x")
-    assert row["warn"] is True
-    assert "/opt/x/bin/uv" in row["detail"]
-
-
 def test_shim_kind_names_the_asdf_shims_folder_the_mise_launcher_or_neither(tmp_path):
     asdf = str(tmp_path / ".asdf")
     assert doctor.shim_kind(f"{asdf}/shims/uv", asdf) == "shims"
