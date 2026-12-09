@@ -1,0 +1,48 @@
+from agent_tools.proxy_accounts import Account
+from agent_tools.proxy_server import Forward, Refusal, bearer_of, frame_chunk, route_request, split_provider
+from agent_tools.proxy_tokens import issue
+
+ACCOUNTS = (Account(id="claude-a", provider="claude", kind="api_key", secret="sk-fake-key-a"),)
+ENTRIES = issue((), "host-a", "fake-token-a")
+GOOD = {"Authorization": "Bearer fake-token-a", "content-type": "application/json"}
+
+
+def test_the_first_path_segment_is_the_provider_and_is_stripped():
+    assert split_provider("/claude/v1/messages?beta=true") == ("claude", "/v1/messages?beta=true")
+    assert split_provider("/claude") == ("claude", "/")
+    assert split_provider("/claude?x=1") == ("claude", "/?x=1")
+    assert split_provider("/") == ("", "/")
+
+
+def test_a_bearer_token_is_read_whatever_the_case():
+    assert bearer_of({"authorization": "bearer abc"}) == "abc"
+    assert bearer_of({"x-api-key": "abc"}) is None
+    assert bearer_of({"Authorization": "Basic abc"}) is None
+
+
+def test_an_enrolled_token_forwards_with_the_account_credential_and_not_the_host_token():
+    decision = route_request("/claude/v1/messages", GOOD, ENTRIES, ACCOUNTS, None)
+    assert decision == Forward(
+        url="https://api.anthropic.com/v1/messages",
+        headers={"content-type": "application/json", "x-api-key": "sk-fake-key-a"},
+    )
+
+
+def test_the_upstream_override_replaces_the_providers_base_url():
+    decision = route_request("/claude/v1/messages", GOOD, ENTRIES, ACCOUNTS, "http://127.0.0.1:9/")
+    assert isinstance(decision, Forward) and decision.url == "http://127.0.0.1:9/v1/messages"
+
+
+def test_an_unknown_revoked_or_absent_token_is_a_401():
+    for headers in ({"Authorization": "Bearer other"}, {}):
+        assert route_request("/claude/v1/messages", headers, ENTRIES, ACCOUNTS, None) == Refusal(401, "unknown or revoked host token")
+    assert isinstance(route_request("/claude/v1/messages", GOOD, (), ACCOUNTS, None), Refusal)
+
+
+def test_a_provider_with_no_account_is_a_404():
+    decision = route_request("/gemini/v1/x", GOOD, ENTRIES, ACCOUNTS, None)
+    assert isinstance(decision, Refusal) and decision.status == 404
+
+
+def test_a_chunk_is_framed_with_its_hex_length():
+    assert frame_chunk(b"event: a\n\n") == b"a\r\nevent: a\n\n\r\n"
