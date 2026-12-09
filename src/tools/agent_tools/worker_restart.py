@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-POLL_S = 5.0  # longer than run_store.LEASE_SNAPSHOT_S, so every poll reads the lease table afresh
+POLL_S = 5.0  # seconds between store polls while the host still holds claims
 
 Decision = Literal["wait", "restart", "give_up"]
 
@@ -29,30 +29,34 @@ class Reading:
     lanes: Sequence[_Lane]
     phases: Sequence[Mapping[str, object]]
     now: str
+    workers: Sequence[Mapping[str, object]] = ()
 
 
-def claim_runs(name: str, local: str, reading: Reading | None) -> list[str] | None:
+def claim_runs(name: str, local: str, reading: Reading | None, owners: Sequence[str] = ()) -> list[str] | None:
     """The run names of the claims on host `name` as of the reading's store time, or None when that cannot be known: the store was unreadable or the host row is gone.
 
     A claim is a live lane (a lane with no host belongs to `local`, as in `cox host remove`; a lease with no run row
-    yet is such a lane) or a phase `name` holds with an unexpired lease and no live lane of its run, so a phase claimed
-    and not yet launched counts. A claim with no run name yet is listed as an empty string."""
+    yet is such a lane) or a phase held with an unexpired lease and no live lane of its run, so a phase claimed and not
+    yet launched counts. A phase is held under its worker's own name, which `--name` can make differ from the host
+    name, so `owners` lists the worker names that run on `name`. A claim with no run name yet is listed as an empty string."""
     if reading is None or not any(h.get("name") == name for h in reading.hosts):
         return None
     lanes = [lane.run for lane in reading.lanes if (local if lane.host in (None, local) else lane.host) == name]
     running = {lane.run for lane in reading.lanes}
+    held_by = {name, *owners}
     unlaunched = [
         str(p.get("run_id") or "") for p in reading.phases
-        if p.get("state") == "claimed" and p.get("claimed_by") == name and str(p.get("lease_until") or "") > reading.now
+        if p.get("state") == "claimed" and p.get("claimed_by") in held_by and str(p.get("lease_until") or "") > reading.now
         and str(p.get("run_id") or "") not in running
     ]
     return lanes + unlaunched
 
 
-def claims_held(name: str, local: str, reading: Reading | None) -> int | None:
-    """How many claims `claim_runs` finds on host `name`; None when that cannot be known."""
-    runs = claim_runs(name, local, reading)
-    return None if runs is None else len(runs)
+def machine_workers(reading: Reading | None, machine: str) -> list[str]:
+    """The names of the registered workers started on the machine `machine`; none when there is no reading or no machine id."""
+    if reading is None or not machine:
+        return []
+    return [str(w.get("name")) for w in reading.workers if w.get("machine_id") == machine]
 
 
 def wait_decision(remaining: int | None, elapsed_s: float, timeout_s: float) -> Decision:
@@ -79,6 +83,7 @@ def restart_argv(platform: str, unit: str, uid: int) -> list[str]:
 
 
 def step_line(step: str, host: str, detail: str) -> str:
+    """One report line of the restart sequence: the step, the host, then the detail."""
     return f"{step} {host}: {detail}"
 
 

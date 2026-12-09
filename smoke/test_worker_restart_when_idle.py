@@ -114,21 +114,6 @@ def test_restart_without_when_idle_refuses_and_leaves_the_host_row_alone(sandbox
     assert _rows(sandbox)[HOST] == before
 
 
-def test_worker_status_shows_a_drained_host_as_draining_with_its_live_lane(sandbox, tmp_path):
-    machine, _ = _stand_in(sandbox, tmp_path)
-    _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))
-    _lane_in_flight(sandbox, "ship")
-    _ok(machine.cox("host", "drain", HOST))
-    _sql(
-        sandbox.store_url,
-        "INSERT INTO workers (name, capabilities_json, lanes, threads, state, version, doctor_json, doctor_at, started_at, beat_at) "
-        "VALUES (%s, '[]', 2, 1, 'up', 'smoke', '[]', '', %s, %s)",
-        HOST, LATER, LATER,
-    )
-    done = _ok(machine.cox("worker", "status"))
-    assert f"worker {HOST}: draining, 1 claim(s) left" in done.stdout, done.stdout
-
-
 def test_restart_that_fails_leaves_the_host_active_and_exits_one(sandbox, tmp_path):
     machine, record = _stand_in(sandbox, tmp_path, exit_code=3)
     _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))

@@ -97,8 +97,9 @@ def test_status_shows_a_worker_started_with_a_name_as_draining_when_this_machine
     ]
     hosts = [{"name": "host-c", "state": "draining"}, {"name": "host-a", "state": "active"}]
     lanes = [run_store.Lane("r1", None, "t", "t"), run_store.Lane("r2", "host-c", "t", "t"), run_store.Lane("r3", "host-a", "t", "t")]
-    reading = worker_restart.Reading(hosts, lanes, [], NOW)
-    assert worker_cli.draining_claims(workers, reading, "host-c", "m-local") == {"custom": ["r1", "r2"]}
+    phases = [{"state": "claimed", "claimed_by": "custom", "lease_until": "2026-12-06T01:00:00Z", "run_id": ""}]
+    reading = worker_restart.Reading(hosts, lanes, phases, NOW)
+    assert worker_cli.draining_claims(workers, reading, "host-c", "m-local") == {"custom": ["r1", "r2", ""]}
     assert worker_cli.draining_claims(workers, reading, "host-c", "m-unknown") == {}
 
 

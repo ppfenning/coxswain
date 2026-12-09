@@ -62,7 +62,10 @@ def draining_claims(
     whatever `--name` it was started with."""
     states = {str(h.get("name")): h.get("state") for h in (reading.hosts if reading else [])}
     hosts = {str(w.get("name")): local if machine and w.get("machine_id") == machine else str(w.get("name")) for w in workers}
-    return {n: worker_restart.claim_runs(h, local, reading) for n, h in hosts.items() if states.get(h) == "draining"}
+    return {
+        n: worker_restart.claim_runs(h, local, reading, [o for o, oh in hosts.items() if oh == h])
+        for n, h in hosts.items() if states.get(h) == "draining"
+    }
 
 
 def status_lines(
