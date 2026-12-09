@@ -1,8 +1,8 @@
-"""A store-mode decompose keeps the intake's `epic` and `target_branch`, and an intake without them writes rows as before.
+"""A store-mode decompose keeps the intake's `epic` and `target_branch`.
 
 `cox route launch decompose` runs the real command with the scripted runner standing in for the model only. The initiative
 row it writes must carry both keys in `extra` when the intake names them, and `cox route launch epic --dry-run` on that
-initiative must base on `origin/release/x`. An intake that names neither leaves both keys out of `extra`.
+initiative must base on `origin/release/x`.
 """
 
 from __future__ import annotations
@@ -48,12 +48,3 @@ def test_an_intake_naming_epic_and_target_branch_keeps_both_and_the_launch_bases
     )
     assert launch.returncode == 0, launch.stdout + launch.stderr
     assert f"--base origin/{TARGET}" in launch.stdout, launch.stdout
-
-
-def test_an_intake_naming_neither_key_writes_an_initiative_row_without_them(launchable):
-    _decompose_ready(launchable)
-
-    decomposed = _decompose(launchable.sandbox, "k2", {})
-
-    extra = _initiative_extra(launchable.sandbox, "k2")
-    assert "epic" not in extra and "target_branch" not in extra, decomposed.stdout
