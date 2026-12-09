@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Sequence
 from itertools import pairwise
 from pathlib import PurePath
 from xml.sax.saxutils import escape
@@ -64,6 +65,15 @@ def path_value(cox: str, tools_bin: str, graphs_bin: str, default_path: str) -> 
     """The unit's PATH: cox's directory, then the two venv bins, then the default; empties dropped, first duplicate kept."""
     entries = [posixpath.dirname(cox), tools_bin, graphs_bin, *default_path.split(":")]
     return ":".join(dict.fromkeys(entry for entry in entries if entry))
+
+
+DOCKER_DESKTOP_DIRS = ("/usr/local/bin", "/Applications/Docker.app/Contents/Resources/bin")
+
+
+def path_with_docker(path: str, platform: str, docker_dirs: Sequence[str]) -> str:
+    """On darwin, `path` plus the first of `docker_dirs` (where docker was found) that it lacks, last; else `path`."""
+    extra = next((d for d in docker_dirs if d not in path.split(":")), None)
+    return f"{path}:{extra}" if platform == "darwin" and extra is not None else path
 
 
 def unit_text(

@@ -616,6 +616,17 @@ def _doctor_worker_unit_rows(profile: dict | None) -> list[dict]:
     return [doctor.worker_unit_row(active, capacity, unit is not None and unit.is_file())]
 
 
+def _doctor_lander_unit_rows(profile: dict | None) -> list[dict]:
+    """Edge. The `lander unit` row: whether the lander's unit (linux) or launchd agent (darwin) file exists; none
+    without a profile."""
+    from agent_tools import lander_cli
+
+    if profile is None:
+        return []
+    unit = lander_cli.service_path(lander_cli.service_platform(None, sys.platform), Path.home())
+    return [doctor.lander_unit_row(unit.is_file())]
+
+
 def _doctor_running_install_rows(profile: dict | None) -> list[dict]:
     """Edge. The `running install` row: where this interpreter's `coxswain` distribution is editable from, against the
     install checkout; none without a profile or a resolvable home."""
@@ -840,6 +851,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_worker_role_rows(profile),
         *_doctor_dash_build_rows(profile),
         *_doctor_worker_unit_rows(profile),
+        *_doctor_lander_unit_rows(profile),
         *_doctor_running_install_rows(profile),
         *_doctor_extras_rows(),
         *_doctor_tmpdir_rows(profile),

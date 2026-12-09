@@ -544,6 +544,20 @@ def worker_unit_row(hosts_row_active: bool, capacity: int, unit_present: bool) -
     )
 
 
+_LANDER_UNIT = "lander unit"
+
+
+def lander_unit_row(unit_present: bool) -> dict:
+    """Warns only for a missing lander unit; `ok` stays True so `exit_code` ignores it."""
+    if unit_present:
+        return {"check": _LANDER_UNIT, "ok": True, "detail": "lander unit installed"}
+    return _home_warn_row(
+        _LANDER_UNIT,
+        "no lander unit is installed, so nothing merges built phases here after a logout, reboot or crash; "
+        "run cox lander service --install",
+    )
+
+
 _STEWARD = "steward"
 
 

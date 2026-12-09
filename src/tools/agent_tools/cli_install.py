@@ -605,13 +605,32 @@ def _edge_restart(units: list[str]) -> str | None:
 
     The unit files get `KillMode=process` first (`_edge_refresh_units`), so the restart leaves the lands in flight
     running. When that fails nothing is restarted: a restart then would kill them."""
-    if not units:
+    agent = _edge_lander_agent()
+    if not units and not agent:
         return None
-    refused = _edge_refresh_units()
-    if refused is not None:
-        return f"not restarting {' '.join(units)}: {refused}"
-    code, out = _edge_run(["systemctl", "--user", "try-restart", *units])
-    return None if code == 0 else f"systemctl --user try-restart {' '.join(units)} exited {code}: {out.strip()}"
+    if units:
+        refused = _edge_refresh_units()
+        if refused is not None:
+            return f"not restarting {' '.join(units)}: {refused}"
+        code, out = _edge_run(["systemctl", "--user", "try-restart", *units])
+        if code != 0:
+            return f"systemctl --user try-restart {' '.join(units)} exited {code}: {out.strip()}"
+    if agent:
+        code, out = _edge_run(agent)
+        if code != 0:
+            return f"{' '.join(agent)} exited {code}: {out.strip()}"
+    return None
+
+
+def _edge_lander_agent() -> list[str]:
+    """Edge. The `launchctl kickstart -k` argv that restarts the lander's launchd agent, or [] when this is not a Mac,
+    no agent file exists or launchd has not loaded it (a stopped agent stays stopped, as with `try-restart`)."""
+    from agent_tools import lander_cli
+
+    if sys.platform != "darwin" or not lander_cli.plist_path(Path.home()).exists():
+        return []
+    argv = lander_cli.kickstart_argv(os.getuid())
+    return argv if _edge_run(["launchctl", "print", argv[-1]])[0] == 0 else []
 
 
 def _edge_unit_states(units: list[str]) -> dict[str, str]:
@@ -715,7 +734,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
         print(f"edge: nothing moved; cox upgrade --to {target} exited {code}")
         return 2
     failure = None if code == 0 else f"cox upgrade --to {target} exited {code}"
-    restarted = failure is None and bool(units)
+    restarted = failure is None and bool(units or _edge_lander_agent())
     failure = failure or _edge_restart(units) or _edge_doctor(before, units)
     if failure is None:
         _edge_record_write(record_path, head, target, upgrade_edge.UPGRADED)

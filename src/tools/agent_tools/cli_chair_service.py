@@ -319,8 +319,13 @@ def _make_agent_tmpdir(plist_text: str) -> None:
             Path(found[0]).mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
-def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Path,
-                       unit: str = "chair service") -> _ChairUnitInputs | _ChairUnitRefusal:
+def _docker_dirs() -> list[str]:
+    """Edge. The Docker Desktop CLI directories that hold a `docker` file on this machine."""
+    return [d for d in chair_service.DOCKER_DESKTOP_DIRS if os.path.isfile(os.path.join(d, "docker"))]
+
+
+def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Path, unit: str = "chair service",
+                       platform: str = sys.platform) -> _ChairUnitInputs | _ChairUnitRefusal:
     """Edge-light. Resolves cox, the profile, PATH, the env file and TMPDIR, or says why not; writes
     nothing, and prints only a warning to stderr when the profile's `lane_tmpdir` was refused for the default.
     A `label` of None means the unit has none, so there is no label to check: the worker unit has no `--label`.
@@ -346,6 +351,7 @@ def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Pa
         str(install_root.harness_python(harness_dir).parent) if harness_dir else "",
         os.environ.get("PATH", ""),
     )
+    unit_path_value = chair_service.path_with_docker(unit_path_value, platform, _docker_dirs())
     # systemd does not expand `~/` in WorkingDirectory=, and the unit does not inherit this shell's
     # $AGENT_TOOLS_PROFILE, so every path is absolute and the profile is pinned in ExecStart.
     values = {
@@ -384,18 +390,17 @@ def _chair_unit_text(label: str, interval: int | str, env_file: str | None, prof
     )
 
 
-def _lander_unit_text(a: argparse.Namespace, ws: Path) -> str | None:
+def _lander_unit_text(a: argparse.Namespace, ws: Path, platform: str) -> str | None:
     """Edge-light. The lander's unit text, built from the same resolved cox, PATH and profile as the chair's; None after
     printing why when systemd would read one of them differently from this shell."""
     from agent_tools import lander_cli
 
     env_file = _chair_service_environment_file(a)
-    resolved = _chair_unit_inputs("lander", env_file, _profile_path(a))
+    resolved = _chair_unit_inputs("lander", env_file, _profile_path(a), platform=platform)
     if isinstance(resolved, _ChairUnitRefusal):
         print(resolved.message)
         return None
-    darwin = lander_cli.service_platform(getattr(a, "platform", None), sys.platform) == "darwin"
-    build = lander_cli.lander_plist_text if darwin else lander_cli.unit_text
+    build = lander_cli.plist_text if platform == "darwin" else lander_cli.unit_text
     return build(resolved.cox, str(ws), int(a.interval), resolved.profile, resolved.path, env_file, resolved.tmpdir)
 
 

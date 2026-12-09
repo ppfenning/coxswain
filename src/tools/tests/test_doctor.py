@@ -3,6 +3,12 @@ import re
 from agent_tools import chair_unit, doctor, home
 from agent_tools.setup_migrate_hosts import ObservedHost
 
+
+def test_lander_unit_row_is_ok_when_installed_and_warns_without_failing_when_not() -> None:
+    assert doctor.lander_unit_row(True)["detail"] == "lander unit installed"
+    missing = doctor.lander_unit_row(False)
+    assert missing["ok"] is True and "cox lander service --install" in missing["detail"]
+
 _CHECK_ORDER = (
     "git",
     "forge",

@@ -16,9 +16,17 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
-from xml.sax.saxutils import escape
 
-from agent_tools import chair_service, lander, lander_ports, lander_release, unit_env, unit_tmpdir
+from agent_tools import (
+    chair_queue_units,
+    chair_service,
+    lander,
+    lander_ports,
+    lander_release,
+    unit_env,
+    unit_tmpdir,
+    worker_service,
+)
 from agent_tools.file_modes import write_unit_text
 from core import landing_record as lr
 from core.jsontypes import is_mapping
@@ -26,7 +34,7 @@ from core.jsontypes import is_mapping
 RUN_INTERVAL_S = 30.0  # the poll floor: an event wakes nothing yet, so this is how soon a built phase is merged
 UNIT_NAME = "coxswain-lander.service"
 LANDER_PLIST_NAME = "coxswain-lander.plist"
-LANDER_PLIST_LABEL = "coxswain-lander"
+PLIST_LABEL = "coxswain-lander"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -81,36 +89,21 @@ def launchctl_lines(path: Path) -> list[str]:
     return [f"launchctl bootstrap gui/$(id -u) {path}"]
 
 
-def lander_plist_text(cox: str, workspace_dir: str, interval: int, profile: str | None = None, path: str | None = None,
-                      environment_file: str | None = None, tmpdir: str | None = None) -> str:
-    """Pure. The lander's launchd agent, the chair agent's sibling; every interpolated value is XML-escaped. The agent
-    sources `environment_file` at each launch. No PATH is set when `path` is None."""
+def kickstart_argv(uid: int) -> list[str]:
+    """The command that restarts the loaded lander agent in place; the last item is its launchd service target."""
+    return ["launchctl", "kickstart", "-k", f"gui/{uid}/{PLIST_LABEL}"]
+
+
+def plist_text(cox: str, workspace_dir: str, interval: int, profile: str | None = None, path: str = "",
+               environment_file: str | None = None, tmpdir: str | None = None) -> str:
+    """Pure. The lander's launchd agent, the worker agent's sibling: the same builder and the same restart throttle.
+    The agent sources `environment_file` at each launch."""
     profile_args = ["--profile", profile] if profile is not None else []
-    arguments = chair_service.program_arguments(
+    program = chair_service.program_arguments(
         environment_file, [cox, "lander", "run", "--interval", str(interval), *profile_args])
-    environment = chair_service.environment_variable_lines(path, tmpdir) if path is not None else []
-    lines = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-        '<plist version="1.0">',
-        "<dict>",
-        "  <key>Label</key>",
-        f"  <string>{escape(LANDER_PLIST_LABEL)}</string>",
-        "  <key>ProgramArguments</key>",
-        "  <array>",
-        *(f"    <string>{escape(argument)}</string>" for argument in arguments),
-        "  </array>",
-        "  <key>RunAtLoad</key>",
-        "  <true/>",
-        "  <key>KeepAlive</key>",
-        "  <true/>",
-        "  <key>WorkingDirectory</key>",
-        f"  <string>{escape(workspace_dir)}</string>",
-        *environment,
-        "</dict>",
-        "</plist>",
-    ]
-    return "\n".join(lines) + "\n"
+    return chair_queue_units.agent_plist_text(
+        PLIST_LABEL, program, workspace_dir, path, tmpdir,
+        (("ExitTimeOut", worker_service.STOP_TIMEOUT_S), ("ThrottleInterval", worker_service.RESTART_SEC)))
 
 
 def _parse(stamp: str) -> datetime:
@@ -447,7 +440,7 @@ def cmd_service(a: argparse.Namespace) -> int:
         if found is None:
             return 2
         ws, _profile = found
-        text = cli._lander_unit_text(a, ws)
+        text = cli._lander_unit_text(a, ws, platform)
         if text is None:
             return 2
         write_unit_text(path, text)
