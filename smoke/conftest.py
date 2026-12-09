@@ -48,10 +48,6 @@ tree_imports.use_this_tree(ROOT)
 # tree (not from whatever checkout the runner's venv installed), since the fixtures poll the same endpoint it does.
 from agent_tools.forge_forgejo import parse_branch_tip  # noqa: E402
 
-# The harness backs a store up with `pg_dump` before it migrates one that holds something (`harness.store_migrate`,
-# `should_back_up`); a fresh smoke database is not backed up, but test_store_backup_pg_dump.py migrates one that is.
-# Linux has pg_dump in /usr/bin; Homebrew puts it under /opt/homebrew, off the minimal PATH, so the folder the
-# caller's PATH finds it in is added after the system's, and nothing else from that PATH comes with it.
 READY_TIMEOUT_S = 120
 # Every command the fixtures run is bounded: a hung git, docker or uv fails the test that waited on it.
 COMMAND_TIMEOUT_S = 600
@@ -75,6 +71,10 @@ def _must(argv: list[str], **kwargs) -> subprocess.CompletedProcess[str]:
     return done
 
 
+# The harness backs a store up with `pg_dump` before it migrates one that holds something (`harness.store_migrate`,
+# `should_back_up`); a fresh smoke database is not backed up, but test_store_backup_pg_dump.py migrates one that is.
+# Linux has pg_dump in /usr/bin; Homebrew puts it under /opt/homebrew, off the minimal PATH, so the folder the
+# caller's PATH finds it in is added after the system's, and nothing else from that PATH comes with it.
 @functools.cache
 def _pg_dump() -> str | None:
     """The `pg_dump` the harness backs up with. Resolved on first use, not at import: a shim the manager cannot resolve

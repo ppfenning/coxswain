@@ -37,3 +37,22 @@ def test_a_hand_run_doctor_warns_on_a_shimmed_uv_and_does_not_fail_for_it(sandbo
     assert str(shim) in shimmed["uv shim"]["detail"]
     assert shimmed_rc == bare_rc
     assert {c for c, row in shimmed.items() if not row["ok"]} == {c for c, row in bare.items() if not row["ok"]}
+
+
+def test_a_hand_run_doctor_warns_on_a_uv_symlinked_to_mise_and_does_not_fail_for_it(sandbox):
+    """The mise case: `uv` on PATH links to the launcher, so only its realpath shows the shim."""
+    bin_dir = sandbox.home / "mise-bin"
+    bin_dir.mkdir()
+    mise = bin_dir / "mise"
+    mise.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    mise.chmod(mise.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+    uv = bin_dir / "uv"
+    uv.symlink_to(mise)
+
+    bare_rc, bare = _doctor(sandbox, sandbox.env["PATH"])
+    linked_rc, linked = _doctor(sandbox, f"{bin_dir}:{sandbox.env['PATH']}")
+
+    assert linked["uv shim"]["ok"] is True and linked["uv shim"]["warn"] is True, linked["uv shim"]
+    assert str(uv) in linked["uv shim"]["detail"] and str(mise) not in linked["uv shim"]["detail"]
+    assert linked_rc == bare_rc
+    assert {c for c, row in linked.items() if not row["ok"]} == {c for c, row in bare.items() if not row["ok"]}
