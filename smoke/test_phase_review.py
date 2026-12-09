@@ -495,6 +495,7 @@ def test_run_gives_a_revise_phase_s_review_the_initiative_s_other_notes_and_an_o
     finally:
         conn.close()
     assert f"initiative round 7 ordered: {'; '.join(ORDERED)}" in prompts["revise-1"] and P1_RULING in prompts["revise-1"]
+    assert "RULINGS ALREADY MADE" in prompts["revise-1"] and "RULINGS ALREADY MADE" not in prompts["p2"]
     assert "ordered:" not in prompts["p2"] and P1_RULING not in prompts["p2"]
 
 

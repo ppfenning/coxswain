@@ -36,8 +36,9 @@ def ruling_block(rulings: Sequence[Ruling], operator: Sequence[str]) -> str:
 
 
 def task_rulings(tasks: Iterable[Mapping[str, object]]) -> list[str]:
-    """The tasks' operator rulings, each once, in order: the note lines of each task's `body`. A work file has no
-    dedicated ruling field; `read_item` keeps none."""
+    """The tasks' operator rulings, each once, in order: the note lines of each task's `body`. Only that form is read.
+    A work file has no dedicated ruling field; `read_item` drops an `operator_ruling` key. A ruling on any task given
+    here reaches every revise phase's review, so the caller passes the initiative's tasks that are not dropped."""
     found = (line for task in tasks for line in operator_rulings(str(task.get("body") or "")))
     return list(dict.fromkeys(found))
 
