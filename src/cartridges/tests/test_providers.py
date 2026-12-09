@@ -124,3 +124,13 @@ def test_no_provider_profile_turns_system_one_on() -> None:
 def test_a_build_has_a_6_dollar_runaway_ceiling_above_its_guide():
     assert PROFILE["role_ceiling_usd"] == {"build": 6.0}
     assert PROFILE["role_ceiling_usd"]["build"] > PROFILE["role_budget_usd"]["build"]
+
+
+PROVIDERS = Path(__file__).resolve().parent.parent / "providers"
+REVIEW_ROLES = {"review_phase", "review_charter", "review_adversary", "validate_phase", "validate_chunk"}
+
+
+def test_the_shipped_profile_routes_exactly_the_review_roles_to_the_shipped_antigravity_profile() -> None:
+    assert PROFILE["role_providers"] == dict.fromkeys(REVIEW_ROLES, "antigravity.yaml")
+    assert (PROVIDERS / "antigravity.yaml").is_file()
+    assert set(ANTIGRAVITY["tools"]) >= REVIEW_ROLES

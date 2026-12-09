@@ -21,10 +21,18 @@ command: claude            # the binary; must be on PATH and logged in
 
 # A role may run on another provider: `role_providers` maps the role to that
 # provider's profile file (a relative one is read beside this file), and every
-# role not named stays here. Off in the shipped profile; antigravity.yaml shows
-# the review roles routed to agy.
-# role_providers:
-#   review_phase: antigravity.yaml
+# role not named stays here. The five review roles run on agy through
+# antigravity.yaml (the initiative review runs the phase review graph, so it is
+# review_phase); builders, decompose and planners stay on Claude Code. A role
+# whose profile cannot be loaded stops the run at build time; none falls back.
+# `host_providers: {host-a: {review_charter: claude-code.yaml}}` moves one role
+# on that host only, and overrides this block there.
+role_providers:
+  review_phase:     antigravity.yaml
+  review_charter:   antigravity.yaml
+  review_adversary: antigravity.yaml
+  validate_phase:   antigravity.yaml
+  validate_chunk:   antigravity.yaml
 
 tiers:
   cheap:     haiku          # bulk classification, enumeration
