@@ -1519,7 +1519,10 @@ def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequ
     budget = row.get("budget_usd")
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, base_sha, {str(t["id"]): t for t in tasks}, log,
                 open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
-                initiative_items={str(t["id"]): t for t in initiative_tasks(items)})
+                # Only a revision phase's review reads the other phases' tasks for the operator's rulings (operator
+                # ruling 2026-12-09, after initiative review rounds 5-7); every other phase reviews its own tasks.
+                initiative_items=({str(t["id"]): t for t in initiative_tasks(items)}
+                                  if is_revision_phase(claim.phase) else {}))
     try:
         _origin_progress(lane, tip)
         order = [str(t["id"]) for t in tasks]
