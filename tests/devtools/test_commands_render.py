@@ -22,8 +22,18 @@ from devtools.commands_render import (
     splice,
     usage,
 )
+from tests.venv_env import shared_venv_env
 
 README = Path(agent_tools.__file__).resolve().parent.parent / "README.md"
+
+
+def render_env(path: str, home: str) -> dict[str, str]:
+    """The env a test gives the render command when its clone's `.venv` links to the shared one: uv never syncs it."""
+    return shared_venv_env({"PATH": path, "HOME": home})
+
+
+def test_the_render_command_env_carries_uv_no_sync() -> None:
+    assert render_env("/bin", "/h") == {"PATH": "/bin", "HOME": "/h", "UV_NO_SYNC": "1"}
 
 
 def _row(name: str, args: tuple[Arg, ...] = (), slash: bool = False, examples: tuple[str, ...] = ()) -> Command:

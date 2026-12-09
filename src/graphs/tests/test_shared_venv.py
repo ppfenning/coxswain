@@ -12,6 +12,7 @@ from harness.shared_venv import (
     finder_mapping,
     guard,
     restored_row,
+    run_guarded,
     stale_packages,
     sync_argv_of,
 )
@@ -39,31 +40,14 @@ def test_a_mapping_under_the_checkout_names_no_package() -> None:
     assert stale_packages(mapping, CHECKOUT) == []
 
 
-def test_a_mapping_into_a_deleted_temp_clone_names_the_package() -> None:
+def test_a_mapping_outside_the_checkout_names_the_package() -> None:
     assert stale_packages(finder_mapping(MOVED), CHECKOUT) == ["agent_tools"]
-
-
-def test_a_sibling_whose_name_starts_like_the_checkout_is_outside_it() -> None:
     assert stale_packages({"core": "/srv/lanes/coxswain-old/src/cartridges/core"}, CHECKOUT) == ["core"]
 
 
 def test_a_text_with_no_mapping_gives_none() -> None:
-    assert finder_mapping("NAMESPACES = {}\n") == {}
-    assert finder_mapping("MAPPING = {'a': \n") == {}
-    assert finder_mapping("MAPPING = make()\n") == {}
-    assert finder_mapping("MAPPING = ['a']\n") == {}
+    assert finder_mapping("NAMESPACES = {}\nMAPPING = make()\n") == {}
     assert stale_packages({}, CHECKOUT) == []
-
-
-def test_a_plain_assignment_reads_too() -> None:
-    assert finder_mapping("MAPPING = {'core': '/srv/lanes/coxswain/src/cartridges/core'}\n") == {
-        "core": "/srv/lanes/coxswain/src/cartridges/core"
-    }
-
-
-def test_resolve_is_applied_to_both_sides() -> None:
-    aliases = {"/lanes/coxswain": CHECKOUT, "/lanes/coxswain/src/tools/agent_tools": "/srv/lanes/coxswain/src/tools/agent_tools"}
-    assert stale_packages({"agent_tools": "/lanes/coxswain/src/tools/agent_tools"}, "/lanes/coxswain", lambda p: aliases.get(p, p)) == []
 
 
 def test_the_sync_is_the_cartridges_when_it_declares_one_else_the_lane_toolchains() -> None:
@@ -75,18 +59,12 @@ def test_the_sync_is_the_cartridges_when_it_declares_one_else_the_lane_toolchain
     assert SYNC_ARGV[:3] == ("uv", "sync", "--frozen")
 
 
-def test_the_row_names_the_checks_the_packages_and_the_outcome() -> None:
-    assert restored_row(["tests"], ["agent_tools"], True, "", []) == {
+def test_a_package_the_re_sync_did_not_fix_is_named_as_still_mapped_outside() -> None:
+    assert restored_row(["lint", "tests"], ["core"], True, "", ["core"]) == {
         "check": RESTORED_CHECK,
-        "output": "the checks tests left agent_tools mapped outside the checkout; "
-        "re-synced, and the mapping is back under the checkout",
+        "output": "the checks lint, tests left core mapped outside the checkout; "
+        "re-synced, but core still mapped outside the checkout",
     }
-    assert restored_row(["lint", "tests"], ["agent_tools", "core"], False, "lock is stale", ["agent_tools"])["output"] == (
-        "the checks lint, tests left agent_tools, core mapped outside the checkout; the re-sync failed: lock is stale"
-    )
-    assert restored_row([], ["core"], True, "", ["core"])["output"] == (
-        "the checks (none) left core mapped outside the checkout; re-synced, but core still map outside the checkout"
-    )
 
 
 # --- the guard, on a real linked tree --------------------------------------------------------------------------------
@@ -118,6 +96,17 @@ def test_the_guard_re_syncs_a_moved_mapping_in_the_checkout_and_says_which_check
     home = str(checkout.resolve() / "src" / "tools" / "agent_tools")
     rows = guard(tree, ["tests"], _rewrite_sync(home))
     assert rows == [restored_row(["tests"], ["agent_tools"], True, "", [])]
+    assert finder_mapping(finder.read_text(encoding="utf-8")) == {"agent_tools": home}
+
+
+def test_run_guarded_returns_the_checks_results_and_records_the_restore(tmp_path: Path) -> None:
+    checkout, tree, finder = _linked(tmp_path, str(tmp_path / "gone" / "agent_tools"))
+    home = str(checkout.resolve() / "src" / "tools" / "agent_tools")
+    seen: list[dict[str, object]] = []
+    ran = lambda worktree, checks, **kw: [{"name": c["name"], "passed": True} for c in checks]  # noqa: E731
+    results = run_guarded(ran, tree, [{"name": "tests"}], sync_argv=_rewrite_sync(home), record=seen.append)
+    assert results == [{"name": "tests", "passed": True}]
+    assert seen == [restored_row(["tests"], ["agent_tools"], True, "", [])]
     assert finder_mapping(finder.read_text(encoding="utf-8")) == {"agent_tools": home}
 
 

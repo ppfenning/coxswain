@@ -266,7 +266,7 @@ def run_level_checks(ctx: Ctx, phase: str, record: PhaseRecord) -> None:
         return
     log = _ChecksLog(log_dir=ctx.runs_dir / ctx.run_id / "checks" / phase / "level", log_prefix=f"checks/{phase}/level/")
     with repo_gate_lock(ctx.repo):
-        results = run_checks(ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level", gate=True), **log)
+        results = shared_venv.run_guarded(run_checks, ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level", gate=True), **log)
     record["level_checks"] = results
     if reason := level_failure_reason(phase, results):
         record["status"], record["reason"] = "partial", reason
@@ -306,7 +306,7 @@ def run_level_integration(ctx: Ctx, phase: str, base: str, record: PhaseRecord) 
             log_prefix=f"checks/{phase}/level-integration/",
         )
         with repo_gate_lock(ctx.repo):
-            results = run_checks(worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration", gate=True), **log)
+            results = shared_venv.run_guarded(run_checks, worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration", gate=True), **log)
     record["level_integration"], record["level_integration_scope"] = results, scoped.selection
     if reason := _level_integration_reason(phase, creation, results):
         record["status"], record["reason"] = "partial", reason
@@ -518,7 +518,7 @@ def _build_task_checked(
     record["lint_fix_checks"] = [c["name"] for c in fixable]
     record["lint_fixed"] = False
     if fixable:
-        run_checks(worktree, fixable, env=env)
+        shared_venv.run_guarded(run_checks, worktree, fixable, env=env)
         _, dirty = git_in("-C", str(worktree), "status", "--porcelain")
         if dirty:
             git_in(*IDENTITY, "-C", str(worktree), "add", "-A")
@@ -554,7 +554,7 @@ def _build_task_checked(
     # sandbox cannot. Their output is evidence for the reviewers; a failing one
     # never quarantines, so its results stay out of `quarantine_reason`.
     if verify:
-        ran = run_checks(worktree, [{"name": str(i), "cmd": cmd} for i, cmd in enumerate(verify, 1)], env=env)
+        ran = shared_venv.run_guarded(run_checks, worktree, [{"name": str(i), "cmd": cmd} for i, cmd in enumerate(verify, 1)], env=env)
         record["verify"] = ran
         record["evidence"].extend(dict(row) for row in checks_evidence(ran, prefix="verify", always_tail=True))
     return record
@@ -582,7 +582,7 @@ def task_checks(
             else []
         )
         commands = [{"name": f"verify-{i}", "cmd": cmd} for i, cmd in enumerate(verify, 1)]
-        return results, list(run_checks(worktree, commands, env=env)) if commands else []
+        return results, shared_venv.run_guarded(run_checks, worktree, commands, env=env) if commands else []
     finally:
         drop_lane(ctx, phase, label)
 

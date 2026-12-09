@@ -112,6 +112,7 @@ from harness import (
     phase_pick,
     repo_cache,
     review_loop,
+    shared_venv,
     smoke_proof,
     store_phases,
 )
@@ -884,9 +885,10 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             link_venv(shared.repo, lane.phase_worktree)
             try:
                 with repo_gate_lock(shared.repo):
-                    results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
-                                              log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
-                                              log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
+                    results = shared_venv.run_guarded(
+                        run_checks, lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
+                        log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
+                        log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/", record=lambda r: lane.log(f"lane: {r['check']}: {r['output']}"))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
         smoke = lane_smoke.gated(results)
@@ -1101,9 +1103,10 @@ def _suite(lane: Lane, tip: str, round_: int) -> bool:
         link_venv(shared.repo, lane.phase_worktree)
         try:
             with repo_gate_lock(shared.repo):
-                results = list(run_checks(lane.phase_worktree, checks, env=env,
-                                          log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SUITE_SCRATCH,
-                                          log_prefix=f"checks/{c.phase}/{SUITE_SCRATCH}/"))
+                results = shared_venv.run_guarded(
+                    run_checks, lane.phase_worktree, checks, env=env,
+                    log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SUITE_SCRATCH,
+                    log_prefix=f"checks/{c.phase}/{SUITE_SCRATCH}/", record=lambda r: lane.log(f"lane: {r['check']}: {r['output']}"))
         finally:
             drop_lane(ctx, c.phase, SUITE_SCRATCH)
     suite = lane_smoke.outcome(results, prefix=initiative_review.SUITE_FAILED)

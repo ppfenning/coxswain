@@ -12,8 +12,10 @@ from __future__ import annotations
 import ast
 import os
 import shlex
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath
+from typing import Any
 
 from harness import bounded_proc
 
@@ -78,7 +80,7 @@ def restored_row(checks: Sequence[str], stale: Sequence[str], synced: bool, deta
     if not synced:
         outcome = f"the re-sync failed: {detail}" if detail else "the re-sync failed"
     elif still:
-        outcome = f"re-synced, but {', '.join(still)} still map outside the checkout"
+        outcome = f"re-synced, but {', '.join(still)} still mapped outside the checkout"
     else:
         outcome = "re-synced, and the mapping is back under the checkout"
     return {"check": RESTORED_CHECK, "output": f"{moved}; {outcome}"}
@@ -118,3 +120,23 @@ def guard(worktree: Path, checks: Sequence[str], sync_argv: Sequence[str] = SYNC
     except OSError as error:
         synced, detail = False, str(error)
     return [restored_row(checks, stale, synced, detail[-2000:], _stale(_finders(venv), checkout))]
+
+
+def _say(row: dict[str, object]) -> None:
+    print(f"{row['check']}: {row['output']}", file=sys.stderr)
+
+
+def run_guarded(
+    run: Callable[..., Sequence[dict[str, object]]],
+    worktree: Path,
+    checks: Sequence[Mapping[str, object]],
+    *,
+    sync_argv: Sequence[str] = SYNC_ARGV,
+    record: Callable[[dict[str, object]], None] = _say,
+    **kwargs: Any,
+) -> list[dict[str, object]]:
+    """Edge. `run(worktree, checks, **kwargs)` followed by `guard`; each `shared-venv:restored` row goes to `record`."""
+    results = list(run(worktree, checks, **kwargs))
+    for row in guard(worktree, [str(c.get("name")) for c in checks], sync_argv):
+        record(row)
+    return results

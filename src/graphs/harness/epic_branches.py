@@ -14,7 +14,7 @@ from core import landing_record, workstore
 from core.jsontypes import is_mapping
 from core.landing import TemplateError, initiative_branch_name, pr_branch_name, resolve_push_initiative
 from core.landing_record import INTEGRATE_PHASE, lane_model_of
-from harness import bounded_proc, courier_adapter, landing_git, landing_ops, landing_store
+from harness import bounded_proc, courier_adapter, landing_git, landing_ops, landing_store, shared_venv
 from harness.check_gate import repo_gate_lock
 from harness.checks import outside_surface_files, run_checks
 from harness.digest import build_digest
@@ -440,7 +440,7 @@ def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
 
     def run(tree: Path) -> tuple[bool, str]:
         with repo_gate_lock(ctx.repo):
-            results = run_checks(tree, checks, env=checks_env(ctx, {}, phase, "@merge"))
+            results = shared_venv.run_guarded(run_checks, tree, checks, env=checks_env(ctx, {}, phase, "@merge"))
         return (not (reason := level_failure_reason(phase, results))), reason
 
     return run
