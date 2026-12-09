@@ -82,6 +82,12 @@ def test_wiring_fills_the_cap_after_the_added_file_needs() -> None:
     assert out["needs"] == ["o-0", "o-1", "o-2"]
 
 
+def test_wiring_keeps_three_of_four_tasks_that_add_the_file() -> None:
+    rows = [{"id": "other", "tasks": [_t(f"o-{n}", "ready", f"{_FILE} (new)") for n in (4, 2, 1, 3)]}]
+    (out,) = _with_concrete_needs([{"id": "mine-a", "needs": [], "surfaces": [_FILE]}], rows)
+    assert out["needs"] == ["o-1", "o-2", "o-3"]
+
+
 def test_wiring_adds_nothing_for_a_queued_overlap() -> None:
     rows = [{"id": "other", "tasks": [_t("other-a", "ready", _FILE)]}]
     task = {"id": "mine-a", "body": "Do it.", "needs": [], "surfaces": [_FILE]}

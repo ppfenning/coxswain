@@ -48,7 +48,6 @@ from graphs.delivery.open_initiatives import (
     added_file_needs,
     concrete_overlap_needs,
     cross_need_line,
-    deterministic_needs,
     foreign_need_ids,
     open_rows,
     render_open_initiatives,
@@ -780,9 +779,9 @@ def _drop_foreign_needs(tasks: list[dict[str, Any]], keep: Collection[str] = fro
 def _with_concrete_needs(tasks: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """New task dicts; foreign ids are replaced by the added-file needs and then the concrete-overlap needs.
 
-    Each is explained by one body line. A task that adds a file this task edits always stays a need, in any state;
-    an in_progress or approved task sharing a path fills what is left of `CROSS_NEED_CAP`. The own initiative's
-    `needs` are untouched, and a foreign id is written as the other task's own id.
+    Each is explained by one body line. A task that adds a file this task edits is a need in any state, ordered by id;
+    an in_progress or approved task sharing a path follows. The list is cut to `CROSS_NEED_CAP`, added-file needs
+    first. The own initiative's `needs` are untouched, and a foreign id is written as the other task's own id.
     """
     foreign = foreign_need_ids(rows)
     candidates = [t for row in rows for t in row["tasks"]]
@@ -792,7 +791,7 @@ def _with_concrete_needs(tasks: Sequence[Mapping[str, Any]], rows: Sequence[Mapp
         added = added_file_needs(surfaces, candidates)
         taken = {n["id"] for n in added}
         shared = [n for n in concrete_overlap_needs(surfaces, candidates) if n["id"] not in taken]
-        kept = [*added, *shared[: max(0, CROSS_NEED_CAP - len(added))]]
+        kept = [*added, *shared][:CROSS_NEED_CAP]
         own = [str(n) for n in task.get("needs") or [] if str(n) not in foreign]
         lines = "\n".join(cross_need_line(n) for n in kept)
         body = str(task.get("body") or "")
@@ -1537,7 +1536,6 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     tasks = [heal_bare_filenames(heal_layout(t), tree_paths) for t in tasks]
     tasks = [heal_new_markers(t, tree_paths) for t in tasks] if tree_paths else tasks
     # A file another open initiative adds is not in the checkout yet: the edge comes from the rows, not from the model.
-    tasks = deterministic_needs(tasks, open_other) if open_other else tasks
     tasks = _with_concrete_needs(tasks, open_other) if open_other else tasks
     layout = check_layout(tasks)
     layout_notes: dict[str, list[str]] = {}

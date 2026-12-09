@@ -14,7 +14,6 @@ __all__ = [
     "added_file_needs",
     "concrete_overlap_needs",
     "cross_need_line",
-    "deterministic_needs",
     "foreign_need_ids",
     "open_rows",
     "render_open_initiatives",
@@ -107,28 +106,3 @@ def cross_need_line(need: Mapping[str, str]) -> str:
 def _surface_line(surface: Any) -> str:
     text = str(surface)
     return f"{_path(text)} (added)" if text.endswith(_NEW) else text
-
-
-def deterministic_needs(tasks: Sequence[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """New task dicts; a task naming a file another open initiative adds gains that initiative's task as a need.
-
-    Never an edge on a task of this plan, never a duplicate.
-    The rows are already filtered by `open_rows`, and the caller has dropped the own initiative's row by exact id.
-    """
-    plan_ids = {str(t["id"]) for t in tasks}
-    adders = [
-        (_path(s), str(ft["id"]))
-        for row in rows
-        for ft in row["tasks"]
-        if str(ft["id"]) not in plan_ids
-        for s in ft.get("surfaces") or []
-        if str(s).endswith(_NEW)
-    ]
-
-    def added(task: Mapping[str, Any]) -> list[str]:
-        have = list(task.get("needs") or [])
-        paths = {_path(s) for s in task.get("surfaces") or []}
-        found = [fid for path, fid in adders if path in paths]
-        return [n for i, n in enumerate(found) if n not in have and n not in found[:i]]
-
-    return [dict(t, needs=[*(t.get("needs") or []), *added(t)]) for t in tasks]
