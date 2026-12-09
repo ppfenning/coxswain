@@ -8,6 +8,10 @@ Each intake goes the way the chair takes it, through the installed `cox`, offlin
 `kind`; then `cox route launch epic` with no `--base`. Its dry run names the base the epic cuts from. A real run cuts the initiative branch and starts
 its landing record, whose parent is the branch the initiative's pull request targets. The record is read once the run has
 exited; the run's tasks are not the point here.
+
+The chair's own launch is a real tick of the installed `cox chair run`, whose `launch_epic` passes `--base main` for the
+hotfix. `develop` is a commit ahead of `main` there, so the record's cut point, `main`'s tip, is the base the epic's
+harness was handed.
 """
 
 from __future__ import annotations
@@ -88,15 +92,24 @@ def _wait_exit(pid: int) -> bool:
     return False
 
 
+def _epic_scripted(launchable) -> None:
+    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
+
+
 def _landing_record(launchable, name: str) -> dict:
     """Run the epic for real, wait for it to exit, and return its landing record, read through the lander's store."""
-    sandbox = launchable.sandbox
-    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
-    done = _launch(sandbox, name)
+    _epic_scripted(launchable)
+    done = _launch(launchable.sandbox, name)
     assert done.returncode == 0, done.stdout + done.stderr
+    return _record_of_run(launchable, name, done.stdout)
+
+
+def _record_of_run(launchable, name: str, launched: str) -> dict:
+    """The landing record of the run a launch's output names (`run <id>`), read once that run has exited."""
+    sandbox = launchable.sandbox
     # The decompose took the initiative's first run id; the launch names its own.
-    run_id = next((line.removeprefix("run ") for line in done.stdout.splitlines() if line.startswith("run ")), None)
-    assert run_id, done.stdout
+    run_id = next((line.removeprefix("run ") for line in launched.splitlines() if line.startswith("run ")), None)
+    assert run_id, launched
     runs = sandbox.workspace / "runs"
     pid = int((runs / f"{run_id}.pid").read_text(encoding="utf-8"))
     assert _wait_exit(pid), f"the harness (pid {pid}) was still running after {EXIT_WAIT_S}s"
@@ -123,3 +136,28 @@ def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_
     assert (hot["branch"], hot["parent"]) == ("fix/hot", "main"), hot
     plain = _landing_record(launchable, "plain")
     assert (plain["branch"], plain["parent"]) == ("feat/plain", "develop"), plain
+
+
+def _chair_launch_output(sandbox, name: str) -> str:
+    """The output of the `launch_epic` a real tick of the installed chair ran for `name`, as its action row records it."""
+    done = sandbox.cox("chair", "run", "--once", timeout=300)
+    assert done.returncode == 0 and f"launched: launch_epic:{name}" in done.stdout, done.stdout + done.stderr
+    rows = [json.loads(line) for line in (sandbox.workspace / "runs" / "chair.actions.jsonl").read_text(encoding="utf-8").splitlines()]
+    row = next((r for r in rows if r.get("kind") == "launch_epic" and r.get("initiative") == name), None)
+    assert row is not None and row["status"] == "done", rows
+    return row["reason"]
+
+
+def test_the_chairs_own_launch_cuts_a_hotfix_from_mains_tip_onto_a_fix_branch(launchable, repo):
+    sandbox = launchable.sandbox
+    _develop_is_the_default(sandbox, repo)
+    sandbox.git(repo.path, "commit", "--quiet", "--allow-empty", "-m", "develop moves past main")
+    sandbox.git(repo.path, "push", "--quiet", "origin", "develop")
+    main_tip = sandbox.git(repo.path, "rev-parse", "origin/main")
+    assert main_tip != sandbox.git(repo.path, "rev-parse", "origin/develop")
+    _routed_by_kind(launchable)
+    _decomposed(launchable, "hot", kind="hotfix", repo="~/src/app")  # the chair launches on the initiative's own `repo:`
+
+    _epic_scripted(launchable)
+    hot = _record_of_run(launchable, "hot", _chair_launch_output(sandbox, "hot"))
+    assert (hot["branch"], hot["parent"], hot["base_sha"]) == ("fix/hot", "main", main_tip), hot

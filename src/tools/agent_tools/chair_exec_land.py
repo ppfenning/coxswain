@@ -239,7 +239,7 @@ LOCAL_EPIC_LAUNCHES = ("relaunch", "retry", "launch_epic")
 def launch_base(deps: Deps, action: Action) -> str:
     """The `--base` a local epic launch passes: its kind's `base_by_kind` entry, else "" so `route launch` resolves it as before.
     A remote launch resolves its own, and `route launch` refuses an explicit `--base` there."""
-    read = getattr(deps, "kind_base", None)
+    read = deps.kind_base
     if read is None or action.get("kind") not in LOCAL_EPIC_LAUNCHES or not action.get("initiative") or action.get("host"):
         return ""
     try:

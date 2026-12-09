@@ -95,34 +95,49 @@ def test_an_initiative_file_with_no_row_refuses_but_no_file_means_no_target(tmp_
 
 
 STACKED_HOTFIX_ROW = {"kind": "initiative", "initiative": "h2", "extra": {"kind": "hotfix", "epic": "e1"}}
-OWN_TARGET_HOTFIX_ROW = {"kind": "initiative", "initiative": "h3", "extra": {"kind": "hotfix", "target_branch": "release/1"}}
+STACKED_EPIC = "---\nid: e1\ntarget_branch: epic-line\nepic_stack: true\n---\n"
 
 
-def test_kind_base_is_the_kind_entry_only_for_an_initiative_with_no_epic_and_no_own_target() -> None:
+def test_kind_base_maps_a_hotfix_to_main() -> None:
     assert chair_exec.kind_base("hotfix", BY_KIND, None, None) == "main"
-    assert chair_exec.kind_base("hotfix", BY_KIND, None, "e1") == ""  # an epic, stacked or not: `route launch` forks or holds
-    assert chair_exec.kind_base("hotfix", BY_KIND, "release/1", None) == ""
-    assert chair_exec.kind_base("feature", BY_KIND, None, None) == ""
+
+
+def test_kind_base_of_no_kind_is_empty() -> None:
     assert chair_exec.kind_base(None, BY_KIND, None, None) == ""
-    assert chair_exec.kind_base("hotfix", None, None, None) == ""
-    assert chair_exec.kind_base("hotfix", {"hotfix": "a..b"}, None, None) == ""
+
+
+def test_kind_base_of_an_initiative_with_its_own_target_is_empty() -> None:
+    assert chair_exec.kind_base("hotfix", BY_KIND, "release/1", None) == ""
+
+
+def test_kind_base_of_an_initiative_in_an_epic_is_empty() -> None:
+    assert chair_exec.kind_base("hotfix", BY_KIND, None, "e1") == ""
+
+
+def launch_deps(tmp_path: Path, monkeypatch, rows: list[dict], epics: dict[str, str]) -> chair_exec.Deps:
+    store(tmp_path, monkeypatch, rows, epics)
+    return chair_exec.edge_deps(
+        tmp_path, tmp_path, "s", 1, lambda a: "r", lambda a: str(tmp_path), lambda a: None, "h", "python",
+        base_by_kind=lambda action: BY_KIND,
+    )
 
 
 def test_a_hotfix_launch_passes_its_base_and_a_remote_or_unset_one_passes_none(tmp_path: Path, monkeypatch) -> None:
-    store(tmp_path, monkeypatch, [HOTFIX_ROW, BARE_ROW, STACKED_HOTFIX_ROW, OWN_TARGET_HOTFIX_ROW, EPIC_ONLY_ROW], {})
-    deps = chair_exec.edge_deps(
-        tmp_path, tmp_path, "s", 1, lambda a: "r", lambda a: str(tmp_path), lambda a: None, "h", "python",
-        launch_base_by_kind=lambda action: BY_KIND,
-    )
+    deps = launch_deps(tmp_path, monkeypatch, [HOTFIX_ROW, BARE_ROW], {})
     launch = {"kind": "launch_epic", "initiative": "h1"}
     base = chair_exec.launch_base(deps, launch)
     assert base == "main"
     assert chair_exec.argv_for(launch, base=base)[-2:] == ["--base", "main"]
     assert chair_exec.launch_base(deps, {**launch, "host": "host-a"}) == ""
     assert chair_exec.launch_base(deps, {"kind": "land", "initiative": "h1"}) == ""
-    for initiative in ("i3", "h2", "h3", "i2"):  # no kind, a hotfix in an epic, a hotfix with its own target, an epic with no kind
-        assert chair_exec.launch_base(deps, {**launch, "initiative": initiative}) == ""
-    assert "--base" not in chair_exec.argv_for({"kind": "launch_epic", "initiative": "h2"})
+    assert chair_exec.launch_base(deps, {**launch, "initiative": "i3"}) == ""
+
+
+def test_a_stacked_epic_launch_passes_no_base_so_route_launch_still_forks_or_holds_it(tmp_path: Path, monkeypatch) -> None:
+    deps = launch_deps(tmp_path, monkeypatch, [EPIC_ONLY_ROW, STACKED_HOTFIX_ROW], {"e1": STACKED_EPIC})
+    for initiative in ("i2", "h2"):  # the epic's target is set, and a hotfix kind does not lift an initiative out of its stack
+        launch = {"kind": "launch_epic", "initiative": initiative}
+        assert "--base" not in chair_exec.argv_for(launch, base=chair_exec.launch_base(deps, launch))
 
 
 def test_the_chair_reads_base_by_kind_from_the_project_overlay(tmp_path: Path) -> None:

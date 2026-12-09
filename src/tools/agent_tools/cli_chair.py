@@ -688,7 +688,8 @@ def _base_by_kind_for(profile: dict, repo_for: Callable[[Mapping], str]) -> Call
     from core.cartridge import OVERLAY_ALLOWED_KEYS  # lazy: core sits beside agent_tools in one venv
 
     def read(action: Mapping) -> Mapping[str, object] | None:
-        cartridge, _ = _team_cartridge(profile, Path(repo_for(action)), OVERLAY_ALLOWED_KEYS)
+        repo = repo_for(action)  # "" is no repo, never the chair's own cwd
+        cartridge, _ = _team_cartridge(profile, Path(repo) if repo else None, OVERLAY_ALLOWED_KEYS)
         return (cartridge.get("landing_areas") or {}).get("base_by_kind")
 
     return read
@@ -1222,8 +1223,7 @@ def _chair_run_deps(
         ids_mode=profile.get("ids", "slug"),
         dry_run=dry_run,
         lane_capacity=lane_capacity,
-        base_by_kind=(_team_cartridge(profile)[0].get("landing_areas") or {}).get("base_by_kind"),
-        launch_base_by_kind=_base_by_kind_for(profile, repo_for),
+        base_by_kind=_base_by_kind_for(profile, repo_for),
     )
     exec_deps = dataclasses.replace(
         exec_deps,
