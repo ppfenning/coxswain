@@ -56,16 +56,13 @@ def _held(row: Mapping[str, object], now: str) -> str:
 def draining_claims(
     workers: Sequence[Mapping[str, object]], reading: worker_restart.Reading | None, local: str, machine: str,
 ) -> dict[str, list[str] | None]:
-    """Pure. For each worker whose host row is `draining`, the run names of the claims left on that host (`worker_restart.claim_runs`); None when unknown.
+    """Pure. For each worker whose own hosts row (the one its capacity is read from) is `draining`, the run names of the claims it has left (`worker_restart.claim_runs`); None when unknown.
 
-    A worker's host is its own name, except a worker registered by this machine (`machine` is its id): that is `local`,
-    whatever `--name` it was started with."""
+    A worker registered by this machine (`machine` is its id) has its lanes on `local`; any other worker on its own name."""
     states = {str(h.get("name")): h.get("state") for h in (reading.hosts if reading else [])}
-    hosts = {str(w.get("name")): local if machine and w.get("machine_id") == machine else str(w.get("name")) for w in workers}
-    return {
-        n: worker_restart.claim_runs(h, local, reading, [o for o, oh in hosts.items() if oh == h])
-        for n, h in hosts.items() if states.get(h) == "draining"
-    }
+    names = [str(w.get("name")) for w in workers]
+    mine = {str(w.get("name")) for w in workers if machine and w.get("machine_id") == machine}
+    return {n: worker_restart.claim_runs(n, local, reading, None if n in mine else n) for n in names if states.get(n) == "draining"}
 
 
 def status_lines(

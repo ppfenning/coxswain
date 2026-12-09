@@ -52,10 +52,11 @@ def _worker_restart(
     run: Callable[[list[str]], int] = _run_argv,
     platform: str = sys.platform,
 ) -> int:
-    """Without `--when-idle` nothing is written. Otherwise this machine's host (NAME may only be its own, else refused with
-    nothing written): drain, poll until it holds no lane and no unlaunched phase claim by the store's clock, restart
-    `--unit`, activate. An unreadable store never reads as idle. A timeout or a failed restart activates it again and
-    exits 1, or 2 when that fails too and the host stays draining; a timeout restarts nothing. Once drained, SIGTERM and
+    """Without `--when-idle` nothing is written. Otherwise this machine's worker (NAME may be `local` or a worker registered
+    by this machine, else refused with nothing written; its own hosts row must exist): drain that row, poll until the
+    worker holds no lane and no unlaunched phase claim by the store's clock, restart `--unit`, activate. An unreadable
+    store never reads as idle. A timeout or a failed restart activates it again and exits 1, or 2 when that fails too
+    and the host stays draining; a timeout restarts nothing. Once drained, SIGTERM and
     SIGHUP raise KeyboardInterrupt like Ctrl-C, so any of them during the wait or the restart activates it again before
     it propagates; the previous handlers are put back on the way out."""
     if not a.when_idle:
@@ -76,9 +77,13 @@ def _worker_restart(
     from harness import worker_identity
 
     local = socket.gethostname()
-    name = a.name or local
-    if name != local:
-        print(worker_restart.mismatch_line(name, local))
+    first = worker_ports.read_claims(runs_dir)
+    name = worker_restart.restart_target(a.name, local, first, worker_identity.machine_id(runs_dir.parent))
+    if name is None:
+        print(worker_restart.mismatch_line(str(a.name), local))
+        return 1
+    if first is not None and worker_restart.claim_runs(name, local, first) is None:
+        print(worker_restart.no_host_row_line(name))
         return 1
     code = _set_state(a, name, "draining")
     if code != 0:
@@ -90,8 +95,7 @@ def _worker_restart(
         started = clock()
         while True:
             reading = worker_ports.read_claims(runs_dir)
-            owners = worker_restart.machine_workers(reading, worker_identity.machine_id(runs_dir.parent))
-            runs = worker_restart.claim_runs(name, local, reading, owners)
+            runs = worker_restart.claim_runs(name, local, reading)
             remaining = None if runs is None else len(runs)
             print(worker_restart.wait_line(name, remaining))
             decision = worker_restart.wait_decision(remaining, clock() - started, a.timeout)

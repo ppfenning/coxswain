@@ -90,17 +90,15 @@ def test_status_shows_a_draining_worker_with_the_live_lanes_left_on_its_host():
     ]
 
 
-def test_status_shows_a_worker_started_with_a_name_as_draining_when_this_machine_s_host_drains():
-    workers = [
-        {"name": "custom", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "machine_id": "m-local"},
-        {"name": "host-a", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "machine_id": "m-other"},
-    ]
-    hosts = [{"name": "host-c", "state": "draining"}, {"name": "host-a", "state": "active"}]
-    lanes = [run_store.Lane("r1", None, "t", "t"), run_store.Lane("r2", "host-c", "t", "t"), run_store.Lane("r3", "host-a", "t", "t")]
+def test_status_shows_a_worker_started_with_a_name_as_draining_only_when_its_own_hosts_row_drains():
+    workers = [{"name": "custom", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "machine_id": "m-local"}]
     phases = [{"state": "claimed", "claimed_by": "custom", "lease_until": "2026-12-06T01:00:00Z", "run_id": ""}]
-    reading = worker_restart.Reading(hosts, lanes, phases, NOW)
-    assert worker_cli.draining_claims(workers, reading, "host-c", "m-local") == {"custom": ["r1", "r2", ""]}
-    assert worker_cli.draining_claims(workers, reading, "host-c", "m-unknown") == {}
+    own = worker_restart.Reading([{"name": "custom", "state": "draining"}, {"name": "host-c", "state": "active"}], [], phases, NOW)
+    other = worker_restart.Reading([{"name": "custom", "state": "active"}, {"name": "host-c", "state": "draining"}], [], phases, NOW)
+    assert worker_cli.draining_claims(workers, own, "host-c", "m-local") == {"custom": [""]}
+    assert worker_cli.draining_claims(workers, other, "host-c", "m-local") == {}
+    assert worker_cli.status_lines([], workers, NOW, {"custom": [""]})[-1].startswith(
+        "worker custom: draining, 1 claim(s) left: not launched yet,")
 
 
 def test_status_shows_a_lapsed_claim_s_lost_run_and_whether_the_chair_marked_it():
