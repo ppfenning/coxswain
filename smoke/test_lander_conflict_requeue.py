@@ -94,7 +94,7 @@ def test_a_failed_conflict_land_is_requeued_once_its_branch_moves_and_then_lands
     status = lander(sandbox, "status")
     assert f"{LAND}: failed, waiting 0m, 1 attempt(s): {CONFLICT}" in status, status
     assert status[status.index(f"{LAND}: failed, waiting 0m, 1 attempt(s): {CONFLICT}") + 1] == RETRY, status
-    assert "ship: conflicted on init/ship -> main" in status, status
+    assert status[:2] == ["ship: conflicted on init/ship -> main", "  phases: integrate open, p1 merged"], status
 
     pushed = push_to_branch(sandbox, repo, merge_main=True)
     assert pushed != tip
@@ -113,6 +113,9 @@ def test_a_failed_conflict_land_is_requeued_once_its_branch_moves_and_then_lands
     assert CONFLICT not in row["last_error"], row
     assert _record(sandbox, "ship")["state"] == "pr_open"
     assert _task_state(sandbox) == "dropped"
+    assert lander(sandbox, "status")[1] == "  phases: integrate merged, p1 merged"
+    assert lander(sandbox, "once") == [
+        f"{LAND}: waiting: the pull request is open and its merge waits for a person: local forge: no pull request"]
     assert _git(sandbox, repo, "rev-parse", "init/ship") == pushed, "the re-check wrote no merge commit"
     status = lander(sandbox, "status")
     assert "ship: pr_open on init/ship -> main  local forge: no pull request" in status, status
