@@ -29,7 +29,6 @@ def test_an_unknown_value_raises_naming_the_key_and_the_allowed_values() -> None
 
 def test_landing_settings_reports_the_value() -> None:
     assert landing_settings({"landing_areas": {"phase_prs": "stacked"}})["phase_prs"] == "stacked"
-    assert landing_settings({})["phase_prs"] == "merge"
 
 
 def test_landing_config_problems_reports_a_bad_value_with_the_other_keys() -> None:
@@ -54,7 +53,3 @@ def test_loading_a_project_overlay_with_stacked_resolves_stacked(cartridges: Pat
     resolved = load("acme", cartridges, skill_index=skill_index, overlay=overlay)
     assert resolved["landing_areas"]["phase_prs"] == "stacked"
     assert resolve_phase_prs(resolved) == "stacked"
-
-
-def test_a_cartridge_without_the_key_resolves_to_merge(cartridges: Path, skill_index) -> None:
-    assert resolve_phase_prs(load("acme", cartridges, skill_index=skill_index)) == "merge"

@@ -113,8 +113,11 @@ lands and when.
 
 `landing_areas.phase_prs` sets how the phases of an epic land: `merge` or
 `stacked`. The default is `merge`, where each phase merges into the initiative
-branch. With `stacked`, each phase opens as a draft pull request based on the
-pull request of the phase it needs.
+branch. The harness accepts and validates `stacked`, but nothing reads it yet,
+so phases still merge into the initiative branch whatever the value. The code
+that lands phases, `src/graphs/harness/epic_branches.py`, reads only
+`resolve_push_initiative` today. Making it open each phase as a draft pull
+request based on its parent phase's branch is a later phase's job.
 
 ## Target branch
 
@@ -133,9 +136,9 @@ An epic definition or an initiative can override it. See
 A repository can also carry `.agent/cartridge.yaml`. The harness reads it
 for runs against that repository and folds it in last. It may set only
 `description`, `context`, `policy.review_tier`, `policy.cost.level`,
-`landing_areas.checks`, `landing_areas.land_at` and `landing_areas.phase_prs`. Its checks list replaces
-the team's list for that repository; `.agent-checks` still adds to it. Any
-other key is refused.
+`landing_areas.checks`, `landing_areas.land_at` and
+`landing_areas.phase_prs`. Its checks list replaces the team's list for that
+repository; `.agent-checks` still adds to it. Any other key is refused.
 
 The project layer may only tighten review: it may lower a `review_tier`
 threshold, add to `tier2_surfaces` and remove from `tier0_patterns`, never
