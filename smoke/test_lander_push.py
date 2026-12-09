@@ -184,7 +184,7 @@ fi
 """
 
 
-def _on_github(sandbox, tmp_path: Path, repo: Path, origin: Path, *, tracker: bool):
+def _on_github(sandbox, tmp_path: Path, repo: Path, origin: Path, *, tracker: bool, scope: str = ""):
     """`sandbox` with a fake `gh` first on PATH, the profile on the github forge (and the tracker, when `tracker`), and
     the clone's origin url reading as a GitHub one while git still pushes to the bare origin. (sandbox, gh log, PR body file)."""
     fakes, log, body = tmp_path / "fakebin", tmp_path / "gh.log", tmp_path / "gh.body"
@@ -195,7 +195,7 @@ def _on_github(sandbox, tmp_path: Path, repo: Path, origin: Path, *, tracker: bo
     (fakes / "gh").write_text(script, encoding="utf-8")
     (fakes / "gh").chmod(0o755)
     profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
-    keys = "forge: github\n" + ("tracker: github-projects\ntracker_project: org-a/7\n" if tracker else "")
+    keys = "forge: github\n" + ("tracker: github-projects\ntracker_project: org-a/7\n" if tracker else "") + (f"tracker_scope: {scope}\n" if scope else "")
     profile.write_text(profile.read_text(encoding="utf-8") + keys, encoding="utf-8")
     _git(sandbox, repo, "config", "remote.origin.url", "https://github.com/acme/app.git")
     _git(sandbox, repo, "config", f"url.{origin}.insteadOf", "https://github.com/acme/app.git")
@@ -206,7 +206,7 @@ def test_the_opened_pull_request_names_the_issue_the_lander_synced_for_its_initi
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
     repo, origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _in_flight(sandbox, repo, "app", "ship")
-    with_gh, log, body = _on_github(sandbox, tmp_path, repo, origin, tracker=True)
+    with_gh, log, body = _on_github(sandbox, tmp_path, repo, origin, tracker=True, scope="initiatives")
 
     done = with_gh.cox("lander", "once")
 
@@ -233,3 +233,25 @@ def test_with_no_tracker_the_opened_pull_request_names_no_issue_and_gh_creates_n
     text = body.read_text(encoding="utf-8")
     assert "Closes #" not in text and "Part of #" not in text, text
     assert not [c for c in calls if c.startswith(("issue ", "project "))], calls
+
+
+def test_a_phase_land_plan_names_the_initiatives_synced_issue_in_the_phase_pull_request_body(sandbox, tmp_path):
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8") + "tracker: github-projects\ntracker_scope: initiatives\n", encoding="utf-8")
+    sandbox.write("work/ship/initiative.md", plan.work_item_text({"title": "Ship", "repo": "acme/app", "issue": "41"}, "An initiative."))
+    sandbox.write("work/ship/p1/t1.md", plan.work_item_text(
+        {"id": "t1", "title": "First task", "phase": "p1", "state": "approved", "repo": "acme/app"}, "Task body."))
+    sandbox.write("runs/land-1:p1.json", json.dumps({"run_id": "land-1:p1", "run": "land-1", "phase": "p1", "initiative": "ship",
+                                                      "last_phase": True, "phase_verdict": {"reasoning": "ok"}}))
+    sandbox.write("runs/land-1/tasks/p1/t1.json", json.dumps({
+        "task": "t1", "status": "approved", "review": {"verdict": "approve"}, "adversary": {"verdict": "approve"},
+        "change_facts": {"fix_loop_attempts": 0, "files_touched": ["a.py"]}}))
+    assert sandbox.cox("route", "import").returncode == 0
+
+    planned = sandbox.cox("runs", "land", "land-1", "--phase", "p1", "--repo", str(repo), "--gate", "full")
+
+    steps = json.loads(planned.stdout[planned.stdout.index("["):])
+    body = next(s for s in steps if s["kind"] == "pr_create")["body"]
+    assert re.search(r"^Closes #41$", body, re.M), planned.stdout + planned.stderr

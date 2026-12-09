@@ -71,6 +71,7 @@ from agent_tools.cli_land_steps import (
     _mark_remaining_done,
     _merge_updating,
     _open_pr_ref,
+    _phase_land_reference,
     _pr_number,
     _remove_land_worktree,
     _repo_is_dirty,
@@ -591,14 +592,15 @@ def _runs_land(a: argparse.Namespace) -> int:
         recorded = {r["task"] for p in phases for r in _land_phase_record(runs_dir, run_id, p)[1]} | {r["task"] for r in task_records}
         ticket_unrecorded = sorted(t for t in (ticket_items if land.is_initiative(land_at) else _phase_task_items(items)) if t not in recorded)
         from core.landing import phase_land_deferred  # lazy: core sits beside agent_tools in one venv
+        last_phase = not phase_land_deferred(land_at, phase, phases) if phases else bool(phase_record.get("last_phase"))
         plan_steps = land.land_plan(
-            {**phase_record, "initiative": initiative, "initiative_title": initiative_title,
-             "last_phase": not phase_land_deferred(land_at, phase, phases) if phases else bool(phase_record.get("last_phase"))},
+            {**phase_record, "initiative": initiative, "initiative_title": initiative_title, "last_phase": last_phase},
             {}, default_branch,
             repo_facts, items=items, task_records=task_records, phase_pr=phase_pr,
             task_facts=_phase_task_facts(repo, f"epic/{initiative}/{phase}", items, task_records),
             already_merged=already_merged, ticket_tasks=ticket_tasks, ticket_present=ticket_present,
             ticket_records=[r for r in earlier if r["task"] in ticket_present], ticket_unrecorded=ticket_unrecorded,
+            reference=_phase_land_reference(profile, str(runs_dir.parent), initiative, last_phase, repo),
         )
         if inferred:  # a re-run named by no phase, after the PR merged, leaves a task already done (by hand or by a first run) alone
             finished = {i["id"] for i in items if i["status"] == "done"}

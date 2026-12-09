@@ -302,9 +302,10 @@ def append_only_paths(paths: Sequence[str]) -> bool:
     return bool(paths) and all(p.startswith("tests/") for p in paths)
 
 
-def phase_pr_body(phase_record: dict[str, Any], task_records: list[dict[str, Any]]) -> str:
+def phase_pr_body(phase_record: dict[str, Any], task_records: list[dict[str, Any]], reference: str | None = None) -> str:
     """The phase PR body (§2): the phase's own verdict reasoning, then one
-    block per landed ticket, dropped tickets listed last with their reason."""
+    block per landed ticket, dropped tickets listed last with their reason,
+    then the `reference` issue line when there is one."""
     verdict = (phase_record.get("phase_verdict") or {}).get("reasoning", "")
     lines = [f"Phase: {phase_record.get('phase')}", verdict]
     dropped = [r for r in task_records if r.get("status") == "dropped"]
@@ -322,7 +323,7 @@ def phase_pr_body(phase_record: dict[str, Any], task_records: list[dict[str, Any
     if dropped:
         lines += ["", "Dropped:"]
         lines += [f"- {r.get('task')}: {r.get('reason', '')}" for r in dropped]
-    lines += ["", pr_footer(phase_record.get("run"))]
+    lines += ["", *([reference, ""] if reference else []), pr_footer(phase_record.get("run"))]
     return "\n".join(lines)
 
 
@@ -563,7 +564,7 @@ def _ticket_branch_plan(phase_record: dict[str, Any], items: list[dict[str, Any]
                         repo: str, run_hosts: Mapping[str, str] | None, fetched_missing: Collection[str],
                         task_facts: Sequence[Mapping[str, Any]] | None, already_merged: bool, ticket_tasks: Sequence[str],
                         ticket_present: Collection[str], ticket_records: Sequence[dict[str, Any]],
-                        ticket_unrecorded: Collection[str]) -> list[dict[str, Any]]:
+                        ticket_unrecorded: Collection[str], reference: str | None = None) -> list[dict[str, Any]]:
     """A ticket phase land into the one `pr/<initiative>` branch. A first phase whose branch has no tip plans
     `pr_branch_cut` (`if_missing`); a later phase finding no branch refuses. Then `merge_phase` (or a gather of each task, flagged `keep_branch` so the executor
     keeps the earlier phases), checks, push, `pr_create` (first phase, no open PR) or `pr_update`, then
@@ -625,7 +626,7 @@ def _ticket_branch_plan(phase_record: dict[str, Any], items: list[dict[str, Any]
     # The cut creates the branch only when it is missing: a branch with a tip, or an open PR, is reused as it is.
     cut = first and facts.get("local_tip") is None and facts.get("remote_tip") is None and open_pr is None
     title = phase_pr_title(initiative, phase, phase_record.get("initiative_title", ""))
-    body = phase_pr_body(phase_record, [*ticket_records, *task_records])
+    body = phase_pr_body(phase_record, [*ticket_records, *task_records], reference)
     pinned = {"pr": open_pr} if open_pr is not None else {}
     pr_steps = ([{"kind": "pr_create", "title": title, "body": body, "head": pr_branch, "base": default_branch, "draft": True}]
                 if open_pr is None and first else
@@ -661,7 +662,7 @@ def _phase_plan(phase_record: dict[str, Any], items: list[dict[str, Any]], task_
                 ticket_present: Collection[str] = (),
                 ticket_records: Sequence[dict[str, Any]] = (),
                 ticket_unrecorded: Collection[str] = (),
-                phases: Sequence[str] = ()) -> list[dict[str, Any]]:
+                phases: Sequence[str] = (), reference: str | None = None) -> list[dict[str, Any]]:
     """§1's phase step list, or a one-step `refuse` from `phase_landable`. The
     phase branch is squashed onto a fresh `default_branch` in its own PR
     branch, the way a task land builds its PR, since a coxswain repo requires
@@ -694,7 +695,8 @@ def _phase_plan(phase_record: dict[str, Any], items: list[dict[str, Any]], task_
         return _ticket_branch_plan(phase_record, items, task_records, records, repo_facts, default_branch, pr_facts, phases=phases,
                                    branches=branches, repo=repo, run_hosts=run_hosts, fetched_missing=fetched_missing,
                                    task_facts=task_facts, already_merged=already_merged, ticket_tasks=ticket_tasks,
-                                   ticket_present=ticket_present, ticket_records=ticket_records, ticket_unrecorded=ticket_unrecorded)
+                                   ticket_present=ticket_present, ticket_records=ticket_records, ticket_unrecorded=ticket_unrecorded,
+                                   reference=reference)
     ticket = granularity(phase_record) == "initiative" and bool(ticket_tasks)
     if ticket and not phase_record.get("last_phase"):
         return [{"kind": "note", "reason": f"phase {phase_record.get('phase')}: ticket granularity, the one pull request opens at the last phase"}]
@@ -801,7 +803,7 @@ def _phase_plan(phase_record: dict[str, Any], items: list[dict[str, Any]], task_
         *(ticket_checks_steps(repo_facts or {}, pr_branch) if ticket else []),
         {"kind": "push", "branch": pr_branch},
         {"kind": "pr_create", "title": phase_pr_title(initiative, phase, phase_record.get("initiative_title", "")),
-         "body": phase_pr_body(phase_record, [*ticket_records, *task_records] if ticket else task_records), "head": pr_branch, "base": default_branch},
+         "body": phase_pr_body(phase_record, [*ticket_records, *task_records] if ticket else task_records, reference), "head": pr_branch, "base": default_branch},
         {"kind": "wait_checks", "branch": pr_branch},
         *after_pr(merged),
     ]
@@ -876,8 +878,8 @@ def land_plan(record: dict[str, Any], branches: dict[str, list[str]], default_br
     `compared` maps a branch to its raw `ahead`/`behind` rev-list counts, quoted in a refusal. Phase mode only: `already_merged` plans
     just the clean and the mark_done steps. Under a `scope` other than `all` (task mode),
     the PR body carries `reference` alone, nothing syncs before the PR, and the closing sync runs only for a
-    task whose `issue` was set by hand. Phase mode carries no issue line under any scope (`phase_pr_body`
-    has none), so `Part of` and the last-task `Closes` apply to task-mode lands only. Phase mode
+    task whose `issue` was set by hand. Phase mode puts `reference` (the initiative's `Part of` line, or `Closes`
+    on the last phase) on the phase PR body through `phase_pr_body`. Phase mode
     (`items` given) lands the whole phase off its own branch instead of one
     task's commit; `phase_pr` there is `phase_resume`'s facts, `task_facts`
     is `task_gather_status`'s input, and `repo`,
@@ -892,7 +894,8 @@ def land_plan(record: dict[str, Any], branches: dict[str, list[str]], default_br
         return _phase_plan(record, items, task_records or [], repo_facts, default_branch, phase_pr, branches=branches,
                            repo=repo, run_hosts=run_hosts, fetched_missing=fetched_missing, task_facts=task_facts,
                            already_merged=already_merged, ticket_tasks=ticket_tasks, ticket_present=ticket_present,
-                           ticket_records=ticket_records, ticket_unrecorded=ticket_unrecorded, phases=phases)
+                           ticket_records=ticket_records, ticket_unrecorded=ticket_unrecorded, phases=phases,
+                           reference=reference)
     if _proposal(record, "draft_pr_create") is None:
         return [{"kind": "refuse", "reason": "no draft_pr_create proposal in record"}]
     refusal = approved_reason(record)
