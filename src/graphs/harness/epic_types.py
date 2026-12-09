@@ -204,6 +204,7 @@ class PhaseRecord(TypedDict, total=False):
     cleared_worktrees: list[str]
     reused_branch: bool
     reused_tasks: list[str]
+    budget_notes: list[str]
     recreated: str
     refreshed: str
     remote_push_failed: str
@@ -247,7 +248,7 @@ _PHASE_RECORD: dict[str, Kind] = {
     "phase": "str", "status": "str", "parent": "str?", "parents": "list", "assembled_from": "list", "branch": "str",
     "base": "str", "land_at": "str", "reason": "str?", "rebased": "bool", "task_records": "list",
     "quarantined": "list", "batch": "list", "cleared_worktrees": "list", "reused_branch": "bool",
-    "reused_tasks": "list", "recreated": "str", "refreshed": "str", "remote_push_failed": "str",
+    "reused_tasks": "list", "budget_notes": "list", "recreated": "str", "refreshed": "str", "remote_push_failed": "str",
     "phase_branch_diverged": "list", "missing_branch": "str", "phase_failed_to_start": "str",
     "awaiting_tasks": "list", "base_rebuilt": "list", "stopped": "str", "interrupted": "list", "serialised": "json",
     "initiative_merge": "object", "phase_verdict": "object", "chunk_verdicts": "list", "level_checks": "list",

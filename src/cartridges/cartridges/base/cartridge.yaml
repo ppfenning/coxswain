@@ -234,6 +234,9 @@ policy:
     effort_ceiling: high                   # highest effort a route may ask for; high is the top of effort_ladder
     node_budget_cap_usd: null              # per-node spend cap; null means no cap, as today
     run_budget_cap_usd: null               # per-run spend cap; null means no cap, as today
+  # build_budget_usd_max: a ticket's own `budget_usd` above this is an unusually large guide. The phase record gets a
+  # note and the task builds as usual; nothing is refused and no call is stopped at it.
+  build_budget_usd_max: 30.0
   budgets:
     triage_run_tokens: 200000
     build_run_tokens: 500000

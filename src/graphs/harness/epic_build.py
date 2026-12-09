@@ -498,8 +498,10 @@ def lifecycle_invocation(
 ) -> Invocation:
     # Every build task resolves a budget and where it came from, never
     # nothing. A ticket's own `budget_usd` wins outright and is the build's
-    # guide: nothing refuses it for being large. An estimate is clamped to
-    # [1.00, 4.00].
+    # guide: nothing refuses it for being large. `policy.build_budget_usd_max`
+    # only adds a note to the phase record (run_phase_tasks), before and apart
+    # from this function. An estimate is clamped to [1.00, 4.00], which is
+    # likewise only a guide.
     build_budget_usd: object
     if task.get("budget_usd") is not None:
         build_budget_usd, build_budget_source = task["budget_usd"], "ticket"

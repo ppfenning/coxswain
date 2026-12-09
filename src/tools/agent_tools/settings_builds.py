@@ -17,9 +17,11 @@ Keys carried, in row order, all cartridge scope, each with where the repo names 
 
 Left out on purpose: `policy.pacing.*` keys such as `hard_stop_fraction` belong
 to the spend and pacing section (`settings_model.py:90-92`), and the spend
-ceilings are profile keys. No other cartridge budget, ceiling, land or check
-path appears in the repo: `landing_areas.` has no sibling key and `repo_facts`
-in `land.py:102-112` reads only `checks`, `venv_python` and `uv_lock`.
+ceilings are profile keys. `policy.build_budget_usd_max` is not a ceiling
+either: a ticket budget above it only earns a note in the phase record. No
+other cartridge budget, ceiling, land or check path appears in the repo:
+`landing_areas.` has no sibling key and `repo_facts` in `land.py:102-112`
+reads only `checks`, `venv_python` and `uv_lock`.
 """
 
 from __future__ import annotations

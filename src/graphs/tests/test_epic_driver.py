@@ -1796,13 +1796,40 @@ def test_a_failing_repo_declared_check_quarantines_naming_it(repo, cart, tmp_pat
     assert "configured check failed" in reason and "false" in reason
 
 
-def test_a_build_budget_over_the_old_cap_is_a_guide_and_is_not_quarantined(repo, cart, tmp_path) -> None:
+def test_a_build_budget_over_the_cap_is_built_like_any_other_and_noted_in_the_phase_record(
+    repo, cart, tmp_path, capsys
+) -> None:
     work = initiative(two_phases=False)
     next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
-    result, runner = drive(repo, cart, tmp_path, work=work)
+    capped = {**cart, "policy": {**cart["policy"], "build_budget_usd_max": 2.0}}
+    result, runner = drive(repo, capped, tmp_path, work=work)
     build_calls = [c for c in runner.calls if c["role"] == "build" and "t1-probe" in c["prompt"]]
     assert build_calls and build_calls[0]["budget_usd"] == 5.0
     assert not any(q["id"] == "t1-probe" for q in result["quarantined"])
+    assert not any(q["id"] == "t1-probe" for p in result["phases"] for q in p.get("quarantined", []))
+    landed = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert landed["status"] == "built"
+    notes = result["phases"][0]["budget_notes"]
+    assert len(notes) == 1 and "t1-probe" in notes[0] and "$5.0" in notes[0] and "$2.0" in notes[0]
+    assert capsys.readouterr().out.count("  budget: t1-probe") == 1
+
+
+def test_a_build_budget_under_the_cap_leaves_no_note(repo, cart, tmp_path) -> None:
+    work = initiative(two_phases=False)
+    next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
+    capped = {**cart, "policy": {**cart["policy"], "build_budget_usd_max": 30.0}}
+    result, _ = drive(repo, capped, tmp_path, work=work)
+    assert "budget_notes" not in result["phases"][0]
+
+
+def test_over_build_cap_names_each_task_above_the_cap_and_refuses_a_cap_that_is_not_a_number() -> None:
+    from harness.epic_phase import over_build_cap
+
+    tasks = [{"id": "a", "budget_usd": 5.0}, {"id": "b", "budget_usd": 2.0}, {"id": "c"}, {"id": "d", "budget_usd": True}]
+    assert over_build_cap(tasks, 2.0) == {"a": 5.0}
+    for bad in ("2.0", None, True):
+        with pytest.raises(TypeError):
+            over_build_cap(tasks, bad)
 
 
 def test_the_refusal_reason_names_every_malformed_entry() -> None:
