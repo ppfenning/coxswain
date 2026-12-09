@@ -183,39 +183,64 @@ def test_gather_version_facts_reads_each_components_cargo_toml_off_disk_empty_wh
         "cox": {},
     }
     assert facts["pinned_cargos"] == {}
-    assert facts["versions_skipped"] == {"dash": "dash: tag v0.2.0 is not in the host checkout"}
+    assert facts["versions_skipped"] == {}
 
 
-def test_gather_version_facts_reads_the_cargo_toml_at_the_tag_from_git_not_the_working_tree(tmp_path):
+def _dash_repo(tmp_path, committed: dict[str, str], tag: str = "v0.2.0"):
+    """A git repo `dash` with `committed` files tagged `tag`, then a Cargo.toml at 0.3.0 left in the working tree."""
     dash = tmp_path / "dash"
     dash.mkdir()
     git = ["git", "-C", str(dash), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-    (dash / "Cargo.toml").write_text('[package]\nversion = "0.2.0"\n')
-    for argv in (["init", "-q"], ["add", "Cargo.toml"], ["commit", "-q", "-m", "pin"], ["tag", "v0.2.0"]):
+    for name, text in committed.items():
+        (dash / name).write_text(text)
+    for argv in (["init", "-q"], ["add", "."], ["commit", "-q", "-m", "pin"], ["tag", tag]):
         subprocess.run([*git, *argv], check=True, capture_output=True)
     (dash / "Cargo.toml").write_text('[package]\nversion = "0.3.0"\n')
-    (tmp_path / "coxswain").mkdir()
-    manifest = {"coxswain": {"version": "0.2.0"}, "components": {"dash": {"tag": "v0.2.0"}}}
-    facts = release_check.gather_version_facts(manifest, "manifest.toml", {"dash": str(dash)}, str(tmp_path / "coxswain"))
+    return dash
+
+
+def _gather_at_pin(tmp_path, dash, tag: str = "v0.2.0") -> dict:
+    (tmp_path / "coxswain").mkdir(exist_ok=True)
+    manifest = {"coxswain": {"version": "0.2.0"}, "components": {"dash": {"tag": tag}}}
+    return release_check.gather_version_facts(
+        manifest, "manifest.toml", {"dash": str(dash)}, str(tmp_path / "coxswain"), read_at_pin=True)
+
+
+def test_gather_version_facts_at_the_pin_reads_the_cargo_toml_at_the_tag_not_the_working_tree(tmp_path):
+    dash = _dash_repo(tmp_path, {"Cargo.toml": '[package]\nversion = "0.2.0"\n'})
+    facts = _gather_at_pin(tmp_path, dash)
     assert facts["pinned_cargos"] == {"dash": {"package": {"version": "0.2.0"}}}
     assert facts["component_cargos"] == {"dash": {"package": {"version": "0.3.0"}}}
     assert facts["versions_skipped"] == {}
     assert release_check.check_versions({**facts, "umbrella_pyproject": {"project": {"version": "0.2.0"}}}) == []
 
 
-def test_gather_version_facts_keeps_a_cargo_toml_at_the_tag_that_parses_empty(tmp_path):
+def test_gather_version_facts_at_the_pin_names_why_the_cargo_toml_could_not_be_read(tmp_path):
+    cargo = {"Cargo.toml": '[package]\nversion = "0.2.0"\n'}
+    missing_tag = _gather_at_pin(tmp_path / "a", _dash_repo(_mkdir(tmp_path / "a"), cargo), "v0.9.0")
+    no_cargo = _gather_at_pin(tmp_path / "b", _dash_repo(_mkdir(tmp_path / "b"), {"README": "x"}))
+    assert missing_tag["versions_skipped"] == {"dash": "dash: tag v0.9.0 is not in the host checkout"}
+    assert no_cargo["versions_skipped"] == {"dash": "dash: Cargo.toml is not in tag v0.2.0"}
+    assert missing_tag["pinned_cargos"] == no_cargo["pinned_cargos"] == {}
+
+
+def _mkdir(path):
+    path.mkdir()
+    return path
+
+
+def test_gather_version_facts_at_the_pin_says_when_the_checkout_is_not_a_git_repository(tmp_path):
     dash = tmp_path / "dash"
     dash.mkdir()
-    git = ["git", "-C", str(dash), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-    (dash / "Cargo.toml").write_text("")
-    for argv in (["init", "-q"], ["add", "Cargo.toml"], ["commit", "-q", "-m", "pin"], ["tag", "v0.2.0"]):
-        subprocess.run([*git, *argv], check=True, capture_output=True)
     (dash / "Cargo.toml").write_text('[package]\nversion = "0.3.0"\n')
-    (tmp_path / "coxswain").mkdir()
-    manifest = {"coxswain": {"version": "0.2.0"}, "components": {"dash": {"tag": "v0.2.0"}}}
-    facts = release_check.gather_version_facts(manifest, "manifest.toml", {"dash": str(dash)}, str(tmp_path / "coxswain"))
-    assert facts["pinned_cargos"] == {"dash": {}}
-    assert facts["versions_skipped"] == {}
+    assert _gather_at_pin(tmp_path, dash)["versions_skipped"] == {"dash": "dash: host checkout is not a git repository"}
+
+
+def test_gather_version_facts_at_the_pin_says_when_git_is_not_installed(tmp_path, monkeypatch):
+    dash = _dash_repo(tmp_path, {"Cargo.toml": '[package]\nversion = "0.2.0"\n'})
+    empty_bin = _mkdir(tmp_path / "bin")
+    monkeypatch.setenv("PATH", str(empty_bin))
+    assert _gather_at_pin(tmp_path, dash)["versions_skipped"] == {"dash": "dash: git is not installed"}
 
 
 def test_to_report_carries_the_skip_reasons_under_a_skipped_key():
