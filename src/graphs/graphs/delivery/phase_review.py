@@ -94,8 +94,33 @@ INITIATIVE_QUESTIONS = (
     .replace("revise: one revision of the branch", "revise: one revision phase of the branch")
     .replace("the findings are the revision task", "the findings are the revision phase's task")
     .replace("reason the phase is quarantined", "reason the initiative is held")
+    .replace("when it has no row, the lane has nothing to read, and the finding asks for a lane rerun of that file and names it.",
+             "the ticket lists a row for every smoke file the initiative adds or changes, so a file listed there has its "
+             "row: judge it, and never ask for a row the ticket shows. Ask for a lane rerun only of a named file the "
+             "ticket does not list, and name it.")
     .replace("the phase", "the initiative")
 )
+
+
+def _row_text(row: Mapping[str, Any]) -> str:
+    ids = [str(i) for i in row.get("failing_ids") or []]
+    return f"{row.get('status') or 'skipped'} ({row.get('source') or 'not-run'})" + (f", failing: {', '.join(ids)}" if ids else "")
+
+
+def _lane_smoke_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The initiative's smoke rows as harness_verify evidence rows: one per file, how it came out at the tip."""
+    return [{"source": "harness_verify", "command": f"{r.get('path')} at the tip", "output": _row_text(r)}
+            for r in rows if isinstance(r, Mapping)]
+
+
+def _smoke_rows_paragraph(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """One ticket paragraph naming each smoke file that has a row, or nothing when no file has one."""
+    listed = [r for r in rows if isinstance(r, Mapping)]
+    if not listed:
+        return []
+    return ["Smoke rows the lane holds at this tip, one per smoke file the initiative adds or changes (a file listed here "
+            "has a row; a review that asks only for its row is wrong):\n"
+            + "\n".join(f"- {r.get('path')}: {_row_text(r)}" for r in listed)]
 
 
 def _ticket(args: Mapping[str, Any]) -> str:
@@ -113,6 +138,7 @@ def _ticket(args: Mapping[str, Any]) -> str:
         *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}{ordered}"] if asked else []),
         *(["Fat its phases were approved with at their round cap, left standing (judge the goal, not these):\n"
            + "\n".join(f"- {line}" for line in fat)] if (fat := args.get("fat_left")) else []),
+        *(_smoke_rows_paragraph(args.get("smoke_rows") or []) if whole else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,
     ])
 
@@ -149,7 +175,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     _, _, _, patch = require(args, "run_id", "date", "phase", "patch")
     bound = cartridge.get("skills") or {}
     role = PHASE_ROLE if PHASE_ROLE in bound else "review_charter"
-    rows = _smoke_rows(args.get("smoke") or {})
+    rows = [*_smoke_rows(args.get("smoke") or {}), *_lane_smoke_rows(args.get("smoke_rows") or [])]
     build = {
         "patch": patch, "summary": "the phase branch against its base: every task's roll-up and every revision",
         "files_touched": [path for path, _ in _file_chunks(patch)], "commands_run": rows, "reused": True,
