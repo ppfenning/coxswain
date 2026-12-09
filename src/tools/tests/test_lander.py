@@ -442,7 +442,7 @@ def test_a_push_refused_on_one_tick_is_pushed_and_filed_on_the_next(tmp_path: Pa
     assert "<<<<<<<" in (clone / "shared.txt").read_text()
 
 
-def test_a_send_back_after_a_builder_pushed_its_resolution_to_the_integrate_branch_is_a_quiet_no_op(tmp_path: Path) -> None:
+def test_a_send_back_after_a_builder_pushed_its_resolution_leaves_origin_alone_and_files_the_task_for_the_known_paths(tmp_path: Path) -> None:
     world = World(tmp_path)
     origin = world.add_origin(tmp_path)
     _conflicting_land(world)
@@ -453,9 +453,13 @@ def test_a_send_back_after_a_builder_pushed_its_resolution_to_the_integrate_bran
     run(builder, "push", "-q", "origin", "epic/i/integrate")
     pushed = run(origin, "rev-parse", "refs/heads/epic/i/integrate")
     world.notes.clear()
+    filed = len(world.rectified)
     out = lander._send_back_initiative(world.ports, world.record("i"), "conflict", "conflicted in shared.txt", ["shared.txt"])
     assert world.notes == [] and not any("origin refused" in line for line in out), (world.notes, out)
     assert run(origin, "rev-parse", "refs/heads/epic/i/integrate") == pushed, "the builder's resolution on origin is untouched"
+    # The send-back goes on to file the task for the known paths; the real `file_rectify` reuses the open one (this fake files anew).
+    assert len(out) == 1 and "sent back to build: integrate task" in out[0], out
+    assert len(world.rectified) == filed + 1 and world.conflict_paths[-1] == ["shared.txt"], world.conflict_paths
 
 
 def test_an_integrate_branch_that_already_holds_the_parent_still_files_the_task_for_the_known_conflicted_paths(world: World) -> None:

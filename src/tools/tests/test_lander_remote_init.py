@@ -396,6 +396,23 @@ def test_each_phase_the_lander_merges_is_on_origin_before_it_is_recorded_merged(
     assert lg.is_ancestor(hosts.lane, merge_sha(hosts, "p1"), "refs/heads/init/i")
 
 
+def test_a_push_of_a_copy_origin_is_ahead_of_is_attempted_and_its_refusal_reported_not_called_published(hosts: Hosts) -> None:
+    """The merge, PR and adopt paths publish through `publish_initiative`: a stale copy is not told "pushed"."""
+    hosts.lane_starts([task("a", "p1")])
+    hosts.lane_builds("p1")
+    assert lander_merges(hosts, "p1").status == "done"
+    published = origin_tip(hosts)
+    stale = run(hosts.home, "rev-parse", f"{published}^1")
+    run(hosts.home, "update-ref", "refs/heads/init/i", stale)
+    hosts.forge.calls.clear()
+
+    why = lander_base.publish_initiative(hosts.ports, hosts.home, "init/i")
+
+    assert ("push", "init/i") in hosts.forge.calls, "the forge is asked to push, as for any other copy"
+    assert why is not None and why.startswith("push of init/i to origin failed"), why
+    assert origin_tip(hosts) == published, "origin's newer tip is untouched"
+
+
 def test_a_merge_origin_refuses_is_unwound_and_not_recorded_until_a_later_pass_pushes_it(hosts: Hosts) -> None:
     hosts.lane_starts([task("a", "p1")])
     hosts.lane_builds("p1")
@@ -524,14 +541,6 @@ def test_a_push_is_done_once_origin_holds_the_local_tip() -> None:
     assert not lander_base.origin_holds("abc", None), "origin has no such branch yet"
     assert not lander_base.origin_holds("abc", "old"), "a forge that kept the branch local"
     assert lander_base.origin_holds(None, None), "nothing here to push"
-
-
-def test_origin_is_ahead_only_when_it_holds_the_local_tip_and_more() -> None:
-    assert lander_base.origin_ahead("old", "new", True), "a builder pushed onto the branch"
-    assert not lander_base.origin_ahead("same", "same", True), "equal: the plain push is done"
-    assert not lander_base.origin_ahead("new", "old", False), "local is ahead: push it"
-    assert not lander_base.origin_ahead("a", "b", False), "diverged: the push reports the refusal"
-    assert not lander_base.origin_ahead("a", None, False), "origin has no such branch yet"
 
 
 def test_the_merge_push_goes_through_the_forge_and_a_forge_that_keeps_the_branch_local_is_followed_by_git(hosts: Hosts) -> None:
