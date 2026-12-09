@@ -164,6 +164,7 @@ class BuildRecord(TypedDict, total=False):
     test_database: str
     lint_fix_checks: list[str]
     lint_fixed: bool
+    render: list[dict[str, object]]
     smoke_timings_added: bool
     smoke_timings_note: str
     checks: list[dict[str, object]]

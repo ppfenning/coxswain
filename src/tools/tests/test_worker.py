@@ -152,6 +152,25 @@ def test_a_launch_that_exits_on_a_network_error_is_a_refunded_retry_that_sets_no
     assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
 
 
+REF_LOCK_EXIT = "routing: git fetch origin in the checkout exited 1: error: cannot lock ref refs/remotes/origin/main\n"
+
+
+def test_a_launch_that_exits_on_a_ref_lock_is_a_refunded_retry_that_sets_no_repository_aside():
+    found, refusal = worker.launch_verdict(2, REF_LOCK_EXIT, 2)
+    gate, _ = worker.launch_verdict(2, "routing: usage stop: weekly ceiling", 2)
+    assert refusal is None
+    assert found.kind == "retry" and found.refund is True, found
+    assert found.reason == f"the launch hit a ref-lock fault: {REF_LOCK_EXIT.strip()} [machine refusals refunded: 1]", found
+    assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
+
+
+def test_a_fetch_that_failed_on_the_network_keeps_the_network_reason_and_any_other_exit_still_counts():
+    down, _ = worker.launch_verdict(2, NETWORK_EXIT, 2)
+    other, _ = worker.launch_verdict(2, "routing: git fetch origin in the checkout exited 1: fatal: bad object", 2)
+    assert down.reason.startswith("the launch hit a network error:"), down
+    assert (other.kind, other.refund) == ("retry", False), other
+
+
 QUIET = "the phase smoke failed: check 'smoke' failed: exit 1"  # no marker on its last line; its tails reported the outage
 
 
@@ -453,6 +472,15 @@ def test_a_lanes_smoke_is_the_last_smoke_row_its_own_run_wrote_with_its_reason()
     assert worker.lane_facts([], [], "p1", None, [failed, passed], "r2").smoke is None  # another run's are not its own
     assert worker.lane_facts([], [], "p1", None, [{"run_id": "r1", "ok": 0, "result_json": None}], "r1").smoke == (
         phase_pick.SmokeSeen(False, "the phase smoke was not recorded", 0))
+
+
+def test_a_smoke_row_that_says_it_is_reviewable_gives_a_smoke_that_is_and_a_row_without_the_key_does_not():
+    row = _smoke("r1", 0, reason="the phase smoke failed: wiring")
+    assert worker.lane_facts([], [], "p1", None, [row], "r1").smoke == phase_pick.SmokeSeen(
+        False, "the phase smoke failed: wiring", 0)
+    reviewable = {**row, "result_json": {**row["result_json"], "reviewable": True}}
+    assert worker.lane_facts([], [], "p1", None, [reviewable], "r1").smoke == phase_pick.SmokeSeen(
+        False, "the phase smoke failed: wiring", 0, reviewable=True)
 
 
 def test_a_harness_fault_counts_every_harness_fault_of_the_phase_at_that_tip():

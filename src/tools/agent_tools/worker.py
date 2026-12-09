@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from agent_tools import forge_probe, lane_prereqs, machine_refusal
-from harness import initiative_review, network_fault, phase_pick
+from harness import initiative_review, network_fault, phase_pick, ref_lock_fault
 
 if TYPE_CHECKING:
     from harness.store_phases import Claim
@@ -140,7 +140,8 @@ def launch_verdict(returncode: int, output: str, attempts: int,
     gives the claim back at once with its attempt refunded, `machine_refusal.REFUNDS` times an episode (counted on the
     claim's `prior` reason; past them it counts), and the worker sets the repository aside; a gate's
     (`refused`) gives it back refunded after the backoff; output that reports a network error does too, within the
-    episode's cap (`network_verdict`), and counts its attempt past it (no repository is set aside either way);
+    episode's cap (`network_verdict`), and counts its attempt past it (no repository is set aside either way); a
+    routing fetch that failed on `cannot lock ref` (`ref_lock_fault`) is the harness's fault and goes back the same way;
     anything else is a failed launch, a counted attempt."""
     last = forge_probe.one_line(output, "")
     found = machine_refusal.of(returncode, output)
@@ -148,6 +149,8 @@ def launch_verdict(returncode: int, output: str, attempts: int,
         return machine_refusal.verdict(found, attempts, prior), found
     if network_fault.is_network_error(output):
         return network_verdict(f"the launch hit a network error: {last}", attempts, prior), None
+    if ref_lock_fault.is_ref_lock_fault(output):
+        return network_verdict(f"the launch hit a ref-lock fault: {last}", attempts, prior), None
     if refused(returncode, output):
         return phase_pick.refusal(f"the launch was refused: {last}", attempts), None
     return phase_pick.verdict([], attempts, launch_error=f"the launch exited {returncode}: {last}"), None
@@ -287,9 +290,10 @@ def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]])
     network = isinstance(result, Mapping) and result.get("network_fault") is True
     host = _host_of(row)
     timeouts = sum(1 for r in smokes if _timed_out(r) and _host_of(r) == host) if host and _timed_out(row) else 0
+    reviewable = isinstance(result, Mapping) and result.get("reviewable") is True
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
                                 reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts,
-                                network)
+                                network, reviewable=reviewable)
 
 
 @dataclass(frozen=True)
