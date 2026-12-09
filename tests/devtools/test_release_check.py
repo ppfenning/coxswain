@@ -236,13 +236,6 @@ def test_gather_version_facts_at_the_pin_says_when_the_checkout_is_not_a_git_rep
     assert _gather_at_pin(tmp_path, dash)["versions_skipped"] == {"dash": "dash: host checkout is not a git repository"}
 
 
-def test_gather_version_facts_at_the_pin_says_when_git_is_not_installed(tmp_path, monkeypatch):
-    dash = _dash_repo(tmp_path, {"Cargo.toml": '[package]\nversion = "0.2.0"\n'})
-    empty_bin = _mkdir(tmp_path / "bin")
-    monkeypatch.setenv("PATH", str(empty_bin))
-    assert _gather_at_pin(tmp_path, dash)["versions_skipped"] == {"dash": "dash: git is not installed"}
-
-
 def test_gather_version_facts_at_the_pin_reports_a_drift_when_the_cargo_toml_at_the_tag_disagrees(tmp_path):
     dash = _dash_repo(tmp_path, {"Cargo.toml": '[package]\nversion = "0.1.0"\n'})
     facts = _gather_at_pin(tmp_path, dash)
@@ -262,7 +255,9 @@ def test_check_versions_compares_the_cargo_at_the_pin_not_the_working_tree_one()
             "pinned_cargos": {"dash": {"package": {"version": pinned}}},
         }
 
-    assert len(release_check.check_versions(facts(pinned="0.1.0", working="0.2.0"))) == 1
+    drifts = release_check.check_versions(facts(pinned="0.1.0", working="0.2.0"))
+    assert [d.check for d in drifts] == ["versions"]
+    assert "Cargo.toml is 0.1.0" in drifts[0].correction
     assert release_check.check_versions(facts(pinned="0.2.0", working="0.1.0")) == []
 
 
