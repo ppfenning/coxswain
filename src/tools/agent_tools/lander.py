@@ -1154,22 +1154,23 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
     initiative, branch, parent = record_text(record, "initiative"), record_text(record, "branch"), record_text(record, "parent")
     repo, phase = ports_repo(ports, record), lr.INTEGRATE_PHASE
     integrate = ops.phase_branch(initiative, phase)
-    known: Sequence[str] = ()
+    known: Sequence[str]  # the conflicted paths: those the merge left, none for a gate failure
     if cause == "conflict":
         # The host that builds the rectify task fetches this branch from origin; unpublished, it cuts a clean one.
-        found, held = ops.integrate_base(
+        known_or_none, held = ops.integrate_base(
             repo, initiative=initiative, integrate=integrate, branch=branch, parent=parent, parent_ref=parent_ref_of(repo, parent),
             paths=paths, publish=lambda name: _published(ports, repo, name),
         )
-        if found is None:
+        if known_or_none is None:
             ports.notify("needs_chair", {"initiative": initiative, "reason": held})
             return [f"{initiative}: {held}"]
-        known = found
+        known = known_or_none
         title, body = f"Integrate with {parent}: resolve the conflicts", ops.rectify_body(parent, phase, known, "")
     else:
         if why := ops.bring_integrate_up(repo, initiative=initiative, integrate=integrate, branch=branch):
             ports.notify("needs_chair", {"initiative": initiative, "reason": why})  # the task is still filed below
-        title, body = f"Integrate with {parent}: the gate checks fail", ops.rectify_body(parent, phase, (), detail)
+        known = ()
+        title, body = f"Integrate with {parent}: the gate checks fail", ops.rectify_body(parent, phase, known, detail)
     task = ports.file_rectify(initiative, phase, title, body, known)
     if task is None:
         ports.notify("needs_chair", {"initiative": initiative, "reason": detail})

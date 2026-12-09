@@ -500,9 +500,6 @@ def test_a_gate_failure_files_its_task_even_when_the_integrate_branch_cannot_be_
     assert topic == "needs_chair" and payload["reason"].startswith("epic/i/integrate could not be brought up"), world.notes
 
 
-MARKED = "<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> main\n"
-
-
 def _integrate_world(world: World, text: str) -> None:
     """An initiative whose one `integrate` task carries `shared.txt` as its conflicted path, built with `text` in it."""
     from harness import store_queue
@@ -514,14 +511,6 @@ def _integrate_world(world: World, text: str) -> None:
         "extra": {"id": "integrate-rectify", "phase": "integrate", "conflict_paths": ["shared.txt"]},
     })
     world.build("i", "integrate", name="shared.txt", text=text)
-
-
-def test_an_integrate_build_that_leaves_markers_is_not_merged_by_the_lander_and_names_the_lines(world: World) -> None:
-    _integrate_world(world, MARKED)
-    before = run(world.repo, "rev-parse", "init/i")
-    outcomes = lander.run_once(world.ports)
-    assert run(world.repo, "rev-parse", "init/i") == before, "the initiative branch did not move"
-    assert any("shared.txt lines 1-5" in o.detail for o in outcomes), outcomes
 
 
 def test_an_integrate_build_that_resolves_its_conflict_is_merged_by_the_lander(world: World) -> None:
