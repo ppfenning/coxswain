@@ -55,17 +55,6 @@ def claims_held(name: str, local: str, reading: Reading | None) -> int | None:
     return None if runs is None else len(runs)
 
 
-def status_line(row: Mapping[str, object], runs: Sequence[str]) -> str:
-    """One host's line for `cox worker status`. `runs` is what `claim_runs` found. A draining host with claims shows their count and runs, one with none shows drained."""
-    name, state = str(row.get("name")), str(row.get("state"))
-    if state != "draining":
-        return f"{name}  {state}"
-    if not runs:
-        return f"{name}  drained"
-    held = ", ".join(r for r in runs if r) or "not launched yet"
-    return f"{name}  draining  {len(runs)} claim{'' if len(runs) == 1 else 's'}: {held}"
-
-
 def wait_decision(remaining: int | None, elapsed_s: float, timeout_s: float) -> Decision:
     """No claims left restarts, even at the deadline; claims left or unknown wait until `timeout_s`, then give up."""
     if remaining is not None and remaining <= 0:

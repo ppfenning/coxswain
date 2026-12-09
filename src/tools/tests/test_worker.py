@@ -81,11 +81,11 @@ def test_status_shows_a_draining_worker_with_the_live_lanes_left_on_its_host():
     hosts = [{"name": "host-a", "state": "draining"}, {"name": "host-b", "state": "active"}]
     lanes = [run_store.Lane("r1", "host-a", "t", "t"), run_store.Lane("r2", "host-a", "t", "t"), run_store.Lane("r3", "host-b", "t", "t")]
     draining = worker_cli.draining_claims(workers, worker_restart.Reading(hosts, lanes, [], NOW), "host-c", "m-local")
-    assert draining == {"host-a": 2}
+    assert draining == {"host-a": ["r1", "r2"]}
     assert worker_cli.draining_claims(workers, None, "host-c", "m-local") == {}
     assert worker_cli.status_lines([], workers, NOW, {"host-a": None})[-2].startswith("worker host-a: draining, claims unknown,")
     assert worker_cli.status_lines([], workers, NOW, draining)[-2:] == [
-        f"worker host-a: draining, 2 claim(s) left, [], beat {NOW}",
+        f"worker host-a: draining, 2 claim(s) left: r1, r2, [], beat {NOW}",
         f"worker host-b: up, 2 lane(s), [], beat {NOW}",
     ]
 
@@ -98,7 +98,7 @@ def test_status_shows_a_worker_started_with_a_name_as_draining_when_this_machine
     hosts = [{"name": "host-c", "state": "draining"}, {"name": "host-a", "state": "active"}]
     lanes = [run_store.Lane("r1", None, "t", "t"), run_store.Lane("r2", "host-c", "t", "t"), run_store.Lane("r3", "host-a", "t", "t")]
     reading = worker_restart.Reading(hosts, lanes, [], NOW)
-    assert worker_cli.draining_claims(workers, reading, "host-c", "m-local") == {"custom": 2}
+    assert worker_cli.draining_claims(workers, reading, "host-c", "m-local") == {"custom": ["r1", "r2"]}
     assert worker_cli.draining_claims(workers, reading, "host-c", "m-unknown") == {}
 
 

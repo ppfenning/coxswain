@@ -55,35 +55,23 @@ def _held(row: Mapping[str, object], now: str) -> str:
 
 def draining_claims(
     workers: Sequence[Mapping[str, object]], reading: worker_restart.Reading | None, local: str, machine: str,
-) -> dict[str, int | None]:
-    """Pure. For each worker whose host row is `draining`, the claims left on that host (`worker_restart.claims_held`); None when unknown.
+) -> dict[str, list[str] | None]:
+    """Pure. For each worker whose host row is `draining`, the run names of the claims left on that host (`worker_restart.claim_runs`); None when unknown.
 
     A worker's host is its own name, except a worker registered by this machine (`machine` is its id): that is `local`,
     whatever `--name` it was started with."""
     states = {str(h.get("name")): h.get("state") for h in (reading.hosts if reading else [])}
     hosts = {str(w.get("name")): local if machine and w.get("machine_id") == machine else str(w.get("name")) for w in workers}
-    return {n: worker_restart.claims_held(h, local, reading) for n, h in hosts.items() if states.get(h) == "draining"}
-
-
-def host_lines(reading: worker_restart.Reading | None, local: str) -> list[str]:
-    """Pure. One `worker_restart.status_line` per hosts row; none when the store could not be read."""
-    hosts = reading.hosts if reading else []
-    return [worker_restart.status_line(h, worker_restart.claim_runs(str(h.get("name")), local, reading) or []) for h in hosts]
-
-
-def host_rows(reading: worker_restart.Reading | None, local: str) -> list[dict[str, object]]:
-    """Pure. The `--json` form of `host_lines`: each host's name, state and claim run names (None when unknown)."""
-    hosts = reading.hosts if reading else []
-    return [{"name": h.get("name"), "state": h.get("state"), "claims": worker_restart.claim_runs(str(h.get("name")), local, reading)}
-            for h in hosts]
+    return {n: worker_restart.claim_runs(h, local, reading) for n, h in hosts.items() if states.get(h) == "draining"}
 
 
 def status_lines(
     phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str,
-    draining: Mapping[str, int | None] | None = None,
+    draining: Mapping[str, list[str] | None] | None = None,
 ) -> list[str]:
     """Pure. One line per queued phase, then one per worker, as of the store's `now`. A worker in `draining` (name to the
-    live lanes still on its host) shows `draining` and those lanes in place of its row state and lane limit."""
+    run names of the claims still on its host, None when unknown) shows `draining`, their count and names, or `drained`
+    when none are left, in place of its row state and lane limit. A claim with no run name yet reads `not launched yet`."""
     lines: list[str] = []
     for row in phases:
         state = str(row.get("state"))
@@ -106,10 +94,15 @@ def status_lines(
         caps = row.get("capabilities_json")
         left = draining or {}
         name = str(row.get("name"))
+        runs = left.get(name)
         if name not in left:
             shown = f"{row.get('state')}, {row.get('lanes')} lane(s)"
+        elif runs is None:
+            shown = "draining, claims unknown"
+        elif not runs:
+            shown = "drained"
         else:
-            shown = "draining, claims unknown" if left[name] is None else f"draining, {left[name]} claim(s) left"
+            shown = f"draining, {len(runs)} claim(s) left: {', '.join(r for r in runs if r) or 'not launched yet'}"
         lines.append(f"worker {row.get('name')}: {shown}, "
                      f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {row.get('beat_at')}"
                      + (f", machine {row.get('machine_id')}" if row.get("machine_id") else ""))
@@ -185,14 +178,13 @@ def cmd_status(a: argparse.Namespace) -> int:
         phases, workers, now = store.call(worker_ports.status)
     finally:
         store.close()
-    reading, local = worker_ports.read_claims(ws / "runs"), socket.gethostname()
+    reading = worker_ports.read_claims(ws / "runs")
+    draining = draining_claims(workers, reading, socket.gethostname(), worker_identity.machine_id(ws))
     if a.json:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
-        print(json.dumps({"now": now, "phases": shown, "workers": workers, "hosts": host_rows(reading, local)}, indent=2, default=str))
+        print(json.dumps({"now": now, "phases": shown, "workers": workers, "draining": draining}, indent=2, default=str))
     else:
-        draining = draining_claims(workers, reading, local, worker_identity.machine_id(ws))
-        hosts = host_lines(reading, local)
-        print("\n".join(status_lines(phases, workers, now, draining) + (["", *hosts] if hosts else [])))
+        print("\n".join(status_lines(phases, workers, now, draining)))
     return 0
 
 
