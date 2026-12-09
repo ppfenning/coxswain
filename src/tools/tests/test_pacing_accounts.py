@@ -52,8 +52,9 @@ def test_the_local_account_does_not_apply_to_another_host():
     assert host_account("host-a", (), "host-b", "claude:work") is None
 
 
-def test_an_invalid_local_account_is_treated_as_unset():
-    assert host_account("host-b", (), "host-b", "bad key") == DEFAULT_ACCOUNT
+def test_a_malformed_key_carries_the_provider_label_reason():
+    refusal = parse_account_key("bad key")
+    assert isinstance(refusal, AccountRefusal) and "must be provider:label" in refusal.reason
 
 
 def test_a_top_level_account_key_is_known_and_read_whole():

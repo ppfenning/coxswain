@@ -35,12 +35,12 @@ def parse_account_key(text: object) -> str | AccountRefusal:
 
 def host_account(host_name: str, profile_hosts: Sequence[LaneHost], local_name: str, local_account: str | None) -> str | None:
     """The key `host_name` spends: the local machine's own account, else the same-named profile host's. The local
-    machine falls back to the default; a remote host the profile does not name is None, never a guessed default."""
+    machine falls back to the default; a remote host the profile does not name is None, never a guessed default.
+    `local_account` must already have passed `parse_account_key`; the edge refuses a malformed one."""
     named = next((h.account for h in profile_hosts if h.name == host_name), None)
     if host_name != local_name:
         return named
-    own = local_account if isinstance(parse_account_key(local_account), str) else None
-    return own or named or DEFAULT_ACCOUNT
+    return local_account or named or DEFAULT_ACCOUNT
 
 
 def accounts_by_host(

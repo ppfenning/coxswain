@@ -204,6 +204,14 @@ def test_the_host_list_refuses_a_profile_whose_account_is_malformed(sandbox):
     assert listed.returncode != 0 and "lane_hosts[0] account" in listed.stdout + listed.stderr, listed.stdout + listed.stderr
 
 
+def test_the_host_list_refuses_a_profile_whose_top_level_account_is_malformed(sandbox):
+    added = sandbox.cox("host", "add", "host-b", "--ssh", "host-b.invalid", "--capacity", "1")
+    assert added.returncode == 0, added.stdout + added.stderr
+    _profile_with(sandbox, "account: 'bad key'\n")
+    listed = sandbox.cox("host", "list")
+    assert listed.returncode != 0 and "must be provider:label" in listed.stdout + listed.stderr, listed.stdout + listed.stderr
+
+
 def _doctor_row(sandbox):
     doctor = sandbox.cox("setup", "doctor", "--json", timeout=300)
     return next(r for r in json.loads(doctor.stdout)["rows"] if r["check"] == "lane host cartridges")

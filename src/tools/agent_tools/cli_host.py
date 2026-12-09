@@ -170,6 +170,10 @@ def _host_list(a: argparse.Namespace) -> int:
     if isinstance(parsed, lane_hosts.LaneHostError):
         print(f"host: {parsed.message}")
         return 1
+    refusal = pacing_accounts.parse_account_key(profile["account"]) if "account" in profile else None
+    if isinstance(refusal, pacing_accounts.AccountRefusal):
+        print(f"host: {refusal.reason}")
+        return 1
     accounts = pacing_accounts.accounts_by_host([str(r["name"]) for r in rows], parsed, local, profile.get("account"))
     lines = host_cmd.format_host_list(rows, datetime.datetime.now(datetime.UTC), live_by_host, accounts)
     print("\n".join(lines) if rows else "no hosts")
