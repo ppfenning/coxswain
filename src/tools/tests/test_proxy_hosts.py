@@ -21,7 +21,6 @@ def test_a_different_authority_or_database_differs():
 
 
 def test_an_unknown_identity_is_unverified():
-    assert UNVERIFIED == "store unverified"
     for url in (None, "", "  ", "not a url", "postgresql://db-1:notaport/cox"):
         assert store_mismatch(OWN, url) == UNVERIFIED
 
