@@ -49,10 +49,10 @@ effort:
 # `--max-budget-usd`. A call past its guide finishes, and the operator is told
 # (an over-guide note). Nothing is quarantined for cost. The only dollar limit
 # ever sent is the operator's own `node_cap_usd`, when set; its stop is
-# `error_spend_cap`. Until the between-turn checkpoint lands, the role's runaway
-# ceiling (`role_ceiling_usd`) is also sent, as a backstop: what is left of it
-# for the session, or the node cap when that is lower; its stop is
-# `error_runaway_ceiling`. The weekly usage percentage is what governs spend.
+# `error_spend_cap`. The role's runaway ceiling
+# (`role_ceiling_usd`) is also sent: what is left to the session's next ceiling,
+# or the node cap when that is lower. The CLI ends the call at that figure with
+# `error_runaway_ceiling`, and the stop is judged as a checkpoint. The weekly usage percentage is what governs spend.
 #
 # Being over a guide is a shape signal, not a price. When the same role keeps
 # drawing over-guide notes the response is to split the task — one file, one
@@ -172,9 +172,11 @@ role_budget_usd:
 
 # Roles a graph asks "standard" for that are extraction, not judgment. The
 # profile may run them cheap; changing this resets streaks like any profile edit.
-# A ledger-only reference per role (graphs `role_ceiling_usd`). The number is written to the ledger as
-# `hard_ceiling_usd`. It does not stop a slice, cap the session's cumulative spend or refuse anything. The weekly
-# usage percentage is the only guiding spend limit, and decomposition keeps builds well below this number.
+# The runaway ceiling per role (graphs `role_ceiling_usd`). The number is written to the ledger as
+# `hard_ceiling_usd`, and the runner sends what is left to the session's next ceiling as `--max-budget-usd`, so
+# the CLI ends a call mid-turn at that figure. The stop is judged as a checkpoint: the partial patch is kept and a
+# go resumes the session. The weekly usage percentage is the only guiding spend limit, and decomposition keeps
+# builds well below this number.
 role_ceiling_usd:
   build: 6.0
 

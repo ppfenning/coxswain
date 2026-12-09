@@ -40,7 +40,7 @@ every session prints "window is unmeasured".
 - `cox route launch *` passes `--node-cap-usd <node_cap>` to the harness when set. `harness/cli.py`
   accepts it, and the node cap is the only dollar limit the runner ever sends (`--max-budget-usd`). A shape
   ceiling is a guide: it is told to the model and recorded in the ledger, and it is never sent.
-  Until the between-turn checkpoint lands, the role's runaway ceiling (`role_ceiling_usd`) is also sent, as a backstop: what is left of it for the session, or the node cap when that is lower; its stop is `error_runaway_ceiling`.
+  The role's runaway ceiling (`role_ceiling_usd`) is also sent: what is left to the session's next ceiling, or the node cap when that is lower. The CLI ends the call mid-turn at that figure with `error_runaway_ceiling`. The stop is then judged as a checkpoint: the partial patch is kept and a go resumes the session with one more ceiling.
 - A stop at the node cap is `error_spend_cap` ("the operator's limit"), recorded on the task record and in
   the quarantine reason with the cap and the guide. A call past its shape guide is not stopped: it finishes,
   is marked over-guide, and the operator is notified. Nothing is quarantined for cost. (The
@@ -87,7 +87,7 @@ pasted in); per-ticket `budget_usd` (already exists, an uncapped guide); the rou
 1. `gather` receives `window_ceiling_usd` from the profile at both call sites; absent block -> `None`.
 2. `node_cap` is the only limit sent, and a stop at it is `error_spend_cap`, its message carrying the cap
    and the guide; a shape guide is never sent, and a call past it finishes and is marked over-guide.
-   Until the between-turn checkpoint lands, the role's runaway ceiling (`role_ceiling_usd`) is also sent, as a backstop: what is left of it for the session, or the node cap when that is lower; its stop is `error_runaway_ceiling`.
+   The role's runaway ceiling (`role_ceiling_usd`) is also sent: what is left to the session's next ceiling, or the node cap when that is lower. The CLI ends the call mid-turn at that figure with `error_runaway_ceiling`, and the stop is judged as a checkpoint with the partial patch kept.
 3. `bounds` marks `censored` when max is within 5% of the ceiling, and when any call budget-stopped.
 4. `bounds` prints `insufficient` and no candidates for `n < 20`.
 5. `strict/moderate/liberal` equal `p50 / p95 / 3*p95` on a literal distribution.

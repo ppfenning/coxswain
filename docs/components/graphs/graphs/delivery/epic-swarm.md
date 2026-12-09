@@ -302,9 +302,10 @@ The answer to repeated over-guide notes is to split the task into one file and
 one behaviour, on the order of two hundred lines, not to buy the build a bigger
 number. No guide is ever sent as a limit; the one dollar stop left is the
 operator's own node cap (`error_spend_cap`), and only when the operator set one.
-Until the between-turn checkpoint lands, the role's runaway ceiling
-(`role_ceiling_usd`) is also sent, as a backstop: what is left of it for the
-session, or the node cap when that is lower; its stop is `error_runaway_ceiling`.
+The role's runaway ceiling (`role_ceiling_usd`) is also sent: what is left to
+the session's next ceiling, or the node cap when that is lower. The CLI ends
+the call mid-turn at that figure with `error_runaway_ceiling`; the stop is then
+judged as a checkpoint, the partial patch is kept, and a go resumes the session.
 When a `lifecycle-propose` fix-loop retry hits that cap, the loop keeps the last
 reviewed build on the record rather than lose it to the exception, and marks
 `fix_loop.stopped == "budget"`. That record is not resumed automatically —

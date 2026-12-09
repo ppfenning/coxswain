@@ -115,8 +115,9 @@ def _build_parser(specs: dict[str, GraphSpec]) -> argparse.ArgumentParser:
         type=float,
         default=None,
         help=(
-            "operator's per-node spend cap, off unless set. Guides are never sent; until the between-turn "
-            "checkpoint lands, the role's runaway ceiling is sent as a backstop and the lower of the two wins. "
+            "operator's per-node spend cap, off unless set. Guides are never sent. The role's runaway ceiling is "
+            "sent too, as what is left to the next checkpoint, and the lower of the two wins; the CLI ends a call at "
+            "that figure, and a runaway stop is judged as a checkpoint with the partial patch kept. "
             "A stop at the cap is error_spend_cap"
         ),
     )

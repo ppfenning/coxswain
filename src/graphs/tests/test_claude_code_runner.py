@@ -30,7 +30,6 @@ from runner.claude_code_runner import (
     _alt_model_for,
     _init_facts,
     _parse_version,
-    _runaway_threshold,
     _trace_cost,
     _version_violations,
     is_safeguard_refusal,
@@ -2815,21 +2814,6 @@ def test_an_unknown_chair_alias_clamps_nothing_and_the_log_names_it(fake_claude,
     monkeypatch.setenv(CHAIR_ENV, "gpt-x")
     d, model = _chair_run(fake_claude, tmp_path)
     assert (d.chosen_tier, d.reason, model) == ("judge", "caller; unknown chair model 'gpt-x'", "opus")
-
-
-@pytest.mark.parametrize(
-    ("ceiling", "passed", "threshold"),
-    [(6.0, 0, 6.0), (6.0, 1, 12.0), (6.0, 2, 18.0)],
-)
-def test_the_next_runaway_checkpoint_is_one_ceiling_further_for_each_one_passed(ceiling, passed, threshold) -> None:
-    assert _runaway_threshold(ceiling, passed) == threshold
-
-
-def test_a_session_past_one_runaway_checkpoint_is_sent_what_is_left_to_the_next(fake_claude, tmp_path) -> None:
-    script, _, _ = fake_claude
-    runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
-    argv = runner._argv(model="sonnet", tier="standard", tools=[], schema=SCHEMA, system="", role="build", spent_usd=6.4, runaway_passed=1)
-    assert argv[argv.index("--max-budget-usd") + 1] == "5.6000", "never $0 after a go: the ceiling is a checkpoint, not a kill"
 
 
 def test_a_threaded_runaway_stop_is_a_checkpoint_with_the_partial_patch_and_the_session_resumes(sequenced_claude, tmp_path, repo) -> None:

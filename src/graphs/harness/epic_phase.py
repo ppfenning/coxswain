@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -170,25 +170,6 @@ class _TaskExtras(TypedDict, total=False):
 def _attempts(task: Mapping[str, object]) -> list[Mapping[str, object]]:
     """The task's attempts, each as a mapping."""
     return [as_mapping(a) for a in as_list(task.get("attempts"))]
-
-
-def over_build_cap(tasks: Sequence[Mapping[str, object]], cap: object) -> dict[str, float]:
-    """Task id to its own `budget_usd` for each task whose budget is a number above `cap`; a non-number `cap` raises TypeError."""
-    if isinstance(cap, bool) or not isinstance(cap, int | float):
-        raise TypeError(f"policy.build_budget_usd_max must be a number, got {cap!r}")
-    return {
-        str(t["id"]): float(b)
-        for t in tasks
-        if not isinstance(b := t.get("budget_usd"), bool) and isinstance(b, int | float) and b > cap
-    }
-
-
-def budget_notes(over: Mapping[str, float], cap: object) -> list[str]:
-    """One note per task in `over`, naming its budget and the cap."""
-    return [
-        f"{task_id}: budget ${budget} is above the usual cap ${cap}; built with its own budget as the guide"
-        for task_id, budget in over.items()
-    ]
 
 
 def run_phase_tasks(
@@ -717,11 +698,20 @@ def run_phase_tasks(
     record["reused_tasks"] = [str(r.get("ticket")) for r in reused]
 
     # A ticket budget above `policy.build_budget_usd_max` is an unusually large guide, not a limit: the task stays in
-    # `to_run`, builds on its own `budget_usd`, and the phase record carries a note. An absent cap notes nothing.
+    # `to_run`, builds on its own `budget_usd`, and the phase record carries a note. An absent or non-number cap notes nothing.
     build_cap = as_mapping(ctx.cartridge.get("policy")).get("build_budget_usd_max")
-    over = {} if build_cap is None else over_build_cap(to_run, build_cap)
-    if over:
-        notes = budget_notes(over, build_cap)
+    notes = (
+        [
+            f"{task['id']}: budget ${budget} is above the usual cap ${build_cap}; built with its own budget as the guide"
+            for task in to_run
+            if isinstance(budget := task.get("budget_usd"), int | float)
+            and not isinstance(budget, bool)
+            and budget > build_cap
+        ]
+        if isinstance(build_cap, int | float) and not isinstance(build_cap, bool)
+        else []
+    )
+    if notes:
         record["budget_notes"] = notes
         for note in notes:
             print(f"  budget: {note}")
