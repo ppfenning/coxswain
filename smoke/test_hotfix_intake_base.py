@@ -3,19 +3,27 @@
 The team cartridge routes by kind: `landing_areas.base_by_kind: {hotfix: main}`, and `initiative_pr.branch` maps
 `develop` to `feat/{name}` and `main` to `fix/{name}`. The repository's origin HEAD is `develop`.
 
-Each intake goes the way the chair takes it, through the installed `cox`, offline (the harness's scripted runner):
-`cox route launch decompose` writes the initiative's rows and `cox route export` its file, which carries the intake's
-`kind`; then `cox route launch epic` with no `--base`. Its dry run names the base the epic cuts from. A dry-run tick of
-`cox chair run` names the `--base` the chair's own launch would pass, from the cartridge's map it reads itself: `main`
-for the hotfix, none for the other, which then cuts from the default. A real run cuts the initiative branch and starts
-its landing record, whose parent is the branch the initiative's pull request targets. The record is read once the run has
-exited; the run's tasks are not the point here.
+Each intake goes through the installed `cox`, offline (the harness's scripted runner): `cox route launch decompose`
+writes the initiative's rows and `cox route export` its file, which carries the intake's `kind`.
+
+Two ways in. `cox route launch epic` with no `--base`: its dry run names the base the epic cuts from. And one tick of
+`cox chair run --once`, which launches the epic itself. The chair's launch argv is not recorded anywhere, so the tick
+runs with a `cox` ahead of the installed one on PATH that appends its arguments to a file and then execs the installed
+command. The case reads the `route launch epic` line the chair sent: `--base` for the hotfix, none for the plain intake.
+
+A real run cuts the initiative branch and starts its landing record, whose parent is the branch the initiative's pull
+request targets. The record is read once the run has exited; the run's tasks are not the point here.
+
+The chair's own launch is a real tick of the installed `cox chair run`, whose `launch_epic` passes `--base main` for the
+hotfix. `develop` is a commit ahead of `main` there, so the record's cut point, `main`'s tip, is the base the epic's
+harness was handed.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import subprocess
 import time
 
 import pytest
@@ -79,16 +87,6 @@ def _planned_base(sandbox, name: str) -> str | None:
     return argv[argv.index("--base") + 1] if "--base" in argv else None
 
 
-def _chair_would(sandbox) -> list[str]:
-    """The items of the `would:` segment a dry-run tick of the installed chair prints: `launch_epic:<name>@<base>` when its
-    launch argv would carry `--base <base>`. The base is the chair's own resolver's, fed the cartridge's map by `cox chair`."""
-    done = sandbox.cox("chair", "run", "--once", "--dry-run", timeout=180)
-    lines = [line for line in done.stdout.splitlines() if " | " in line]
-    assert done.returncode == 0 and lines, done.stdout + done.stderr
-    part = next((p for p in lines[-1].split(" | ") if p.startswith("would:")), "would:")
-    return [w.strip() for w in part.removeprefix("would:").split(",") if w.strip()]
-
-
 def _wait_exit(pid: int) -> bool:
     deadline = time.monotonic() + EXIT_WAIT_S
     while time.monotonic() < deadline:
@@ -100,15 +98,29 @@ def _wait_exit(pid: int) -> bool:
     return False
 
 
+def _epic_scripted(launchable) -> None:
+    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
+
+
 def _landing_record(launchable, name: str) -> dict:
     """Run the epic for real, wait for it to exit, and return its landing record, read through the lander's store."""
-    sandbox = launchable.sandbox
-    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
-    done = _launch(sandbox, name)
+    _epic_scripted(launchable)
+    done = _launch(launchable.sandbox, name)
     assert done.returncode == 0, done.stdout + done.stderr
+    return _record_of_run(launchable, name, done.stdout)
+
+
+def _record_of_run(launchable, name: str, launched: str) -> dict:
+    """The landing record of the run a launch's output names (`run <id>`), read once that run has exited."""
+    sandbox = launchable.sandbox
     # The decompose took the initiative's first run id; the launch names its own.
-    run_id = next((line.removeprefix("run ") for line in done.stdout.splitlines() if line.startswith("run ")), None)
-    assert run_id, done.stdout
+    run_id = next((line.removeprefix("run ") for line in launched.splitlines() if line.startswith("run ")), None)
+    assert run_id, launched
+    return _read_record(sandbox, run_id, name)
+
+
+def _read_record(sandbox, run_id: str, name: str) -> dict:
+    """Wait for the run `run_id` to exit and return the initiative's landing record, read through the lander's store."""
     runs = sandbox.workspace / "runs"
     pid = int((runs / f"{run_id}.pid").read_text(encoding="utf-8"))
     assert _wait_exit(pid), f"the harness (pid {pid}) was still running after {EXIT_WAIT_S}s"
@@ -118,6 +130,51 @@ def _landing_record(launchable, name: str) -> dict:
     log = (runs / f"{run_id}.log").read_text(encoding="utf-8")
     assert isinstance(record, dict), f"no landing record for {name}; the run's log:\n{log[-3000:]}"
     return record
+
+
+SHIM = """#!/bin/sh
+printf '%s\\n' "$*" >> "{log}"
+exec "{real}" "$@"
+"""
+
+
+def _chair_tick(launchable, name: str, **intake: str) -> tuple[list[str], str]:
+    """Decompose `name`, run one chair tick that launches its epic; the `route launch epic` line the chair sent, and the run id."""
+    sandbox = launchable.sandbox
+    _decomposed(launchable, name, **{"repo": "~/src/app", **intake})  # the repo as the chair's launch reads it from the initiative's row
+    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
+    shim_dir = sandbox.home / "shim"
+    shim_dir.mkdir(exist_ok=True)
+    log, shim = shim_dir / "cox.log", shim_dir / "cox"
+    shim.write_text(SHIM.format(log=log, real=sandbox.install.cox), encoding="utf-8")
+    shim.chmod(0o755)
+    runs = sandbox.workspace / "runs"
+    before = {p.name for p in runs.glob(f"{name}-*.pid")}
+    env = {**sandbox.env, "PATH": f"{shim_dir}{os.pathsep}{sandbox.env['PATH']}"}
+    tick = subprocess.run([str(shim), "chair", "run", "--once"], env=env, cwd=sandbox.home, capture_output=True, text=True, timeout=300)
+    why = tick.stdout + tick.stderr
+    assert tick.returncode == 0, why
+    sent = [line.split() for line in log.read_text(encoding="utf-8").splitlines()
+            if line.startswith("route launch epic") and f"work/{name}" in line.split()]
+    assert len(sent) == 1, f"{sent}\n{why}"
+    started = sorted({p.name for p in runs.glob(f"{name}-*.pid")} - before)
+    assert len(started) == 1, f"{started}\n{why}"
+    return sent[0], started[0].removesuffix(".pid")
+
+
+@pytest.mark.parametrize(("name", "intake", "base"), [("hot", {"kind": "hotfix"}, "main"), ("plain", {}, None)], ids=["hotfix", "plain"])
+def test_a_chair_tick_launches_a_hotfix_with_base_main_and_a_plain_intake_with_none(launchable, repo, name, intake, base):
+    sandbox = launchable.sandbox
+    _develop_is_the_default(sandbox, repo)
+    _routed_by_kind(launchable)
+    argv, run_id = _chair_tick(launchable, name, **intake)
+    if base is None:
+        assert "--base" not in argv, argv
+    else:
+        assert argv[argv.index("--base") + 1] in (base, f"origin/{base}"), argv
+    record = _read_record(sandbox, run_id, name)
+    expected = ("fix/hot", "main") if base else ("feat/plain", "develop")
+    assert (record["branch"], record["parent"]) == expected, record
 
 
 def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_keeps_develop(launchable, repo):
@@ -131,11 +188,32 @@ def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_
     assert _planned_base(sandbox, "hot") == "origin/main"
     assert _planned_base(sandbox, "plain") == "origin/develop"
 
-    # The chair's resolver feeds its launch `--base`, its carry onto the base and its land; it must agree with `route launch epic`.
-    would = _chair_would(sandbox)
-    assert "launch_epic:hot@main" in would and "launch_epic:plain" in would, would
-
     hot = _landing_record(launchable, "hot")
     assert (hot["branch"], hot["parent"]) == ("fix/hot", "main"), hot
     plain = _landing_record(launchable, "plain")
     assert (plain["branch"], plain["parent"]) == ("feat/plain", "develop"), plain
+
+
+def _chair_launch_output(sandbox, name: str) -> str:
+    """The output of the `launch_epic` a real tick of the installed chair ran for `name`, as its action row records it."""
+    done = sandbox.cox("chair", "run", "--once", timeout=300)
+    assert done.returncode == 0 and f"launched: launch_epic:{name}" in done.stdout, done.stdout + done.stderr
+    rows = [json.loads(line) for line in (sandbox.workspace / "runs" / "chair.actions.jsonl").read_text(encoding="utf-8").splitlines()]
+    row = next((r for r in rows if r.get("kind") == "launch_epic" and r.get("initiative") == name), None)
+    assert row is not None and row["status"] == "done", rows
+    return row["reason"]
+
+
+def test_the_chairs_own_launch_cuts_a_hotfix_from_mains_tip_onto_a_fix_branch(launchable, repo):
+    sandbox = launchable.sandbox
+    _develop_is_the_default(sandbox, repo)
+    sandbox.git(repo.path, "commit", "--quiet", "--allow-empty", "-m", "develop moves past main")
+    sandbox.git(repo.path, "push", "--quiet", "origin", "develop")
+    main_tip = sandbox.git(repo.path, "rev-parse", "origin/main")
+    assert main_tip != sandbox.git(repo.path, "rev-parse", "origin/develop")
+    _routed_by_kind(launchable)
+    _decomposed(launchable, "hot", kind="hotfix", repo="~/src/app")  # the chair launches on the initiative's own `repo:`
+
+    _epic_scripted(launchable)
+    hot = _record_of_run(launchable, "hot", _chair_launch_output(sandbox, "hot"))
+    assert (hot["branch"], hot["parent"], hot["base_sha"]) == ("fix/hot", "main", main_tip), hot

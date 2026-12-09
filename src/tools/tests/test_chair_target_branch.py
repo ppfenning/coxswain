@@ -94,19 +94,91 @@ def test_an_initiative_file_with_no_row_refuses_but_no_file_means_no_target(tmp_
         edge(tmp_path, "i4")
 
 
-def test_a_hotfix_launch_passes_its_base_and_a_remote_or_unset_one_passes_none(tmp_path: Path, monkeypatch) -> None:
-    store(tmp_path, monkeypatch, [HOTFIX_ROW, BARE_ROW], {})
-    deps = chair_exec.edge_deps(
-        tmp_path, tmp_path, "s", 1, lambda a: "r", lambda a: str(tmp_path), lambda a: None, "h", "python", base_by_kind=BY_KIND
+STACKED_HOTFIX_ROW = {"kind": "initiative", "initiative": "h2", "extra": {"kind": "hotfix", "epic": "e1"}}
+STACKED_EPIC = "---\nid: e1\ntarget_branch: epic-line\nepic_stack: true\n---\n"
+
+
+def test_kind_base_maps_a_hotfix_to_main() -> None:
+    assert chair_exec.kind_base("hotfix", BY_KIND, None, None) == "main"
+
+
+def test_kind_base_of_no_kind_is_empty() -> None:
+    assert chair_exec.kind_base(None, BY_KIND, None, None) == ""
+
+
+def test_kind_base_of_an_initiative_with_its_own_target_is_empty() -> None:
+    assert chair_exec.kind_base("hotfix", BY_KIND, "release/1", None) == ""
+
+
+def test_kind_base_of_an_initiative_in_an_epic_is_empty() -> None:
+    assert chair_exec.kind_base("hotfix", BY_KIND, None, "e1") == ""
+
+
+def launch_deps(tmp_path: Path, monkeypatch, rows: list[dict], epics: dict[str, str]) -> chair_exec.Deps:
+    store(tmp_path, monkeypatch, rows, epics)
+    return chair_exec.edge_deps(
+        tmp_path, tmp_path, "s", 1, lambda a: "r", lambda a: str(tmp_path), lambda a: None, "h", "python",
+        base_by_kind=lambda action: BY_KIND,
     )
+
+
+def test_a_hotfix_launch_passes_its_base_and_a_remote_or_unset_one_passes_none(tmp_path: Path, monkeypatch) -> None:
+    deps = launch_deps(tmp_path, monkeypatch, [HOTFIX_ROW, BARE_ROW], {})
     launch = {"kind": "launch_epic", "initiative": "h1"}
     base = chair_exec.launch_base(deps, launch)
     assert base == "main"
     assert chair_exec.argv_for(launch, base=base)[-2:] == ["--base", "main"]
     assert chair_exec.launch_base(deps, {**launch, "host": "host-a"}) == ""
     assert chair_exec.launch_base(deps, {"kind": "land", "initiative": "h1"}) == ""
-    assert chair_exec.launch_base(deps, {"kind": "launch_epic", "initiative": "i3"}) == ""
-    assert "--base" not in chair_exec.argv_for({"kind": "launch_epic", "initiative": "i3"})
+    assert chair_exec.launch_base(deps, {**launch, "initiative": "i3"}) == ""
+
+
+def test_a_stacked_epic_launch_passes_no_base_so_route_launch_still_forks_or_holds_it(tmp_path: Path, monkeypatch) -> None:
+    deps = launch_deps(tmp_path, monkeypatch, [EPIC_ONLY_ROW, STACKED_HOTFIX_ROW], {"e1": STACKED_EPIC})
+    for initiative in ("i2", "h2"):  # the epic's target is set, and a hotfix kind does not lift an initiative out of its stack
+        launch = {"kind": "launch_epic", "initiative": initiative}
+        assert "--base" not in chair_exec.argv_for(launch, base=chair_exec.launch_base(deps, launch))
+
+
+def test_the_chair_reads_base_by_kind_from_the_project_overlay(tmp_path: Path) -> None:
+    from agent_tools import cli_chair
+
+    cartridges = tmp_path / "cartridges"
+    (cartridges / "t").mkdir(parents=True)
+    (cartridges / "t" / "cartridge.yaml").write_text("name: t\n", encoding="utf-8")
+    plain, overlaid = tmp_path / "plain", tmp_path / "overlaid"
+    (overlaid / ".agent").mkdir(parents=True)
+    plain.mkdir()
+    (overlaid / ".agent" / "cartridge.yaml").write_text("landing_areas:\n  base_by_kind:\n    hotfix: main\n", encoding="utf-8")
+    profile = {"team": "t", "cartridges_dir": str(cartridges)}
+    read = cli_chair._base_by_kind_for(profile, lambda action: action["repo"])
+    assert read({"repo": str(overlaid)}) == {"hotfix": "main"}
+    assert read({"repo": str(plain)}) is None
+
+
+def test_the_launch_and_the_land_read_the_same_overlay_map_and_pick_the_same_base(tmp_path: Path) -> None:
+    from agent_tools import cli_chair
+
+    cartridges = tmp_path / "cartridges"
+    (cartridges / "t").mkdir(parents=True)
+    (cartridges / "t" / "cartridge.yaml").write_text("name: t\n", encoding="utf-8")
+    overlaid, plain = tmp_path / "overlaid", tmp_path / "plain"
+    (overlaid / ".agent").mkdir(parents=True)
+    plain.mkdir()
+    (overlaid / ".agent" / "cartridge.yaml").write_text("landing_areas:\n  base_by_kind:\n    hotfix: main\n", encoding="utf-8")
+    profile = {"team": "t", "cartridges_dir": str(cartridges)}
+    # The repo comes from the initiative alone, as for the land's probe action, which has no `repo` field.
+    repos = {"h1": overlaid, "p1": plain}
+    read = cli_chair._base_by_kind_for(profile, lambda action: str(repos[action["initiative"]]))
+    launch = {"kind": "launch_epic", "initiative": "h1", "repo": "app"}
+    probe = {"kind": "launch_epic", "initiative": "h1"}  # what `_target_branch_edge` passes
+    assert read(launch) == read(probe) == {"hotfix": "main"}
+    assert chair_exec.kind_base("hotfix", read(launch), None, None) == "main"
+    assert chair_exec.target_for("h1", [HOTFIX_ROW], {}, None, read(probe)) == "main"
+    unset = read({"kind": "launch_epic", "initiative": "p1"})
+    assert unset is None
+    assert chair_exec.kind_base("hotfix", unset, None, None) == ""
+    assert chair_exec.target_for("h1", [HOTFIX_ROW], {}, None, unset) is None
 
 
 def test_a_stub_with_no_target_branch_has_none() -> None:

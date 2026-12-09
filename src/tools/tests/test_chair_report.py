@@ -283,12 +283,6 @@ def test_dry_run_names_what_it_would_do():
     assert "dry-run" in landed and "holding" not in landed
 
 
-def test_a_dry_run_epic_launch_names_the_base_it_would_cut_from():
-    hot = {**_result("launch_epic", "dry_run", initiative="hot"), "base": "main"}
-    plain = _result("launch_epic", "dry_run", initiative="plain")
-    assert "would: launch_epic:hot@main, launch_epic:plain" in format_status(_facts(), [], [hot, plain], NOW)
-
-
 def test_steered_shows_each_pair_and_no_paths():
     line = format_status(_facts(), [], [_steer("x", "y"), _steer("z", "w")], NOW)
     assert "steered: x~y, z~w" in line

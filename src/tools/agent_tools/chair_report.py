@@ -257,10 +257,9 @@ def fetched_items(results: Sequence[Result]) -> list[str]:
 
 
 def would_items(results: Sequence[Result]) -> list[str]:
-    """`<kind>:<task or initiative>` for every dry_run result except standby and take_lease; a land_phase is `<initiative>/<phase>`.
-    A local epic launch with a `--base` ends `@<base>`."""
+    """`<kind>:<task or initiative>` for every dry_run result except standby and take_lease; a land_phase is `<initiative>/<phase>`."""
     return [
-        f"{r['action'].get('kind')}:{_target(r['action'])}" + (f"@{base}" if (base := r.get("base")) else "")
+        f"{r['action'].get('kind')}:{_target(r['action'])}"
         for r in results
         if r["status"] == "dry_run" and r["action"].get("kind") not in ("standby", "take_lease")
     ]

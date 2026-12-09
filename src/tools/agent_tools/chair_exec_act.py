@@ -50,7 +50,6 @@ from agent_tools.chair_exec_land import (
     argv_for,
     land_stop,
     land_subject,
-    launch_base,
     make_result,
     over_ssh,
     perform_clear,
@@ -1071,8 +1070,7 @@ def perform(
     The wait is the full stagger, not the time left since the previous launch started. Launches with no host share one
     key, the loop's own machine, because the plan names the local host as "". Order never changes.
 
-    The epoch is re-read per action. standby and take_lease are never fenced. A dry run touches and records nothing;
-    its local epic launch carries the `--base` it would pass.
+    The epoch is re-read per action. standby and take_lease are never fenced. A dry run touches and records nothing.
     A relaunch whose initiative had a clear_branches end other than done earlier this tick is skipped.
     A land or land_phase whose command exits nonzero is refused, escalated with the cause `land_refusal` read
     from its output, and blocks its repo's later lands and land_phases this tick, except that a land_phase naming
@@ -1109,10 +1107,7 @@ def perform(
             results.append(_execute(action, deps, blocked))
             continue
         if dry_run:
-            planned = make_result(action, "dry_run", _would(action))
-            if base := launch_base(deps, action):  # the status line names it: the target the launch argv would carry
-                planned["base"] = base
-            results.append(planned)
+            results.append(make_result(action, "dry_run", _would(action)))
             continue
         initiative = action.get("initiative", "")
         holding = [b for b in (blocked_initiatives.get(initiative), blocked.get(action.get("repo", ""))) if b is not None]
