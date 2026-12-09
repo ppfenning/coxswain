@@ -63,12 +63,14 @@ def _land_push(repo: Path, branch: str, forge_module=forge_github) -> tuple[bool
 
 def _checks_env(cwd: Path, cores: int = 1, capacity: int | None = None) -> dict[str, str] | None:
     """Edge. The environment a check runs in: `cwd/.venv/bin` first on PATH when the worktree has one (the venv
-    `_link_venv` links), so a bare `pytest` is the project's, not a standalone tool's. With a `capacity` of 1 or more
+    `_link_venv` links), so a bare `pytest` is the project's, not a standalone tool's, with UV_NO_SYNC set
+    (`harness.worktree.shared_venv_env`) so a `uv run` never syncs that shared venv to this tree. With a `capacity` of 1 or more
     the lane's xdist worker count rides on top (`harness.lane_workers.check_env`). None, the inherited environment,
     when there is neither a venv nor a capacity."""
     from harness.lane_workers import check_env
+    from harness.worktree import shared_venv_env
     venv_bin = Path(cwd) / ".venv" / "bin"
-    base = {**os.environ, "PATH": os.pathsep.join([str(venv_bin), os.environ.get("PATH", "")])} if venv_bin.is_dir() else None
+    base = shared_venv_env(os.environ, venv_bin, os.path.realpath) if venv_bin.is_dir() else None
     capped = check_env(base if base is not None else os.environ, cores, capacity)
     return capped if capped is not None else base
 

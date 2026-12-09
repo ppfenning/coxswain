@@ -112,6 +112,7 @@ from harness import (
     phase_pick,
     repo_cache,
     review_loop,
+    shared_venv,
     smoke_proof,
     store_phases,
 )
@@ -692,8 +693,11 @@ def _collide(lane: Lane, task: str, base: str, tip: str, diff: str) -> lane_merg
     def check(worktree: Path, since: str, side: str) -> tuple[lane_merge.Results, lane_merge.Results]:
         if lane.stopping():  # no check starts once the lane is stopping; none ran, so the merge is not taken
             return (), ()
-        return task_checks(TaskCtx.of(home, since), worktree, phase=c.phase, label=f"@merge-{side}",
-                           verify=verify_of(lane.items, side))
+        results, verified, rows = task_checks(TaskCtx.of(home, since), worktree, phase=c.phase, label=f"@merge-{side}",
+                                              verify=verify_of(lane.items, side))
+        for row in rows:
+            lane.log(f"lane: {row['check']}: {row.get('output', '')}")
+        return results, verified
 
     shared, why = _share_base(lane, f"@merge-{task}", tip)
     opened, detail = lane_rollup.open_phase_worktree(home.repo, scratch, tip) if shared else (False, why)
@@ -884,9 +888,11 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             link_venv(shared.repo, lane.phase_worktree)
             try:
                 with repo_gate_lock(shared.repo):
-                    results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
-                                              log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
-                                              log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
+                    results = shared_venv.run_guarded(
+                        run_checks, lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
+                        sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
+                        log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
+                        log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/", record=lambda r: lane.log(f"lane: {r['check']}: {r['output']}"))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
         smoke = lane_smoke.gated(results)
@@ -1101,9 +1107,11 @@ def _suite(lane: Lane, tip: str, round_: int) -> bool:
         link_venv(shared.repo, lane.phase_worktree)
         try:
             with repo_gate_lock(shared.repo):
-                results = list(run_checks(lane.phase_worktree, checks, env=env,
-                                          log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SUITE_SCRATCH,
-                                          log_prefix=f"checks/{c.phase}/{SUITE_SCRATCH}/"))
+                results = shared_venv.run_guarded(
+                    run_checks, lane.phase_worktree, checks, env=env,
+                    sync_argv=shared_venv.sync_argv_of(ctx.landing_areas),
+                    log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SUITE_SCRATCH,
+                    log_prefix=f"checks/{c.phase}/{SUITE_SCRATCH}/", record=lambda r: lane.log(f"lane: {r['check']}: {r['output']}"))
         finally:
             drop_lane(ctx, c.phase, SUITE_SCRATCH)
     suite = lane_smoke.outcome(results, prefix=initiative_review.SUITE_FAILED)

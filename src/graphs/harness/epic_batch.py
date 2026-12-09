@@ -12,7 +12,7 @@ from typing import Literal, cast
 from core.jsontypes import is_dict, is_mapping
 from core.workstore import WorkStoreError, record_attempt
 from graphs._contract import proposal
-from harness import termination
+from harness import shared_venv, termination
 from harness.cause_model import cause_evidence, classify_with_model, one_line
 from harness.cause_rule import classify_cause
 from harness.checks import all_passed, coverage_floor_holds, run_checks
@@ -26,6 +26,7 @@ from harness.epic_records import (
     epic_log,
     fence_reason,
     is_stale_epoch,
+    log_row,
     quarantine_row,
     save_task_result,
     utc_now,
@@ -286,7 +287,12 @@ def trim_phase(ctx: Ctx, phase: str) -> str | None:
             if before is None or after is None:
                 outcome = "refused (coverage floor)"
             else:
-                checks_ok = all_passed(run_checks(after_tree, ctx.checks, env=checks_env(ctx, {}, phase, "@trim"))) if ctx.checks else True
+                checks_ok = all_passed(
+                    shared_venv.run_guarded(
+                        run_checks, after_tree, ctx.checks, env=checks_env(ctx, {}, phase, "@trim"),
+                        sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=log_row,
+                    )
+                ) if ctx.checks else True
                 if not (coverage_floor_holds(before, after) and checks_ok):
                     outcome = "refused (coverage floor)"
         finally:

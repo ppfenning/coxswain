@@ -104,6 +104,7 @@ from harness.epic_records import (
     fence_reason,
     git_stdout,
     heal_surfaces,
+    log_row,
     quarantine_row,
     read_store_rows,
     record_tasks,
@@ -978,9 +979,11 @@ def run_phase_tasks(
             verify = verify_of(by_id, failed) if settle else []
             check_reason: str | None = no_verify_reason(failed, failure) if settle and not verify else None
             if verify:
-                _, rows = task_checks(
+                _, rows, logged = task_checks(
                     ctx, ctx.phase_worktree(phase), phase=phase, label=f"@settle-{failed}", verify=verify
                 )
+                for row in logged:
+                    log_row(row)
                 if settle_verdict(rows):
                     settled = settled_reason(failed, rows)
                     if (why := drop_task(ctx, items, by_id[failed], settled)) is None:

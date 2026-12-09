@@ -400,6 +400,7 @@ def linked_venv_bin(worktree: Path) -> Path | None:
     return (link / "bin").resolve() if link.is_symlink() and (link / "bin").is_dir() else None
 
 
+# `test_the_real_render_command_rewrites_a_stale_readme_block_in_a_linked_clone` is not on this base; it must build its env here when it lands.
 def shared_venv_env(
     environ: Mapping[str, str], venv_bin: Path | None, resolve: Callable[[str], str] = lambda p: p
 ) -> dict[str, str]:

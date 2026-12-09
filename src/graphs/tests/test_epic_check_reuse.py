@@ -53,8 +53,8 @@ def ledger_rows(common: Path) -> list[dict]:
 
 
 def test_a_second_gate_run_on_an_unchanged_tree_reuses_and_says_so(repo, fake) -> None:  # noqa: F811
-    first = epic._gate_checks(repo, CHECKS, env=None)
-    second = epic._gate_checks(repo, CHECKS, env=None)
+    first, _ = epic._gate_checks(repo, CHECKS, env=None)
+    second, _ = epic._gate_checks(repo, CHECKS, env=None)
     assert fake.calls == [[LINT, TOOLS]]
     assert epic._reused_names(first) == []
     assert epic._reused_names(second) == ["lint", "tools"]
@@ -66,7 +66,7 @@ def test_a_second_gate_run_on_an_unchanged_tree_reuses_and_says_so(repo, fake) -
 def test_a_changed_tree_reruns_every_check(repo, fake) -> None:  # noqa: F811
     epic._gate_checks(repo, CHECKS, env=None)
     (repo / "README.md").write_text("# changed\n", encoding="utf-8")
-    again = epic._gate_checks(repo, CHECKS, env=None)
+    again, _ = epic._gate_checks(repo, CHECKS, env=None)
     assert fake.calls == [[LINT, TOOLS], [LINT, TOOLS]]
     assert epic._reused_names(again) == []
 
@@ -74,7 +74,7 @@ def test_a_changed_tree_reruns_every_check(repo, fake) -> None:  # noqa: F811
 def test_a_failing_result_is_rerun_and_never_written(repo, fake) -> None:  # noqa: F811
     fake.failing = frozenset({LINT})
     epic._gate_checks(repo, CHECKS, env=None)
-    again = epic._gate_checks(repo, CHECKS, env=None)
+    again, _ = epic._gate_checks(repo, CHECKS, env=None)
     assert fake.calls == [[LINT, TOOLS], [LINT]]
     assert epic._reused_names(again) == ["tools"]
     assert [r["passed"] for r in again] == [False, True]

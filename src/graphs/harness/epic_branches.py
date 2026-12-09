@@ -14,13 +14,13 @@ from core import landing_record, workstore
 from core.jsontypes import is_mapping
 from core.landing import TemplateError, initiative_branch_name, pr_branch_name, resolve_push_initiative
 from core.landing_record import INTEGRATE_PHASE, lane_model_of
-from harness import bounded_proc, courier_adapter, landing_git, landing_ops, landing_store
+from harness import bounded_proc, courier_adapter, landing_git, landing_ops, landing_store, shared_venv
 from harness.check_gate import repo_gate_lock
 from harness.checks import outside_surface_files, run_checks
 from harness.digest import build_digest
 from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_phase_branch import branch_exists, publish_branch
-from harness.epic_records import END_WRITE_WINDOW_S, ctx_store, utc_now
+from harness.epic_records import END_WRITE_WINDOW_S, ctx_store, log_row, utc_now
 from harness.epic_types import EpicItem, PhaseRecord, as_list, as_mapping
 from harness.invoke import Invocation, invoke_graphs
 from harness.lane_pytest_tmp import lane_scratch_dir, lane_tmp_env, run_scratch_root
@@ -440,7 +440,10 @@ def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:
 
     def run(tree: Path) -> tuple[bool, str]:
         with repo_gate_lock(ctx.repo):
-            results = run_checks(tree, checks, env=checks_env(ctx, {}, phase, "@merge"))
+            results = shared_venv.run_guarded(
+                run_checks, tree, checks, env=checks_env(ctx, {}, phase, "@merge"),
+                sync_argv=shared_venv.sync_argv_of(ctx.landing_areas), record=log_row,
+            )
         return (not (reason := level_failure_reason(phase, results))), reason
 
     return run

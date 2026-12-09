@@ -38,6 +38,12 @@ if TYPE_CHECKING:  # annotation only: a module-level store_read import loads sto
 epic_log = logging.getLogger("harness.epic")  # the driver's logger keeps its name across the split (H9)
 
 
+def log_row(row: Mapping[str, object]) -> None:
+    """Edge. One evidence row (`check`, `output`) on the run log, as a warning: how a `shared-venv:restored` row from a
+    check site with no task record to carry it (a merge, a trim, a settle) is still recorded."""
+    epic_log.warning("%s: %s", row.get("check"), row.get("output"))
+
+
 # The principal names the driver AND the graph whose work it records, so a
 # ledger row from a swarm stays distinguishable from the same graph run alone.
 PRINCIPAL = "epic-swarm(lifecycle-propose)"
