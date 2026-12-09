@@ -40,6 +40,7 @@ class CheckpointSignals:
     checks_pass: bool
     files_outside_surfaces: tuple[str, ...]
     scratch_ignored: tuple[str, ...] = ()
+    implied_surfaces: tuple[str, ...] = ()  # touched files a listed new module implies; not outside the surfaces
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ def checkpoint_ledger_line(*, ts: str, task: str, role: str, signals: Checkpoint
         "checks_pass": signals.checks_pass,
         "files_outside_surfaces": list(signals.files_outside_surfaces),
         "scratch_ignored": list(signals.scratch_ignored),
+        "implied_surfaces": list(signals.implied_surfaces),
         "decision": "resume" if isinstance(decision, Resume) else "revise",
     }
     return line if isinstance(decision, Resume) else {**line, "reason": decision.reason}

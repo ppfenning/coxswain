@@ -43,7 +43,7 @@ from graphs.delivery.decompose_size import (
     single_ticket_initiative,
 )
 from graphs.delivery.decompose_split import split_foreign
-from graphs.delivery.implied_surfaces import complete_surfaces, implied_by
+from graphs.delivery.implied_surfaces import complete_surfaces
 from graphs.delivery.open_initiatives import (
     deterministic_needs,
     foreign_need_ids,
@@ -490,21 +490,8 @@ def with_generated_files(task: Mapping[str, Any], generated: Mapping[str, Any] |
 def with_implied_surfaces(task: Mapping[str, Any], repo_paths: Collection[str]) -> Mapping[str, Any]:
     """Adds the registry and timings paths a new cli module or smoke file implies, and drops a wrong `(new)` on timings."""
     surfaces = [str(s) for s in task.get("surfaces") or []]
-    completed = complete_surfaces(surfaces, repo_paths)
-    if completed == surfaces:
-        return task
-    listed = {s.removesuffix(_NEW) for s in surfaces}
-    added = [(path, source) for path, source in implied_by(surfaces) if path not in listed]
-    dropped = [s.removesuffix(_NEW) for s in surfaces if s.endswith(_NEW) and s not in completed]
-    return dict(
-        task,
-        surfaces=completed,
-        lint=[
-            *(task.get("lint") or []),
-            *(f"added to surfaces: {path} (implied by {source}, which is a new surface)" for path, source in added),
-            *(f"{path}: exists in the repository, so its (new) marker was dropped" for path in dropped),
-        ],
-    )
+    completed, notes = complete_surfaces(surfaces, repo_paths)
+    return dict(task, surfaces=completed, lint=[*(task.get("lint") or []), *notes]) if notes else task
 
 
 def surface_problem(unresolved: Sequence[str]) -> str | None:
@@ -1526,8 +1513,8 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     tasks = [heal_bare_filenames(heal_layout(t), tree_paths) for t in tasks]
     tasks = [heal_new_markers(t, tree_paths) for t in tasks] if tree_paths else tasks
     # A new cli module is registered in cli.py and listed in the README; a new smoke file joins timings.json. A task
-    # that omits them cannot be built inside its surfaces. An empty tree skips this, as it skips the marker heal.
-    tasks = [with_implied_surfaces(t, tree_paths) for t in tasks] if tree_paths else tasks
+    # that omits them cannot be built inside its surfaces. An empty tree adds the paths but drops no `(new)` marker.
+    tasks = [with_implied_surfaces(t, tree_paths) for t in tasks]
     # A file another open initiative adds is not in the checkout yet: the edge comes from the rows, not from the model.
     tasks = deterministic_needs(tasks, open_other) if open_other else tasks
     layout = check_layout(tasks)

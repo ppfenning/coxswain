@@ -22,6 +22,7 @@ from graphs.delivery.checkpoint import (
     checkpoint_decision,
     checkpoint_ledger_line,
 )
+from graphs.delivery.implied_surfaces import split_implied
 from graphs.delivery.lifecycle_patch import _drop_scratch, _files_outside_surfaces, _scratch_ignored, _touched_paths
 from graphs.delivery.lifecycle_schemas import BUILD_SCHEMA
 from runner.decision_log import RouterDecision
@@ -57,7 +58,7 @@ def _continue_ok(stop: BudgetStop, *, surfaces: list[str], continuations: int,
         return False, "no session to resume"
 
     touched = _touched_paths(stop.partial_patch or "")
-    outside = _files_outside_surfaces(touched, surfaces)
+    outside, _implied = split_implied(_files_outside_surfaces(touched, surfaces), surfaces)
     if outside:
         return False, (
             f"partial work touches {outside[0]} outside the task's surfaces: "
@@ -216,7 +217,7 @@ def _checkpoint_call(
     reached, Resume or Revise, is appended to the run's checkpoint ledger.
     """
     touched = _touched_paths(stop.partial_patch or "")
-    outside = _files_outside_surfaces(touched, surfaces)
+    outside, implied = split_implied(_files_outside_surfaces(touched, surfaces), surfaces)
     scratch = _scratch_ignored(outside, ctx.repo_dir)
     checked_patch = _drop_scratch(stop.partial_patch or "", scratch)
     signals = CheckpointSignals(
@@ -228,6 +229,7 @@ def _checkpoint_call(
         checks_pass=_checkpoint_checks_pass(checked_patch, ctx.checks, ctx.repo_dir),
         files_outside_surfaces=tuple(f for f in outside if f not in scratch),
         scratch_ignored=tuple(scratch),
+        implied_surfaces=tuple(implied),
     )
     decision = checkpoint_decision(signals, CHECKPOINT_FRACTIONS)
     _append_checkpoint_ledger(ctx, signals, decision)

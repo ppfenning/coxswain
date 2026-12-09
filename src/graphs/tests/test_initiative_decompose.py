@@ -738,6 +738,29 @@ def test_decompose_completes_the_surfaces_a_new_cli_module_implies(cart) -> None
     assert note in lint
 
 
+def _implied_run(cart, surfaces: list[str], tree: list[dict]) -> dict:
+    task = {"id": "t1", "phase": "p1", "title": "a", "body": PROVEN, "needs": [], "surfaces": surfaces}
+    return initiative_decompose.run(
+        {"run_id": "r", "date": "d", "cartridge": cart, "idea": "x", "tree": tree},
+        ScriptedRunner({"decompose": {**DECOMPOSITION, "tasks": [task]}}),
+    )["tasks"][0]
+
+
+def test_decompose_lists_an_existing_timings_file_without_the_new_marker(cart) -> None:
+    tree = [{"repo": "g", "path": "smoke/timings.json"}]
+    task = _implied_run(cart, ["smoke/test_foo.py (new)", "smoke/timings.json (new)"], tree)
+    assert task["surfaces"] == ["smoke/test_foo.py (new)", "smoke/timings.json"]
+
+
+def test_decompose_over_an_empty_tree_still_adds_the_registry_and_readme(cart) -> None:
+    task = _implied_run(cart, ["src/tools/agent_tools/cli_foo.py (new)"], [])
+    assert task["surfaces"] == [
+        "src/tools/agent_tools/cli_foo.py (new)",
+        "src/tools/agent_tools/cli.py",
+        "src/tools/README.md",
+    ]
+
+
 def _ordering_run(cart, tasks: list[dict]) -> tuple[dict, dict]:
     decomposition = {**DECOMPOSITION, "tasks": tasks}
     result = initiative_decompose.run(

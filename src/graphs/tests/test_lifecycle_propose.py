@@ -1289,6 +1289,44 @@ def test_a_tracked_file_named_like_scratch_still_flags_because_it_is_tracked(tmp
     assert (line["files_outside_surfaces"], line["scratch_ignored"]) == (["debug.py"], [])
 
 
+_IMPLIED_PATCH = (
+    "--- a/src/tools/agent_tools/cli_foo.py\n+++ b/src/tools/agent_tools/cli_foo.py\n+x\n"
+    "--- a/src/tools/agent_tools/cli.py\n+++ b/src/tools/agent_tools/cli.py\n+x\n"
+    "--- a/src/tools/README.md\n+++ b/src/tools/README.md\n+x\n"
+)
+_NEW_CLI_SURFACES = ["src/tools/agent_tools/cli_foo.py (new)"]
+
+
+def test_a_build_touching_only_the_implied_registry_and_readme_records_them_and_resumes(tmp_path) -> None:
+    repo = _git_repo_with_tracked_debug_py(tmp_path)
+    lifecycle_checkpoints._checkpoint_call(
+        _checkpoint_stop(_IMPLIED_PATCH), surfaces=_NEW_CLI_SURFACES, ctx=_checkpoint_ctx(tmp_path, repo, "run-4"),
+        guide_usd=1.0, previous_patch=None,
+    )
+    line = _last_ledger_line(tmp_path, "run-4")
+    assert (line["files_outside_surfaces"], line["implied_surfaces"], line["decision"]) == (
+        [], ["src/tools/agent_tools/cli.py", "src/tools/README.md"], "resume",
+    )
+
+
+def test_an_unrelated_file_beside_the_implied_ones_still_re_scopes(tmp_path) -> None:
+    repo = _git_repo_with_tracked_debug_py(tmp_path)
+    patch = _IMPLIED_PATCH + "--- a/src/other.py\n+++ b/src/other.py\n+x\n"
+    lifecycle_checkpoints._checkpoint_call(
+        _checkpoint_stop(patch), surfaces=_NEW_CLI_SURFACES, ctx=_checkpoint_ctx(tmp_path, repo, "run-5"),
+        guide_usd=1.0, previous_patch=None,
+    )
+    line = _last_ledger_line(tmp_path, "run-5")
+    assert (line["files_outside_surfaces"], line["decision"]) == (["src/other.py"], "revise")
+    assert line["reason"].startswith("re-scope")
+
+
+def test_a_resume_is_not_refused_for_the_implied_registry_and_readme() -> None:
+    stop = _checkpoint_stop(_IMPLIED_PATCH)
+    ok, why = lifecycle_checkpoints._continue_ok(stop, surfaces=_NEW_CLI_SURFACES, continuations=0)
+    assert "outside the task's surfaces" not in why
+
+
 def test_touched_paths_names_a_deleted_file_by_its_old_path_not_dev_null():
     """A deletion's `+++` side is /dev/null; the file it removed is on the `---` side (2026-10-05: delete-curses was
     sent back to re-scope for touching /dev/null)."""
