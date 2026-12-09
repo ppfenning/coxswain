@@ -3,9 +3,6 @@
 The exit code says nothing here: `_release_check` returns 0 whether or not it found drift, so only the JSON it
 prints can fail. `notes_citation` needs a dash checkout beside the clone, so it is left out; every other check
 reads only this repository.
-
-The child runs with this tree's source roots ahead of everything on its path. Without them it imports `agent_tools`
-from whatever the python's editable install maps, which may be another checkout.
 """
 
 import json
@@ -21,10 +18,11 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 def test_release_check_on_this_repository_reports_no_drift_outside_notes_citation():
-    path = os.pathsep.join([*source_paths(REPO), *filter(None, [os.environ.get("PYTHONPATH")])])
+    # The child imports `agent_tools` from this tree, not from whatever the python's editable install maps.
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(source_paths(REPO))}
     done = subprocess.run(
         [sys.executable, "-m", "devtools", "release-check", "--json", "--manifest", str(REPO / "manifest.toml")],
-        cwd=REPO, capture_output=True, text=True, timeout=300, env={**os.environ, "PYTHONPATH": path},
+        cwd=REPO, capture_output=True, text=True, timeout=300, env=env,
     )
     assert done.stdout, done.stderr
     out = json.loads(done.stdout)

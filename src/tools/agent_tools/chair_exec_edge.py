@@ -44,7 +44,7 @@ from agent_tools.chair_exec_land import (
     target_for,
     ticket_paths_of,
 )
-from agent_tools.chair_types import Action, ActionKind, LandTrigger, action_text
+from agent_tools.chair_types import Action, LandTrigger, action_text
 from agent_tools.land import approve_to_done
 from agent_tools.remote_argv import LANE_HOST_TIMEOUT_S, incoming_ref, probe_argv
 
@@ -379,7 +379,7 @@ def _carry_ports(
     return git, forge, _StoreEdge(runs_dir, workspace, action, forge, now)
 
 
-def _kind_base_edge(runs_dir: Path, base_by_kind_for: Callable[[Action], Mapping[str, object] | None], action: Action) -> str:
+def _kind_base_edge(runs_dir: Path, base_by_kind_for: Callable[[Mapping[str, object]], Mapping[str, object] | None], action: Action) -> str:
     """Edge. The `--base` of an epic launch: its queue row's kind, own target and epic, with the map for its repo."""
     row = initiative_row(action.get("initiative", ""), run_store.read_queue(runs_dir, action.get("initiative", "")))
     if row is None:
@@ -391,10 +391,10 @@ def _kind_base_edge(runs_dir: Path, base_by_kind_for: Callable[[Action], Mapping
 
 def _target_branch_edge(
     runs_dir: Path, workspace: Path, cartridge_target: str | None, initiative: str,
-    base_by_kind: Callable[[Action], Mapping[str, object] | None] | None = None,
+    base_by_kind: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None,
 ) -> str | None:
-    """Edge. Reads the initiative's row, then its own epic's file only when the row sets no branch, then `target_for`.
-    A value that cannot be told raises TargetUnreadable; None means no branch is set anywhere."""
+    """Edge. Reads the initiative's row, then its own epic's file only when the row sets no branch, then `target_for`
+    with the initiative's `base_by_kind` map. A value that cannot be told raises TargetUnreadable; None means no branch is set anywhere."""
     from core.epic_files import parse_epic
 
     rows = run_store.read_queue(runs_dir, initiative)
@@ -409,9 +409,8 @@ def _target_branch_edge(
             epics[epic] = parse_epic(path.read_text(encoding="utf-8"), path.name)
         except (ValueError, OSError) as exc:
             raise TargetUnreadable(f"epic file {path}: {exc}") from exc
-    probe: Action = {"kind": ActionKind.LAUNCH_EPIC, "initiative": initiative}
     try:
-        return target_for(initiative, rows, epics, cartridge_target, base_by_kind(probe) if base_by_kind is not None else None)
+        return target_for(initiative, rows, epics, cartridge_target, base_by_kind({"initiative": initiative}) if base_by_kind else None)
     except ValueError as exc:
         raise TargetUnreadable(str(exc)) from exc
 
@@ -462,15 +461,15 @@ def edge_deps(
     dry_run: bool = False,
     cartridge_target: str | None = None,
     lane_capacity: int | None = None,
-    base_by_kind: Callable[[Action], Mapping[str, object] | None] | None = None,
+    base_by_kind: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None,
 ) -> Deps:
     """Edge. The real bundle: subprocess for cox and git, chair.acquire_lease for the lease.
 
     `cartridge_target` is the cartridge's `landing_areas.target_branch`, the lowest rung of an initiative's target;
     unset, only the initiative row and its epic file name one.
 
-    `base_by_kind` reads an action's `landing_areas.base_by_kind` as its repo sees it, overlay included: an initiative
-    whose row carries a `kind` in it targets that branch.
+    `base_by_kind` gives an action's `landing_areas.base_by_kind` as its repo reads it, overlay included: an initiative whose
+    row carries a `kind` in it targets that branch, and its epic launch passes it as `--base`. Unset, no kind moves a base.
 
     `lane_capacity` is the lane cap the carry's `.agent-checks` run under; None leaves them uncapped.
 
@@ -515,7 +514,7 @@ def edge_deps(
         home=home,
         carry_ports=partial(_carry_ports, runs_dir, workspace, repo_for, lambda: datetime.now(UTC).isoformat(), home, target_branch, capacity=lane_capacity),
         target_branch=target_branch,
-        kind_base=partial(_kind_base_edge, runs_dir, base_by_kind or (lambda action: None)),
+        kind_base=None if base_by_kind is None else partial(_kind_base_edge, runs_dir, base_by_kind),
         rebase_port=lambda action: _RebaseEdge(action.get("repo") or repo_for(action)),
         phase_states=lambda initiative, phase: phase_task_states(run_store.work_items(runs_dir, initiative), phase),
         temp_root=Path(tempfile.gettempdir()),
