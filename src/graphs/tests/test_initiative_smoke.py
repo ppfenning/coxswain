@@ -4,10 +4,6 @@ from harness.initiative_smoke import SmokeRow
 A, B, C = "smoke/test_a.py", "smoke/test_b.py", "smoke/test_c.py"
 
 
-def test_only_smoke_test_files_are_kept_sorted_and_once():
-    assert s.changed_smoke_files(["lib/x.py", B, A, B, "smoke/conftest.py"]) == [A, B]
-
-
 def test_a_failed_check_carries_the_ids_under_its_file_only():
     tail = f"FAILED {A}::test_one - boom\nFAILED {B}::test_two - no\nFAILED {A}::test_one - boom\n"
     got = s.row_from_check(A, {"passed": False, "outcome": "failed", "output_tail": tail}, "lane-run")
@@ -34,19 +30,26 @@ def test_the_suite_s_checks_give_a_row_for_each_file_their_command_names():
     assert s.suite_smoke_rows(checks, cmds[:1]) == []
 
 
-def test_the_files_listed_to_run_are_those_with_no_row_in_either_source():
+def test_the_files_listed_to_run_are_those_the_suite_has_no_row_for():
     suite = [SmokeRow(A, "passed", (), "suite")]
-    lane = [SmokeRow(B, "passed", (), "lane-run")]
-    assert s.unrun_files([A, B, C], suite, lane) == [C]
-    assert s.unrun_files([A, B, C], suite, []) == [B, C]
+    assert s.unrun_files([A, B, C], suite) == [B, C]
 
 
-def test_the_suite_s_row_wins_and_a_file_with_no_row_is_skipped_not_absent():
+def test_the_suite_s_row_wins_and_a_file_never_run_says_so_instead_of_claiming_a_lane_run():
     suite = [SmokeRow(A, "passed", (), "suite")]
     lane = [SmokeRow(A, "failed", (f"{A}::t",), "lane-run"), SmokeRow(B, "failed", (f"{B}::t",), "lane-run")]
     assert s.merge_rows([A, B, C], suite, lane) == [
         SmokeRow(A, "passed", (), "suite"), SmokeRow(B, "failed", (f"{B}::t",), "lane-run"),
-        SmokeRow(C, "skipped", (), "lane-run")]
+        SmokeRow(C, "skipped", (), "not-run")]
+
+
+def test_a_file_the_lane_ran_reaches_the_review_input_with_its_row():
+    suite = [SmokeRow(A, "passed", (), "suite")]
+    ran = [s.row_from_check(B, {"passed": True}, "lane-run")]
+    assert s.as_input(s.merge_rows([A, B, C], suite, ran)) == [
+        {"path": A, "status": "passed", "failing_ids": [], "source": "suite"},
+        {"path": B, "status": "passed", "failing_ids": [], "source": "lane-run"},
+        {"path": C, "status": "skipped", "failing_ids": [], "source": "not-run"}]
 
 
 def test_the_review_input_rows_are_plain_objects():

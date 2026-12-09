@@ -99,3 +99,41 @@ def test_a_named_smoke_check_reaches_the_review_with_its_counts_and_a_failed_one
     rows = phase_review._smoke_rows({"verdict": "failed", "checks": [passed, failed]})
     assert rows[0]["output"] == "passed (exit 0): passed: 13 passed"
     assert rows[1]["output"] == "failed (exit 1): failed\nE   assert False\n1 failed in 0.1s"
+
+
+ROWS = [{"path": "smoke/test_a.py", "status": "passed", "failing_ids": [], "source": "suite"},
+        {"path": "smoke/test_b.py", "status": "failed", "failing_ids": ["smoke/test_b.py::test_one"], "source": "lane-run"},
+        {"path": "smoke/test_c.py", "status": "skipped", "failing_ids": [], "source": "not-run"}]
+
+
+def test_the_lane_s_smoke_rows_become_one_evidence_row_each() -> None:
+    assert phase_review._lane_smoke_rows(ROWS) == [
+        {"source": "harness_verify", "command": "smoke/test_a.py at the tip", "output": "passed (suite)"},
+        {"source": "harness_verify", "command": "smoke/test_b.py at the tip",
+         "output": "failed (lane-run), failing: smoke/test_b.py::test_one"},
+        {"source": "harness_verify", "command": "smoke/test_c.py at the tip", "output": "skipped (not-run)"}]
+
+
+def test_the_ticket_paragraph_names_every_file_with_a_row_and_is_empty_without_rows() -> None:
+    assert phase_review._smoke_rows_paragraph(ROWS[:2]) == [
+        "Smoke rows the lane holds at this tip, one per smoke file the initiative adds or changes (a file listed here "
+        "has a row; a review that asks only for its row is wrong):\n"
+        "- smoke/test_a.py: passed (suite)\n"
+        "- smoke/test_b.py: failed (lane-run), failing: smoke/test_b.py::test_one"]
+    assert phase_review._smoke_rows_paragraph([]) == []
+
+
+def test_the_initiative_reviewer_is_shown_the_smoke_rows_and_told_a_listed_file_has_one(cartridge) -> None:
+    scripted = ScriptedRunner({"review_phase": APPROVE})
+    phase_review.run(args(cartridge, "review_phase", scope="initiative", smoke_rows=ROWS), scripted)
+    prompt = scripted.calls[0]["prompt"]
+    assert "- smoke/test_b.py: failed (lane-run), failing: smoke/test_b.py::test_one" in prompt
+    assert "$ smoke/test_a.py at the tip\npassed (suite)" in prompt
+    assert "never ask for a row the ticket shows" in prompt
+
+
+def test_a_phase_review_without_smoke_rows_is_unchanged(cartridge) -> None:
+    scripted = ScriptedRunner({"review_phase": APPROVE})
+    phase_review.run(args(cartridge, "review_phase"), scripted)
+    prompt = scripted.calls[0]["prompt"]
+    assert "Smoke rows the lane holds" not in prompt and "never ask for a row the ticket shows" not in prompt

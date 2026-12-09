@@ -961,17 +961,20 @@ def _initiative_smoke_rows(lane: Lane, tip: str) -> list[dict[str, object]]:
     c, ctx = lane.claim, lane.ctx
     ok, text = git_raw("-C", str(lane.phase_worktree), "diff", "--name-only", "--no-renames", "--diff-filter=d",
                        f"{lane.base_sha}...{tip}", "--", "smoke")
-    changed = initiative_smoke.changed_smoke_files(text.splitlines()) if ok else []
+    changed = sorted(smoke_proof.smoke_files(*text.splitlines())) if ok else []
     with lane.store_lock:
         stored_rows = store_phases.suite_rows(lane.conn, c.initiative, lane.scope)
     at_tip = [r for r in stored_rows if r.get("subject_sha") == tip]
     stored = at_tip[-1].get("result_json") if at_tip else None
     raw_checks = stored.get("checks") if isinstance(stored, Mapping) else None
     raw_cmds = stored.get("cmds") if isinstance(stored, Mapping) else None
-    suite = initiative_smoke.suite_smoke_rows(
-        [x for x in raw_checks if isinstance(x, Mapping)] if isinstance(raw_checks, list) else [],
-        [str(x) for x in raw_cmds] if isinstance(raw_cmds, list) else [])
-    todo = [f for f in initiative_smoke.unrun_files(changed, suite, []) if (lane.phase_worktree / f).is_file()]
+    checks_at_tip = [x for x in raw_checks if isinstance(x, Mapping)] if isinstance(raw_checks, list) else []
+    cmds_at_tip = [str(x) for x in raw_cmds] if isinstance(raw_cmds, list) else []
+    if len(checks_at_tip) != len(cmds_at_tip):
+        lane.log(f"lane: the suite at {tip[:12]} stored {len(checks_at_tip)} checks for {len(cmds_at_tip)} commands; "
+                 "its rows are not read, and each changed smoke file runs here")
+    suite = initiative_smoke.suite_smoke_rows(checks_at_tip, cmds_at_tip)
+    todo = [f for f in initiative_smoke.unrun_files(changed, suite) if (lane.phase_worktree / f).is_file()]
     ran: list[initiative_smoke.SmokeRow] = []
     if todo and not lane.stopping():
         lane.log(f"lane: the initiative's smoke files run at {tip[:12]}: {' '.join(todo)}")
@@ -991,7 +994,10 @@ def _initiative_smoke_rows(lane: Lane, tip: str) -> list[dict[str, object]]:
         by_name = {str(r.get("name")): r for r in results}
         ran = [initiative_smoke.row_from_check(f, by_name[f"smoke-file:{f}"], "lane-run")
                for f in todo if f"smoke-file:{f}" in by_name]
-    return initiative_smoke.as_input(initiative_smoke.merge_rows(changed, suite, ran))
+    merged = initiative_smoke.merge_rows(changed, suite, ran)
+    lane.log(f"lane: the initiative review's smoke rows at {tip[:12]}: "
+             + ("; ".join(f"{r.path} {r.status} ({r.source})" for r in merged) or "none"))
+    return initiative_smoke.as_input(merged)
 
 
 def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: str, progress: review_loop.Progress,

@@ -37,7 +37,7 @@ import pytest
 from smoke import plan
 from smoke.conftest import TEAM, Launchable, make_launchable
 from smoke.test_lander_lanes import _gate, _record
-from smoke.test_phase_lane import APPROVE, PASSWORD_ENV, ROLE_ENV, THREADS, Worker, _owner
+from smoke.test_phase_lane import APPROVE, PASSWORD_ENV, ROLE_ENV, THREADS, Worker, _owner, _run_log
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -245,6 +245,21 @@ def test_phases_whose_merge_breaks_the_suite_open_no_pull_request_until_a_fix_pa
     assert "opened the pull request for ship" in out, out
     pr = _record(sandbox, INITIATIVE)["pr"]
     assert pr["url"] and _origin_tip(sandbox, clone, INIT) == fixed, pr
+
+
+def test_an_initiative_that_adds_a_smoke_file_the_suite_did_not_select_gets_a_review_that_sees_its_row(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    note = "smoke/test_note.py"
+    added = plan.new_file_patch("notes/a.txt", "a") + plan.new_file_patch(note, "def test_note(): pass")
+    launchable.scripted({**_plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=APPROVE),
+                         "build@a": {**_build("a", "notes/a.txt"), "patch": added, "files_touched": ["notes/a.txt", note]}})
+    tip = _phases_built_and_merged(sandbox, env, name, clone)
+    _queued_review(sandbox)
+    _claim_once(sandbox, env, name)
+    log = _run_log(sandbox, _phase_row(sandbox, "initiative")["run_id"])
+    assert f"lane: the initiative's smoke files run at {tip[:12]}: {note}" in log, log
+    assert f"lane: the initiative review's smoke rows at {tip[:12]}: {note} passed (lane-run)" in log, log
+    assert _rounds(sandbox) == [(1, "approve", tip)]
 
 
 def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_files_the_fat_as_an_intake(review_machine):
