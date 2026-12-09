@@ -6,11 +6,10 @@
 # one `agy -p ... --output-format json` session on that login, so there is no
 # API key and the subscription pays.
 #
-# Same role table as claude-code.yaml: every role named there is named here.
-# Roles that read the world get read tools only; the apply arms and builders
-# get their write grants, which the runner refuses until the sandbox phase.
-# Tool names stay the claude-code vocabulary. unknown: the names `agy` itself
-# uses for its tools; the runner maps the grants when it is built.
+# Only roles that read the world have tool grants here, and only read tools:
+# the runner refuses any write grant until the sandbox phase, so none is
+# listed. Tool names stay the claude-code vocabulary. unknown: the names `agy`
+# itself uses for its tools.
 #
 # Review roles on agy, every other role on claude-code: a host's own provider
 # profile (the one the harness is given) names this file per role, and only
@@ -48,13 +47,12 @@ classes:
 
 # What the runner really has. `agy --json-schema` returns a `structured_output`
 # field with the same contract as `claude --json-schema`. There is no session
-# resume. `agy --output-format stream-json` gives a trace. unknown: max_context,
-# which `agy` does not report.
+# resume. unknown: max_context, which `agy` does not report.
 capabilities:
   structured_output: true
   tool_use: true
   resume: false
-  streaming: true
+  streaming: false
   max_context: null
 
 # Effort per tier, as `agy --effort` takes it (low, medium, high, xhigh, max).
@@ -63,38 +61,6 @@ effort:
   cheap:     low
   standard:  high
   deep:      high
-
-# Dollar ceilings per node session. Carried over from claude-code and
-# unmeasured on this runner. A subscription meters no dollars, so these act as
-# shape ceilings: a session that reaches one is a task to split, not a number
-# to raise. The long measurement history is in claude-code.yaml.
-budget_usd:
-  cheap:     0.15
-  standard:  0.35
-  deep:      0.80
-role_budget_usd:
-  review_charter:   1.20
-  review_adversary: 1.20
-  review_phase:     1.50
-  triage:           0.80
-  build:            1.50
-  plan:             1.00
-  plan_alternative: 0.50
-  plan_arbitrate:   1.20
-  plan_adversary:   1.20
-  validate_phase:   1.00
-  decompose:        2.00
-  work_item_arm:    0.80
-  work_state_arm:   0.80
-  docs_apply_arm:   0.80
-  style_pass:       1.20
-  merge_tasks:      1.20
-  sweep_plan:       1.50
-  sweep_build:      2.00
-
-# A runaway failsafe per role, capping cumulative spend across slices.
-role_ceiling_usd:
-  build: 6.0
 
 tier_overrides:
   build: standard
@@ -142,12 +108,3 @@ tools:
   reconcile:        [Read, Grep, Glob]
   retro:            [Read, Grep, Glob]
   merge_tasks:      [Read, Grep, Glob]
-  # The builders write in a scratch worktree. The runner refuses these grants
-  # until the sandbox phase; the harness still applies every patch itself.
-  build:            [Read, Write, Edit, Grep, Glob, Bash]
-  sweep_build:      [Read, Write, Edit, Grep, Glob, Bash]
-  style_pass:       [Read, Write, Edit, Grep, Glob]
-  # The arms write into the work store and nowhere else; same refusal applies.
-  work_item_arm:    [Read, Write, Edit, Glob, Grep]
-  work_state_arm:   [Read, Edit, Glob, Grep]
-  docs_apply_arm:   [Read, Write, Edit, Glob, Grep]

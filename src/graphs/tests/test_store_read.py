@@ -10,6 +10,7 @@ import pytest
 
 import harness.store_ddl_0001 as ddl1
 import harness.store_read as read
+import runner.claude_cost as claude_cost
 from harness.store_dialect import POSTGRES, Connection, _sqlite_target, connect, forbidden_constructs, json_text
 from harness.store_migrate import default_modules, migrate, open_store
 
@@ -490,16 +491,19 @@ def _drop_interpreter_machinery(names: set[str]) -> set[str]:
 
 
 def _third_party_roots_with_the_harness_package_stubbed():
-    """Import harness.store_read in a fresh interpreter whose `harness` is an empty package.
+    """Import harness.store_read in a fresh interpreter whose `harness` and `runner` are empty packages.
 
-    The real harness/__init__.py imports core, graphs and yaml, which hides what store_read
-    itself pulls. A stub with the same __path__ lets the submodules load without it.
+    The real harness/__init__.py imports core, graphs and yaml, and runner/__init__.py imports the
+    Claude Code runner, which hides what store_read itself pulls. Stubs with the same __path__ let
+    the submodules load without them.
     """
+    stubs = (("harness", str(Path(read.__file__).parent)), ("runner", str(Path(claude_cost.__file__).parent)))
     code = (
         "import sys, types\n"
-        "pkg = types.ModuleType('harness')\n"
-        f"pkg.__path__ = [{str(Path(read.__file__).parent)!r}]\n"
-        "sys.modules['harness'] = pkg\n"
+        f"for name, path in {stubs!r}:\n"
+        "    pkg = types.ModuleType(name)\n"
+        "    pkg.__path__ = [path]\n"
+        "    sys.modules[name] = pkg\n"
         "import harness.store_read\n"
         "print(sorted({m.split('.')[0] for m in sys.modules if m.split('.')[0] not in sys.stdlib_module_names}))\n"
     )
@@ -522,6 +526,7 @@ def _offending_imports(source: str) -> list[str]:
         or module == "harness.store_dialect"
         or (module == "harness.store_migrate" and name in {"accepts", "check_version", "newer_descriptions", "newer_refusal"})
         or (module == "harness" and name == "store_traces")
+        or (module == "runner.claude_cost" and name == "CLAUDE_CODE_PROVIDER")
     )
     dynamic = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {
         n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)

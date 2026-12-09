@@ -30,12 +30,12 @@ to use:
 ```
 claude-code = { status = "supported", profile = "providers/claude-code.yaml" }
 codex       = { status = "planned" }
-gemini      = { status = "supported", profile = "providers/antigravity.yaml", command = "agy", roles = "review" }
+gemini      = { status = "supported", profile = "providers/antigravity.yaml" }
 local       = { status = "experimental", profile = "providers/local-oss.yaml" }
 ```
 
 `claude-code` is `status = "supported"` for every role. `gemini` is
-`supported` for the review roles only (`roles = "review"`): its profile,
+`supported` for the review roles only: its profile,
 `providers/antigravity.yaml`, drives the Antigravity CLI `agy` read-only,
 and a team's profile puts review_phase, review_charter, review_adversary,
 validate_phase and validate_chunk on it with `role_providers`, each role

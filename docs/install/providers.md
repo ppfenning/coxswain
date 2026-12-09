@@ -14,9 +14,8 @@ the profile it writes always names the shipped
 | Gemini | supported (review roles) | `providers/antigravity.yaml` drives the Antigravity CLI `agy` on `PATH`, read-only, with the per-tier model; a team's profile routes the review roles to it with `role_providers`. |
 | local | experimental | `providers/local-oss.yaml` declares the capabilities the harness reads and maps the `cheap` tier to a local OpenAI-compatible endpoint, with `standard` and `deep` still on Claude; no runner drives it yet, so the install works only as a declaration. |
 
-`cox install --provider gemini` checks that `agy` is on `PATH`; the profile it
-writes still names `claude-code.yaml`, and the review roles move to `agy`
-only through that profile's `role_providers`. `cox install --provider`
+For `gemini`, `status = "supported"` routes the review roles to
+`providers/antigravity.yaml` through `role_providers`. `cox install --provider`
 refuses a name that is not supported: `provider 'codex' is 'planned', not
 supported`.
 

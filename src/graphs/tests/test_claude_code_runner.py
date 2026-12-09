@@ -23,7 +23,7 @@ import yaml
 from harness.cause_rule import classify_cause, is_auth_failure
 from harness.stale_base import is_patch_empty
 from harness.store_migrate import open_store
-from harness.store_read import DEFAULT_PROVIDER, call_provider
+from harness.store_read import call_provider
 from harness.store_read import calls as store_calls
 from harness.store_write import Store
 from harness.worktree import apply_patch as apply_harness_patch
@@ -39,7 +39,6 @@ from runner.claude_code_runner import (
     is_safeguard_refusal,
 )
 from runner.claude_cost import (
-    CLAUDE_CODE_PROVIDER,
     _call_fields,
     call_cost,
     call_summary,
@@ -1369,10 +1368,6 @@ def test_a_failed_call_still_records_a_row_before_raising(fake_claude, tmp_path,
 @pytest.mark.parametrize("payload", [{"total_cost_usd": 0.1}, {}], ids=["success", "empty"])
 def test_the_call_dict_names_claude_code_as_its_provider(payload) -> None:
     assert _call_fields("builder", "mid", "model-x", ["Read"], payload)["provider"] == "claude-code"
-
-
-def test_the_runner_and_the_reader_agree_on_the_default_provider() -> None:
-    assert CLAUDE_CODE_PROVIDER == DEFAULT_PROVIDER == "claude-code"
 
 
 def test_a_row_without_a_provider_key_reads_as_claude_code() -> None:

@@ -7,8 +7,6 @@ from pathlib import Path
 
 import yaml
 
-from core.profile import role_routes
-
 PROFILE = yaml.safe_load(
     (Path(__file__).resolve().parent.parent / "providers" / "claude-code.yaml").read_text()
 )
@@ -123,24 +121,6 @@ CATALOG = yaml.safe_load((PROVIDERS / "catalog.yaml").read_text())
 def test_no_provider_profile_turns_system_one_on() -> None:
     for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE, ANTIGRAVITY):
         assert "system_one" not in profile
-
-
-def test_the_antigravity_profile_names_every_role_claude_code_names() -> None:
-    for block in ("tools", "defaults", "role_budget_usd", "role_ceiling_usd", "tier_overrides"):
-        assert set(ANTIGRAVITY[block]) == set(PROFILE[block]), block
-    assert ANTIGRAVITY["defaults"] == PROFILE["defaults"]
-
-
-def test_a_review_role_routes_to_antigravity_and_a_builder_role_stays_on_claude_code() -> None:
-    routes = role_routes({**PROFILE, "role_providers": {"review_phase": "antigravity.yaml"}}, PROVIDERS)
-    assert isinstance(routes, dict)
-
-    def runner(role: str) -> str:
-        chosen = yaml.safe_load(routes[role].read_text()) if role in routes else PROFILE
-        return str(chosen["runner"])
-
-    assert runner("review_phase") == "antigravity_cli_runner"
-    assert runner("build") == "claude-code"
 
 
 def test_every_antigravity_tier_and_class_model_has_a_catalog_entry() -> None:

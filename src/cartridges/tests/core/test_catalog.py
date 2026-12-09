@@ -18,11 +18,11 @@ from core.catalog import (
 PROVIDERS = Path(__file__).resolve().parents[2] / "providers"
 
 
-def _model(id_, aliases=(), classes=("extract",), price=None, effort=("low",)):
+def _model(id_, aliases=(), classes=("extract",), price=None, effort=("low",), provider="anthropic"):
     return {
         "id": id_,
         "aliases": list(aliases),
-        "provider": "anthropic",
+        "provider": provider,
         "price": price or {"input": 1, "output": 5, "cache_write": 1.25, "cache_read": 0.1},
         "effort": list(effort),
         "classes": list(classes),
@@ -58,8 +58,13 @@ def test_a_null_context_window_means_unknown():
 
 def test_an_all_null_price_reads_as_unpriced_zero():
     null_price = {"input": None, "output": None, "cache_write": None, "cache_read": None}
-    got = parse_catalog(_catalog(_model("m-a", price=null_price)))
+    got = parse_catalog(_catalog(_model("m-a", price=null_price, provider="google")))
     assert got.entries[0].price == Price(0.0, 0.0, 0.0, 0.0)
+
+
+def test_a_claude_entry_with_no_price_still_fails():
+    entry = {k: v for k, v in _model("claude-a").items() if k != "price"}
+    assert parse_catalog(_catalog(entry)) == ["models[0] (claude-a): price must be a mapping"]
 
 
 def test_a_partly_null_price_still_fails():

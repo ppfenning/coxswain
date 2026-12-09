@@ -41,6 +41,8 @@ __all__ = [
 
 CLASSES = frozenset({"extract", "reason", "judge", "frontier"})
 _PRICE_KEYS = ("input", "output", "cache_write", "cache_read")
+# Providers billed by subscription, not per token: only their entries may leave the price null or out.
+_UNPRICED_PROVIDERS = frozenset({"google"})
 _FAMILIES = frozenset({"sonnet", "opus", "haiku"})
 _MODEL_ID = re.compile(r"(?:claude-)?([a-z][a-z-]*?)((?:-\d{1,3})+)(?:-\d{8})?")
 _LATEST = re.compile(r"[a-z]+(?:-[a-z]+)*-latest")
@@ -85,8 +87,8 @@ def _unpriced(price: object) -> bool:
     return price is None or (is_dict(price) and all(price.get(k) is None for k in _PRICE_KEYS))
 
 
-def _price_errors(label: str, price: object) -> list[str]:
-    if _unpriced(price):
+def _price_errors(label: str, price: object, provider: object) -> list[str]:
+    if provider in _UNPRICED_PROVIDERS and _unpriced(price):
         return []
     if not is_dict(price):
         return [f"{label}: price must be a mapping"]
@@ -109,7 +111,7 @@ def _entry_errors(i: int, e: object) -> list[str]:
         *([] if isinstance(e.get("id"), str) and e["id"] else [f"{label}: id must be a non-empty string"]),
         *([] if aliases is not None else [f"{label}: aliases must be a list of strings"]),
         *([] if isinstance(e.get("provider"), str) and e["provider"] else [f"{label}: provider must be a non-empty string"]),
-        *_price_errors(label, e.get("price")),
+        *_price_errors(label, e.get("price"), e.get("provider")),
         *([] if effort is None or effort else [f"{label}: effort list is empty"]),
         *([] if effort is not None else [f"{label}: effort must be a list of strings"]),
         *([] if classes is not None else [f"{label}: classes must be a list of strings"]),

@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import json
-import re
-from pathlib import Path
 
 import pytest
 
-import runner.antigravity_runner as ar
 from harness.runners import build_runner
 from runner.antigravity_runner import (
     KEYRING_BUS_ENV,
@@ -36,11 +33,6 @@ FAILURE = (
     '"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0},'
     '"error":"weekly quota exhausted for Gemini Models"}'
 )
-STREAM = "\n".join([
-    '{"event":"init","conversation_id":"c-1","init":{"model":"gemini-4-neon-low"}}',
-    '{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":1,"state":"DONE","step_type":"agent_response"}}',
-    '{"event":"result","result":' + SUCCESS + "}",
-])
 
 PROFILE = {
     "profile": "antigravity",
@@ -52,25 +44,14 @@ PROFILE = {
 
 
 def test_the_argv_is_a_read_only_json_call_with_the_schema_inline():
-    assert agy_argv(
-        "agy", "review this", model="m-deep", effort="high", schema=SCHEMA, add_dirs=["/repo", "/repo"],
-        streamed=False, timeout_s=1800,
-    ) == [
+    assert agy_argv("agy", "review this", model="m-deep", effort="high", schema=SCHEMA) == [
         "agy", "-p", "review this",
         "--output-format", "json",
         "--json-schema", '{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}',
         "--model", "m-deep",
         "--effort", "high",
         "--mode", "plan",
-        "--add-dir", "/repo",
-        "--print-timeout", "1800s",
     ]
-
-
-def test_a_traced_call_streams():
-    argv = agy_argv("agy", "p", model="m", effort="low", schema=SCHEMA, add_dirs=[], streamed=True, timeout_s=60)
-    assert argv[argv.index("--output-format") + 1] == "stream-json"
-    assert "--add-dir" not in argv
 
 
 def test_the_child_environment_drops_the_session_bus_and_keeps_the_rest():
@@ -86,17 +67,12 @@ def test_a_role_with_a_write_tool_is_refused_and_a_reader_is_not():
 
 
 def test_the_json_result_is_the_whole_object():
-    assert agy_result(SUCCESS, streamed=False) == json.loads(SUCCESS)
-
-
-def test_the_stream_result_is_the_last_result_events_body():
-    assert agy_result(STREAM, streamed=True) == json.loads(SUCCESS)
+    assert agy_result(SUCCESS) == json.loads(SUCCESS)
 
 
 def test_output_that_is_not_a_result_reads_as_none():
-    assert agy_result("authentication failed or timed out", streamed=False) is None
-    assert agy_result("[1, 2]", streamed=False) is None
-    assert agy_result('{"event":"init"}\nnot json', streamed=True) is None
+    assert agy_result("authentication failed or timed out") is None
+    assert agy_result("[1, 2]") is None
 
 
 def test_a_quota_message_is_a_limit_an_auth_message_is_auth_and_the_rest_is_an_error():
@@ -172,21 +148,3 @@ def test_a_profile_naming_the_antigravity_runner_builds_it(tmp_path):
     assert runner.repo_dir == (tmp_path / "r").resolve()
     assert runner.command == "agy"
 
-
-# `agy --help` as the operator recorded it from the installed CLI (1.5.25, 2026-12-08). The builder sandbox cannot run
-# agy, so this file is the evidence that every flag the runner sends exists, with the values the runner uses.
-AGY_HELP = Path(__file__).parent / "fixtures" / "agy-1.5.25-help.txt"
-
-
-def test_every_flag_the_runner_sends_is_in_the_recorded_agy_help():
-    help_text = AGY_HELP.read_text(encoding="utf-8")
-    flags = set(re.findall(r"^\s+(-{1,2}[a-z][a-z-]*)\b", help_text, flags=re.M))
-    sent = {ar.FLAG_PRINT, ar.FLAG_OUTPUT_FORMAT, ar.FLAG_JSON_SCHEMA, ar.FLAG_MODEL, ar.FLAG_EFFORT, ar.FLAG_MODE,
-            ar.FLAG_ADD_DIR, ar.FLAG_PRINT_TIMEOUT}
-    assert sent <= flags, sorted(sent - flags)
-    output_line = next(line for line in help_text.splitlines() if line.strip().startswith(ar.FLAG_OUTPUT_FORMAT))
-    assert ar.OUTPUT_JSON in output_line and ar.OUTPUT_STREAM in output_line
-    mode_line = next(line for line in help_text.splitlines() if line.strip().startswith(ar.FLAG_MODE))
-    assert ar.READ_ONLY_MODE in mode_line
-    timeout_line = next(line for line in help_text.splitlines() if line.strip().startswith(ar.FLAG_PRINT_TIMEOUT))
-    assert "0s" in timeout_line, "the time limit takes a duration with a unit, as the runner sends `<n>s`"

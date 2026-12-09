@@ -14,9 +14,7 @@
 #                since = the release it joined; docs = paths the docs site pulls from it.
 #                A release tags it only when it has commits since its tag; else it keeps its tag.
 #   [providers]  name = { status = "supported" | "experimental" | "planned", profile = path
-#                under src/cartridges/ } for the provider profiles a host may pick; command = the
-#                CLI on PATH when it is not the name; roles = "review" for a provider only the
-#                review roles may run on, through a profile's role_providers.
+#                under src/cartridges/ } for the provider profiles a host may pick.
 
 [coxswain]
 version = "2026.12.1"
@@ -28,5 +26,5 @@ dash = { repo = "ppfenning/coxswain-dash", tag = "v2026.12.1", flag = "dash", pr
 [providers]
 claude-code = { status = "supported", profile = "providers/claude-code.yaml" }
 codex       = { status = "planned" }
-gemini      = { status = "supported", profile = "providers/antigravity.yaml", command = "agy", roles = "review" }
+gemini      = { status = "supported", profile = "providers/antigravity.yaml" }
 local       = { status = "experimental", profile = "providers/local-oss.yaml" }

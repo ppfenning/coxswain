@@ -3,11 +3,15 @@
 One node is one `agy -p PROMPT --output-format json --json-schema SCHEMA` call on the host's own login: the
 subscription pays, so a call costs 0.0 dollars and records its tokens instead, and no budget flag is ever sent (the
 CLI has none). The answer is the result's `structured_output`, the same contract the Claude Code runner reads from
-`claude --json-schema`. With a trace directory the call streams (`--output-format stream-json`) and the trace file
-gets the raw events plus one `type: result` line in the shape `runs top` and `runs trace` read.
+`claude --json-schema`. With a trace directory the trace file gets one `type: result` line, built from the json
+reply, in the shape `runs top` and `runs trace` read.
 
-Only read-only roles run here, always in `--mode plan` with the checkout added by `--add-dir`. A role whose profile
-grants a write tool is refused before any call: write sandboxing is a later phase.
+The flags sent are only the ones the owner ruling of 2026-12-07 verified on agy 1.5.25: `-p`, `--output-format json`,
+`--json-schema`, `--model`, `--effort` and `--mode plan`. The child runs with the checkout as its working directory,
+and the subprocess timeout is the only bound on a call.
+
+Only read-only roles run here, always in `--mode plan`. A role whose profile grants a write tool is refused before
+any call: write sandboxing is a later phase.
 
 agy keeps its login in the OS keyring on a desktop host, which a headless run cannot read; with no D-Bus session bus
 it reads the token file under `~/.gemini/antigravity-cli/`. So the child never sees `DBUS_SESSION_BUS_ADDRESS`.
@@ -51,30 +55,23 @@ __all__ = ["AntigravityRunner"]
 
 PROVIDER = "antigravity"
 
-# The CLI's own flag and field names, from `agy --help` and its recorded output (1.5.25). A version change is an edit
-# here and nowhere else.
+# The CLI's own flag and field names: only those the owner ruling of 2026-12-07 verified on agy 1.5.25. A version
+# change is an edit here and nowhere else.
 FLAG_PRINT = "-p"
 FLAG_OUTPUT_FORMAT = "--output-format"
 FLAG_JSON_SCHEMA = "--json-schema"
 FLAG_MODEL = "--model"
 FLAG_EFFORT = "--effort"
 FLAG_MODE = "--mode"
-FLAG_ADD_DIR = "--add-dir"
-FLAG_PRINT_TIMEOUT = "--print-timeout"
 OUTPUT_JSON = "json"
-OUTPUT_STREAM = "stream-json"
 READ_ONLY_MODE = "plan"
 STATUS_SUCCESS = "SUCCESS"
-STREAM_EVENT = "event"
-STREAM_RESULT = "result"
 KEYRING_BUS_ENV = "DBUS_SESSION_BUS_ADDRESS"
 
 # The profile's tool vocabulary is Claude Code's; any of these makes a role a writer.
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"})
 # The prompt is one argv string, and Linux refuses a single argument over 128 KiB.
 MAX_PROMPT_BYTES = 120_000
-# How long past the CLI's own print timeout the process is given before it is killed.
-KILL_GRACE_S = 60
 
 _LIMIT_TEXT = re.compile(r"quota|rate.?limit|usage limit|limit (?:reached|exceeded)|resource.?exhausted", re.IGNORECASE)
 _AUTH_TEXT = re.compile(r"authenticat|unauthori[sz]ed|oauth|not logged in|log ?in|credential", re.IGNORECASE)
@@ -92,21 +89,15 @@ def agy_argv(
     model: str,
     effort: str,
     schema: Mapping[str, Any],
-    add_dirs: Sequence[str | Path],
-    streamed: bool,
-    timeout_s: int,
 ) -> list[str]:
-    """Pure. One read-only `agy -p` call: plan mode, the schema inline, each directory added once, the CLI's own timeout."""
-    dirs = [arg for d in dict.fromkeys(str(d) for d in add_dirs) for arg in (FLAG_ADD_DIR, d)]
+    """Pure. One read-only `agy -p` call: json output, the schema inline, plan mode, and no other flag."""
     return [
         command, FLAG_PRINT, prompt,
-        FLAG_OUTPUT_FORMAT, OUTPUT_STREAM if streamed else OUTPUT_JSON,
+        FLAG_OUTPUT_FORMAT, OUTPUT_JSON,
         FLAG_JSON_SCHEMA, json.dumps(dict(schema), separators=(",", ":")),
         FLAG_MODEL, model,
         FLAG_EFFORT, effort,
         FLAG_MODE, READ_ONLY_MODE,
-        *dirs,
-        FLAG_PRINT_TIMEOUT, f"{timeout_s}s",
     ]
 
 
@@ -126,23 +117,13 @@ def write_refusal(role: str, tools: Sequence[str]) -> str | None:
     )
 
 
-def agy_result(stdout: str, *, streamed: bool) -> dict[str, Any] | None:
-    """Pure. The result object: the whole output in json mode, the last `result` event's body in stream mode; else None."""
-    if not streamed:
-        try:
-            parsed = json.loads(stdout)
-        except json.JSONDecodeError:
-            return None
-        return parsed if isinstance(parsed, dict) else None
-    found: dict[str, Any] | None = None
-    for line in stdout.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(event, dict) and event.get(STREAM_EVENT) == STREAM_RESULT and isinstance(event.get(STREAM_RESULT), dict):
-            found = event[STREAM_RESULT]
-    return found
+def agy_result(stdout: str) -> dict[str, Any] | None:
+    """Pure. The result object: the whole json reply when it is one object, else None."""
+    try:
+        parsed = json.loads(stdout)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def failure_kind(text: str) -> FailureKind:
@@ -320,11 +301,7 @@ class AntigravityRunner:
         if len(full_prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
             raise RunnerError(f"node '{role}': prompt is over {MAX_PROMPT_BYTES} bytes, more than one argv string holds")
         workdir = self.repo_dir or self.cwd
-        streamed = self.trace_dir is not None
-        argv = agy_argv(
-            self.command, full_prompt, model=model, effort=effort, schema=schema,
-            add_dirs=[workdir], streamed=streamed, timeout_s=self.timeout,
-        )
+        argv = agy_argv(self.command, full_prompt, model=model, effort=effort, schema=schema)
         decision = _decision(
             role=role, requested_tier=requested_tier, resolution=resolution, model_id=model, effort=effort,
             budget_usd=budget_usd, task=task,
@@ -336,7 +313,7 @@ class AntigravityRunner:
         try:
             proc = subprocess.run(
                 argv, capture_output=True, text=True, cwd=workdir, env=agy_env(os.environ),
-                timeout=self.timeout + KILL_GRACE_S, check=False,
+                timeout=self.timeout, check=False,
             )
         except FileNotFoundError as exc:
             raise RunnerError(f"'{self.command}' not found; is the Antigravity CLI installed and on PATH?") from exc
@@ -344,15 +321,14 @@ class AntigravityRunner:
             self._record(call, None)
             raise RunnerError(f"node '{role}' did not finish within {self.timeout}s") from exc
         stdout = (proc.stdout or "").strip()
-        result = agy_result(stdout, streamed=streamed)
+        result = agy_result(stdout)
         if result is not None:
             call = {"id": call["id"], **agy_call_fields(role, resolution.tier, model, tools, result, task)}
-        if streamed and self.trace_dir is not None:
-            path = self._trace_path(role)
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tail = [json.dumps(trace_result_event(result))] if result is not None else []
-            path.write_text("\n".join([*stdout.splitlines(), *tail]) + "\n", encoding="utf-8")
-            call["trace"] = str(path)
+            if self.trace_dir is not None:
+                path = self._trace_path(role)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(trace_result_event(result)) + "\n", encoding="utf-8")
+                call["trace"] = str(path)
         if result is None or result.get("status") != STATUS_SUCCESS:
             said = str((result or {}).get("error") or (result or {}).get("response") or proc.stderr or stdout)[-800:]
             self._record(call, None)

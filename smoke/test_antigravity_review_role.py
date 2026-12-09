@@ -3,7 +3,8 @@
 
 The default runner is the harness's scripted one, and its answers hold no review_charter, so a review that did not
 reach agy fails the run. `agy` on PATH is a stand-in for the external Antigravity CLI only: a real executable that
-logs its argv and prints agy's recorded result shape, `structured_output` included. Everything coxswain runs is real.
+logs its argv, refuses any flag or value the owner ruling did not verify, and prints agy's json result shape,
+`structured_output` included. Everything coxswain runs is real.
 """
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ INITIATIVE, TASK, NOTE, RUN = "ship", "t1", plan.SMOKE_NOTE, "ship-1"
 SUMMARY = f"epic {RUN}: 1 phase(s) complete, 0 partial, 0 blocked, 0 awaiting land, 0 task(s) quarantined"
 REVIEW = {"verdict": "approve", "findings": [], "rationale": "matches the charter"}
 
-# agy's headless result (1.5.25): json mode prints it whole, stream-json ends on one `result` event carrying it.
+# agy's headless json result (1.5.25). Only the flags the owner ruling of 2026-12-07 verified are accepted, each once
+# and in pairs after `-p PROMPT`; any other flag, or a value the ruling did not verify, exits 2 as an unknown CLI would.
 FAKE_AGY = """#!{python}
 import json, sys
 from pathlib import Path
@@ -30,13 +32,28 @@ here = Path(__file__).resolve().parent
 argv = sys.argv[1:]
 with open(here / "agy.calls.jsonl", "a", encoding="utf-8") as log:
     log.write(json.dumps(argv) + "\\n")
+fixed = {{"--output-format": "json", "--mode": "plan"}}
+free = {{"--json-schema", "--model", "--effort"}}
+if len(argv) < 2 or argv[0] != "-p" or len(argv) % 2:
+    sys.exit("agy: expected -p PROMPT then flag/value pairs: " + json.dumps(argv))
+pairs = list(zip(argv[2::2], argv[3::2]))
+flags = [flag for flag, _ in pairs]
+for flag, value in pairs:
+    if flag not in fixed and flag not in free:
+        print("agy: unknown flag " + flag, file=sys.stderr)
+        sys.exit(2)
+    if flag in fixed and value != fixed[flag]:
+        print("agy: unverified value " + flag + " " + value, file=sys.stderr)
+        sys.exit(2)
+if len(set(flags)) != len(flags) or set(flags) != set(fixed) | free:
+    print("agy: expected each verified flag once, got " + json.dumps(flags), file=sys.stderr)
+    sys.exit(2)
 answer = json.loads((here / "agy.answer.json").read_text(encoding="utf-8"))
 result = {{"conversation_id": "conv-1", "status": "SUCCESS", "response": json.dumps(answer), "duration_seconds": 1.5,
           "num_turns": 2, "structured_output": answer,
           "usage": {{"input_tokens": 100, "output_tokens": 20, "thinking_tokens": 5, "cache_read_tokens": 0,
                     "total_tokens": 125}}}}
-streamed = argv[argv.index("--output-format") + 1] == "stream-json"
-print(json.dumps({{"event": "result", "result": result}}) if streamed else json.dumps(result))
+print(json.dumps(result))
 """
 
 TRACE_ROWS = """import json, pyarrow.parquet as pq
@@ -79,6 +96,8 @@ def test_a_review_role_routed_to_antigravity_runs_on_agy_and_the_builder_does_no
     argvs = [json.loads(line) for line in (fake / "agy.calls.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(argvs) == 1, argvs
     argv = argvs[0]
+    assert argv[0] == "-p" and argv[2::2] == ["--output-format", "--json-schema", "--model", "--effort", "--mode"], argv
+    assert argv[argv.index("--output-format") + 1] == "json", argv
     assert argv[argv.index("--mode") + 1] == "plan", argv
     assert argv[argv.index("--model") + 1] == "gemini-4-carbon-high", argv
     assert json.loads(argv[argv.index("--json-schema") + 1])["type"] == "object", argv
