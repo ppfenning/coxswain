@@ -268,7 +268,6 @@ def build_runner(
         responses = json.loads(Path(scripted).read_text(encoding="utf-8"))
         return ScriptedRunner(responses, repo)
 
-    from core.profile import role_routes
     from runner.anthropic_runner import load_provider_profile
     from runner.protocol import RunnerError
 
@@ -277,9 +276,8 @@ def build_runner(
     if isinstance(maps, str):
         raise ValueError(maps)
     host = socket.gethostname()
-    routes = role_routes({"role_providers": routed_providers(*maps, host)}, Path(provider_profile).expanduser().parent)
-    if isinstance(routes, str):
-        raise ValueError(routes)
+    base = Path(provider_profile).expanduser().parent
+    routes = {role: base / Path(p).expanduser() for role, p in routed_providers(*maps, host).items()}
 
     def built(chosen: Mapping[str, Any]) -> Any:
         factory = _runner_factory(chosen.get("runner") or "anthropic")
