@@ -49,6 +49,23 @@ def test_a_lane_verdict_comes_from_the_review_round_then_from_the_roll_ups():
     assert phase_pick.lane_verdict([], [], None, 1, smoke=PASSED).reason == "the phase has no tasks in the store"
 
 
+def test_task_failures_read_each_failed_build_rows_line():
+    rows = [{"task_id": "t1", "result_json": {"error": "t1: patch_empty: the build passed with no files touched"}},
+            {"task_id": "t2", "result_json": {"files_touched": []}}]
+    assert phase_pick.task_failures(rows) == {"t1": "t1: patch_empty: the build passed with no files touched"}
+    assert phase_pick.task_failures([]) == {}
+
+
+def test_a_not_rolled_up_reason_quotes_the_tasks_own_failure_line():
+    line = "t1: patch_empty: the build passed with no files touched"
+    named = phase_pick.lane_verdict(["t1", "t2"], [], None, 1, smoke=None, failures={"t1": line})
+    assert named.reason == "tasks not rolled up: t1 (patch_empty: the build passed with no files touched), t2"
+    assert phase_pick.lane_verdict(["t1"], [], None, 1, smoke=None, failures={"t2": "other"}).reason == (
+        "tasks not rolled up: t1")
+    assert phase_pick.lane_verdict(["t1"], ["t1"], None, 1, smoke=None, failures={"t1": line}).reason == (
+        "every task rolled up, but the lane ended before the phase smoke ran")
+
+
 def test_a_failed_smoke_is_never_parked_built_and_a_real_failure_finishes_the_phase_failed_at_once():
     # A retry would run the same commands on the same tip: the phase finishes failed, for the operator, on attempt 1.
     failed = phase_pick.SmokeSeen(False, "the phase smoke failed: configured check failed: wiring")

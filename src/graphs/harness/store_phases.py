@@ -643,6 +643,19 @@ def task_run_rows(conn: Connection, initiative: str, phase: str, task: str, run_
     return [{**dict(zip(columns, r, strict=True)), "result_json": json_load(r[4])} for r in rows]
 
 
+def build_failure_rows(conn: Connection, initiative: str, phase: str) -> list[Row]:
+    """Edge. Each task's latest `build` step row, when that row failed, as {task_id, ok, result_json (decoded)}: what
+    `phase_pick.task_failures` reads, so a not-rolled-up reason quotes a task's own failure line and never an older one."""
+    p = conn.dialect.placeholder
+    rows = conn.query_all(
+        f"SELECT task_id, ok, result_json FROM step_results WHERE kind = {p} AND initiative = {p} AND phase = {p} "
+        f"ORDER BY finished_at, run_id, step",
+        ("build", initiative, phase),
+    )
+    latest = {r[0]: r for r in rows}
+    return [{"task_id": r[0], "ok": r[1], "result_json": json_load(r[2])} for r in latest.values() if not r[1]]
+
+
 def _kind_rows(conn: Connection, kind: str, initiative: str, phase: str, run_id: str) -> list[Row]:
     p = conn.dialect.placeholder
     own = f" AND run_id = {p}" if run_id else ""
