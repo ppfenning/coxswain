@@ -530,18 +530,30 @@ def _decompose_open_initiatives(cartridge: Mapping[str, Any], workspace: Path) -
 def _decompose_branch_added(
     cartridge: Mapping[str, Any], open_initiatives: Sequence[Mapping[str, Any]], repo: Path
 ) -> dict[str, list[str]]:
-    """Edge: for each open initiative id, the sorted paths and top-level names its branch adds relative to main.
+    """Edge: for each open initiative id, the sorted paths and top-level names its branch adds relative to the default ref.
 
-    An initiative whose branch name cannot be rendered, or whose branch cannot be read, maps to an empty list."""
+    The branch name is built from the initiative's own row, as the lander does. An initiative whose branch name cannot
+    be rendered, or whose branch cannot be read, maps to an empty list and a line on stderr."""
+    from harness.epic_branches import resolve_default_ref
+
     idents = [str(row.get("id") or "") for row in open_initiatives]
+    try:
+        base: str | None = resolve_default_ref(repo, None)
+    except RuntimeError as exc:
+        print(f"decompose: default ref of {repo} could not be resolved: {exc}", file=sys.stderr)
+        base = None
+    target = base.removeprefix("origin/") if base else None
     branches: dict[str, str] = {}
     for row, ident in zip(open_initiatives, idents, strict=True):
         try:
-            branches[ident] = initiative_branch_name(cartridge, {"id": ident, "title": row.get("title")}, None)
-        except ValueError:
-            continue
-    added = added_names_by_initiative(repo, branches)
-    return {ident: sorted(added.get(ident, ())) for ident in idents}
+            branches[ident] = initiative_branch_name(cartridge, row, target, row.get("epic_issue"))
+        except ValueError as exc:
+            print(f"decompose: branch of {ident} could not be named: {exc}", file=sys.stderr)
+    added = added_names_by_initiative(repo, branches, base) if base else {}
+    for ident, branch in branches.items():
+        if base and added.get(ident) is None:
+            print(f"decompose: branch {branch} of {ident} could not be read", file=sys.stderr)
+    return {ident: sorted(added.get(ident) or ()) for ident in idents}
 
 
 def _file_decompose_follow_ups(

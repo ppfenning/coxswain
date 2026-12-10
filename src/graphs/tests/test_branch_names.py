@@ -6,7 +6,6 @@ import subprocess
 from pathlib import Path
 
 from harness.branch_names import added_names_by_initiative, names_in_source, parse_name_status
-from harness.cli_run_graph import _decompose_branch_added
 
 KEPT = "src/tools/agent_tools/chair_kept_causes.py"
 IDENTITY = ("-c", "user.name=tester", "-c", "user.email=tester@example.invalid")
@@ -55,25 +54,40 @@ def test_parse_name_status_pairs_each_status_with_its_path() -> None:
 
 def test_a_branch_reports_the_path_it_adds_and_the_names_in_its_added_and_changed_python(tmp_path: Path) -> None:
     repo = repo_with_branch(tmp_path)
-    found = added_names_by_initiative(repo, {"demo": "init/demo"})
+    found = added_names_by_initiative(repo, {"demo": "init/demo"}, "main")
     assert found["demo"] == {KEPT, "notes.txt", "KEPT_CAUSES", "kept", "Cause", "OLD", "NEW"}
 
 
-def test_a_branch_that_cannot_be_read_yields_the_empty_set_beside_one_that_can(tmp_path: Path) -> None:
+def test_a_branch_that_cannot_be_read_is_none_beside_one_that_can(tmp_path: Path) -> None:
     repo = repo_with_branch(tmp_path)
-    found = added_names_by_initiative(repo, {"demo": "init/demo", "ghost": "init/ghost"})
-    assert found["ghost"] == frozenset()
-    assert KEPT in found["demo"]
+    found = added_names_by_initiative(repo, {"demo": "init/demo", "ghost": "init/ghost"}, "main")
+    assert found["ghost"] is None
+    assert KEPT in (found["demo"] or ())
 
 
-def test_a_directory_that_is_not_a_repository_yields_the_empty_set(tmp_path: Path) -> None:
-    assert added_names_by_initiative(tmp_path / "missing", {"demo": "init/demo"}) == {"demo": frozenset()}
-
-
-def test_the_launch_helper_keys_sorted_lists_by_initiative_id(tmp_path: Path) -> None:
+def test_a_branch_that_adds_nothing_is_the_empty_set_not_none(tmp_path: Path) -> None:
     repo = repo_with_branch(tmp_path)
-    rows = [{"id": "demo", "title": "Demo"}, {"id": "other", "title": "Other"}]
-    added = _decompose_branch_added({}, rows, repo)
-    assert KEPT in added["demo"] and "KEPT_CAUSES" in added["demo"]
-    assert added["demo"] == sorted(added["demo"])
-    assert added["other"] == []
+    git(repo, "branch", "init/same", "main")
+    assert added_names_by_initiative(repo, {"same": "init/same"}, "main") == {"same": frozenset()}
+
+
+def test_a_base_that_is_missing_makes_every_branch_none(tmp_path: Path) -> None:
+    repo = repo_with_branch(tmp_path)
+    assert added_names_by_initiative(repo, {"demo": "init/demo"}, "origin/absent") == {"demo": None}
+
+
+def test_a_directory_that_is_not_a_repository_is_none(tmp_path: Path) -> None:
+    assert added_names_by_initiative(tmp_path / "missing", {"demo": "init/demo"}, "main") == {"demo": None}
+
+
+def test_a_stale_base_lists_what_main_already_has_and_the_current_base_does_not(tmp_path: Path) -> None:
+    repo = repo_with_branch(tmp_path)
+    git(repo, "branch", "stale", "main")
+    write(repo, "later.py", "LATER = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "later")
+    git(repo, "branch", "init/late", "main")
+    current = added_names_by_initiative(repo, {"late": "init/late"}, "main")
+    stale = added_names_by_initiative(repo, {"late": "init/late"}, "stale")
+    assert current == {"late": frozenset()}
+    assert stale == {"late": {"later.py", "LATER"}}

@@ -1,7 +1,8 @@
 """What each in-flight initiative branch adds relative to main: new file paths and the top-level names in Python files.
 
 The decompose launch passes this as `branch_added`, so a task that uses code a branch has not landed yet can be told
-to wait on that branch. A branch git cannot read contributes the empty set; it never stops the launch."""
+to wait on that branch. A branch git cannot read maps to None, which is not the empty set an unchanged branch gives;
+it never stops the launch."""
 
 from __future__ import annotations
 
@@ -10,8 +11,6 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from harness import bounded_proc
-
-BASE_REF = "main"
 
 
 def names_in_source(source: str) -> frozenset[str]:
@@ -61,11 +60,12 @@ def _git(repo: Path, *args: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def _added_by_branch(repo: Path, branch: str) -> frozenset[str]:
-    """Edge: the paths `branch` adds to main plus the names its added or changed .py files define."""
-    listing = _git(repo, "diff", "--name-status", "--no-renames", "--diff-filter=AM", f"{BASE_REF}...{branch}")
+def _added_by_branch(repo: Path, branch: str, base: str) -> frozenset[str] | None:
+    """Edge: the paths `branch` adds to `base` plus the names its added or changed .py files define; None when git
+    cannot diff them."""
+    listing = _git(repo, "diff", "--name-status", "--no-renames", "--diff-filter=AM", f"{base}...{branch}")
     if listing is None:
-        return frozenset()
+        return None
     rows = parse_name_status(listing)
     sources = (_git(repo, "show", f"{branch}:{path}") for _, path in rows if path.endswith(".py"))
     return frozenset(path for status, path in rows if status == "A").union(
@@ -73,8 +73,10 @@ def _added_by_branch(repo: Path, branch: str) -> frozenset[str]:
     )
 
 
-def added_names_by_initiative(repo: Path | str, branches: Mapping[str, str]) -> dict[str, frozenset[str]]:
-    """For each initiative id in `branches` (id to branch name), the file paths its branch adds relative to main and
-    the top-level names defined in the Python files it adds or changes. An unreadable branch maps to the empty set."""
+def added_names_by_initiative(
+    repo: Path | str, branches: Mapping[str, str], base: str
+) -> dict[str, frozenset[str] | None]:
+    """For each initiative id in `branches` (id to branch name), the file paths its branch adds relative to `base` and
+    the top-level names defined in the Python files it adds or changes. An unreadable branch maps to None."""
     root = Path(repo)
-    return {initiative: _added_by_branch(root, branch) for initiative, branch in branches.items()}
+    return {initiative: _added_by_branch(root, branch, base) for initiative, branch in branches.items()}
