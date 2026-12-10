@@ -11,6 +11,7 @@ import os
 import shlex
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -36,6 +37,7 @@ from graphs.delivery.initiative_decompose import (
     unexecuted_item_create_reason,
     withdrawal,
 )
+from graphs.delivery.symbol_needs import added_names
 from harness.artifacts import artifacts_root
 from harness.autonomy import split_by_policy
 from harness.checks import all_passed, checks_evidence, run_checks
@@ -524,6 +526,37 @@ def _decompose_open_initiatives(cartridge: Mapping[str, Any], workspace: Path) -
     except ContractViolation:
         return []
     return _open_initiative_rows(_work_store_initiatives(workspace / landing))
+
+
+def _initiative_branch_diffs(checkout: str, initiative: str) -> str:
+    """Edge: what the initiative's unlanded branches add to the checkout's HEAD, as one unified diff; empty when git cannot say.
+
+    The branches are `epic/<initiative>/<phase>` and `init/<initiative>`, local or on `origin`.
+    """
+
+    def git(*argv: str) -> str:
+        try:
+            done = subprocess.run(["git", "-C", checkout, *argv], capture_output=True, text=True, timeout=60, check=True)
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return done.stdout
+
+    patterns = [f"refs/{where}/{kind}/{initiative}" for where in ("heads", "remotes/origin") for kind in ("epic", "init")]
+    refs = git("for-each-ref", "--format=%(refname)", *patterns).split()
+    return "\n".join(git("diff", "--unified=0", f"HEAD...{ref}") for ref in refs)
+
+
+def _decompose_branch_added(rows: Sequence[Mapping[str, Any]], checkout: str, own_id: str) -> dict[str, list[str]]:
+    """Edge: each other open initiative's id to the sorted names its unlanded branches add; one adding none is left out."""
+    if not checkout:
+        return {}
+    root = str(Path(checkout).expanduser())
+    added = {
+        str(row["id"]): sorted(added_names(_initiative_branch_diffs(root, str(row["id"]))))
+        for row in rows
+        if str(row["id"]) != own_id
+    }
+    return {ident: names for ident, names in added.items() if names}
 
 
 def _file_decompose_follow_ups(
@@ -1158,6 +1191,15 @@ def _run_graph(
                 others = _decompose_open_initiatives(cartridge, Path(getattr(runner, "cwd", None) or Path.cwd()))
                 if others:
                     graph_args["open_initiatives"] = others
+            # what each other initiative's unlanded branch adds: a symbol only a branch has becomes a need on it
+            if "branch_added" not in graph_args and graph_args.get("open_initiatives"):
+                found = _decompose_branch_added(
+                    graph_args["open_initiatives"],
+                    str(graph_args.get("checkout") or ""),
+                    str(graph_args.get("initiative_id") or ""),
+                )
+                if found:
+                    graph_args["branch_added"] = found
         try:
             result = spec.run(graph_args, runner)
         except LintRefusal as exc:

@@ -51,6 +51,7 @@ from graphs.delivery.open_initiatives import (
 )
 from graphs.delivery.phase_split import split_same_phase_needs
 from graphs.delivery.repo_layout import repo_key
+from graphs.delivery.symbol_needs import apply_symbol_needs
 from graphs.delivery.ticket_lint import Problem, heal_idea_reach, how_proven_files, lint_tickets
 from graphs.delivery.ticket_lint import lint_refusal_text as _lint_refusal_text
 from harness.surface_heal import heal_bare_filenames, heal_new_markers, notes_out_of_surfaces
@@ -1151,6 +1152,8 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
     own_id = str(args.get("initiative_id") or "")
     open_other = open_rows([r for r in args.get("open_initiatives") or [] if str(r.get("id")) != own_id])
     foreign = foreign_need_ids(open_other)
+    # Names each in-flight initiative's branch adds; none given leaves the plan as it was.
+    branch_added = {str(k): [str(n) for n in v] for k, v in (args.get("branch_added") or {}).items()}
 
     decompose_hints = Hints(judgment="high")
     decompose_prompt = (
@@ -1541,6 +1544,9 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
         resolved_phase, note = match
         resolved_tasks.append(dict(task, phase=resolved_phase, phase_correction=note) if note else task)
     tasks = resolved_tasks
+    # A symbol only another in-flight branch adds is not on main: the first phase waits on that initiative.
+    if branch_added and phase_order:
+        tasks = apply_symbol_needs(tasks, open_other, branch_added, idea_body, own_listing, checkout, phase_order[0])
     tasks, ordering_notes = order_shared_surfaces(tasks)
     tasks, cross_phase_notes = order_cross_phase_surfaces(tasks, phase_order)
     ordering_notes = [*ordering_notes, *cross_phase_notes]
