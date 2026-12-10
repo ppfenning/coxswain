@@ -81,6 +81,13 @@ def service_platform(requested: str | None, running: str) -> str:
     return "darwin" if running == "darwin" else "linux"
 
 
+def profile_platform(profile: Mapping[str, object] | None) -> str | None:
+    """The profile's `service_platform` (`linux` or `darwin`), or None when it names none: the `requested` platform
+    `service_platform` takes when no `--platform` was given, so the install, doctor and upgrade agree on one."""
+    value = (profile or {}).get("service_platform")
+    return value if value in ("linux", "darwin") else None
+
+
 def service_path(platform: str, home: Path) -> Path:
     return plist_path(home) if platform == "darwin" else unit_path(home)
 
@@ -422,11 +429,13 @@ def cmd_backlog(a: argparse.Namespace) -> int:
 
 
 def cmd_service(a: argparse.Namespace) -> int:
-    """Writes, removes or shows the unit (linux) or launchd agent (darwin). Never runs systemctl or launchctl: it prints
+    """Writes, removes or shows the unit (linux) or launchd agent (darwin): `--platform`, else the profile's
+    `service_platform`, else this machine's. Never runs systemctl or launchctl: it prints
     the lines to run."""
     from agent_tools import cli
 
-    platform = service_platform(getattr(a, "platform", None), sys.platform)
+    profile: dict[str, object] | None = cli._doctor_profile(cli._read_text_or_none(cli._profile_path(a)))
+    platform = service_platform(getattr(a, "platform", None) or profile_platform(profile), sys.platform)
     path = service_path(platform, Path.home())
     if getattr(a, "uninstall", False):
         if not path.exists():

@@ -48,11 +48,14 @@ _KNOWN_KEYS = {
     "serial_files",  # `[path, ...]` the steer rule never lets two initiatives share; an entry ending in `/` covers a directory
     "intake_stage",  # `draft` or `ready`: the stage a session files an intake at when the caller names none
     "lane_tmpdir",  # the TMPDIR the chair, queue and lander units give their lanes; unit_tmpdir.DEFAULT_TEMPLATE when absent
+    "service_platform",  # `linux` or `darwin`: whose service file `cox lander service`, doctor and `cox upgrade` use; this machine's when absent
     "upgrade_channel",  # `stable` (default: release tags) or `edge` (the newest green commit on main); cox upgrade reads it
     "intake_map",  # JSON: the `PullMap` label names a pull maps onto an intake's stage, priority, epic and target release
 }
 
 INTAKE_STAGES = ("draft", "ready")
+
+SERVICE_PLATFORMS = ("linux", "darwin")
 
 _JSON_KEYS = {"sources", "repo_map", "intake_map"}
 
@@ -120,7 +123,7 @@ def _parse_profile(text: str) -> tuple[dict, list[tuple[str, int]]]:
     It also takes `steward_scope:`, text with quotes stripped, `all` or `epics` in any case, kept lower case as a str in
     `result["chair"]["steward_scope"]`; any other value raises ProfileError. The key is absent when not written and the reader applies the default `all`.
     `intake_stage:` is `draft` or `ready`, quotes and case ignored, kept lower case; any other value raises ProfileError.
-    `upgrade_channel:` is `stable` or `edge` under the same rule.
+    `upgrade_channel:` is `stable` or `edge` under the same rule, and `service_platform:` is `linux` or `darwin`.
     It also takes `queues:`, a flow list of kind names (`[housekeeping, watch]`), kept as a list of str in
     `result["chair"]["queues"]`; `chair_kinds.queued_kinds` drops a name no queue worker runs. Any other value raises ProfileError.
     It also takes `session_takes:`, text with quotes stripped, `never`, `when_free` or `always` in any case, kept lower case as a str in
@@ -315,6 +318,11 @@ def _parse_profile(text: str) -> tuple[dict, list[tuple[str, int]]]:
             if channel_value not in upgrade_edge.CHANNELS:
                 raise ProfileError(f"line {lineno}: {raw_line} (upgrade_channel is one of {', '.join(upgrade_edge.CHANNELS)})")
             result[key] = channel_value
+        elif key == "service_platform":
+            platform_value = value.strip("\"'").lower()
+            if platform_value not in SERVICE_PLATFORMS:
+                raise ProfileError(f"line {lineno}: {raw_line} (service_platform is one of {', '.join(SERVICE_PLATFORMS)})")
+            result[key] = platform_value
         else:
             result[key] = value
     # An `assume:` with no value is treated the same as an absent key, not

@@ -2,15 +2,24 @@
 
 The installed `cox` writes the launchd agent under the sandbox home's Library/LaunchAgents and prints the bootstrap
 line; it runs no launchd tool. The file is read back with plistlib, and `plutil -lint` checks it where it exists.
-`--platform linux` still writes the systemd unit.
+`--platform linux` still writes the systemd unit. The profile's `service_platform` names the same platform, so the
+real `cox setup doctor` reads the file the install wrote for its `lander unit` row, on any host. On an edge machine
+whose profile says darwin, `cox upgrade` restarts the loaded agent through a recording `launchctl` stand-in.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import plistlib
 import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
+
+FAKE = '#!/bin/sh\necho "{name} $*" >> "$COX_FAKE_LOG"\nexit 0\n'
+UPGRADE_TIMEOUT_S = 900
 
 
 def _cox(sandbox, *args: str) -> subprocess.CompletedProcess[str]:
@@ -22,8 +31,22 @@ def _agent(sandbox) -> Path:
     return sandbox.home / "Library/LaunchAgents/coxswain-lander.plist"
 
 
+def _service_platform(home: Path, platform: str) -> None:
+    profile = home / ".config" / "agent-tools" / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8") + f"service_platform: {platform}\n", encoding="utf-8")
+
+
+def _lander_row(sandbox) -> dict:
+    done = subprocess.run([str(sandbox.install.cox), "setup", "doctor", "--json"], env=sandbox.env, cwd=sandbox.home,
+                          capture_output=True, text=True, timeout=300)
+    return {row["check"]: row for row in json.loads(done.stdout)["rows"]}["lander unit"]
+
+
 def test_install_status_and_uninstall_of_the_launchd_agent(sandbox):
     agent = _agent(sandbox)
+    _service_platform(sandbox.home, "darwin")
+    before = _lander_row(sandbox)
+    assert before["ok"] is True and before.get("warn") is True, before
     assert "no unit at" in _cox(sandbox, "--platform", "darwin").stdout
 
     done = _cox(sandbox, "--platform", "darwin", "--install", "--interval", "45")
@@ -41,6 +64,9 @@ def test_install_status_and_uninstall_of_the_launchd_agent(sandbox):
         assert subprocess.run(["plutil", "-lint", str(agent)], capture_output=True, text=True).returncode == 0
 
     assert _cox(sandbox, "--platform", "darwin", "--status").stdout == agent.read_text(encoding="utf-8")
+    assert _cox(sandbox, "--status").stdout == agent.read_text(encoding="utf-8")  # the profile's platform
+    after = _lander_row(sandbox)
+    assert after["ok"] is True and "warn" not in after and after["detail"] == "lander unit installed", after
 
     gone = _cox(sandbox, "--platform", "darwin", "--uninstall")
     assert gone.returncode == 0 and f"removed {agent}" in gone.stdout and not agent.exists()
@@ -49,9 +75,42 @@ def test_install_status_and_uninstall_of_the_launchd_agent(sandbox):
 
 
 def test_a_linux_install_still_writes_the_systemd_unit(sandbox):
+    _service_platform(sandbox.home, "linux")
+    assert _lander_row(sandbox).get("warn") is True
     done = _cox(sandbox, "--platform", "linux", "--install")
     assert done.returncode == 0, done.stdout + done.stderr
     unit = sandbox.home / ".config/systemd/user/coxswain-lander.service"
     assert "ExecStart=" in unit.read_text(encoding="utf-8")
     assert "systemctl --user enable --now coxswain-lander.service" in done.stdout
     assert not _agent(sandbox).exists()
+    row = _lander_row(sandbox)
+    assert row["ok"] is True and "warn" not in row and row["detail"] == "lander unit installed", row
+
+
+@pytest.mark.forge
+def test_an_edge_upgrade_restarts_the_loaded_launchd_agent(edge_machine, tmp_path: Path):
+    # The profile says darwin, so the upgrade looks for the agent the darwin install wrote and asks launchctl, here a
+    # recording stand-in first on PATH that says the agent is loaded, to restart it in place.
+    sandbox = edge_machine.sandbox
+    _service_platform(sandbox.home, "darwin")
+    cox = str(sandbox.home / ".local" / "bin" / "cox")
+    fakes = tmp_path / "fakes"
+    fakes.mkdir()
+    (fakes / "launchctl").write_text(FAKE.format(name="launchctl"), encoding="utf-8")
+    (fakes / "launchctl").chmod(0o755)
+    log = tmp_path / "calls.log"
+    env = {**sandbox.env, "PATH": f"{fakes}:{sandbox.env['PATH']}", "COX_FAKE_LOG": str(log)}
+    installed = subprocess.run([cox, "lander", "service", "--install"], env=env, cwd=sandbox.home,
+                               capture_output=True, text=True, timeout=120)
+    assert installed.returncode == 0 and _agent(sandbox).is_file(), installed.stdout + installed.stderr
+    assert not log.exists(), "the installer ran launchctl: " + log.read_text(encoding="utf-8")
+
+    done = subprocess.run([cox, "upgrade"], env=env, cwd=sandbox.home, capture_output=True, text=True,
+                          timeout=UPGRADE_TIMEOUT_S)
+
+    output = done.stdout + done.stderr
+    assert done.returncode == 0, output
+    assert f"edge: upgraded {edge_machine.origin.base[:12]} -> {edge_machine.origin.newer[:12]}" in output
+    target = f"gui/{os.getuid()}/coxswain-lander"
+    assert log.read_text(encoding="utf-8").splitlines() == [f"launchctl print {target}",
+                                                            f"launchctl kickstart -k {target}"]

@@ -41,7 +41,7 @@ from agent_tools.cli_lazy import (
     upgrade_exec,
     upgrade_plan,
 )
-from agent_tools.cli_setup_store import _unit_env_loaded
+from agent_tools.cli_setup_store import _doctor_profile, _unit_env_loaded
 from agent_tools.file_modes import write_unit_text
 
 
@@ -622,12 +622,22 @@ def _edge_restart(units: list[str], agent: list[str]) -> str | None:
     return None
 
 
-def _edge_lander_agent() -> list[str]:
-    """Edge. The `launchctl kickstart -k` argv that restarts the lander's launchd agent, or [] when this is not a Mac,
-    no agent file exists or launchd has not loaded it (a stopped agent stays stopped, as with `try-restart`)."""
+def _edge_service_platform(a: argparse.Namespace) -> str:
+    """Edge. The platform whose lander service file this machine has: the profile's `service_platform`, else this
+    machine's, as `cox lander service --install` and the doctor's `lander unit` row pick it."""
     from agent_tools import lander_cli
 
-    if sys.platform != "darwin" or not lander_cli.plist_path(Path.home()).exists():
+    profile = _doctor_profile(_read_text_or_none(_profile_path(a)))
+    return lander_cli.service_platform(lander_cli.profile_platform(profile), sys.platform)
+
+
+def _edge_lander_agent(platform: str) -> list[str]:
+    """Edge. The `launchctl kickstart -k` argv that restarts the lander's launchd agent, or [] when `platform`
+    (`_edge_service_platform`) is not darwin, no agent file exists or launchd has not loaded it (a stopped agent stays
+    stopped, as with `try-restart`)."""
+    from agent_tools import lander_cli
+
+    if platform != "darwin" or not lander_cli.plist_path(Path.home()).exists():
         return []
     argv = lander_cli.kickstart_argv(os.getuid())
     return argv if _edge_run(["launchctl", "print", argv[-1]])[0] == 0 else []
@@ -734,7 +744,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
         print(f"edge: nothing moved; cox upgrade --to {target} exited {code}")
         return 2
     failure = None if code == 0 else f"cox upgrade --to {target} exited {code}"
-    agent = _edge_lander_agent() if failure is None else []
+    agent = _edge_lander_agent(_edge_service_platform(a)) if failure is None else []
     restarted = failure is None and bool(units or agent)
     failure = failure or _edge_restart(units, agent) or _edge_doctor(before, units)
     if failure is None:
@@ -770,7 +780,7 @@ def _edge_resync(a: argparse.Namespace, head: str) -> int:
     before = _edge_unit_states(units)
     code = _upgrade_move(argparse.Namespace(**{**vars(a), "to": head}))
     failure = (None if code == 0 else f"cox upgrade --to {head} exited {code}") or _edge_restart(
-        units, _edge_lander_agent()) or _edge_doctor(before, units)
+        units, _edge_lander_agent(_edge_service_platform(a))) or _edge_doctor(before, units)
     print(f"edge: resynced {head[:12]}" if failure is None else f"edge: resync of {head[:12]} failed: {failure}")
     return 0 if failure is None else 1
 

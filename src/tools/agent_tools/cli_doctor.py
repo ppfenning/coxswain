@@ -617,13 +617,15 @@ def _doctor_worker_unit_rows(profile: dict | None) -> list[dict]:
 
 
 def _doctor_lander_unit_rows(profile: dict | None) -> list[dict]:
-    """Edge. The `lander unit` row: whether the lander's unit (linux) or launchd agent (darwin) file exists; none
-    without a profile."""
+    """Edge. The `lander unit` row: whether the lander's unit (linux) or launchd agent (darwin) file exists, on the
+    profile's `service_platform` else this machine's, as `cox lander service --install` picks it; none without a
+    profile."""
     from agent_tools import lander_cli
 
     if profile is None:
         return []
-    unit = lander_cli.service_path(lander_cli.service_platform(None, sys.platform), Path.home())
+    platform = lander_cli.service_platform(lander_cli.profile_platform(profile), sys.platform)
+    unit = lander_cli.service_path(platform, Path.home())
     return [doctor.lander_unit_row(unit.is_file())]
 
 

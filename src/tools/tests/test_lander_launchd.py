@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import plistlib
 
-from agent_tools import lander_cli
+import pytest
+
+from agent_tools import lander_cli, route
 
 
 def _plist(**overrides) -> dict:
@@ -42,3 +44,19 @@ def test_the_upgrade_restarts_the_loaded_agent_in_place():
 def test_the_platform_falls_back_to_linux():
     assert lander_cli.service_platform(None, "freebsd") == "linux"
     assert lander_cli.service_platform("linux", "darwin") == "linux"
+
+
+def test_the_profile_names_the_platform_the_install_doctor_and_upgrade_use():
+    assert lander_cli.profile_platform({"service_platform": "darwin"}) == "darwin"
+    assert lander_cli.profile_platform({"service_platform": "linux"}) == "linux"
+    assert lander_cli.profile_platform({"service_platform": "plan9"}) is None
+    assert lander_cli.profile_platform({}) is None
+    assert lander_cli.profile_platform(None) is None
+    assert lander_cli.service_platform(lander_cli.profile_platform({"service_platform": "darwin"}), "linux") == "darwin"
+
+
+def test_the_profile_keeps_service_platform_lower_case_and_refuses_any_other_value():
+    assert route.parse_profile("service_platform: Darwin\n")["service_platform"] == "darwin"
+    assert route.parse_profile("service_platform: 'linux'\n")["service_platform"] == "linux"
+    with pytest.raises(route.ProfileError, match="service_platform is one of linux, darwin"):
+        route.parse_profile("service_platform: windows\n")
