@@ -147,12 +147,12 @@ def requeued_at(state: str, queued_at: str, now: str) -> str:
 
 
 def enqueue(conn: Connection, kind: str, initiative: str, *, repo: str, now: str, phase: str = "", parent: str = "",
-            reason: str = "") -> bool:
+            reason: str = "", retry: bool = False) -> bool:
     """Queue one item. True when this call queued it: a new item, or one that was `done`, `failed` or `removed`.
 
     An item already `queued` or `claimed` is left alone, so an event and the sweep may both name it. Queueing again
     keeps `attempts` and `last_error`, so a retried item still shows its history, and a `failed` item keeps its
-    `queued_at` (`requeued_at`)."""
+    `queued_at` (`requeued_at`). With `retry`, the item starts over: `attempts` is 0 and `last_error` is empty."""
     ident = item_id(kind, initiative, phase)
     p = conn.dialect.placeholder
     with conn.transaction():
@@ -165,9 +165,10 @@ def enqueue(conn: Connection, kind: str, initiative: str, *, repo: str, now: str
             return True
         if found["state"] in ("queued", "claimed"):
             return False
+        fresh = "attempts = 0, last_error = '', " if retry else ""
         conn.execute(
             f"UPDATE land_queue SET state = 'queued', reason = {p}, queued_at = {p}, repo = {p}, parent = {p}, "
-            f"claimed_by = '', claimed_at = '', lease_until = '', updated_at = {p} WHERE id = {p}",
+            f"claimed_by = '', claimed_at = '', lease_until = '', {fresh}updated_at = {p} WHERE id = {p}",
             (reason, requeued_at(str(found["state"]), str(found.get("queued_at") or ""), now), repo, parent, now, ident),
         )
         return True
