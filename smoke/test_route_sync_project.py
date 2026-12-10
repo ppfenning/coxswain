@@ -52,8 +52,8 @@ def test_route_sync_adds_each_issue_to_the_configured_project_and_sets_its_state
     (fakes / "gh").write_text(FAKE_GH.format(log=log, count=count, fields=fields), encoding="utf-8")
     (fakes / "gh").chmod(0o755)
     sandbox.write("work/ship/initiative.md", plan.work_item_text({"title": "Ship", "repo": "acme/app", "draft": "true"}, "An initiative."))
-    sandbox.write("work/ship/p1/t1.md", plan.work_item_text(
-        {"id": "t1", "title": "First task", "phase": "p1", "state": "ready", "repo": "acme/app"}, "Task body."))
+    task = {"id": "t1", "title": "First task", "phase": "p1", "repo": "acme/app"}
+    sandbox.write("work/ship/p1/t1.md", plan.work_item_text({**task, "state": "ready"}, "Task body."))
     assert sandbox.cox("route", "import").returncode == 0
     with_gh = replace(sandbox, env={**sandbox.env, "PATH": f"{fakes}:{sandbox.env['PATH']}"})
 
@@ -70,3 +70,12 @@ def test_route_sync_adds_each_issue_to_the_configured_project_and_sets_its_state
     state_sets = [c for c in calls if c.startswith("api graphql") and re.search(r"field=F_STATE\b", c) and re.search(r"option=O_READY\b", c)]
     assert state_sets, calls
     assert all("project=PVT_1" in c and "item=PVTI_1" in c for c in state_sets), state_sets
+    assert not any("option=O_RUNNING" in c for c in calls), calls
+
+    # The item moves to in_flight: the next sync edits its State column to Running.
+    sandbox.write("work/ship/p1/t1.md", plan.work_item_text({**task, "state": "in_flight"}, "Task body."))
+    assert sandbox.cox("route", "import").returncode == 0
+    again = with_gh.cox("route", "sync")
+    assert again.returncode == 0, again.stdout + again.stderr
+    later = log.read_text(encoding="utf-8").splitlines()[len(calls):]
+    assert [c for c in later if c.startswith("api graphql") and re.search(r"field=F_STATE\b", c) and re.search(r"option=O_RUNNING\b", c)], later

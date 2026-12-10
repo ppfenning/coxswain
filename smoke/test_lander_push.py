@@ -22,6 +22,8 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 from smoke import plan
 from smoke.test_lander_lanes import _git, _in_flight, _origin_git, _profile_with_cartridge, _record, _repository
 from smoke.test_route_sync_project import FAKE_GH, FIELDS
@@ -233,3 +235,51 @@ def test_with_no_tracker_the_opened_pull_request_names_no_issue_and_gh_creates_n
     text = body.read_text(encoding="utf-8")
     assert "Closes #" not in text and "Part of #" not in text, text
     assert not [c for c in calls if c.startswith(("issue ", "project "))], calls
+
+
+def _planned_phase_body(sandbox, tmp_path: Path, *, scope: str, issue: str | None, later_phase: bool) -> str:
+    """The `pr_create` body `cox runs land` plans for phase p1 of `ship`: the profile on `github-projects` (with
+    `tracker_scope: <scope>` when set), the initiative on `issue` when given, and, when `later_phase`, a second phase p2 and `land_at: task` so p1 opens its own PR."""
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
+    repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    keys = "tracker: github-projects\n" + (f"tracker_scope: {scope}\n" if scope else "")
+    profile.write_text(profile.read_text(encoding="utf-8") + keys, encoding="utf-8")
+    sandbox.write("work/ship/initiative.md", plan.work_item_text(
+        {"title": "Ship", "repo": "acme/app", **({"land_at": "task"} if later_phase else {}),
+         **({"issue": issue} if issue else {})}, "An initiative."))
+    for phase in ("p1", "p2") if later_phase else ("p1",):
+        sandbox.write(f"work/ship/{phase}/t-{phase}.md", plan.work_item_text(
+            {"id": f"t-{phase}", "title": "A task", "phase": phase, "state": "approved" if phase == "p1" else "ready",
+             "repo": "acme/app"}, "Task body."))
+    sandbox.write("runs/land-1:p1.json", json.dumps({"run_id": "land-1:p1", "run": "land-1", "phase": "p1", "initiative": "ship",
+                                                      "last_phase": not later_phase, "phase_verdict": {"reasoning": "ok"}}))
+    sandbox.write("runs/land-1/tasks/p1/t-p1.json", json.dumps({
+        "task": "t-p1", "status": "approved", "review": {"verdict": "approve"}, "adversary": {"verdict": "approve"},
+        "change_facts": {"fix_loop_attempts": 0, "files_touched": ["a.py"]}}))
+    assert sandbox.cox("route", "import").returncode == 0
+
+    planned = sandbox.cox("runs", "land", "land-1", "--phase", "p1", "--repo", str(repo), "--gate", "full")
+
+    steps = json.loads(planned.stdout[planned.stdout.index("["):])
+    return next(s for s in steps if s["kind"] == "pr_create")["body"]
+
+
+@pytest.mark.parametrize("scope", ["initiatives", ""])
+def test_a_last_phase_pull_request_closes_the_initiatives_synced_issue(sandbox, tmp_path, scope):
+    body = _planned_phase_body(sandbox, tmp_path, scope=scope, issue="41", later_phase=False)
+
+    assert re.search(r"^Closes #41$", body, re.M), body
+
+
+@pytest.mark.parametrize("scope", ["initiatives", ""])
+def test_an_earlier_phase_pull_request_is_part_of_the_initiatives_synced_issue(sandbox, tmp_path, scope):
+    body = _planned_phase_body(sandbox, tmp_path, scope=scope, issue="41", later_phase=True)
+
+    assert re.search(r"^Part of #41$", body, re.M) and "Closes #" not in body, body
+
+
+def test_a_phase_pull_request_names_no_issue_when_the_initiative_has_none(sandbox, tmp_path):
+    body = _planned_phase_body(sandbox, tmp_path, scope="", issue=None, later_phase=False)
+
+    assert "Closes #" not in body and "Part of #" not in body, body

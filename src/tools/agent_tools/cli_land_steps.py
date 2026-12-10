@@ -916,6 +916,24 @@ def _land_reference(profile: dict, workspace: str, record: dict, item_id: str | 
     return scope, land.pr_reference(issue, parent_issue, last)
 
 
+def _phase_land_reference(profile: dict, workspace: str, initiative: str | None, last_phase: bool,
+                          repo: Path | None = None) -> str | None:
+    """Edge. The phase PR's issue line: `Part of #n` for the initiative's synced issue, `Closes #n` on its last phase.
+    Only the initiative's issue is resolved: the work store holds no phase-level item, so a phase has no issue of its own.
+    None with no issue on file or when the store is unreadable. It never syncs."""
+    scope, threshold, error = _tracker_scope(profile, repo)
+    if error:
+        return None
+    try:
+        items = route_sync_gh.items_from_store(workspace)
+    except (OSError, ValueError) as exc:
+        print(f"land: work store unreadable ({type(exc).__name__}: {exc}); the phase PR carries no issue reference",
+              file=sys.stderr)
+        return None
+    issue, _ = route_sync.initiative_facts(items, scope, threshold, _initiative_item_id(initiative), "")
+    return land.pr_reference(None, issue, last_phase)
+
+
 def _initiative_item_id(initiative: str | None) -> str | None:
     return f"initiative:{initiative}" if initiative else None
 
