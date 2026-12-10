@@ -105,6 +105,7 @@ nav:
   - Releases:
       - Releases: releases/index.md
       - From 0.47 to the monorepo: monorepo.md
+      - 2026.12.3: releases/2026.12.3.md
       - 2026.12.2: releases/2026.12.2.md
       - 2026.12.1: releases/2026.12.1.md
       - 2026.11.9: releases/2026.11.9.md
