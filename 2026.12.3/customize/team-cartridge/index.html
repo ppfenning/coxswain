@@ -1764,6 +1764,17 @@ Coxswain is in beta — versions may change between releases
 </li>
       
         <li class="md-nav__item">
+  <a href="#issue-intake" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Issue intake
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-project-layer" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6953,6 +6964,17 @@ Coxswain is in beta — versions may change between releases
 </li>
       
         <li class="md-nav__item">
+  <a href="#issue-intake" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Issue intake
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-project-layer" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7161,6 +7183,29 @@ lands and when.</p>
 </code></pre></div>
 <p>An epic definition or an initiative can override it. See
 <a href="../../methodology/landing/#target-branch">Landing</a>.</p>
+<h2 id="issue-intake">Issue intake</h2>
+<p>A team on a work install often adds <code>sources</code> so the lander knows which
+repositories it lands into, and still does not want the chair to build
+everyone's open issues. <code>intake.pull</code> is the setting for that case. It
+decides whether the chair plans a pull of issues on its own, and
+<code>intake.pull_label</code> names the label an issue must carry when the pull is
+restricted.</p>
+<p><code>intake.pull</code> takes three values. <code>on</code> is the default and today's behaviour,
+so a cartridge that sets nothing keeps pulling as before. <code>off</code> stops the
+chair planning any pull. <code>explicit</code> pulls only the issues that carry
+<code>intake.pull_label</code> and files them as drafts, which a person readies before
+anything is built. Quote the value in YAML, because a bare <code>on</code> or <code>off</code> is
+read as a boolean and the validator refuses it.</p>
+<p>A few edges follow from that. A pull you run by hand without <code>--label</code> is not
+affected by the mode, since the mode only governs what the chair plans.
+<code>repo_map</code> alone never enables pulling, and only <code>sources</code> does. A cartridge
+that cannot be resolved counts as <code>off</code>, and so does <code>explicit</code> without a
+label, so a broken cartridge never imports issues unattended. The validator
+also refuses an <code>explicit</code> cartridge whose <code>pull_label</code> is missing or blank.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">intake</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">pull</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">explicit</span>
+<span class="w">  </span><span class="nt">pull_label</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">coxswain</span>
+</code></pre></div>
 <h2 id="the-project-layer">The project layer</h2>
 <p>A repository can also carry <code>.agent/cartridge.yaml</code>. The harness reads it
 for runs against that repository and folds it in last. It may set only
