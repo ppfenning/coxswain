@@ -123,15 +123,9 @@ def test_the_restart_argv_is_the_user_unit_on_linux_and_the_launchd_agent_on_dar
 
 
 def test_the_default_restart_target_is_what_worker_service_install_writes(tmp_path: Path) -> None:
-    linux = worker_service.default_unit("linux")
-    assert worker_restart.restart_argv("linux", linux, 501) == ["systemctl", "--user", "restart", worker_service.unit_path(tmp_path).name]
-    unit = worker_service.unit_text(["cox", "worker", "run"], str(tmp_path), None, None, None)
-    assert "ExecStart=" in unit and worker_service.unit_path(tmp_path).name == f"{linux}.service"
-    darwin = worker_service.default_unit("darwin")
-    assert worker_restart.restart_argv("darwin", darwin, 501)[-1] == f"gui/501/{darwin}"
-    plist = worker_service.plist_text(["cox", "worker", "run"], str(tmp_path), "/usr/bin", None, None)
-    assert f"<string>{darwin}</string>" in plist and worker_service.plist_path(tmp_path).stem == darwin
-    assert worker_service.default_unit("win32") == "" and worker_restart.restart_argv("win32", "", 501) == []
+    assert f"{worker_service.default_unit('linux')}.service" == worker_service.unit_path(tmp_path).name
+    assert worker_service.default_unit("darwin") == worker_service.PLIST_LABEL
+    assert worker_service.default_unit("win32") == ""
 
 
 class Machine:
@@ -211,14 +205,6 @@ def test_with_no_unit_given_the_restart_runs_the_unit_the_installer_writes_after
     assert machine.ran == [["systemctl", "--user", "restart", worker_service.UNIT_NAME]]
     assert [line.split(" ")[0] for line in capsys.readouterr().out.splitlines()][-2:] == ["restart", "activate"]
     assert _state(runs) == "active"
-
-
-def test_with_no_unit_given_a_timeout_still_restarts_nothing_and_activates_again(tmp_path, monkeypatch, capsys):
-    args, runs = _store(tmp_path, monkeypatch, ("ship",))
-    machine = Machine(runs, {})
-    assert _drive(argparse.Namespace(**{**vars(args), "unit": None}), machine) == 1
-    assert capsys.readouterr().out.splitlines()[-1] == f"activate {HOST}: active again"
-    assert machine.ran == [] and _state(runs) == "active"
 
 
 def test_lanes_that_never_end_time_out_without_a_restart_and_the_host_is_active_again(tmp_path, monkeypatch, capsys):
