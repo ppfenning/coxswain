@@ -29,7 +29,10 @@ Who plans a kind, decided from the same facts on both sides:
 
 The facts carry the leases as `queue_leases` (kind to `expires_at`, None when unreadable), the store's clock at that
 read as `queue_lease_now` (so every comparison is on the store's clock, never a machine's), whether a worker lease row
-has ever been seen (`queue_leases_seen`), and how long the read has been failing (`queue_leases_failing_s`).
+has ever been seen (`queue_leases_seen`), how long the read has been failing (`queue_leases_failing_s`), and the
+store's clock at the reader's first answered read (`queue_watching_since`): a kind is unowned only once the watcher has
+looked for its holder for longer than the lease's time to live, so a worker's first pass never counts a sibling that is
+still starting as missing.
 """
 
 from __future__ import annotations
@@ -160,17 +163,20 @@ def worker_acts(kind: str, facts: Facts) -> bool:
 
 
 def unowned_kinds(facts: Facts, ttl: int = LEASE_TTL_SECONDS) -> frozenset[str]:
-    """The listed kinds no worker has held for longer than `ttl` by the store's clock: no lease row at all, or one that
-    expired more than `ttl` seconds ago. None when the leases could not be read (nothing is known)."""
+    """The listed kinds no worker has held for longer than `ttl` by the store's clock, timed from the later of the
+    kind's lease expiry and when the watcher began watching (`queue_watching_since`): a holder not yet seen by a watcher
+    that started two seconds ago is starting, not missing. With no lease row and no watching start, the kind is dead.
+    None when the leases could not be read (nothing is known)."""
     leases = _leases(facts)
     now = _at(facts.get("queue_lease_now", ""))
     if leases is None or now is None:
         return frozenset()
     queued = queued_kinds(list(facts.get("chair_queues") or ()))
+    since = _at(facts.get("queue_watching_since", ""))
 
     def dead(kind: str) -> bool:
-        expired = _at(leases.get(kind, ""))
-        return expired is None or (now - expired).total_seconds() > ttl
+        last = max((t for t in (_at(leases.get(kind, "")), since) if t is not None), default=None)
+        return last is None or (now - last).total_seconds() > ttl
 
     return frozenset(k for k in queued if dead(k))
 

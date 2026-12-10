@@ -1281,6 +1281,7 @@ def gather_facts(
         "queue_lease_now": read_leases.now,
         "queue_leases_seen": read_leases.seen,
         "queue_leases_failing_s": read_leases.failing_s,
+        "queue_watching_since": read_leases.since,
         "drafts": deps.drafts() if deps.drafts is not None else 0,
         "missing_repos": new_missing_repos(
             deps.missing_repos() if deps.missing_repos is not None else [],
