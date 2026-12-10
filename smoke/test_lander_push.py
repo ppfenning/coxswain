@@ -273,14 +273,16 @@ def _planned_phase_body(sandbox, tmp_path: Path, *, issue: str | None, later_pha
     return next(s for s in steps if s["kind"] == "pr_create")["body"]
 
 
-def test_a_last_phase_pull_request_closes_the_initiatives_synced_issue(sandbox, tmp_path):
-    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=False)
+@pytest.mark.parametrize("scope", ["initiatives", "all", ""])
+def test_a_last_phase_pull_request_closes_the_initiatives_synced_issue(sandbox, tmp_path, scope):
+    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=False, scope=scope)
 
     assert re.search(r"^Closes #41$", body, re.M), body
 
 
-def test_an_earlier_phase_pull_request_is_part_of_the_initiatives_synced_issue(sandbox, tmp_path):
-    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=True)
+@pytest.mark.parametrize("scope", ["initiatives", "all", ""])
+def test_an_earlier_phase_pull_request_is_part_of_the_initiatives_synced_issue(sandbox, tmp_path, scope):
+    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=True, scope=scope)
 
     assert re.search(r"^Part of #41$", body, re.M) and "Closes #" not in body, body
 
@@ -291,8 +293,7 @@ def test_a_phase_pull_request_names_no_issue_when_the_initiative_has_none(sandbo
     assert "Closes #" not in body and "Part of #" not in body, body
 
 
-@pytest.mark.parametrize(("tracker", "scope"), [("none", "initiatives"), ("github-projects", "")])
-def test_a_phase_pull_request_names_no_issue_with_no_tracker_or_under_scope_all(sandbox, tmp_path, tracker, scope):
-    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=False, tracker=tracker, scope=scope)
+def test_a_phase_pull_request_names_no_issue_with_no_tracker(sandbox, tmp_path):
+    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=False, tracker="none")
 
     assert "Closes #" not in body and "Part of #" not in body, body
