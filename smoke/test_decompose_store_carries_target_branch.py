@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from smoke import plan
-from smoke.test_chair_launch_queue import _decompose_ready
+from smoke.conftest import decompose_ready
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -27,7 +27,7 @@ def _initiative_row(sandbox) -> dict:
 def test_an_intake_naming_a_target_branch_keeps_it_through_the_store_and_the_launch_bases_on_it(launchable, repo):
     sandbox = launchable.sandbox
     sandbox.git(repo.path, "push", "--quiet", "origin", f"main:refs/heads/{TARGET}")  # the branch the intake names
-    _decompose_ready(launchable)
+    decompose_ready(launchable)
     intake = sandbox.write(
         f"intake/{INITIATIVE}.md",
         plan.work_item_text(
