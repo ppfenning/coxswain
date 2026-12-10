@@ -45,6 +45,7 @@ def _ctx(tmp_path, cartridge_checks=(), repo_checks=()) -> Ctx:
         fix_attempts=None,
         initiative_id="i",
         default_ref="main",
+        environ={},
         repo_checks=list(repo_checks),
     )
 

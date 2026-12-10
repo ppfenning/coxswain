@@ -87,6 +87,10 @@ def _no_split(initiative: str, phases: Sequence[str]) -> str | None:
     return None
 
 
+def _all_alive(worker: str) -> bool:
+    return True
+
+
 def _no_notify(kind: str, fields: Mapping[str, object]) -> None:
     return None
 
@@ -141,6 +145,8 @@ class Ports:
     log: Callable[[str], None] = print
     # The new model's merge agent, run through the local harness: each conflicted file's merged text, or why not.
     resolve_conflict: Callable[[ConflictAsk], lg.Resolved | str] = _no_merge_agent
+    # Whether the process behind a claim's worker name still exists. The default leaves every claim to its lease.
+    worker_alive: Callable[[str], bool] = _all_alive
 
 
 @dataclass(frozen=True)

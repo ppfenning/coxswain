@@ -831,6 +831,12 @@ def lane_env_lines(text: str) -> tuple[str, str] | None:
     return (lines[0], lines[1]) if len(lines) == 2 else None
 
 
+def level_checks(out: str) -> tuple[dict[str, str], ...]:
+    """The epic level check that writes `workers=[<value>]` to `out`: the worker count its spawn environment holds,
+    empty when the harness set none."""
+    return ({"name": "level-workers", "cmd": f'echo "workers=[${{PYTEST_XDIST_AUTO_NUM_WORKERS-}}]" > {out}'},)
+
+
 def team_cartridge_text(team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = ()) -> str:
     """A team cartridge over `base`: the smoke skills bound, worktrees under `worktree_root`, and `checks` run on each
     built task. JSON is YAML, so the cartridge loader reads it as written."""
@@ -1037,30 +1043,6 @@ def split_node_id(node: str) -> tuple[str, str]:
     if not (sep and path and name) or "::" in name:
         raise ValueError(f"not a module-level test node id: {node!r}")
     return path, name
-
-
-def _mark_names(node: ast.expr) -> set[str]:
-    """The `pytest.mark.<name>` marks `node` carries: one mark, a call of one, or a list or tuple of them."""
-    if isinstance(node, ast.List | ast.Tuple):
-        return {name for element in node.elts for name in _mark_names(element)}
-    target = node.func if isinstance(node, ast.Call) else node
-    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Attribute) and target.value.attr == "mark":
-        return {target.attr}
-    return set()
-
-
-def unmarked_tests(source: str, mark: str) -> frozenset[str]:
-    """The module-level test functions of `source` that do not carry `mark`, neither from the module's `pytestmark` nor
-    from a decorator of their own."""
-    tree = ast.parse(source)
-    module = {name for statement in tree.body if isinstance(statement, ast.Assign)
-              and any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in statement.targets)
-              for name in _mark_names(statement.value)}
-    if mark in module:
-        return frozenset()
-    return frozenset(statement.name for statement in tree.body
-                     if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and statement.name.startswith("test_")
-                     and mark not in {name for decorator in statement.decorator_list for name in _mark_names(decorator)})
 
 
 def callers_of(source: str, function: str) -> frozenset[str]:

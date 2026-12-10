@@ -52,15 +52,7 @@ from agent_tools.cli_leader import _is_chair_run_command, _pid_command
 from agent_tools.cli_route import _courier_profile
 from agent_tools.cli_runs import _leader_heartbeat_minutes, _leader_runs_dir_or_refuse
 from agent_tools.cli_runs_fetch import _holder_label
-
-
-def _write_private(path: Path, text: str) -> None:
-    """Edge. A unit or agent file, readable by its owner only: created 0600 before any byte is written."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(text)
-    path.chmod(0o600)
+from agent_tools.file_modes import write_unit_text
 
 
 def _chair_run(a: argparse.Namespace) -> int:
@@ -327,13 +319,15 @@ def _make_agent_tmpdir(plist_text: str) -> None:
             Path(found[0]).mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
-def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Path) -> _ChairUnitInputs | _ChairUnitRefusal:
+def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Path,
+                       unit: str = "chair service") -> _ChairUnitInputs | _ChairUnitRefusal:
     """Edge-light. Resolves cox, the profile, PATH, the env file and TMPDIR, or says why not; writes
     nothing, and prints only a warning to stderr when the profile's `lane_tmpdir` was refused for the default.
-    A `label` of None means the unit has none, so there is no label to check."""
+    A `label` of None means the unit has none, so there is no label to check: the worker unit has no `--label`.
+    `unit` names the unit in the refusals and the warning, as in `worker service: cox is not on PATH`."""
     cox = shutil.which("cox")
     if cox is None:
-        return _ChairUnitRefusal("chair service: cox is not on PATH")
+        return _ChairUnitRefusal(f"{unit}: cox is not on PATH")
     text = _read_text_or_none(profile_path)
     if text is None:
         return _ChairUnitRefusal(f"routing: no profile at {profile_path}")
@@ -364,17 +358,17 @@ def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Pa
     }
     tmpdir, refused = _unit_tmpdir(profile)
     if refused is not None:  # the unit still installs, with the default: say so, as the upgrade and the doctor do
-        print(f"chair service: warning: {refused}", file=sys.stderr)
+        print(f"{unit}: warning: {refused}", file=sys.stderr)
     unsafe = chair_service.unsafe_values(values)
     if unsafe:
         return _ChairUnitRefusal(
-            f"chair service: systemd would split or expand {', '.join(unsafe)}; use only letters, digits and . _ @ + : , / = -"
+            f"{unit}: systemd would split or expand {', '.join(unsafe)}; use only letters, digits and . _ @ + : , / = -"
         )
     exports = chair_service.export_lines(_read_text_or_none(Path(env_file)) or "") if env_file is not None else []
     if exports:
         numbers = ", ".join(str(n) for n in exports)
         return _ChairUnitRefusal(
-            f"chair service: {env_file} has export lines ({numbers}) that EnvironmentFile= may skip; pass --environment-file with NAME=value lines"
+            f"{unit}: {env_file} has export lines ({numbers}) that EnvironmentFile= may skip; pass --environment-file with NAME=value lines"
         )
     return _ChairUnitInputs(values["cox"], values["workspace_dir"], values["--profile"], unit_path_value, env_file,
                             tmpdir)
@@ -410,8 +404,7 @@ def _chair_service_install(a: argparse.Namespace, path: Path) -> int:
     if isinstance(text, _ChairUnitRefusal):
         print(text.message)
         return 2
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+    write_unit_text(path, text)
     print(path)
     print("\n".join(chair_service.systemctl_lines()))
     return 0
@@ -735,7 +728,7 @@ def _chair_watchdog_install(a: argparse.Namespace) -> int:
         return 2
     plan = _watchdog_install_plan(sys.platform, Path.home(), resolved, a.interval_minutes)
     for path, text in plan:
-        _write_private(path, text)
+        write_unit_text(path, text)
         print(path)
     print("\n".join(_watchdog_activation_lines(sys.platform, plan[0][0])))
     return 0
@@ -830,6 +823,11 @@ def _worker_once(a: argparse.Namespace) -> int:
 def _worker_status(a: argparse.Namespace) -> int:
     from agent_tools import worker_cli
     return worker_cli.cmd_status(a)
+
+
+def _worker_service(a: argparse.Namespace) -> int:
+    from agent_tools import worker_service
+    return worker_service.cmd_service(a)
 
 
 def _worker_checkout(a: argparse.Namespace) -> int:

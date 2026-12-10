@@ -187,12 +187,13 @@ def _package_version() -> str | None:
     return package_version()
 
 
-def _beat_argv(profile: Mapping, name: str) -> list[str]:
+def _beat_argv(profile: Mapping, name: str, runs_dir: Path) -> list[str]:
     """Edge. The store_cli argv that records a beat for `name` with this machine's versions and paths."""
     harness = str(Path(profile["harness_dir"]).expanduser()) if profile.get("harness_dir") else None
     workspace = str(Path(profile["workspace_dir"]).expanduser()) if profile.get("workspace_dir") else None
     versions = host_cmd.beat_versions(
         _run_local, _package_version(), harness, _cartridges_checkout(profile) or None, workspace, _host_repos(profile),
+        runs_dir,
     )
     return host_cmd.beat_argv(name, versions)
 
@@ -205,7 +206,7 @@ def _host_beat(a: argparse.Namespace) -> int:
     profile, runs_dir, rc = _leader_runs_dir_or_refuse(a)
     if rc is not None:
         return rc
-    return _host_store_write(a, _beat_argv(profile, a.name or socket.gethostname()))
+    return _host_store_write(a, _beat_argv(profile, a.name or socket.gethostname(), runs_dir))
 
 
 def _host_login_argv(name: str, login_ok: bool | None, reason: str | None, failures: int) -> list[str]:
