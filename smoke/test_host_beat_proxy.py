@@ -3,6 +3,8 @@
 With the proxy up and the host's token enrolled, the beat records the proxy as reachable and enrolled with each
 account's validity. With the proxy stopped, the same beat records the host's login as not ok with the reason
 `proxy unreachable`, which is the record that holds the host's claims. A beat with no proxy variables records no proxy.
+The chair's login pass, run after each beat through the edge `cox chair` wires, keeps what the beat's proxy record says
+on a host with no login of its own: claimable while the proxy answers, held once it is stopped.
 """
 
 from __future__ import annotations
@@ -17,6 +19,19 @@ from pathlib import Path
 
 READY_TIMEOUT_S = 60
 LISTENING = "proxy: listening on http://127.0.0.1:"
+# The chair's login pass for one host, run the way the chair loop runs it: the `check_login` edge `edge_deps` wires.
+CHECK_LOGIN = """import json
+from pathlib import Path
+from agent_tools import chair_exec, chair_login_watch
+
+ws = Path({workspace!r})
+deps = chair_exec.edge_deps(
+    ws / "runs", ws, "smoke", 1, run_id=lambda a: "", repo_for=lambda a: "", record=lambda r: None, host="smoke",
+    harness_python="",
+)
+row = deps.check_login({name!r})
+print(json.dumps({{"versions": chair_login_watch.versions_of(row), "blocked": sorted(chair_login_watch.login_blocked([row]))}}))
+"""
 
 
 def _env(sandbox) -> dict[str, str]:
@@ -92,6 +107,33 @@ def test_a_beat_records_the_proxy_live_and_then_the_host_login_lost_once_it_is_s
     versions = _row(sandbox, this_host)["versions_json"]
     assert (versions["login_ok"], versions["reason"]) == (False, "proxy unreachable")
     assert versions["proxy"]["reachable"] is False
+
+
+def _chair_login_pass(sandbox, name: str) -> dict:
+    return sandbox.python_json(CHECK_LOGIN.format(workspace=str(sandbox.workspace), name=name))
+
+
+def test_the_chair_login_pass_on_a_host_with_no_login_keeps_the_proxy_records_verdict(sandbox, tmp_path):
+    env, tokens = _env(sandbox), tmp_path / "tokens.json"
+    this_host = socket.gethostname()
+    _upsert(sandbox, this_host)
+    enrolled = _run(sandbox, env, "proxy", "enroll", this_host, "--tokens", str(tokens), "--host-store", sandbox.store_url)
+    assert enrolled.returncode == 0, enrolled.stderr
+    beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
+
+    with _serving(sandbox, env, _accounts_file(tmp_path), tokens) as url:
+        live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+        assert live.returncode == 0, live.stdout + live.stderr
+        checked = _chair_login_pass(sandbox, this_host)
+        assert (checked["versions"]["login_ok"], checked["versions"]["check"]) == (True, "proxy"), checked
+        assert checked["blocked"] == [], checked
+
+    down = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+    assert down.returncode == 0, down.stdout + down.stderr
+    checked = _chair_login_pass(sandbox, this_host)
+    assert (checked["versions"]["login_ok"], checked["versions"]["reason"]) == (False, "proxy unreachable"), checked
+    assert checked["blocked"] == [this_host], checked
+    assert _row(sandbox, this_host)["versions_json"]["login_ok"] is False
 
 
 def test_a_beat_with_no_proxy_variables_records_no_proxy_and_leaves_the_login_alone(sandbox):

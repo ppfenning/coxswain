@@ -5,9 +5,9 @@ proxy's URL plus `/claude`. The host token is checked on every request against t
 revoke takes effect on a running server. The token's host must also be a row of the store's hosts table, read at most
 every 30 seconds; a host the store no longer lists gets a 403. A request body is read by its Content-Length; a chunked
 request is refused with a 411 and a bad Content-Length with a 400. `GET /health` answers each account's id and login
-validity to a listed host's token, with the 401 and 403 a forwarded request gets. Only GET and POST are served, which is all the model
-CLIs send. Once the upstream's status line is sent, an upstream failure ends the stream there: the lane sees a truncated body, never a
-second response written inside it.
+validity to a listed host's token, with the 401 and 403 a forwarded request gets. Only GET and POST are served, which
+is all the model CLIs send. Once the upstream's status line is sent, an upstream failure ends the stream there: the
+lane sees a truncated body, never a second response written inside it.
 """
 
 from __future__ import annotations

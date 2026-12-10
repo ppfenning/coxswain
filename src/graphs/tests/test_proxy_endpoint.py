@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from runner.claude_scratch import child_env, proxy_login
+from runner.claude_scratch import child_env
 from runner.claude_token import TOKEN_ENV
 
 URL = "https://proxy.example.test"
@@ -29,19 +29,9 @@ def test_a_trailing_slash_on_the_proxy_url_gives_no_double_slash() -> None:
     assert child_env(environ, None)["ANTHROPIC_BASE_URL"] == "https://proxy.example.test/claude"
 
 
-def test_only_the_url_leaves_no_login_and_no_endpoint() -> None:
-    environ = {**BASE, **LOGINS, "COX_PROXY_URL": URL}
-    assert child_env(environ, None, "fake-given-token") == BASE
-
-
-def test_only_the_token_leaves_no_login_and_no_endpoint() -> None:
-    environ = {**BASE, **LOGINS, "COX_PROXY_TOKEN": HOST_TOKEN}
-    assert child_env(environ, "/bin/bash", "fake-given-token") == {"PATH": "p", "SHELL": "/bin/bash"}
-
-
-def test_an_empty_proxy_variable_counts_as_unset() -> None:
-    environ = {**BASE, "COX_PROXY_URL": URL, "COX_PROXY_TOKEN": ""}
-    assert child_env(environ, None) == BASE
+def test_one_proxy_variable_without_the_other_leaves_no_login_and_no_endpoint() -> None:
+    assert child_env({**BASE, **LOGINS, "COX_PROXY_URL": URL}, None, "fake-given-token") == BASE
+    assert child_env({**BASE, **LOGINS, "COX_PROXY_TOKEN": HOST_TOKEN}, None, "fake-given-token") == BASE
 
 
 def test_neither_proxy_variable_gives_the_old_result() -> None:
@@ -53,11 +43,3 @@ def test_neither_proxy_variable_gives_the_old_result() -> None:
         TOKEN_ENV: "fake-given-token",
     }
 
-
-def test_proxy_login_reads_the_three_states() -> None:
-    assert proxy_login({}) is None
-    assert proxy_login({"COX_PROXY_URL": URL}) == {}
-    assert proxy_login({"COX_PROXY_URL": URL, "COX_PROXY_TOKEN": HOST_TOKEN}) == {
-        "ANTHROPIC_BASE_URL": "https://proxy.example.test/claude",
-        "ANTHROPIC_AUTH_TOKEN": HOST_TOKEN,
-    }

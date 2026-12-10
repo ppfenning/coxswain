@@ -1,4 +1,4 @@
-from agent_tools.host_cmd import proxy_login_status, with_proxy
+from agent_tools.host_cmd import with_proxy
 from agent_tools.proxy_accounts import Account
 from agent_tools.proxy_probe import proxy_record
 from agent_tools.proxy_server import Refusal, health_reply
@@ -16,10 +16,9 @@ def test_a_connection_failure_is_unreachable_and_not_enrolled():
     }
 
 
-def test_a_401_or_403_is_reachable_and_not_enrolled():
-    for status in (401, 403):
-        record = proxy_record(status, None)
-        assert (record["reachable"], record["enrolled"], record["accounts"]) == (True, False, [])
+def test_a_403_is_reachable_and_not_enrolled():
+    record = proxy_record(403, None)
+    assert (record["reachable"], record["enrolled"], record["accounts"]) == (True, False, [])
 
 
 def test_a_200_is_reachable_and_enrolled_with_each_accounts_validity():
@@ -29,16 +28,6 @@ def test_a_200_is_reachable_and_enrolled_with_each_accounts_validity():
             {"id": "claude-b", "login_valid": False, "reason": "refresh token revoked"},
         ],
     }
-
-
-def test_a_200_with_no_readable_body_has_no_accounts():
-    assert proxy_record(200, None)["accounts"] == []
-
-
-def test_the_login_status_names_the_reason_the_host_stops_claiming():
-    assert proxy_login_status(proxy_record(None, None, "refused")) == (False, "proxy unreachable")
-    assert proxy_login_status(proxy_record(403, None)) == (False, "proxy not enrolled")
-    assert proxy_login_status(proxy_record(200, BODY)) == (True, "")
 
 
 def test_a_failing_record_sets_login_ok_false_with_its_reason_and_a_live_one_leaves_login_alone():

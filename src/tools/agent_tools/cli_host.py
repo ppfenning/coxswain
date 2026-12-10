@@ -189,13 +189,7 @@ def _package_version() -> str | None:
 
 
 def _proxy_record(env: Mapping[str, str]) -> dict[str, object] | None:
-    """Edge. The proxy's record when `env` holds COX_PROXY_URL and COX_PROXY_TOKEN, else None and no request.
-
-    The wrong belief to avoid: that the `login_ok` False this beat writes stays until the proxy is back. A beat's
-    versions are the whole row, but `chair_login_check.check_login_on_host` merges the row it read with its own
-    claude check and writes `login_ok` True when that check passes, so the hold can lift before the next beat
-    probes the proxy again. The hold is as fresh as this beat; the chair's login check is not changed to keep it.
-    """
+    """Edge. The proxy's record when `env` holds COX_PROXY_URL and COX_PROXY_TOKEN, else None and no request."""
     url, token = env.get("COX_PROXY_URL"), env.get("COX_PROXY_TOKEN")
     if not url or not token:
         return None

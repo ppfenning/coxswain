@@ -14,6 +14,10 @@ one turn, so the check depends on neither shell startup files nor the caller's e
 renews. A host with no token file fails at once and blocks; a rejected token blocks on its second failure in
 a row.
 
+A host whose stored versions carry the `proxy` record a beat writes (`host_cmd.with_proxy`) holds no login of its
+own: the proxy holds it. Its check reads that record instead of the token verb, so a proxy the last beat saw down
+keeps the host's claims held, and a host with no token file is not blocked while its proxy answers.
+
 A host running a `runner` other than `claude-code` has no `claude` CLI to ask, so its readiness check
 reads `env_names` (a provider profile's `auth_env`/`endpoint_env`) off the host instead, one `printenv`
 per name, over the same local/ssh split. `claude` is never invoked on that branch.
@@ -24,7 +28,7 @@ import json
 import socket
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
 from agent_tools import chair_login_watch, host_cmd, lane_prereqs, store_cli
 from agent_tools.remote_argv import env_check_argv, json_object_in, ssh_argv, token_status_argv
@@ -105,6 +109,19 @@ def _claude_check(host_name: str, ssh: str, ssh_run: SshRun) -> _Check:
     return _Check(False, status.get("tokenFile") is False, reason, reply.mixed)
 
 
+def _stored_proxy(versions: Mapping[str, object]) -> Mapping[str, object] | None:
+    """The `proxy` record the last beat stored in `versions`, or None when it stored none."""
+    record = versions.get("proxy")
+    return cast("Mapping[str, object]", record) if isinstance(record, Mapping) else None
+
+
+def _proxy_check(record: Mapping[str, object]) -> _Check:
+    """A passing check when the stored proxy record is reachable and enrolled; otherwise a failure that blocks at
+    once with the record's reason (`proxy unreachable`, `proxy not enrolled`). Nothing is run on the host."""
+    ok, reason = host_cmd.proxy_login_status(record)
+    return _Check(ok, not ok, reason or None, "")
+
+
 def probe_login(host_name: str, ssh: str, ssh_run: Callable[[list[str]], tuple[int, str]]) -> bool | None:
     """True when the token verb's output says logged in; False when it says explicitly it is not; None
     when the reply cannot be read at all. Takes a `(exit code, text)` runner and never renews. The verb runs
@@ -154,7 +171,8 @@ def check_login_on_host(
     `login_ok` is False once that count reaches `BLOCK_AFTER_FAILURES` or the host has no token file, and
     None before. A failed check also stores the first https URL in its output as `login_url`; a passing
     check clears any stored one. Any other `runner` checks `env_names` instead, with no failure count;
-    `claude` is never invoked on that branch.
+    `claude` is never invoked on that branch. A host whose versions carry a `proxy` record skips the token verb:
+    its `login_ok` and `reason` are the record's (`_proxy_check`), stored with `check` `proxy`.
 
     An unreachable check (either branch) touches neither `login_ok`, `login_failures` nor `reason`, and
     never beats, since `beat_at` is the last-seen time. It writes `unreachable_failures`,
@@ -169,11 +187,13 @@ def check_login_on_host(
     the probe past the ssh bound, and the passing readiness check was thrown away for an unreachable streak. The
     readiness check alone judges reachability. A probe that times out, or that cannot be read, is one failing
     `lane probe` row: the host is blocked with that reason, and its login state is kept."""
-    check = (
-        _claude_check(host_name, ssh, ssh_run)
-        if runner == "claude-code"
-        else _env_check(host_name, ssh, ssh_run, env_names)
-    )
+    proxy = _stored_proxy(current_versions) if runner == "claude-code" else None
+    if proxy is not None:
+        check = _proxy_check(proxy)
+    elif runner == "claude-code":
+        check = _claude_check(host_name, ssh, ssh_run)
+    else:
+        check = _env_check(host_name, ssh, ssh_run, env_names)
     lane_rows = [] if check.unreachable else _lane_rows(host_name, ssh, ssh_run)
     if check.unreachable:
         count = _failure_count(current_versions, chair_login_watch.UNREACHABLE_FAILURES_KEY) + 1
@@ -191,7 +211,8 @@ def check_login_on_host(
         kept = {key: value for key, value in streak_cleared.items() if key != "reason"}
         merged = {
             **chair_login_watch.merge_login_versions(
-                kept, login_ok, now, check="claude_auth", reason=check.reason, login_url=login_url
+                kept, login_ok, now, check="claude_auth" if proxy is None else "proxy", reason=check.reason,
+                login_url=login_url,
             ),
             "login_failures": failures,
         }
