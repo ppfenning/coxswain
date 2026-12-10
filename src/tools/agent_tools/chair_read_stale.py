@@ -12,6 +12,7 @@ from typing import Any
 
 from agent_tools import run_store
 from agent_tools.chair_facts import HARNESS_CAUSE, LAUNCH_KINDS, Key, task_key
+from agent_tools.chair_kept_causes import kept_needs_params, kept_needs_sql
 from agent_tools.chair_read_attempts import read_attempts
 from agent_tools.chair_read_quarantined import WorkFiles, attempts_on_current_body, item_body, read_work_items
 from agent_tools.chair_revert_watch import RESOLVED_KIND, WATCH_KIND
@@ -22,10 +23,13 @@ Row = Mapping[str, object]
 
 _EXCLUDED_STATES = frozenset({"done", "dropped", "draft"})
 ACTIONS_WINDOW_DAYS = 7
-# Read at any age: needs_chair dedupes decompose_stalled for good, steer_clear plus launches make the steer streak,
-# and a revert_watch stays pending, and its verdict counts, however long ago it was recorded. A stall alarm stays raised
-# until its clear, so a stall standing longer than the window is not raised again (chair_stall_alarm.open_alarms).
-_KEPT_KINDS = ("needs_chair", "steer_clear", *sorted(LAUNCH_KINDS), WATCH_KIND, RESOLVED_KIND, *sorted(ALARM_KINDS))
+# Read at any age: steer_clear plus launches make the steer streak, and a revert_watch stays pending, and its verdict
+# counts, however long ago it was recorded. A stall alarm stays raised until its clear, so a stall standing longer than
+# the window is not raised again (chair_stall_alarm.open_alarms). A needs_chair row is kept past the window only for a
+# cause some reader reads at any age (`chair_kept_causes.KEPT_CAUSES`).
+_KEPT_KINDS = ("steer_clear", *sorted(LAUNCH_KINDS), WATCH_KIND, RESOLVED_KIND, *sorted(ALARM_KINDS))
+# No chair reader inspects historical schedule_updated snapshots from chair_actions (each carries a full schedule tree).
+_EXCLUDED_WINDOW_KINDS = ("schedule_updated",)
 
 
 def _iso(value: object) -> str:
@@ -67,23 +71,54 @@ def last_chair_action_at(actions: Sequence[Row], key: Key) -> str | None:
     return max(on_task or on_initiative, default=None)
 
 
+def _index_actions_by_target(actions: Sequence[Row]) -> dict[str, list[Row]]:
+    """Pure. Group rows that carry both `ts` and `target` by target once, avoiding O(tasks * actions) scans in
+    `read_stale_candidates` (hot-loop index built locally, never mutated after return)."""
+    by_target: dict[str, list[Row]] = {}
+    for row in actions:
+        target = row.get("target")
+        if row.get("ts") and isinstance(target, str):
+            by_target.setdefault(target, []).append(row)
+    return by_target
+
+
+def _last_chair_action_indexed(by_target: Mapping[str, Sequence[Row]], key: Key) -> str | None:
+    initiative, phase, task = key
+    on_task = [
+        _iso(a["ts"])
+        for a in by_target.get(task, ())
+        if _fills_or_matches(a, "initiative", initiative) and _fills_or_matches(a, "phase", phase)
+    ]
+    if on_task:
+        return max(on_task)
+    return max((_iso(a["ts"]) for a in by_target.get(initiative, ())), default=None)
+
+
 def actions_cutoff(now: datetime, window_days: int = ACTIONS_WINDOW_DAYS) -> str:
     """The date the window opens on, `window_days` before `now`: a date prefix, so every ISO `ts` form sorts right."""
     return (now - timedelta(days=window_days)).date().isoformat()
 
 
 def _window_sql() -> str:
-    return f"(ts >= {{p}} OR kind IN ({', '.join(['{p}'] * len(_KEPT_KINDS))}))"
+    """Pure. The window's WHERE clause; `_window_params` binds its markers in order."""
+    excl_marks = ", ".join(["{p}"] * len(_EXCLUDED_WINDOW_KINDS))
+    kept_marks = ", ".join(["{p}"] * len(_KEPT_KINDS))
+    return f"((ts >= {{p}} AND kind NOT IN ({excl_marks})) OR kind IN ({kept_marks}) OR {kept_needs_sql()})"
+
+
+def _window_params(cutoff: str) -> tuple[str, ...]:
+    """Pure. The bind values of `_window_sql` for the window opening on `cutoff`."""
+    return (cutoff, *_EXCLUDED_WINDOW_KINDS, *_KEPT_KINDS, *kept_needs_params())
 
 
 def actions_query(token: str, now: datetime | None, window_days: int = ACTIONS_WINDOW_DAYS) -> tuple[str, tuple[str, ...]]:
-    """The `chair_actions` SELECT and its bind values. With `now`, rows from `window_days` back, by date prefix so
-    every ISO `ts` form sorts right, plus every row of `_KEPT_KINDS`; with no `now`, every row."""
+    """The `chair_actions` SELECT and its bind values. With `now`, rows from `window_days` back (excluding bulky
+    `schedule_updated` snapshots no chair reader uses), plus every row of `_KEPT_KINDS` and every needs_chair row of a
+    kept cause (`chair_kept_causes`); with no `now`, every row."""
     if now is None:
         return "SELECT * FROM chair_actions", ()
-    marks = ", ".join(["{p}"] * len(_KEPT_KINDS))
     cutoff = actions_cutoff(now, window_days)
-    return run_store.sql_for(f"SELECT * FROM chair_actions WHERE ts >= {{p}} OR kind IN ({marks})", token), (cutoff, *_KEPT_KINDS)
+    return run_store.sql_for(f"SELECT * FROM chair_actions WHERE {_window_sql()}", token), _window_params(cutoff)
 
 
 WINDOW_COUNT = "window_rows"  # the count column `window_tail_query` adds to each row
@@ -102,7 +137,7 @@ def window_tail_query(token: str, cutoff: str, since: str) -> tuple[str, tuple[s
         f"SELECT c.{WINDOW_COUNT}, t.* FROM (SELECT count(*) AS {WINDOW_COUNT} FROM chair_actions WHERE {window}) AS c "
         f"LEFT JOIN (SELECT * FROM chair_actions WHERE {window} AND ts >= {{p}}) AS t ON 1 = 1"
     )
-    return run_store.sql_for(sql, token), (cutoff, *_KEPT_KINDS, cutoff, *_KEPT_KINDS, since)
+    return run_store.sql_for(sql, token), (*_window_params(cutoff), *_window_params(cutoff), since)
 
 
 def count_and_tail_on(conn: Any, token: str, cutoff: str, since: str) -> tuple[int, list[dict[str, object]]]:
@@ -185,7 +220,7 @@ def changed_at(changes: Mapping[str, str] | None, workspace_dir: Path, initiativ
 
 
 def _candidate(
-    workspace_dir: Path, key: Key, state: str, body: str, attempts: Sequence[Row], actions: Sequence[Row],
+    workspace_dir: Path, key: Key, state: str, body: str, attempts: Sequence[Row], actions_by_target: Mapping[str, Sequence[Row]],
     changes: Mapping[str, str] | None,
 ) -> StaleCandidate:
     initiative, phase, task = key
@@ -195,7 +230,7 @@ def _candidate(
         "state": state,
         "last_file_change": changed_at(changes, workspace_dir, initiative, phase, task),
         "last_run": last_run_at(attempts, key),
-        "last_chair_action": last_chair_action_at(actions, key),
+        "last_chair_action": _last_chair_action_indexed(actions_by_target, key),
         "quarantine_non_harness_count": quarantine_non_harness_count(attempts, body, key),
     }
 
@@ -215,7 +250,8 @@ def read_stale_candidates(
     actions = actions if actions is not None else read_chair_actions(workspace_dir / "runs")
     candidates = [(p, text, item) for p, text, item in read_work_items(workspace_dir, "files", files) if item["state"] not in _EXCLUDED_STATES]
     changes = read_file_changes(workspace_dir) if candidates else None
+    actions_by_target = _index_actions_by_target(actions) if candidates else {}
     return [
-        _candidate(workspace_dir, (str(item["initiative"]), p.parts[-2], p.stem), str(item["state"]), item_body(text), attempts, actions, changes)
+        _candidate(workspace_dir, (str(item["initiative"]), p.parts[-2], p.stem), str(item["state"]), item_body(text), attempts, actions_by_target, changes)
         for p, text, item in candidates
     ]
