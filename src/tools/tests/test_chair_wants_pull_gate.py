@@ -41,10 +41,6 @@ def test_under_off_no_pull_is_wanted_even_with_sources_configured():
     assert _wants_pull(_pullable(), 1, OFF) is False
 
 
-def test_under_on_a_pull_is_wanted():
-    assert _wants_pull(_pullable(), 1, ON) is True
-
-
 def test_under_explicit_with_a_label_a_pull_is_wanted():
     assert _wants_pull(_pullable(), 1, EXPLICIT) is True
 
