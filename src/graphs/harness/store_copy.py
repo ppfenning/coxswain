@@ -50,6 +50,7 @@ import harness.store_ddl_0021 as ddl21
 import harness.store_ddl_0023 as ddl23
 import harness.store_ddl_0024 as ddl24
 import harness.store_ddl_0025 as ddl25
+import harness.store_ddl_0026 as ddl26
 from harness.store_dialect import Connection, insert_ignore, upsert
 from harness.store_migrate import NotExactVersion, open_store_exact
 
@@ -83,6 +84,7 @@ _ORDER = (
     "review_rounds",
     "workers",
     "chair_queue",
+    "proxy_usage",
 )
 
 # Tables whose rows change after they are first written. Every other table in _ORDER is append-only.
@@ -137,6 +139,7 @@ def tables() -> tuple[Table, ...]:
             *ddl19.TABLES,
             *ddl20.TABLES,
             *ddl21.TABLES,
+            *ddl26.TABLES,
         )
     )
 

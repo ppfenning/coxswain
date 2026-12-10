@@ -71,6 +71,7 @@
 "smoke/test_proxy_forward.py": 5.0,
 "smoke/test_proxy_gemini.py": 5.0,
 "smoke/test_proxy_hosts.py": 45.0,
+"smoke/test_proxy_meter.py": 5.0,
 "smoke/test_proxy_refresh.py": 5.0,
 "smoke/test_rectify_markers.py": 20.0,
 "smoke/test_release_check_no_drift.py": 10.0,

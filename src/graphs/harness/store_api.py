@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, cast, get_args
 
-from harness import initiative_review, review_loop, store_lease, store_phases, store_queue
+from harness import initiative_review, review_loop, store_lease, store_phases, store_proxy_usage, store_queue
 from harness.store_dialect import Cell, Connection, Json, JsonObject, StoreDriverMissing, json_load, json_text
 from harness.store_landed import mark_landed
 from harness.store_migrate import MigrationError, open_store
@@ -681,3 +681,8 @@ def apply_phase_changes(url: str, changes: Sequence[Mapping[str, object]], by: s
     """The chair's phase queue writes and task quarantines (`phase_changes_on`), in one transaction at the store's own
     time; the rows they changed."""
     return _write(url, now, lambda c: phase_changes_on(c, changes, by))
+
+
+def record_proxy_usage(url: str, row: Mapping[str, Cell], now: str) -> bool | Failed | NotAvailable:
+    """One `proxy_usage` row (`store_proxy_usage.record_usage_on`); False when its key was already stored."""
+    return _write(url, now, lambda c: store_proxy_usage.record_usage_on(c, row))

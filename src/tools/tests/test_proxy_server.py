@@ -34,6 +34,7 @@ def test_an_enrolled_token_forwards_with_the_account_credential_and_not_the_host
     assert decision == Forward(
         url="https://api.anthropic.com/v1/messages",
         headers={"content-type": "application/json", "x-api-key": "sk-fake-key-a"},
+        account_id=ACCOUNTS[0].id, host="host-a",
     )
 
 

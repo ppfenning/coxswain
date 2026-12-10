@@ -71,7 +71,7 @@ def test_the_watched_columns_are_the_tables_columns_at_this_version_and_only_a_h
 
 def test_the_queue_is_the_one_table_and_it_is_copied():
     assert [n for n, _, _ in TABLES] == ["chair_queue"]
-    assert [n for n, _, _ in store_copy.plan(store_copy.tables())][-1] == "chair_queue"
+    assert [n for n, _, _ in store_copy.plan(store_copy.tables())][-2:] == ["chair_queue", "proxy_usage"]
 
 
 def test_the_listener_keeps_only_its_channels_tables_once_each():
