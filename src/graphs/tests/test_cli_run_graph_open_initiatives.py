@@ -6,6 +6,7 @@ graph args it is handed; the work store is a real directory tree under `tmp_path
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +17,7 @@ import harness.cli as cli
 from agent_tools.harness_ports import decompose_ports
 from graphs._spec import Need
 from graphs.delivery.initiative_decompose import GRAPH_NAME
-from harness.cli_run_graph import _open_initiative_rows
+from harness.cli_run_graph import _decompose_branch_added, _open_initiative_rows
 from runner.scripted import ScriptedRunner
 
 INSTALLER = "deploy/installer.sh"
@@ -50,6 +51,33 @@ def write(root: Path, rel: str, text: str) -> None:
 
 def task_text(task: str, surfaces: str, state: str = "ready") -> str:
     return f"---\nid: {task}\nstate: {state}\nsurfaces:\n  - {surfaces}\n---\nbody\n"
+
+
+def _git(repo: Path, *argv: str) -> None:
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "-C", str(repo), *ident, *argv], check=True, capture_output=True, text=True)
+
+
+def test_the_names_a_branch_adds_come_from_each_other_initiatives_unlanded_branch(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "--quiet", "-b", "main")
+    write(repo, "src/app.py", "APP = 1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "--quiet", "-m", "base")
+    _git(repo, "checkout", "--quiet", "-b", "epic/alpha/p1")
+    write(repo, "src/kept.py", "KEPT_CAUSES = 1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "--quiet", "-m", "add")
+    _git(repo, "checkout", "--quiet", "main")
+    rows = [{"id": "alpha", "tasks": []}, {"id": "beta", "tasks": []}, {"id": "gamma", "tasks": []}]
+
+    got = _decompose_branch_added(rows, str(repo), "beta")
+
+    assert set(got) == {"alpha"}
+    assert {"KEPT_CAUSES", "src/kept.py"} <= set(got["alpha"])
+    assert _decompose_branch_added(rows, "", "beta") == {}
+    assert _decompose_branch_added(rows, str(tmp_path / "missing"), "beta") == {}
 
 
 class Parser:

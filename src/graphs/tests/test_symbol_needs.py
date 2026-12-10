@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from graphs.delivery import initiative_decompose
-from graphs.delivery.symbol_needs import main_names, names_in, needed_initiatives, with_symbol_needs
+from graphs.delivery.symbol_needs import added_names, main_names, names_in, needed_initiatives, with_symbol_needs
 from runner import ScriptedRunner
 
 TREE = [{"repo": "r", "path": "src/app.py"}, {"repo": "r", "path": "deploy/README.md"}]
@@ -37,6 +37,23 @@ def test_names_come_back_sorted_per_initiative() -> None:
     added = {"alpha": {"b_name", "a_name"}, "beta": {"c_name"}}
     got = needed_initiatives({"b_name", "a_name", "c_name"}, set(), added)
     assert got == {"alpha": ["a_name", "b_name"], "beta": ["c_name"]}
+
+
+DIFF = (
+    "diff --git a/src/kept.py b/src/kept.py\n"
+    "--- /dev/null\n"
+    "+++ b/src/kept.py\n"
+    "@@ -0,0 +1 @@\n"
+    "+KEPT_CAUSES = 1\n"
+    " CONTEXT_ONLY = 2\n"
+    "-REMOVED_ONLY = 3\n"
+)
+
+
+def test_added_names_are_the_plus_lines_and_the_changed_paths() -> None:
+    got = added_names(DIFF)
+    assert {"KEPT_CAUSES", "src/kept.py"} <= got
+    assert not got & {"CONTEXT_ONLY", "REMOVED_ONLY"}
 
 
 def test_names_in_reads_identifiers_and_paths() -> None:

@@ -1,6 +1,6 @@
 """A symbol only another in-flight branch adds becomes a need on that initiative.
 
-`needed_initiatives`, `names_in`, `main_names` and `with_symbol_needs` are pure and tested with literals.
+`needed_initiatives`, `names_in`, `added_names`, `main_names` and `with_symbol_needs` are pure and tested with literals.
 `apply_symbol_needs` is the edge: it reads the checkout's tracked files and calls them.
 """
 
@@ -11,7 +11,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-__all__ = ["apply_symbol_needs", "main_names", "names_in", "needed_initiatives", "with_symbol_needs"]
+__all__ = ["added_names", "apply_symbol_needs", "main_names", "names_in", "needed_initiatives", "with_symbol_needs"]
 
 _IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
 _PATH = re.compile(r"\w[\w./-]*\w")
@@ -35,6 +35,14 @@ def needed_initiatives(
 def names_in(text: str) -> frozenset[str]:
     """Every identifier and every path-shaped token in `text`."""
     return frozenset([*_IDENTIFIER.findall(text), *_PATH.findall(text)])
+
+
+def added_names(diff_text: str) -> frozenset[str]:
+    """The names a unified diff adds: each `+` line's names and each changed file's path; context and removed lines count for nothing."""
+    lines = diff_text.splitlines()
+    paths = [line[6:] for line in lines if line.startswith("+++ b/")]
+    body = [line[1:] for line in lines if line.startswith("+") and not line.startswith("+++")]
+    return names_in("\n".join([*paths, *body]))
 
 
 def main_names(candidates: Collection[str], paths: Collection[str], texts: Iterable[str]) -> frozenset[str]:
