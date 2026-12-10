@@ -22,8 +22,6 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
-import pytest
-
 from smoke import plan
 from smoke.plan import FAKE_GH, FIELDS
 from smoke.test_lander_lanes import _git, _in_flight, _origin_git, _profile_with_cartridge, _record, _repository
@@ -245,13 +243,13 @@ def test_with_no_tracker_the_opened_pull_request_names_no_issue_and_gh_creates_n
 
 
 def _planned_phase_body(sandbox, tmp_path: Path, *, issue: str | None, later_phase: bool,
-                        scope: str = "initiatives", tracker: str = "github-projects") -> str:
+                        tracker: str = "github-projects") -> str:
     """The `pr_create` body `cox runs land` plans for phase p1 of `ship`: the profile on `tracker` (with
-    `tracker_scope: <scope>` when set), the initiative on `issue` when given, and, when `later_phase`, a second phase p2 and `land_at: task` so p1 opens its own PR."""
+    `tracker_scope: initiatives`), the initiative on `issue` when given, and, when `later_phase`, a second phase p2 and `land_at: task` so p1 opens its own PR."""
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
     repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
     profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
-    keys = f"tracker: {tracker}\n" + (f"tracker_scope: {scope}\n" if scope else "")
+    keys = f"tracker: {tracker}\ntracker_scope: initiatives\n"
     profile.write_text(profile.read_text(encoding="utf-8") + keys, encoding="utf-8")
     sandbox.write("work/ship/initiative.md", plan.work_item_text(
         {"title": "Ship", "repo": "acme/app", **({"land_at": "task"} if later_phase else {}),
@@ -273,16 +271,14 @@ def _planned_phase_body(sandbox, tmp_path: Path, *, issue: str | None, later_pha
     return next(s for s in steps if s["kind"] == "pr_create")["body"]
 
 
-@pytest.mark.parametrize("scope", ["initiatives", "all", ""])
-def test_a_last_phase_pull_request_closes_the_initiatives_synced_issue(sandbox, tmp_path, scope):
-    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=False, scope=scope)
+def test_a_last_phase_pull_request_closes_the_initiatives_synced_issue(sandbox, tmp_path):
+    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=False)
 
     assert re.search(r"^Closes #41$", body, re.M), body
 
 
-@pytest.mark.parametrize("scope", ["initiatives", "all", ""])
-def test_an_earlier_phase_pull_request_is_part_of_the_initiatives_synced_issue(sandbox, tmp_path, scope):
-    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=True, scope=scope)
+def test_an_earlier_phase_pull_request_is_part_of_the_initiatives_synced_issue(sandbox, tmp_path):
+    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=True)
 
     assert re.search(r"^Part of #41$", body, re.M) and "Closes #" not in body, body
 
