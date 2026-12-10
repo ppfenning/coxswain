@@ -717,6 +717,7 @@ PROXY_COMMANDS = [
             commands.Arg(("--host",), {"default": "127.0.0.1"}),
             commands.Arg(("--port",), {"type": int, "default": 8787, "help": "0 picks a free port; the one chosen is printed"}),
             commands.Arg(("--upstream",), {"help": "send every request to this base URL instead of the provider's own"}),
+            commands.Arg(("--token-url",), {"help": "refresh an oauth login at this token endpoint unless the account sets its own token_url"}),
             commands.Arg(("--profile",), {"help": "the routing profile whose store lists the lane hosts"}),
         ),
         "agent_tools.cli:_proxy_serve", False, (),
