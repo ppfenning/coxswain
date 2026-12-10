@@ -1794,7 +1794,7 @@ def _release_check(a: argparse.Namespace) -> int:
         **release_check_readmes.gather_readmes_facts(
             plan["readmes"], manifest, release_check_readmes.resolve_docs_base(str(Path(umbrella) / "mkdocs.yml"))
         ),
-        **release_check.gather_version_facts(manifest, str(manifest_path), component_dirs, umbrella, read_at_pin=True),
+        **release_check.gather_version_facts_at_pin(manifest, str(manifest_path), component_dirs, umbrella),
         **release_check_index.gather_release_index_facts(umbrella),
     }
     drifts = release_check.run_checks(facts)

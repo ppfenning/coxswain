@@ -1,8 +1,14 @@
 """`devtools release-check` on this repository reports no drift, run as the real command.
 
 The exit code says nothing here: `_release_check` returns 0 whether or not it found drift, so only the JSON it
-prints can fail. `notes_citation` needs a dash checkout beside the clone, so it is left out; every other check
-reads only this repository.
+prints can fail.
+
+Not everything here reads dash at the manifest pin. Only the `versions` row does, through `git show <pin>:Cargo.toml`
+(see smoke/test_release_check_dash_pin.py). `gather_notes_facts` reads git history in the host's dash checkout,
+so `notes_citation` can drift with the host and is filtered out below. `gather_readmes_facts` reads README.md
+from the host's dash working tree, so the `readmes` row still follows the host checkout. `gather_page_facts`
+reads the host's dash checkout only when it carries .github/workflows/publish.yml; dash at v2026.12.2 carries
+ci.yml and release.yml and no publish.yml, so a dash checkout at the pin feeds no page row.
 """
 
 import json
