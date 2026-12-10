@@ -688,6 +688,11 @@ def row_issue_key(row: Mapping, repo_map: Mapping[str, str]) -> tuple[str, str] 
     return (repo, str(number)) if number is not None and repo else None
 
 
+def labelled_only(candidates: Sequence, label: str) -> tuple:
+    """The candidates a `--label` pull considers: every one when `label` is empty, else only those carrying it, PRs included."""
+    return tuple(c for c in candidates if not label or label in c.labels)
+
+
 def held_candidates(candidates: Sequence, known_issues: Mapping[tuple[str, str], str]) -> list[tuple]:
     """(candidate, row label) for each issue candidate whose (repo, number) the store already holds."""
     keyed = [(c, (c.repo, _issue_number(c.link))) for c in candidates if c.kind != "pr"]
@@ -706,6 +711,7 @@ def pull_plan(
     pull_map: PullMap | None = None,
     known_epics: Collection[str] = frozenset(),
     default_stage: str = "ready",
+    only_label: str = "",
 ) -> tuple[list[dict], list[str], list[str]]:
     """Intake files, PR links to review, and refusals; an unmapped repo is refused, never guessed, and a second candidate on one path is refused, never dropped.
 
@@ -714,6 +720,7 @@ def pull_plan(
     and milestone: the draft label files a draft, the ready label files it ready, and with neither it takes
     `default_stage` (ready, or the profile's `intake_stage`). An epic not in `known_epics` is refused with the valid choices, and
     nothing is written for it. With none (a source that carries no labels), the file has no stage line and reads as ready.
+    With `only_label`, every file is a draft; the caller has already narrowed `candidates` through `labelled_only`.
     """
     reviews = [c.link for c in candidates if c.kind == "pr"]
     held = [c for c, _ in held_candidates(candidates, known_issues)]
@@ -738,7 +745,7 @@ def pull_plan(
             c,
             intake_file(
                 c.title, c.body, profile_repos[c.repo], date, source=source, link=c.link, ids=ids,
-                stage=f["stage"], epic=f["epic"], priority="" if f["priority"] is None else f["priority"],
+                stage="draft" if only_label else f["stage"], epic=f["epic"], priority="" if f["priority"] is None else f["priority"],
                 target_release=f["target_release"],
             ),
         )

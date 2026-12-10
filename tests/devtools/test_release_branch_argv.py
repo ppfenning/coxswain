@@ -33,6 +33,11 @@ def test_required_checks_argv_reads_branch_protection_with_gh_placeholders():
         "gh", "api", "repos/{owner}/{repo}/branches/release/1.0/protection/required_status_checks"]
 
 
+def test_required_ruleset_checks_argv_reads_repository_rulesets_with_gh_placeholders():
+    assert release.required_ruleset_checks_argv("main") == [
+        "gh", "api", "repos/{owner}/{repo}/rules/branches/main"]
+
+
 def test_pr_checks_json_argv_names_the_head_only_when_given():
     assert release.pr_checks_json_argv() == ["gh", "pr", "checks", "--json", "name,state,bucket"]
     assert release.pr_checks_json_argv("h") == ["gh", "pr", "checks", "h", "--json", "name,state,bucket"]
