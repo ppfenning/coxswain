@@ -3,6 +3,8 @@ import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
 from agent_tools.proxy_accounts import (
     Account,
     AccountBook,
@@ -136,3 +138,42 @@ def test_a_failed_refresh_marks_the_login_invalid_and_posts_no_second_time(tmp_p
     assert isinstance(first, str) and "HTTP 400" in first and "claude-b" in first
     assert second == first and len(endpoint.posts) == 1
     assert json.loads(book.path.read_text(encoding="utf-8"))["accounts"][0]["access_token"] == "fake-old-access"
+
+
+def test_a_transient_failure_returns_its_reason_without_marking_the_login_and_posts_again(tmp_path):
+    endpoint = _TokenEndpoint(503, {"error": "temporarily_unavailable"})
+    try:
+        book, account = _book(tmp_path)
+        first = credential_for_request(book, account, endpoint.url, 1000.0)
+        second = credential_for_request(book, account, endpoint.url, 1000.0)
+    finally:
+        endpoint.close()
+    assert isinstance(first, str) and "HTTP 503" in first and "claude-b" in first
+    assert isinstance(second, str) and "HTTP 503" in second
+    assert len(endpoint.posts) == 2
+    assert book.invalid_reason(account.id) is None
+
+
+def test_a_login_the_file_cannot_take_is_kept_in_the_book_and_written_on_the_next_request(tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes into a read-only directory")
+    endpoint = _TokenEndpoint(200, {"access_token": "fake-new-access", "refresh_token": "fake-new-refresh", "expires_in": 3600})
+    try:
+        book, account = _book(tmp_path)
+        os.chmod(tmp_path, 0o500)
+        try:
+            first = credential_for_request(book, account, endpoint.url, 1000.0)
+        finally:
+            os.chmod(tmp_path, 0o700)
+        assert isinstance(first, Account) and first.secret == "fake-new-access"
+        assert book.invalid_reason(account.id) is None
+        assert book.current(account.id).secret == "fake-new-access"
+        assert json.loads(book.path.read_text(encoding="utf-8"))["accounts"][0]["refresh_token"] == "fake-old-refresh"
+        second = credential_for_request(book, account, endpoint.url, 1000.0)
+    finally:
+        endpoint.close()
+    assert isinstance(second, Account) and second.secret == "fake-new-access"
+    assert len(endpoint.posts) == 1
+    saved = json.loads(book.path.read_text(encoding="utf-8"))["accounts"][0]
+    assert saved["access_token"] == "fake-new-access" and saved["refresh_token"] == "fake-new-refresh"
+    assert book.unsaved(account.id) is None

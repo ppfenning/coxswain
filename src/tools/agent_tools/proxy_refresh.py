@@ -6,6 +6,10 @@ account's token endpoint) and `client_id`. The refresh token stays in the accoun
 The default endpoints and the request encodings below were NOT checked against the live providers: no token endpoint
 was reachable from the build sandbox on 2026-12-10. They come from recollection of each provider's public oauth
 flow, so an account entry's `token_url` or `--token-url` overrides them.
+
+Known gap: the Gemini default (oauth2.googleapis.com/token, no client_secret) will likely be refused with an HTTP 4xx.
+That surfaces as a permanent rejection and marks the login invalid. The `cox setup doctor` proxy row or a later task
+must verify each default against the installed CLI. Only the fake endpoint in the smoke exercises a refresh today.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 
 REFRESH_WINDOW_S = 120
@@ -71,14 +76,27 @@ def merge_refresh(entry: Mapping[str, object], response: Mapping[str, object], n
     return merged
 
 
-def post_refresh(url: str, body: bytes, content_type: str, timeout: float) -> dict[str, object] | str:
-    """Edge. The token endpoint's JSON answer, or the reason it failed. A reason never carries a token."""
+@dataclass(frozen=True)
+class RefreshFailure:
+    """Why a refresh failed. `permanent` is True only for a definitive rejection (an HTTP 4xx such as invalid_grant)."""
+
+    reason: str
+    permanent: bool
+
+
+def post_refresh(url: str, body: bytes, content_type: str, timeout: float) -> dict[str, object] | RefreshFailure:
+    """Edge. The token endpoint's JSON answer, or the failure. A reason never carries a token.
+
+    Only an HTTP 4xx answer is permanent. A timeout, a DNS or connection error, a malformed body and an HTTP 5xx are not.
+    """
     request = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": content_type, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        return f"the token endpoint answered HTTP {exc.code}"
+        return RefreshFailure(f"the token endpoint answered HTTP {exc.code}", 400 <= exc.code < 500)
     except (OSError, ValueError) as exc:
-        return f"the token endpoint could not be read: {type(exc).__name__}"
-    return payload if isinstance(payload, dict) else "the token endpoint's answer is not a JSON object"
+        return RefreshFailure(f"the token endpoint could not be read: {type(exc).__name__}", False)
+    if isinstance(payload, dict):
+        return payload
+    return RefreshFailure("the token endpoint's answer is not a JSON object", False)

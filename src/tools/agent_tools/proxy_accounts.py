@@ -142,6 +142,16 @@ class AccountBook:
         self.lock = threading.Lock()  # one refresh at a time, so a second request for the account finds it fresh
         self._accounts = accounts
         self._invalid: dict[str, str] = {}
+        self._unsaved: dict[str, Mapping[str, object]] = {}  # refreshed entries the file does not hold yet
+
+    def unsaved(self, account_id: str) -> Mapping[str, object] | None:
+        return self._unsaved.get(account_id)
+
+    def keep_unsaved(self, account_id: str, entry: Mapping[str, object]) -> None:
+        self._unsaved = {**self._unsaved, account_id: entry}
+
+    def clear_unsaved(self, account_id: str) -> None:
+        self._unsaved = {k: v for k, v in self._unsaved.items() if k != account_id}
 
     def accounts(self) -> tuple[Account, ...]:
         return self._accounts
@@ -159,40 +169,76 @@ class AccountBook:
         self._accounts = tuple(account if a.id == account.id else a for a in self._accounts)
 
 
-def _refresh_and_save(path: Path, account: Account, now: float, token_url_flag: str | None) -> Account | str:
-    """Edge. Post the refresh for `account`, rewrite the file with the answer, and return the new account or the reason."""
+@dataclass(frozen=True)
+class Refreshed:
+    """A successful refresh: the new account and entry, and why the file could not take it (None when it did)."""
+
+    account: Account
+    entry: Mapping[str, object]
+    save_error: str | None
+
+
+def _save_entry(path: Path, document: Mapping[str, object], entry: Mapping[str, object]) -> str | None:
+    """Edge. Write `entry` into `document` at `path`; the reason it could not be written, else None."""
+    try:
+        write_accounts_atomic(path, replace_entry(document, entry))
+    except OSError as exc:
+        return f"cannot save the refreshed login to {path}: {exc.strerror or type(exc).__name__}"
+    return None
+
+
+def _retry_unsaved(book: AccountBook, account_id: str) -> None:
+    """Edge. Try again to write an entry a refresh could not save; clear it from the book once the file holds it."""
+    entry = book.unsaved(account_id)
+    if entry is None:
+        return
+    try:
+        document = json.loads(book.path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if _save_entry(book.path, document, entry) is None:
+        book.clear_unsaved(account_id)
+
+
+def _refresh_and_save(
+    path: Path, account: Account, now: float, token_url_flag: str | None, unsaved: Mapping[str, object] | None = None,
+) -> Refreshed | proxy_refresh.RefreshFailure:
+    """Edge. Post the refresh for `account`, rewrite the file with the answer, and return the new login or the failure.
+
+    A save that fails after the post still returns the new login with `save_error` set. `unsaved` is the entry an
+    earlier refresh could not save; it is posted from instead of the file's, because its refresh token may be the
+    rotated one and the file's may be dead.
+    """
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return f"cannot re-read accounts file {path}: {type(exc).__name__}"
-    entry = find_entry(document, account.id)
+        return proxy_refresh.RefreshFailure(f"cannot re-read accounts file {path}: {type(exc).__name__}", False)
+    entry = unsaved if unsaved is not None else find_entry(document, account.id)
     token = entry.get("refresh_token") if entry else None
     if entry is None or not isinstance(token, str) or not token:
-        return f"account {account.id} has no refresh_token in {path}"
+        return proxy_refresh.RefreshFailure(f"account {account.id} has no refresh_token in {path}", False)
     client = entry.get("client_id")
     url_of_entry = entry.get("token_url")
     url = proxy_refresh.token_url(
         url_of_entry if isinstance(url_of_entry, str) else None, token_url_flag, account.provider,
     )
     if url is None:
-        return f"no token endpoint is known for provider {account.provider!r}; set token_url on the account"
+        return proxy_refresh.RefreshFailure(
+            f"no token endpoint is known for provider {account.provider!r}; set token_url on the account", False,
+        )
     body, content_type = proxy_refresh.encode_body(
         account.provider, proxy_refresh.refresh_body(token, client if isinstance(client, str) else None),
     )
     answer = proxy_refresh.post_refresh(url, body, content_type, _REFRESH_TIMEOUT_S)
-    if isinstance(answer, str):
+    if isinstance(answer, proxy_refresh.RefreshFailure):
         return answer
     merged = proxy_refresh.merge_refresh(entry, answer, now)
     if isinstance(merged, str):
-        return merged
+        return proxy_refresh.RefreshFailure(merged, False)
     refreshed = _account(merged, 0)
     if isinstance(refreshed, str):
-        return refreshed
-    try:
-        write_accounts_atomic(path, replace_entry(document, merged))
-    except OSError as exc:
-        return f"cannot save the refreshed login to {path}: {exc.strerror or type(exc).__name__}"
-    return refreshed
+        return proxy_refresh.RefreshFailure(refreshed, False)
+    return Refreshed(refreshed, merged, _save_entry(path, document, merged))
 
 
 def credential_for_request(
@@ -201,6 +247,8 @@ def credential_for_request(
     """Edge. The account to send a request with: refreshed first when it is an oauth login under 120 seconds from expiry.
 
     The reason, not an account, when the login is invalid or its refresh fails; no other account stands in.
+    Only a definitive rejection marks the login invalid; a transient failure returns its reason and the next request retries.
+    A refreshed login the file could not take stays in the book and is written again on the next request.
     Concurrent requests for one account refresh once: the second waits on the lock, then finds the new expiry.
     """
     if account.kind != "oauth":
@@ -209,19 +257,25 @@ def credential_for_request(
     if failed:
         return failed
     moment = time.time() if now is None else now
-    if not proxy_refresh.refresh_due(account.expires_at, moment):
+    if book.unsaved(account.id) is None and not proxy_refresh.refresh_due(account.expires_at, moment):
         return account
     with book.lock:
         failed = book.invalid_reason(account.id)
         current = book.current(account.id) or account
         if failed:
             return failed
+        _retry_unsaved(book, account.id)
         if not proxy_refresh.refresh_due(current.expires_at, moment):
             return current
-        outcome = _refresh_and_save(book.path, current, moment, token_url_flag)
-        if isinstance(outcome, str):
-            reason = f"login for account {account.id} is invalid: {outcome}"
-            book.mark_invalid(account.id, reason)
+        outcome = _refresh_and_save(book.path, current, moment, token_url_flag, book.unsaved(account.id))
+        if isinstance(outcome, proxy_refresh.RefreshFailure):
+            reason = f"login for account {account.id} is invalid: {outcome.reason}"
+            if outcome.permanent:
+                book.mark_invalid(account.id, reason)
             return reason
-        book.replace(outcome)
-        return outcome
+        book.replace(outcome.account)
+        if outcome.save_error is None:
+            book.clear_unsaved(account.id)
+        else:
+            book.keep_unsaved(account.id, outcome.entry)
+        return outcome.account
