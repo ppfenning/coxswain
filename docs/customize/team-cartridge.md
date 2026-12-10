@@ -113,11 +113,16 @@ lands and when.
 
 `landing_areas.phase_prs` sets how the phases of an epic land: `merge` or
 `stacked`. The default is `merge`, where each phase merges into the initiative
-branch. The harness accepts and validates `stacked`, but nothing reads it yet,
-so phases still merge into the initiative branch whatever the value. The code
-that lands phases, `src/graphs/harness/epic_branches.py`, reads only
-`resolve_push_initiative` today. Making it open each phase as a draft pull
-request based on its parent phase's branch is a later phase's job.
+branch.
+
+With `stacked`, each phase gets its own draft pull request, based on the branch
+of the phase it needs, or on the default branch for a root phase. The pull
+requests open in dependency order, and a child is held while its parent has no
+pull request. A person marks each one ready.
+
+Setting `stacked` alone does not turn this on. It takes effect only when
+`land_at` is `initiative`. With any other `land_at` the value is accepted, no
+message is printed, and phases land as they do under `merge`.
 
 ## Target branch
 

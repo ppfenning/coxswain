@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from core import workstore
 from core.cartridge import test_database_setting
-from core.landing import is_initiative, resolve_land_at, resolve_phase_prs
+from core.landing import is_initiative, resolve_land_at
 from harness.artifacts import ArtifactsRoot
 from harness.checks import repo_checks
 from harness.courier_adapter import send as send_to_courier
@@ -43,7 +43,14 @@ from harness.epic_records import (
     store_fresh,
     unlanded_tasks,
 )
-from harness.epic_stacked import declared_graph, hold_reason, open_stacked_pr, opened_parents, recorded_prs
+from harness.epic_stacked import (
+    declared_graph,
+    hold_reason,
+    open_stacked_pr,
+    opened_parents,
+    recorded_prs,
+    stacks_phase_prs,
+)
 from harness.epic_triage import close_runner
 from harness.epic_types import EpicItem, PhaseRecord, Quarantine, TaskEntry, as_list, as_mapping
 from harness.lane_workers import lane_workers_from
@@ -197,7 +204,7 @@ def run_epic(
         # honest about what the arm just did.
         items = [EpicItem(**item) for item in initiative.get("items") or []]
         mirror_read(ctx, items)
-        if is_initiative(ctx.land_at) and resolve_phase_prs(cartridge) != "stacked":
+        if is_initiative(ctx.land_at) and not stacks_phase_prs(ctx):
             # Stacked phase PRs have no initiative branch and no landing record; every phase lands as its own PR.
             # Before any phase: the initiative branch is cut from its parent and recorded, so every phase forks from it.
             ctx = replace(ctx, initiative_branch=start_initiative(ctx, initiative))
@@ -430,7 +437,7 @@ def _run_lanes(
     serialised: dict[str, str] = {}
     why_stopped: list[str] = []
 
-    stacked = is_initiative(ctx.land_at) and resolve_phase_prs(ctx.cartridge) == "stacked"
+    stacked = stacks_phase_prs(ctx)
     stack_graph = declared_graph(declared_phases(initiative, items), parents)
 
     def stack_phase(phase: str, record: PhaseRecord) -> PhaseRecord:
