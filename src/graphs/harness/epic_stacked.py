@@ -1,11 +1,12 @@
 """Stacked phase PRs: every phase of an epic gets its own draft PR, based on the phase below it.
 
-The core is pure and takes a phase graph: a mapping of phase to its parent phases, in declared phase order. The one
-edge, `open_stacked_pr`, publishes the phase branch and opens, or finds, its PR."""
+The core is pure and takes a phase graph: a mapping of phase to its parent phases, in declared phase order. Two edges
+ask the forge: `opened_parents` finds which parents already have a PR, and `open_stacked_pr` publishes the phase
+branch and opens, or finds, its PR."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 from harness.epic_branches import existing_pr, open_review_pr
 from harness.epic_context import Ctx
@@ -24,10 +25,42 @@ def stacked_head(initiative: str, phase: str) -> str:
     return f"epic/{initiative}/{phase}"
 
 
+def _carried(phase: str, graph: Mapping[str, Sequence[str]]) -> set[str]:
+    """`phase` and every phase below it: the phases whose work the branch of `phase` carries."""
+    seen: set[str] = set()
+    todo = [phase]
+    while todo:
+        p = todo.pop()
+        if p not in seen:
+            seen.add(p)
+            todo.extend(graph.get(p) or [])
+    return seen
+
+
+def stacked_parent(phase: str, graph: Mapping[str, Sequence[str]]) -> str | None:
+    """The parent to stack on: one no other parent carries, directly or through further parents, first in declared
+    order. In a chain that is the last parent, whose branch carries the rest; None for a root phase."""
+    parents = list(graph.get(phase) or [])
+    below = {c for q in parents for c in _carried(q, graph) if c != q}
+    return next((p for p in parents if p not in below), None)
+
+
+def uncarried_parents(phase: str, graph: Mapping[str, Sequence[str]]) -> list[str]:
+    """The parents of `phase` whose work the branch it is stacked on does not carry, in declared order."""
+    top = stacked_parent(phase, graph)
+    carried = _carried(top, graph) if top else set[str]()
+    return [p for p in graph.get(phase) or [] if p not in carried]
+
+
 def stacked_base(phase: str, graph: Mapping[str, Sequence[str]], initiative: str, default_ref: str) -> str:
-    """The default branch for a root phase, else the branch of the first parent in declared order."""
-    parents = graph.get(phase) or []
-    return stacked_head(initiative, parents[0]) if parents else default_ref.removeprefix("origin/")
+    """The default branch for a root phase, else the branch of its stacked parent."""
+    top = stacked_parent(phase, graph)
+    return stacked_head(initiative, top) if top else default_ref.removeprefix("origin/")
+
+
+def recorded_prs(records: Iterable[Mapping[str, object]]) -> set[str]:
+    """The phases whose record carries a phase PR."""
+    return {str(r.get("phase")) for r in records if r.get("phase_pr")}
 
 
 def hold_reason(phase: str, graph: Mapping[str, Sequence[str]], opened: Collection[str]) -> str | None:
@@ -41,12 +74,19 @@ def pr_title(initiative: str, phase: str) -> str:
 
 
 def pr_body(initiative: str, phase: str, graph: Mapping[str, Sequence[str]], base: str) -> str:
-    """The body names the base and any parent beyond the first, whose branches the base does not carry."""
+    """The body names the base and every parent whose work the base does not carry."""
     lines = [f"Phase {phase} of {initiative}, stacked on {base}. A draft: a person marks it ready."]
-    others = list(graph.get(phase) or [])[1:]
+    others = uncarried_parents(phase, graph)
     if others:
         lines.append("Also needs phase(s): " + ", ".join(f"{p} ({stacked_head(initiative, p)})" for p in others))
     return "\n\n".join(lines)
+
+
+def opened_parents(ctx: Ctx, phase: str, graph: Mapping[str, Sequence[str]], recorded: Collection[str]) -> set[str]:
+    """Edge. The parents of `phase` with a PR: those `recorded` in this run, and any other whose branch the forge
+    already has a PR for, as one opened by an earlier run or for a parent outside this run."""
+    asked = [p for p in graph.get(phase) or [] if p not in recorded]
+    return set(recorded) | {p for p in asked if existing_pr(ctx, stacked_head(ctx.initiative_id, p))[1]}
 
 
 def open_stacked_pr(

@@ -17,16 +17,17 @@ pytest.importorskip("psycopg")
 INITIATIVE, NOTE, SECOND = "ship", plan.SMOKE_NOTE, "second.txt"
 EXIT_WAIT_S = 120
 
+# A plain recorder: each call appends its arguments as one JSON line, and `plan.gh_creates` alone reads the log back.
+# `pr view` finds a head this shim has created, which a restart's lookup needs.
 SHIM = f"""#!{sys.executable}
 import json, os, sys
 log, args = os.environ["GH_SHIM_LOG"], sys.argv[1:]
-seen = [json.loads(line) for line in open(log)] if os.path.exists(log) else []
-creates = [a for a in seen if a[:2] == ["pr", "create"]]
+text = open(log).read() if os.path.exists(log) else ""
 with open(log, "a") as out:
     out.write(json.dumps(args) + "\\n")
 if args[:2] == ["pr", "create"]:
-    print("https://forge.invalid/pr/" + str(len(creates) + 1))
-elif args[:2] == ["pr", "view"] and args[2] in [a[a.index("--head") + 1] for a in creates]:
+    print("https://forge.invalid/pr/" + str(text.count('["pr", "create"') + 1))
+elif args[:2] == ["pr", "view"] and '"--head", ' + json.dumps(args[2]) in text:
     print("https://forge.invalid/pr/existing")
 elif args[:2] == ["pr", "view"]:
     sys.stderr.write("no pull requests found for branch")

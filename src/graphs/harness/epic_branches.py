@@ -670,11 +670,6 @@ def open_review_pr(
 
 
 def existing_pr(ctx: Ctx, head: str) -> tuple[bool, str]:
-    """The public face of the PR lookup, for callers outside this module: (known, url) for `head`."""
-    return _existing_pr(ctx, head)
-
-
-def _existing_pr(ctx: Ctx, head: str) -> tuple[bool, str]:
     """(known, url): known is False when the forge could not be asked, so "no PR" is never guessed from an error."""
     try:
         proc = bounded_proc.completed(
@@ -698,7 +693,7 @@ def open_grain_pr(
     if not ok:
         return False, f"review branch push failed: {detail}"
     # A restart meets the PR the first run opened: reuse it, and open the one a failed first attempt never made.
-    known, existing = _existing_pr(ctx, f"review/{ctx.initiative_id}/{name}")
+    known, existing = existing_pr(ctx, f"review/{ctx.initiative_id}/{name}")
     if not known:
         return False, f"could not check for an existing PR, so none was opened: {existing}"
     if existing:

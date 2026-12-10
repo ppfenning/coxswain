@@ -43,7 +43,7 @@ from harness.epic_records import (
     store_fresh,
     unlanded_tasks,
 )
-from harness.epic_stacked import declared_graph, hold_reason, open_stacked_pr
+from harness.epic_stacked import declared_graph, hold_reason, open_stacked_pr, opened_parents, recorded_prs
 from harness.epic_triage import close_runner
 from harness.epic_types import EpicItem, PhaseRecord, Quarantine, TaskEntry, as_list, as_mapping
 from harness.lane_workers import lane_workers_from
@@ -432,19 +432,18 @@ def _run_lanes(
 
     stacked = is_initiative(ctx.land_at) and resolve_phase_prs(ctx.cartridge) == "stacked"
     stack_graph = declared_graph(declared_phases(initiative, items), parents)
-    stacked_prs: dict[str, str] = {}
 
     def stack_phase(phase: str, record: PhaseRecord) -> PhaseRecord:
-        """A built phase opens its own draft PR, based on its first parent's branch; the phase then counts complete."""
-        # A parent outside this run is not held on: its PR, if any, was opened by an earlier run.
-        known = set(stacked_prs) | {p for p in stack_graph.get(phase, []) if p not in parents}
-        hold = hold_reason(phase, stack_graph, known)
+        """A built phase opens its own draft PR, based on its stacked parent's branch; the phase then counts complete."""
+        # A parent's PR is in its record when this run opened it; else the forge is asked, so a resumed run, or a
+        # parent outside this run, holds the child only while no PR exists.
+        opened = opened_parents(ctx, phase, stack_graph, recorded_prs(phases))
+        hold = hold_reason(phase, stack_graph, opened)
         pr, why = (None, hold) if hold else open_stacked_pr(ctx, phase, stack_graph)
         record = PhaseRecord(**record)
         if pr is None:
             record.update(status="awaiting_land", reason=f"phase {phase} is built; its PR was not opened: {why}")
             return record
-        stacked_prs[phase] = str(pr["url"])
         record.pop("awaiting_tasks", None)
         record.update(status="complete", reason=f"PR opened against {pr['base']}", phase_pr=pr)
         return record
