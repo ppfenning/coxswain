@@ -28,8 +28,6 @@ from smoke.conftest import TEAM, decompose_ready
 
 psycopg = pytest.importorskip("psycopg")
 
-ROOT = Path(__file__).resolve().parents[1]
-
 
 def _profile(sandbox) -> Path:
     return sandbox.home / ".config" / "agent-tools" / "profile.yaml"
@@ -111,9 +109,6 @@ def test_the_queue_reads_the_hotfix_first_then_a_releases_work_together_and_a_wo
 
 # -- the last lane ---------------------------------------------------------------------------------------------------
 
-_decompose_ready = decompose_ready  # the name the other decompose smoke files import
-
-
 def _launches(url: str) -> list[tuple]:
     with psycopg.connect(url, connect_timeout=10, autocommit=True) as conn:
         return conn.execute(
@@ -161,7 +156,7 @@ def _until(check, timeout: float, what: str):
 
 def test_one_free_lane_takes_one_launch_whoever_else_tries_to_start_a_run(launchable):
     sandbox = launchable.sandbox
-    _decompose_ready(launchable)
+    decompose_ready(launchable)
     tick_profile = sandbox.home / "tick-profile.yaml"  # the tick's machine does not list launch: only the lease holds it
     tick_profile.write_text(_profile(sandbox).read_text(encoding="utf-8"), encoding="utf-8")
     _queue(_profile(sandbox), "decompose, launch")

@@ -23,7 +23,8 @@ from datetime import UTC, datetime
 import pytest
 
 from smoke import plan
-from smoke.test_chair_launch_queue import _cartridge, _decompose_ready, _launches, _profile, _queue, _until
+from smoke.conftest import decompose_ready
+from smoke.test_chair_launch_queue import _cartridge, _launches, _profile, _queue, _until
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -60,7 +61,7 @@ class Worker:
 
 def _ready_one_intake(launchable) -> None:
     sandbox = launchable.sandbox
-    _decompose_ready(launchable)
+    decompose_ready(launchable)
     _cartridge(launchable, max_in_flight=2, lane_model="phase")  # a lane is free beside the live run
     _queue(_profile(sandbox), ALL_KINDS)
     sandbox.write("intake/n1.md", plan.work_item_text({"title": "Idea n1", "repo": "app"}, "Build n1."))

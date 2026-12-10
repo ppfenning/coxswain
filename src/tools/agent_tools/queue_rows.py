@@ -228,7 +228,13 @@ def plan_to_rows(plan: Mapping[str, Any], intake_id: str, lane_model: str = DEFA
             "id": initiative,
             "intake": f"intake/{intake_id}.md",  # route.link_intake's form: the intake path, not its id
             "phases": [{"id": p["id"], "goal": p["goal"]} for p in plan["phases"]],
-            **{k: plan[k] for k in ("repo", "epic", "target_branch") if isinstance(plan.get(k), str) and plan[k]},
+            **({"repo": plan["repo"]} if isinstance(plan.get("repo"), str) and plan["repo"] else {}),
+            **({"epic": plan["epic"]} if isinstance(plan.get("epic"), str) and plan["epic"] else {}),
+            **(
+                {"target_branch": plan["target_branch"]}
+                if isinstance(plan.get("target_branch"), str) and plan["target_branch"]
+                else {}
+            ),
         },
     }, lane_model)
     tasks = [
