@@ -26,13 +26,29 @@ PROFILE = {
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
 
 
-def _stand_in(tmp_path: Path, tool: str) -> tuple[Path, Path]:
-    """A claude that starts `tool` in the background, records its pid, then hangs."""
+def _stand_in(tmp_path: Path, tool: str, delay: float = 0) -> tuple[Path, Path]:
+    """A claude that starts `tool`, waits `delay` seconds, records its pid by rename, then hangs."""
     pidfile = tmp_path / "tool.pid"
     script = tmp_path / "claude"
-    script.write_text(f"#!/bin/sh\n{tool} &\necho $! > {pidfile}\nsleep 600\n", encoding="utf-8")
+    pause = f"sleep {delay}\n" if delay else ""
+    script.write_text(
+        f"#!/bin/sh\n{tool} &\n{pause}echo $! > {pidfile}.tmp\nmv {pidfile}.tmp {pidfile}\nsleep 600\n",
+        encoding="utf-8",
+    )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return script, pidfile
+
+
+def _read_pid(pidfile: Path, timeout: float = 5.0) -> int:
+    """Poll until the pidfile holds a whole integer; fail naming the file and the wait."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return int(pidfile.read_text(encoding="utf-8").strip())
+        except (FileNotFoundError, ValueError):
+            if time.monotonic() >= deadline:
+                pytest.fail(f"the child never wrote its pid to {pidfile} within {timeout:g}s")
+            time.sleep(0.05)
 
 
 def _stat_says_gone(stat_line: str) -> bool:
@@ -66,14 +82,19 @@ def _gone_within(pid: int, seconds: float) -> bool:
 
 
 def _reap_tool(pidfile: Path) -> None:
-    if pidfile.exists():
+    try:
+        text = pidfile.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return
+    if text:
         with suppress(ProcessLookupError):
-            os.kill(int(pidfile.read_text(encoding="utf-8")), signal.SIGKILL)
+            os.kill(int(text), signal.SIGKILL)
 
 
 @linux_only
-def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> None:
-    script, pidfile = _stand_in(tmp_path, "sleep 600")
+@pytest.mark.parametrize("delay", [0, 1], ids=["pid-written-at-once", "pid-written-late"])
+def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path, delay: float) -> None:
+    script, pidfile = _stand_in(tmp_path, "sleep 600", delay=delay)
     runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=2)
 
     start = time.monotonic()
@@ -81,12 +102,19 @@ def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> Non
         with pytest.raises(_NodeTimeout, match="did not finish within 2s"):
             runner.run(role="plan", schema=SCHEMA, prompt="go")
         elapsed = time.monotonic() - start
-        tool_killed = _gone_within(int(pidfile.read_text(encoding="utf-8")), 2)
+        tool_killed = _gone_within(_read_pid(pidfile), 2)
     finally:
         _reap_tool(pidfile)
 
     assert elapsed < 7
     assert tool_killed, "the tool claude started outlived the timeout: the group was not killed"
+
+
+def test_read_pid_fails_naming_the_pidfile_and_the_wait(tmp_path: Path) -> None:
+    pidfile = tmp_path / "never.pid"
+    with pytest.raises(pytest.fail.Exception) as failure:
+        _read_pid(pidfile, timeout=0.3)
+    assert str(failure.value) == f"the child never wrote its pid to {pidfile} within 0.3s"
 
 
 @linux_only
@@ -101,7 +129,7 @@ def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, mo
         with pytest.raises(_NodeTimeout, match="did not finish within 2s"):
             runner.run(role="plan", schema=SCHEMA, prompt="go")
         elapsed = time.monotonic() - start
-        tool_survived = not _gone(int(pidfile.read_text(encoding="utf-8")))
+        tool_survived = not _gone(_read_pid(pidfile))
     finally:
         _reap_tool(pidfile)
 
@@ -133,7 +161,7 @@ def test_any_other_error_kills_the_group_closes_the_pipes_and_reraises(tmp_path:
     try:
         with pytest.raises(RuntimeError, match="interrupted mid-call"):
             runner.run(role="plan", schema=SCHEMA, prompt="go")
-        tool_killed = _gone_within(int(pidfile.read_text(encoding="utf-8")), 2)
+        tool_killed = _gone_within(_read_pid(pidfile), 2)
     finally:
         _reap_tool(pidfile)
 
