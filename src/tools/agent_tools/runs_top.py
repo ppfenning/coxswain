@@ -196,9 +196,19 @@ def _has_lease_data(rows: Sequence[Row]) -> bool:
     return any(r.lease_state not in ("", "none") or r.heartbeat_age is not None or r.elapsed_s is not None for r in rows)
 
 
+_MACHINE_MAX = 20  # a hosted runner's name (sjc22-be105-<uuid>) would push CEIL and BY past the terminal
+
+
+def _host_cell(host: str | None) -> str:
+    """Pure: the MACHINE cell, cut to `_MACHINE_MAX` with an ellipsis so the columns after it stay on screen."""
+    if not host:
+        return "?"
+    return host if len(host) <= _MACHINE_MAX else host[: _MACHINE_MAX - 1] + "…"
+
+
 def _cells(r: Row, lease: bool = False) -> tuple[str, ...]:
     extra = (_lease_cell(r), _age_cell(r.heartbeat_age), _age_cell(r.elapsed_s)) if lease else ()
-    return (label(r), r.host or "?", r.phase, r.node, str(r.attempt), str(r.turns), f"${r.cost_usd:.2f}", r.verdict, r.status,
+    return (label(r), _host_cell(r.host), r.phase, r.node, str(r.attempt), str(r.turns), f"${r.cost_usd:.2f}", r.verdict, r.status,
             *extra, r.ceiling, r.launched_by)
 
 

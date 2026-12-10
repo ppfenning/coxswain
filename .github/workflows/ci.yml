@@ -61,6 +61,33 @@ jobs:
         env:
           COX_EXTRAS_GUARD: unit
 
+  # Advisory: the same four suites on a hosted macOS runner, so a macOS-only failure shows on main before a lane host
+  # hits it. It is not in the `test` job's needs list or its result assertions because hosted macOS runner capacity
+  # is slow and queued (the 2026.12.1 dash release waited on one), and that must never hold a land. To make it
+  # required, add it to the `needs` list and to the result assertions of the `test` job.
+  unit-macos:
+    name: unit-macos (${{ matrix.suite }})
+    runs-on: macos-latest  # hosted label; vars.COXSWAIN_RUNNER names a Linux runner
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: root, dir: . }
+          - { suite: tools, dir: src/tools }
+          - { suite: graphs, dir: src/graphs }
+          - { suite: cartridges, dir: src/cartridges }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { python-version: "3.14", enable-cache: true }
+      - run: uv sync --group dev
+      # Not named `pytest <suite>`: the land's rerun rule (land._suite_of) reads only the unit job's step names.
+      - name: unit-macos ${{ matrix.suite }}
+        run: uv run pytest -q -n auto
+        working-directory: ${{ matrix.dir }}
+        env:
+          COX_EXTRAS_GUARD: unit
+
   smoke:
     # The non-forge suite in parallel shards, by file (smoke/plan.py shard_files): each shard installs cox once, and
     # every collected file lands in exactly one shard. The shards are 1/n .. n/n, which tests/test_workflows.py pins.

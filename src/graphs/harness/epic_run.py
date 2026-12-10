@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -94,6 +93,8 @@ def run_epic(
     only_phases: Collection[str] | None = None,
     pool: PoolSetting | None = None,
     artifacts: ArtifactsRoot | None = None,
+    cores: int,
+    environ: Mapping[str, str],
 ) -> dict[str, object]:
     """Drive a whole initiative: every phase, in dependency order, landing nothing.
 
@@ -180,7 +181,9 @@ def run_epic(
             resume_from=resume_from,
             repo_checks=repo_checks(agent_checks_text),
             test_database=cast(Mapping[str, str] | None, test_database_setting(cartridge)),
-            lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1),
+            lane_workers=lane_workers_from(environ, cores, max_parallel),
+            gate_workers=lane_workers_from(environ, cores),
+            environ=environ,
             pool=pool,
             artifacts=artifacts,
             store=store,

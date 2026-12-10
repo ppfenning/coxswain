@@ -50,6 +50,16 @@ BUILD_SCHEMA = {
 }
 
 
+FINDING_KIND = {
+    "type": "string",
+    "enum": ["correctness", "goal", "fat", "style"],
+    "description": (
+        "fat is code or tests that add weight without protecting behaviour; "
+        "style is naming or formatting taste; correctness and goal are everything that changes behaviour or misses the ticket"
+    ),
+}
+
+
 REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -62,8 +72,9 @@ REVIEW_SCHEMA = {
                     "charter_principle": {"type": "string"},
                     "detail": {"type": "string"},
                     "file": {"type": "string"},
+                    "kind": FINDING_KIND,
                 },
-                "required": ["charter_principle", "detail", "file"],
+                "required": ["charter_principle", "detail", "file", "kind"],
                 "additionalProperties": False,
             },
         },
@@ -107,8 +118,12 @@ ADVERSARY_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {"claim": {"type": "string"}, "why_wrong": {"type": "string"}},
-                "required": ["claim", "why_wrong"],
+                "properties": {
+                    "claim": {"type": "string"},
+                    "why_wrong": {"type": "string"},
+                    "kind": FINDING_KIND,
+                },
+                "required": ["claim", "why_wrong", "kind"],
                 "additionalProperties": False,
             },
         },

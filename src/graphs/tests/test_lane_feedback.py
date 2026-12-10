@@ -238,7 +238,7 @@ def _lane(tmp_path, url: str, conn, claim: LaneClaim, run_id: str, runner: Scrip
               specs={"lifecycle": GraphSpec(name="lifecycle", graph_name="lifecycle-propose", run=lifecycle_propose.run)},
               run_id=run_id, date="2026-11-21", max_parallel=1, ledger_path=tmp_path / "ledger", provider_profile="p",
               runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt", assume=None, fix_attempts=None,
-              initiative_id="ship", default_ref="main", check_levels=True)
+              initiative_id="ship", default_ref="main", environ={}, check_levels=True)
     item = {"id": "t1", "title": "Keep the file's comments", "body": "Rewrite the file and keep its comments.",
             "phase": "p1", "budget_usd": 1.0}
     return Lane(ctx=ctx, claim=claim, conn=conn, fence=Fence(lambda: open_store(url, AT), claim, log.append, lambda: None),

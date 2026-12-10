@@ -100,3 +100,13 @@ def test_an_unknown_outcome_is_refused() -> None:
     write, _ = _fake()
     with pytest.raises(ValueError):
         resolve_watch(write, "c1", "ignored")
+
+
+def test_watch_rows_does_not_populate_cached_views_on_non_watch_frozen_rows() -> None:
+    from agent_tools.chair_action_rows import freeze
+    from agent_tools.chair_revert_watch import watch_rows
+
+    other = freeze({"kind": "launch_task", "ts": "2026-10-06T01:00:00Z", "action_json": {"kind": "launch_task"}})
+    watch = freeze({"kind": "revert_watch", "ts": "2026-10-06T01:00:00Z", "action_json": {"kind": "revert_watch"}})
+    assert watch_rows([other, watch]) == [watch]
+    assert other.views == {}

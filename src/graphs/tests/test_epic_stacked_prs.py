@@ -100,7 +100,7 @@ def _ctx(tmp_path: Path, phase_prs: str, land_at: str) -> Ctx:
     return Ctx(repo=tmp_path, cartridge={"landing_areas": {"phase_prs": phase_prs}}, runner=None, specs={},
                run_id="r1", date="2026-12-10", max_parallel=1, ledger_path=tmp_path / "ledger",
                provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt", assume=None,
-               fix_attempts=None, initiative_id="i", default_ref="main", land_at=land_at)
+               fix_attempts=None, initiative_id="i", default_ref="main", environ={}, land_at=land_at)
 
 
 @pytest.mark.parametrize(

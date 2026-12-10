@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -29,6 +30,12 @@ from smoke import plan
 psycopg = pytest.importorskip("psycopg")
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _host_rows(sandbox) -> dict[str, dict]:
+    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "list")
+    assert done.returncode == 0, done.stdout + done.stderr
+    return {row["name"]: row for row in json.loads(done.stdout)}
 
 
 def _queue(profile: Path, kinds: str) -> None:
@@ -235,7 +242,8 @@ def _chair_session(sandbox, timeout: float = 120) -> str:
     raise AssertionError("the tick wrote no chair lock")
 
 
-def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock_under_its_held_lease(launchable):
+def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock_under_its_held_lease(logged_in_launchable):
+    launchable = logged_in_launchable
     sandbox = launchable.sandbox
     _decompose_ready(launchable)
     _queue(_profile(sandbox), "decompose, launch")
@@ -258,6 +266,9 @@ def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock
     why = worker.stdout + worker.stderr + "\n--- rows ---\n" + json.dumps(rows, default=str) + "\n--- tick ---\n" + out
     assert worker.returncode == 0, why
     assert "1x launch_decompose done" in worker.stdout, why
+    # Read after the launch: no probe or beat replaced the seeded login the placement read.
+    seeded = _host_rows(sandbox).get(socket.gethostname())
+    assert seeded is not None and seeded["versions_json"].get("login_ok") is True, f"host row lost its seeded login ok: {seeded}\n{why}"
     assert [(r[0], r[2]) for r in rows] == [(1, "done")], why  # once, under the worker's first epoch
     # The loop guard met the tick's live lock and let the launch past on the worker's lease, not on an idle lock.
     assert f"decompose launch under chair:launch at epoch 1, beside {session}'s live loop" in rows[0][3], why

@@ -338,3 +338,11 @@ def test_a_lost_branch_lease_stops_the_merge_before_it_pushes(conn, repo, how): 
     assert run(repo, "rev-parse", "init/i") == before, "the merge this call made is unwound"
     assert (ls.get_record(conn, "i")["phases"] or {}).get("p1", {}).get("state") != "merged"
     assert ls.get_item(conn, "phase_merge:i:p1")["state"] == "failed"
+
+
+def test_only_the_integrate_tasks_nobody_began_are_named_for_closing_once_a_conflict_clears():
+    tasks = [{"id": "integrate-rectify", "phase": "integrate", "state": "ready"},
+             {"id": "integrate-rectify-2", "phase": "integrate", "state": "in_progress"},
+             {"id": "integrate-rectify-3", "phase": "integrate", "state": "done"},
+             {"id": "t1", "phase": "p1", "state": "ready"}]
+    assert ops.unstarted_rectify_ids(tasks, "integrate") == ["integrate-rectify"]

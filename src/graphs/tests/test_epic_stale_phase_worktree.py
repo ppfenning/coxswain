@@ -41,7 +41,7 @@ def _ctx(repo: Path, tmp_path: Path, run_id: str) -> Ctx:
         repo=repo, cartridge={}, runner=None, specs={}, run_id=run_id, date="d",
         max_parallel=1, ledger_path=tmp_path / "ledger.jsonl", provider_profile="p",
         runs_dir=tmp_path / "runs", worktree_root=tmp_path / "worktrees", assume=None,
-        fix_attempts=None, initiative_id="demo-initiative", default_ref="main",
+        fix_attempts=None, initiative_id="demo-initiative", default_ref="main", environ={},
     )
 
 
