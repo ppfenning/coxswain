@@ -130,7 +130,9 @@ PROVIDERS = Path(__file__).resolve().parent.parent / "providers"
 REVIEW_ROLES = {"review_phase", "review_charter", "review_adversary", "validate_phase", "validate_chunk"}
 
 
-def test_the_shipped_profile_routes_exactly_the_review_roles_to_the_shipped_antigravity_profile() -> None:
-    assert PROFILE["role_providers"] == dict.fromkeys(REVIEW_ROLES, "antigravity.yaml")
+def test_the_shipped_profile_routes_no_role_and_antigravity_still_grants_every_review_role() -> None:
+    """Gemini review is opt-in per host (owner ruling 2026-12-09): a host's own profile names antigravity.yaml."""
+    assert "role_providers" not in PROFILE
+    assert "host_providers" not in PROFILE
     assert (PROVIDERS / "antigravity.yaml").is_file()
     assert set(ANTIGRAVITY["tools"]) >= REVIEW_ROLES

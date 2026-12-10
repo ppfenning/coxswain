@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -145,11 +146,19 @@ def test_the_doctor_step_names_the_manifests_provider_command():
     assert doctor_step["detail"] == "run cox setup doctor; provider CLIs on PATH: agy False; its login is not checked"
 
 
-def test_the_default_claude_code_profile_has_the_doctor_step_name_agy_because_the_review_roles_route_to_it():
+def test_the_shipped_claude_code_profile_routes_no_role_so_the_doctor_step_names_only_claude():
+    shipped = yaml.safe_load((Path(__file__).parents[2] / "cartridges" / "providers" / "claude-code.yaml").read_text())
+    assert "role_providers" not in shipped and "host_providers" not in shipped
+    assert install.routed_profile_files(shipped, "host-a") == []
+    assert install.probed_commands("claude", {}) == ["claude"]
+    steps = install.plan(_manifest(), _facts(provider_clis={"claude": True}), _options())
+    doctor_step = next(s for s in steps if s["kind"] == "doctor")
+    assert doctor_step["detail"] == "run cox setup doctor; provider CLIs on PATH: claude True; its login is not checked"
+
+
+def test_a_profile_that_opts_in_the_review_roles_has_the_doctor_step_name_agy():
     review_roles = ("review_phase", "review_charter", "review_adversary", "validate_phase", "validate_chunk")
     profile = {"command": "claude", "role_providers": dict.fromkeys(review_roles, "antigravity.yaml")}
-    shipped = yaml.safe_load((Path(__file__).parents[2] / "cartridges" / "providers" / "claude-code.yaml").read_text())
-    assert shipped["role_providers"] == profile["role_providers"]
     assert install.routed_profile_files(profile, "host-a") == ["antigravity.yaml"]
     commands = install.probed_commands("claude", {"antigravity.yaml": {"command": "agy"}})
     assert commands == ["claude", "agy"]
@@ -302,16 +311,35 @@ def _stub_cli(directory, name):
     (directory / name).chmod(0o755)
 
 
-def test_provider_clis_of_the_real_manifest_and_profiles_probe_claude_then_agy(tmp_path, monkeypatch):
+def test_provider_clis_of_the_real_manifest_and_shipped_profile_probe_only_claude(tmp_path, monkeypatch):
     repo = Path(__file__).parents[3]
     manifest = tomllib.loads((repo / "manifest.toml").read_text())
     (tmp_path / "empty").mkdir()
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert cli._provider_clis(manifest, "claude-code", repo) == {"provider_clis": {"claude": False, "agy": False}}
+    assert cli._provider_clis(manifest, "claude-code", repo) == {"provider_clis": {"claude": False}}
     _stub_cli(tmp_path / "bin", "claude")
     _stub_cli(tmp_path / "bin", "agy")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
-    facts = cli._provider_clis(manifest, "claude-code", repo)
+    assert cli._provider_clis(manifest, "claude-code", repo) == {"provider_clis": {"claude": True}}
+
+
+def test_provider_clis_of_an_opted_in_profile_probe_claude_then_agy(tmp_path, monkeypatch):
+    repo = Path(__file__).parents[3]
+    profiles = tmp_path / "src" / "cartridges" / "providers"
+    profiles.mkdir(parents=True)
+    shutil.copy2(repo / "src" / "cartridges" / "providers" / "antigravity.yaml", profiles / "antigravity.yaml")
+    (profiles / "opted-in.yaml").write_text(
+        "command: claude\nrole_providers:\n  review_phase: antigravity.yaml\n  review_charter: antigravity.yaml\n"
+        "  review_adversary: antigravity.yaml\n  validate_phase: antigravity.yaml\n  validate_chunk: antigravity.yaml\n")
+    manifest = {"providers": {"opted-in": {"status": "supported", "profile": "providers/opted-in.yaml",
+                                           "command": "claude"}}}
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert cli._provider_clis(manifest, "opted-in", tmp_path) == {"provider_clis": {"claude": False, "agy": False}}
+    _stub_cli(tmp_path / "bin", "claude")
+    _stub_cli(tmp_path / "bin", "agy")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    facts = cli._provider_clis(manifest, "opted-in", tmp_path)
     assert list(facts["provider_clis"]) == ["claude", "agy"] and all(facts["provider_clis"].values())
     assert "provider_routes_error" not in facts
 

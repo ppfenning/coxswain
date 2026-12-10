@@ -40,7 +40,9 @@ local       = { status = "experimental", profile = "providers/local-oss.yaml" }
 and a team's profile puts review_phase, review_charter, review_adversary,
 validate_phase and validate_chunk on it with `role_providers`, each role
 naming that profile file; every other role stays on the team's own
-runner. The shipped `claude-code.yaml` carries that block. `local` is
+runner. Routing is opt-in per host: the shipped `claude-code.yaml` routes no
+role, so every role stays on Claude Code until a host's own copy of it adds
+that block. `local` is
 `status = "experimental"`: its profile, `providers/local-oss.yaml`, declares
 its capabilities and puts the `cheap` tier on a local OpenAI-compatible
 endpoint, but no runner drives it yet. `codex` is `status = "planned"`
