@@ -1137,6 +1137,58 @@ def test_lane_host_paths_warns_when_the_profile_workspace_dir_differs():
     )
 
 
+def test_lane_host_cartridges_warns_on_every_host_that_built_another_and_notes_one_that_has_not_built_yet():
+    latest = "a" * 40
+    row = doctor.cartridge_snapshot_row(
+        {
+            "h1": {"on_disk": latest},
+            "h2": {"on_disk": "b" * 40},
+            "h3": {"on_disk": None},
+        },
+        latest,
+    )
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == (
+        "h2 holds cartridges bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa; "
+        "h3 has not built with a snapshot yet"
+    )
+    fresh = doctor.cartridge_snapshot_row({"h3": {"on_disk": None}}, latest)
+    assert "warn" not in fresh and fresh["detail"].endswith("; h3 has not built with a snapshot yet"), fresh
+
+
+def test_lane_host_cartridges_tells_a_stale_copy_from_the_chair_s_edit_not_yet_queued():
+    latest, edit = "a" * 40, "e" * 40
+    held = {
+        "chair-host": {"on_disk": None, "local": edit},
+        "h1": {"on_disk": latest, "local": edit},
+        "h2": {"on_disk": latest, "local": "b" * 40},
+    }
+    row = doctor.cartridge_snapshot_row(held, latest, "chair-host")
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == (
+        "h2's own workspace cartridges are bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa; "
+        "chair-host has not built with a snapshot yet; "
+        "the chair's own cartridges (eeeeeeeeeeee) are not published yet: the next queued phase publishes them"
+    )
+    quiet = doctor.cartridge_snapshot_row({k: v for k, v in held.items() if k != "h2"}, latest, "chair-host")
+    assert "warn" not in quiet and "not published yet" in quiet["detail"], quiet
+
+
+def test_lane_host_cartridges_warns_on_a_stale_workspace_copy_even_when_the_host_built_the_latest():
+    latest = "a" * 40
+    row = doctor.cartridge_snapshot_row({"h1": {"on_disk": latest, "local": "b" * 40}}, latest)
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == "h1's own workspace cartridges are bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa"
+
+
+def test_lane_host_cartridges_is_quiet_when_every_host_holds_the_latest_sha_or_nothing_was_published():
+    held = {"h1": {"on_disk": "c" * 40}, "h2": {"on_disk": "c" * 40, "local": "c" * 40}}
+    assert doctor.cartridge_snapshot_row(held, "c" * 40) == {
+        "check": "lane host cartridges", "ok": True, "detail": "2 hosts hold the chair's latest published cartridges",
+    }
+    assert "warn" not in doctor.cartridge_snapshot_row(held, None)
+
+
 _DASH_WARN = {
     "check": "dash build",
     "ok": True,
@@ -1159,6 +1211,52 @@ def test_dash_build_row_is_ok_when_the_toolchain_is_found():
 
 def test_dash_build_row_warns_on_a_development_install_with_the_checkout_and_no_toolchain():
     assert doctor.dash_build_row(True, True, False) == _DASH_WARN
+
+
+def test_worker_unit_row_warns_on_an_active_hosts_row_with_capacity_and_no_unit():
+    row = doctor.worker_unit_row(True, 2, False)
+    assert row["check"] == "worker unit" and row["ok"] is True and row["warn"] is True
+    assert "cox worker service --install" in row["detail"]
+    assert doctor.exit_code(doctor.checks(_good_facts()) + [row]) == 0
+
+
+def test_worker_unit_row_is_ok_when_the_unit_is_installed():
+    assert doctor.worker_unit_row(True, 2, True) == {"check": "worker unit", "ok": True, "detail": "worker unit installed"}
+
+
+def test_worker_unit_row_does_not_warn_without_an_active_hosts_row_or_capacity():
+    quiet = {"check": "worker unit", "ok": True, "detail": "no active hosts row with capacity"}
+    assert doctor.worker_unit_row(False, 2, False) == quiet
+    assert doctor.worker_unit_row(True, 0, False) == quiet
+
+
+def test_this_host_inputs_reads_the_row_named_like_the_hostname_or_its_short_form():
+    rows = [{"name": "host-a", "state": "active", "capacity": 2}, {"name": "host-b", "state": "draining", "capacity": 4}]
+    assert doctor.this_host_inputs(rows, "host-a") == (True, 2)
+    assert doctor.this_host_inputs(rows, "host-b") == (False, 4)
+    assert doctor.this_host_inputs(rows, "host-a.local") == (True, 2)
+    assert doctor.this_host_inputs([{"name": "host-a.example", "state": "active", "capacity": 3}], "host-a") == (True, 3)
+    assert doctor.this_host_inputs([{"name": "HOST-A", "state": "active", "capacity": 1}], "host-a") == (True, 1)
+
+
+def test_this_host_inputs_prefers_the_row_named_exactly_like_the_hostname():
+    rows = [{"name": "host-a.example", "state": "draining", "capacity": 9}, {"name": "host-a", "state": "active", "capacity": 2}]
+    assert doctor.this_host_inputs(rows, "host-a") == (True, 2)
+
+
+def test_this_host_inputs_is_inactive_when_two_rows_share_the_short_name_and_none_is_exact():
+    rows = [{"name": "host-a.example", "state": "active", "capacity": 2}, {"name": "host-a.other", "state": "draining", "capacity": 4}]
+    assert doctor.this_host_inputs(rows, "host-a") == (False, 0)
+    assert doctor.this_host_inputs(list(reversed(rows)), "host-a") == (False, 0)
+    assert doctor.this_host_inputs([*rows, {"name": "host-a", "state": "active", "capacity": 1}], "host-a") == (True, 1)
+
+
+def test_this_host_inputs_is_inactive_for_a_row_under_another_name_a_null_capacity_or_no_rows():
+    rows = [{"name": "host-z.example", "state": "active", "capacity": 2}, {"name": "host-c", "state": "active", "capacity": None}]
+    assert doctor.this_host_inputs(rows, "host-a") == (False, 0)
+    assert doctor.this_host_inputs([{"name": "host-ab", "state": "active", "capacity": 2}], "host-a") == (False, 0)
+    assert doctor.this_host_inputs(rows, "host-c") == (True, 0)
+    assert doctor.this_host_inputs([], "host-a") == (False, 0)
 
 
 def test_dash_build_warning_contributes_to_exit_code_like_a_freshness_warning():

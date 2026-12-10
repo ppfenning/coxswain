@@ -24,6 +24,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 from smoke import plan
 
 PASS_TIMEOUT_S = 120.0
@@ -42,12 +44,12 @@ def _gate(sandbox, level: str) -> None:
     sandbox.write("runs/policy.gate.json", json.dumps({"level": level}))
 
 
-def _profile_with_cartridge(sandbox, tmp_path: Path, gate: str = "full") -> None:
-    """A team cartridge whose ticket gate runs each repository's own `gate.sh`, and the gate level `gate`."""
+def _profile_with_cartridge(sandbox, tmp_path: Path, gate: str = "full", ticket_cmd: str = "sh ./gate.sh") -> None:
+    """A team cartridge whose ticket gate runs `ticket_cmd` (each repository's own `gate.sh`), and the gate level `gate`."""
     cartridges = tmp_path / "cartridges"
     (cartridges / "smoke").mkdir(parents=True)
     (cartridges / "smoke" / "cartridge.yaml").write_text(
-        "team: smoke\nversion: 1\nlanding_areas:\n  ticket_checks:\n    - name: gate\n      cmd: sh ./gate.sh\n", encoding="utf-8")
+        f"team: smoke\nversion: 1\nlanding_areas:\n  ticket_checks:\n    - name: gate\n      cmd: {ticket_cmd}\n", encoding="utf-8")
     profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
     profile.write_text(profile.read_text(encoding="utf-8") + f"cartridges_dir: {cartridges}\n", encoding="utf-8")
     _gate(sandbox, gate)
@@ -80,13 +82,22 @@ def _work_files(sandbox, name: str, initiative: str, state: str, commit: str = "
     assert imported.returncode == 0, imported.stdout + imported.stderr
 
 
-def _in_flight(sandbox, repo: Path, name: str, initiative: str) -> str:
-    """One initiative with one approved task on its phase branch, imported and adopted. Its phase tip."""
+def _commit_files(sandbox, repo: Path, message: str, files: dict[str, str]) -> None:
+    """One commit on the checked-out branch: each path written with its text."""
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text, encoding="utf-8")
+    _git(sandbox, repo, "add", "--all")
+    _git(sandbox, repo, "commit", "--quiet", "-m", message)
+
+
+def _in_flight(sandbox, repo: Path, name: str, initiative: str, commits: dict[str, dict[str, str]] | None = None) -> str:
+    """One initiative with one approved task on its phase branch, imported and adopted. Its phase tip.
+    `commits` maps a message to the files that commit writes; the default is one commit with `<initiative>.txt`."""
     phase = f"epic/{initiative}/p1"
     _git(sandbox, repo, "checkout", "--quiet", "-b", phase, "main")
-    (repo / f"{initiative}.txt").write_text(f"{initiative}\n", encoding="utf-8")
-    _git(sandbox, repo, "add", f"{initiative}.txt")
-    _git(sandbox, repo, "commit", "--quiet", "-m", f"{initiative}: the feature")
+    for message, files in (commits or {f"{initiative}: the feature": {f"{initiative}.txt": f"{initiative}\n"}}).items():
+        _commit_files(sandbox, repo, message, files)
     _git(sandbox, repo, "checkout", "--quiet", "main")
     tip = _git(sandbox, repo, "rev-parse", phase)
     _work_files(sandbox, name, initiative, "approved", tip)
@@ -101,6 +112,20 @@ def _record(sandbox, initiative: str) -> dict:
     return sandbox.python_json(
         "import json; from pathlib import Path; from agent_tools import lander_ports; from harness import landing_store as ls; "
         f"print(json.dumps(ls.get_record(lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})), {initiative!r})))")
+
+
+def conflict_the_landing_record(sandbox, initiative: str, branch: str, cause: str = "conflict") -> None:
+    """The initiative's landing record, written through the lander's own store connection in the conflicted state, as
+    `_send_back_initiative` writes it for `cause` (`conflict` or `checks`)."""
+    done = sandbox.python_json(
+        "import json; from pathlib import Path; from agent_tools import lander_ports; from core import landing_record as lr; "
+        "from harness import landing_store as ls; "
+        f"conn = lander_ports.connect(Path({str(sandbox.workspace / 'runs')!r})); now = '2026-01-01T00:00:00Z'; "
+        f"record = lr.new_record({initiative!r}, repo='app', branch={branch!r}, parent='main', base_sha='0' * 40, now=now); "
+        "ls.put_record(conn, lr.with_state(record, 'conflicted', now, error='sent back', "
+        f"conflict_cause={cause!r})); "
+        f"print(json.dumps(ls.get_record(conn, {initiative!r})['state']))")
+    assert done == "conflicted", done
 
 
 def _item(sandbox, ident: str) -> dict:
@@ -430,3 +455,52 @@ def test_two_landers_on_two_clones_repair_the_branch_once_the_second_waits_on_th
     entry = _record(sandbox, "ship")["phases"]["p1"]
     assert entry["merge_sha"] == head and entry["tip"] == tip, (entry, head)
     assert not _record(sandbox, "ship").get("held")
+
+
+# -- the ticket gate and a final diff that leaves a function unwired --------------------------------------------------
+
+UNWIRED_CHECK = Path(__file__).resolve().parents[1] / ".github" / "check_unwired.py"
+UNWIRED_NAME = "reconcile_ledger_totals"
+MAIN_BARE = "def run() -> int:\n    return 0\n"
+MAIN_CALLING = f"from app.feature import {UNWIRED_NAME}\n\n\ndef run() -> int:\n    return {UNWIRED_NAME}([1, 2])\n"
+
+
+def _unwired_repository(sandbox, tmp_path: Path) -> tuple[Path, Path]:
+    """`_repository` plus the real unwired check at `.github/check_unwired.py`, empty allow and debt lists, and `src/app/main.py`
+    with no call in it, all on origin's main."""
+    repo, origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
+    (repo / ".github").mkdir()
+    shutil.copy(UNWIRED_CHECK, repo / ".github" / "check_unwired.py")
+    _commit_files(sandbox, repo, "the unwired check", {".github/unwired-allow.txt": "", ".github/unwired-debt.txt": "",
+                                                       "src/app/__init__.py": "", "src/app/main.py": MAIN_BARE})
+    _git(sandbox, repo, "push", "--quiet", "origin", "main")
+    return repo, origin
+
+
+@pytest.mark.parametrize("keep_caller", [False, True], ids=["caller_removed", "caller_kept"])
+def test_the_ticket_gate_holds_a_pull_request_whose_final_diff_leaves_a_function_unwired(sandbox, tmp_path, keep_caller):
+    """The branch adds a public function, then a caller, then (revise-4) takes the caller out again: the function's only
+    reference is a test. The cartridge's ticket check is the repository's own unwired check against origin/main."""
+    _profile_with_cartridge(sandbox, tmp_path, gate="ticket", ticket_cmd="python3 .github/check_unwired.py --base origin/main")
+    repo, _ = _unwired_repository(sandbox, tmp_path)
+    commits = {
+        "add the function": {"src/app/feature.py": f"def {UNWIRED_NAME}(values: list[int]) -> int:\n    return sum(values)\n",
+                             "tests/test_feature.py": f"from app.feature import {UNWIRED_NAME}\n\n\ndef test_it():\n    assert {UNWIRED_NAME}([1]) == 1\n"},
+        "call the function": {"src/app/main.py": MAIN_CALLING},
+        **({} if keep_caller else {"revise-4: drop the call": {"src/app/main.py": MAIN_BARE}}),
+    }
+    _in_flight(sandbox, repo, "app", "ship", commits)
+
+    done = sandbox.cox("lander", "once")
+
+    if keep_caller:
+        assert done.returncode == 0 and "opened the pull request for ship" in done.stdout, done.stdout + done.stderr
+        assert _record(sandbox, "ship")["state"] == "pr_open"
+        return
+    # The gate fails the land and the lander sends the initiative back to build: the failing check's output, which names
+    # the function, is the problem statement of the integrate task it writes.
+    assert done.returncode == 1 and "opened the pull request" not in done.stdout, done.stdout + done.stderr
+    assert "initiative_land:ship: failed: gate checks failed on init/ship" in done.stdout, done.stdout
+    problem = (sandbox.workspace / "work" / "ship" / "integrate" / "integrate-rectify.md").read_text(encoding="utf-8")
+    assert f"unwired: function {UNWIRED_NAME} has no reference outside tests" in problem, problem
+    assert _record(sandbox, "ship")["state"] != "pr_open"

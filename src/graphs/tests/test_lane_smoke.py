@@ -35,6 +35,7 @@ def test_a_check_that_could_not_run_is_a_harness_fault():
 def test_a_pass_that_only_skipped_passes_but_is_never_evidence_to_reuse():
     assert lane_smoke.skips_only(SKIPPED) and lane_smoke.skips_only(NO_TESTS)
     assert not lane_smoke.skips_only(PASS) and not lane_smoke.skips_only(SCRIPT)
+    assert not lane_smoke.skips_only({"counts": {"failed": 1, "skipped": 2}})
     assert lane_smoke.outcome([PASS, SKIPPED]) == lane_smoke.Smoke(True, "passed", reusable=False)
     assert lane_smoke.outcome([NO_TESTS]) == lane_smoke.Smoke(True, "passed", reusable=False)
 
@@ -44,9 +45,11 @@ def test_the_row_result_names_the_tip_the_commands_the_host_and_each_check():
     result = lane_smoke.result_json("abc", ["pytest -q smoke", "./wired.sh"], "host-a", smoke, [PASS, FAIL])
     assert result == {
         "tip": "abc", "cmds": ["pytest -q smoke", "./wired.sh"], "host": "host-a", "reason": smoke.reason,
-        "harness_fault": False, "network_fault": False, "reusable": False,
-        "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0},
-                   {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1}],
+        "harness_fault": False, "network_fault": False, "reusable": False, "reviewable": True, "flakes": [], "failed": [],
+        "checks": [{"name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0,
+                    "counts": {"passed": 12, "skipped": 2}},
+                   {"name": "wiring", "passed": False, "outcome": "failed", "exit_code": 1,
+                    "output_tail": "notes/t3.txt names no wiring"}],
     }
     reused = lane_smoke.result_json("abc", [], "host-a", lane_smoke.Smoke(True, "reused"), [], reused_from="ship.p1-1")
     assert reused["reused_from"] == "ship.p1-1" and reused["checks"] == [] and reused["reusable"] is False
@@ -87,7 +90,7 @@ def test_only_a_real_pass_on_the_same_host_at_the_same_tip_with_the_same_command
 def test_a_pass_of_9_with_126_skipped_on_a_host_without_docker_is_never_reused_on_a_host_with_it():
     """The reviewer's case: with docker hidden, the smoke suite passed 9 and skipped 126. It is a real pass, so a
     lane on that host may reuse it, but a lane of the same phase, tip and commands on another host runs the suite."""
-    cmds = ['pytest -q -rs smoke -m "not forge"']
+    cmds = ['pytest -q -rfEs smoke -m "not forge"']
     hidden = {"name": cmds[0], "cmd": cmds[0], "passed": True, "outcome": "passed", "exit_code": 0,
               "counts": {"passed": 9, "skipped": 126}}
     smoke = lane_smoke.outcome([hidden])
@@ -101,6 +104,105 @@ def test_a_pass_of_9_with_126_skipped_on_a_host_without_docker_is_never_reused_o
     skipped = {"run_id": "ship.p1-2", "ok": 1, "subject_sha": "abc",
                "result_json": lane_smoke.result_json("abc", cmds, "no-docker", lane_smoke.outcome([only]), [only])}
     assert lane_smoke.reusable([skipped], "abc", cmds, "no-docker") is None
+
+
+FLAKY = {"name": "smoke", "cmd": "pytest -q smoke", "passed": True, "outcome": "passed", "exit_code": 0,
+         "flaky": ["smoke/test_a.py::test_x"], "note": "flaky: smoke/test_a.py::test_x passed on serial rerun",
+         "failed": [], "output_tail": "1 failed, 3 passed", "log": "checks/p1/_phase/1.log", "counts": {"passed": 3}}
+BROKEN = {"name": "unit", "cmd": "pytest -q", "passed": False, "outcome": "failed", "exit_code": 1,
+          "failed": ["t/test_b.py::test_y", "t/test_b.py::test_z"], "output_tail": "FAILED t/test_b.py::test_y\n"}
+
+
+def test_a_flaky_pass_stays_a_pass_and_stays_reusable_and_names_its_flakes():
+    smoke = lane_smoke.outcome([FLAKY])
+    assert smoke == lane_smoke.Smoke(True, "passed", reusable=True, flaky=("smoke/test_a.py::test_x",))
+    assert lane_smoke.outcome([PASS]).flaky == ()
+
+
+def test_the_row_keeps_a_flaky_checks_evidence_and_lists_every_flake():
+    smoke = lane_smoke.outcome([FLAKY])
+    result = lane_smoke.result_json("abc", ["pytest -q smoke"], "host-a", smoke, [FLAKY])
+    assert result["flakes"] == ["smoke/test_a.py::test_x"] and result["failed"] == []
+    assert result["checks"] == [{
+        "name": "smoke", "passed": True, "outcome": "passed", "exit_code": 0, "counts": {"passed": 3},
+        "flaky": ["smoke/test_a.py::test_x"], "note": "flaky: smoke/test_a.py::test_x passed on serial rerun",
+        "log": "checks/p1/_phase/1.log"}]
+
+
+def test_the_row_lists_every_failed_id_across_checks_with_the_tail_and_log():
+    broken = {**BROKEN, "log": "checks/p1/_phase/2.log"}
+    smoke = lane_smoke.outcome([FLAKY, broken])
+    assert smoke.ok is False and smoke.flaky == ()
+    result = lane_smoke.result_json("abc", ["a", "b"], "host-a", smoke, [FLAKY, broken])
+    assert result["failed"] == ["t/test_b.py::test_y", "t/test_b.py::test_z"]
+    assert result["flakes"] == ["smoke/test_a.py::test_x"]
+    assert result["checks"][1] == {
+        "name": "unit", "passed": False, "outcome": "failed", "exit_code": 1,
+        "failed": ["t/test_b.py::test_y", "t/test_b.py::test_z"], "output_tail": "FAILED t/test_b.py::test_y",
+        "log": "checks/p1/_phase/2.log"}
+
+
+SUMMARY = "FAILED smoke/test_a.py::test_one - assert 1 == 2\nFAILED smoke/test_b.py::test_two\n1 failed, 203 passed in 3.0s\n"
+NAMED = {"name": "smoke", "cmd": "pytest -q -rfEs smoke", "passed": False, "outcome": "failed", "exit_code": 1,
+         "output_tail": SUMMARY, "failed": ["smoke/test_a.py::test_one", "smoke/test_b.py::test_two"]}
+
+
+def test_a_real_failure_is_reviewable_and_its_reason_names_every_failing_test():
+    smoke = lane_smoke.outcome([NAMED])
+    assert (smoke.ok, smoke.reviewable, smoke.harness_fault) == (False, True, False)
+    assert "smoke/test_a.py::test_one" in smoke.reason and "smoke/test_b.py::test_two" in smoke.reason
+    row = lane_smoke.result_json("abc", ["pytest"], "host-a", smoke, [NAMED])
+    assert row["reviewable"] is True and row["failed"] == ["smoke/test_a.py::test_one", "smoke/test_b.py::test_two"]
+    assert "1 failed, 203 passed" in row["checks"][0]["output_tail"]
+
+
+def test_a_harness_fault_is_not_reviewable():
+    assert lane_smoke.outcome([UNRUNNABLE]).reviewable is False
+
+
+def test_a_failure_whose_tail_reports_an_outage_is_not_reviewable():
+    down = {**FAIL, "output_tail": "curl: (6) Could not resolve host: example.test\n"}
+    smoke = lane_smoke.outcome([down])
+    assert (smoke.ok, smoke.network_fault, smoke.reviewable, smoke.harness_fault) == (False, True, False, False)
+    assert lane_smoke.outcome([FAIL]).reviewable is True
+
+
+def _timed(duration, host="host-a", cmds=("pytest -q smoke",), ok=True, **extra):
+    return {"ok": ok, "result_json": {"host": host, "cmds": list(cmds), "duration_s": duration, "reusable": True, **extra}}
+
+
+def test_the_usual_is_the_median_of_earlier_passed_timed_rows_with_these_commands():
+    rows = [_timed(200), _timed(240), _timed(1400), _timed(9, ok=False), _timed(9, cmds=("other",)),
+            _timed(9, reused_from="run-1"), {"ok": True, "result_json": {"host": "host-a"}}]
+    assert lane_smoke.usual_s(rows, ["pytest -q smoke"]) == 240.0
+
+
+def test_fewer_than_three_timed_rows_is_no_usual():
+    rows = [_timed(200), _timed(240)]
+    assert lane_smoke.usual_s(rows, ["pytest -q smoke"]) is None
+    assert lane_smoke.usual_s([], []) is None
+
+
+def test_the_usual_time_ignores_passes_that_only_skipped():
+    skipped = [_timed(d, reusable=False) for d in (4.0, 5.0, 6.0)]
+    real = [_timed(d) for d in (230.0, 240.0, 250.0)]
+    assert lane_smoke.usual_s([*skipped, *real], ["pytest -q smoke"]) == 240.0
+    assert lane_smoke.usual_s(skipped, ["pytest -q smoke"]) is None
+
+
+def test_a_run_over_three_times_its_usual_is_slow_and_one_under_is_not():
+    assert lane_smoke.timing(1464, 240) == {"duration_s": 1464, "usual_s": 240, "slow": True}
+    assert lane_smoke.timing(700, 240)["slow"] is False
+    assert lane_smoke.timing(720, 240)["slow"] is False  # exactly three times is not over it
+    assert lane_smoke.timing(5000, None) == {"duration_s": 5000, "usual_s": None, "slow": False}
+
+
+def test_the_result_carries_the_timing_keys_only_when_the_run_was_timed():
+    smoke = lane_smoke.Smoke(True, "passed", reusable=True)
+    timed = lane_smoke.result_json("t1", ["c"], "host-a", smoke, [PASS], run_timing=lane_smoke.timing(30.5, None))
+    assert (timed["duration_s"], timed["usual_s"], timed["slow"]) == (30.5, None, False)
+    reused = lane_smoke.result_json("t1", ["c"], "host-a", smoke, [PASS], reused_from="run-1")
+    assert not {"duration_s", "usual_s", "slow"} & set(reused)
 
 
 def test_an_unset_or_empty_scale_is_one_and_a_number_from_one_to_ten_is_itself():

@@ -26,6 +26,11 @@ def test_a_no_work_that_hit_the_budget_limit_is_harness():
     assert classify_cause("no_work", reason) == "harness"
 
 
+def test_a_no_work_that_hit_the_node_cap_is_harness():
+    reason = "node 'build' failed in claude: error_spend_cap"
+    assert classify_cause("no_work", reason) == "harness"
+
+
 def test_a_no_work_that_failed_to_authenticate_is_harness():
     reason = (
         "node 'build' failed in claude: Failed to authenticate. API Error: 401 "
@@ -117,6 +122,12 @@ def test_the_wrong_repository_prefix_matches_stale_base():
     from harness.stale_base import WRONG_REPOSITORY_PREFIX
 
     assert cause_rule._WRONG_REPOSITORY_PREFIX == WRONG_REPOSITORY_PREFIX
+
+
+def test_the_missing_target_prefix_matches_stale_base():
+    from harness.stale_base import MISSING_TARGET_PREFIX
+
+    assert cause_rule._MISSING_TARGET_PREFIX == MISSING_TARGET_PREFIX
 
 
 def test_no_matching_rule_returns_none():

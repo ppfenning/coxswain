@@ -16,7 +16,7 @@ from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
 
-__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
+__all__ = ["artifacts_rows", "cartridge_snapshot_row", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
 
 _MISSING = object()
 _SKIPPED = "skipped: no profile"
@@ -511,6 +511,39 @@ def dash_build_row(dev_install: bool, dash_present: bool, toolchain_found: bool)
     )
 
 
+_WORKER_UNIT = "worker unit"
+
+
+def this_host_inputs(rows: list[dict], hostname: str) -> tuple[bool, int]:
+    """(active, capacity) of this machine's hosts row; (False, 0) when none, a null or non-numeric capacity is 0.
+    A row matches by its exact name first, else by name ignoring case and any domain (`host-a` and `host-a.local`).
+    Two or more such rows with none exact are ambiguous, so no row decides and the result is (False, 0)."""
+    short = hostname.split(".")[0].lower()
+    named = [r for r in rows if str(r.get("name")).split(".")[0].lower() == short]
+    exact = [r for r in named if str(r.get("name")) == hostname]
+    mine = exact[0] if exact else (named[0] if len(named) == 1 else None)
+    if mine is None:
+        return False, 0
+    try:
+        capacity = int(mine["capacity"]) if mine.get("capacity") is not None else 0
+    except (TypeError, ValueError):
+        capacity = 0
+    return mine.get("state") == "active", capacity
+
+
+def worker_unit_row(hosts_row_active: bool, capacity: int, unit_present: bool) -> dict:
+    """Warns only for an active hosts row with capacity and no worker unit; `ok` stays True so `exit_code` ignores it."""
+    if not hosts_row_active or capacity <= 0:
+        return {"check": _WORKER_UNIT, "ok": True, "detail": "no active hosts row with capacity"}
+    if unit_present:
+        return {"check": _WORKER_UNIT, "ok": True, "detail": "worker unit installed"}
+    return _home_warn_row(
+        _WORKER_UNIT,
+        "no worker unit is installed, so nothing claims queued phases here after a logout, reboot or crash; "
+        "run cox worker service --install",
+    )
+
+
 _STEWARD = "steward"
 
 
@@ -722,6 +755,37 @@ def lane_host_paths_row(hosts: Sequence[ObservedHost]) -> dict:
     if findings:
         return {"check": check, "ok": True, "warn": True, "detail": "; ".join(findings)}
     return {"check": check, "ok": True, "detail": f"{len(hosts)} hosts on the monorepo checkout"}
+
+
+def cartridge_snapshot_row(
+    snapshots: Mapping[str, Mapping[str, str | None]], latest: str | None, chair: str | None = None,
+) -> dict:
+    """Warn-only: a host whose built cartridges (`on_disk`) or whose own workspace copy (`local`) are stale against the
+    chair's last published `latest`. A host that has not built with a snapshot yet is not stale, and nor is a copy
+    that matches the chair host's own (`chair`, by host name): the chair publishes its copy only when it queues a
+    phase, so that copy is waiting for the next queue, and the row says so without warning. A host with no workspace
+    copy recorded is not warned about its copy."""
+    check = "lane host cartridges"
+    if latest is None:
+        return {"check": check, "ok": True, "detail": "the chair has published no cartridge snapshot to compare against"}
+    pending = (snapshots.get(chair) or {}).get("local") if chair is not None else None
+    built = [
+        f"{name} holds cartridges {str(held['on_disk'])[:12]}, the chair's latest published are {latest[:12]}"
+        for name, held in sorted(snapshots.items())
+        if held.get("on_disk") not in (None, latest)
+    ]
+    own = [
+        f"{name}'s own workspace cartridges are {str(held['local'])[:12]}, the chair's latest published are {latest[:12]}"
+        for name, held in sorted(snapshots.items())
+        if held.get("local") not in (None, latest, pending)
+    ]
+    notes = [f"{name} has not built with a snapshot yet" for name, held in sorted(snapshots.items()) if held.get("on_disk") is None]
+    if pending not in (None, latest):
+        notes.append(f"the chair's own cartridges ({str(pending)[:12]}) are not published yet: the next queued phase publishes them")
+    findings = [*built, *own]
+    if findings:
+        return {"check": check, "ok": True, "warn": True, "detail": "; ".join([*findings, *notes])}
+    return {"check": check, "ok": True, "detail": "; ".join([f"{len(snapshots)} hosts hold the chair's latest published cartridges", *notes])}
 
 
 _STORE_CHECK = "shared store"

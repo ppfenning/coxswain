@@ -805,6 +805,56 @@ def test_an_unapproved_task_with_a_failing_check_is_unchanged(repo, cart, tmp_pa
     assert "checks" not in task_entry
 
 
+RENDER_RULES = "*cli* => printf rendered > rendered.md\n"
+RENDERED_CHECK = (
+    "import pathlib\nimport sys\n\n"
+    "cli_touched = pathlib.Path('t1-cli.txt').is_file()\n"
+    "sys.exit(0 if pathlib.Path('rendered.md').is_file() or not cli_touched else 1)\n"
+)
+
+
+def commit_render_rules(repo: Path) -> None:
+    """Commit a `.agent-render` rule and a check that fails when `t1-cli.txt` exists without `rendered.md`, onto the repo's main."""
+    (repo / ".agent-render").write_text(RENDER_RULES, encoding="utf-8")
+    (repo / "check_rendered.py").write_text(RENDERED_CHECK, encoding="utf-8")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "render rules", cwd=repo)
+
+
+def test_a_render_command_runs_before_the_checks_and_its_file_is_folded_into_the_task_commit(repo, cart, tmp_path) -> None:
+    """The lane, not a model turn, renders: this runs `_build_task_checked` end to end with a real `.agent-render`."""
+    commit_render_rules(repo)
+    cart["landing_areas"]["checks"] = [
+        {"name": "state", "cmd": f"{sys.executable} check.py"},
+        {"name": "rendered", "cmd": f"{sys.executable} check_rendered.py"},
+    ]
+    runner = Runner({"t1-probe": new_file_patch("t1-cli.txt"), "t2-bench": new_file_patch("t2-bench.txt")})
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
+
+    # Order: the `rendered` check fails unless the file existed when the task checks ran.
+    assert not result["quarantined"]
+    task = next(t for t in result["tasks"] if t["id"] == "t1-probe")
+    assert {c["name"]: c["passed"] for c in task["change_facts"]["checks"]}["rendered"] is True
+
+    # The amended commit holds the rendered file, and the branch still carries one commit for the task.
+    phase = "epic/demo-initiative/p1-foundations"
+    assert git("show", f"{phase}:rendered.md", cwd=repo) == "rendered"
+    own = git("log", "--no-merges", "--format=%H %s", f"main..{phase}", cwd=repo).splitlines()
+    t1_commits = [line.split()[0] for line in own if line.endswith("epic epic-1: t1-probe")]
+    t2_commits = [line.split()[0] for line in own if line.endswith("epic epic-1: t2-bench")]
+    assert len(t1_commits) == 1
+    assert sorted(git("show", "--name-only", "--format=", t1_commits[0], cwd=repo).splitlines()) == [
+        "rendered.md",
+        "t1-cli.txt",
+    ]
+    # A patch no rule matches runs no render.
+    assert git("show", "--name-only", "--format=", t2_commits[0], cwd=repo).splitlines() == ["t2-bench.txt"]
+
+    # The patch every later reader sees includes the rendered file.
+    saved = json.loads((tmp_path / "runs" / "epic-1" / "tasks" / "p1-foundations" / "t1-probe.json").read_text())
+    assert "diff --git a/rendered.md b/rendered.md" in saved["build"]["patch"]
+
+
 def commit_smoke_timings(repo: Path, timings: str) -> None:
     """Commit one smoke test file and the `smoke/timings.json` text `timings` onto the repo's main."""
     (repo / "smoke").mkdir()

@@ -247,6 +247,86 @@ def test_phases_whose_merge_breaks_the_suite_open_no_pull_request_until_a_fix_pa
     assert pr["url"] and _origin_tip(sandbox, clone, INIT) == fixed, pr
 
 
+def test_an_initiative_that_adds_a_smoke_file_the_suite_did_not_select_gets_a_review_that_sees_its_row(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    note = "smoke/test_note.py"
+    seen = launchable.answers.with_name("prompts.jsonl")
+    added = plan.new_file_patch("notes/a.txt", "a") + plan.new_file_patch(note, "def test_note(): pass")
+    launchable.scripted({**_plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=APPROVE),
+                         "build@a": {**_build("a", "notes/a.txt"), "patch": added, "files_touched": ["notes/a.txt", note]},
+                         "@prompts": str(seen)})
+    tip = _phases_built_and_merged(sandbox, env, name, clone)
+    _queued_review(sandbox)
+    _claim_once(sandbox, env, name)
+    calls = [json.loads(line) for line in seen.read_text(encoding="utf-8").splitlines()]
+    (prompt,) = [c["prompt"] for c in calls if c["role"] == "review_phase" and c["task"] == "initiative-review-1"]
+    assert f"- {note}: passed (lane-run)" in prompt, prompt
+    assert _rounds(sandbox) == [(1, "approve", tip)]
+
+
+def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_files_the_fat_as_an_intake(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    fat = {"verdict": "revise", "rationale": "the goal is met",
+           "findings": [{"charter_principle": "A8", "file": "notes/a.txt", "kind": "fat", "detail": "delete notes/a.txt"}]}
+    open_ask = {**REVISE, "findings": [{**REVISE["findings"][0], "kind": "correctness"}]}
+    launchable.scripted({**_plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=open_ask,
+                                         initiative_review_2=open_ask, initiative_review_3=fat,
+                                         revise_1_review_1=APPROVE, revise_2_review_1=APPROVE),
+                         "build@revise-1": _build("fix", "notes/fix.txt"), "build@revise-2": _build("more", "notes/more.txt")})
+    _phases_built_and_merged(sandbox, env, name, clone)
+    _two_revisions_then_the_cap_round(sandbox, env, name)
+    intakes = sorted((sandbox.workspace / "intake").glob("*cleanup-after-initiative-review*.md"))
+    assert len(intakes) == 1, intakes
+    text = intakes[0].read_text(encoding="utf-8")
+    assert f"after: [{INITIATIVE}]" in text and "- fat in notes/a.txt: A8: delete notes/a.txt" in text, text
+    assert f"Cleanup after initiative review of {INITIATIVE}" in text and "after phase" not in text, text
+
+
+def _two_revisions_then_the_cap_round(sandbox, env: dict[str, str], name: str) -> None:
+    """Rounds 1 and 2 of the initiative review each ask for a revision, built and merged, and the review queues again;
+    round 3 is the cap and approves over the fat it lists, with the reason the lane records."""
+    _queued_review(sandbox)
+    for n in (1, 2):
+        out = _claim_once(sandbox, env, name)
+        assert f"finished revised: the initiative review's round {n} asked for revise-{n}" in out, out
+        _tick(sandbox)
+        out = _claim_once(sandbox, env, name)
+        assert _phase_row(sandbox, f"revise-{n}")["outcome"] == "approved", out
+        _tick(sandbox)
+        out = _lander(sandbox)
+        assert f"phase revise-{n} of {INITIATIVE} merged into {INIT}" in out, out
+        _tick(sandbox)
+
+    out = _claim_once(sandbox, env, name)
+    assert "finished approved: the initiative review approved it in round 3" in out, out
+    (reason,) = _owner(sandbox, "SELECT reason FROM review_rounds WHERE initiative = %s AND phase = '' AND round = 3",
+                       args=(INITIATIVE,))[0][0]
+    assert reason == "revision budget spent, only fat left: fat A8: delete notes/a.txt (notes/a.txt)", reason
+
+
+def test_fat_a_phase_left_at_its_cap_and_the_initiative_review_lists_again_is_filed_once(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    fat = {"verdict": "revise", "rationale": "the goal is met",
+           "findings": [{"charter_principle": "A8", "file": "notes/a.txt", "kind": "fat", "detail": "delete notes/a.txt"}]}
+    open_ask = {**REVISE, "findings": [{**REVISE["findings"][0], "kind": "correctness"}]}
+    p1_open = {"verdict": "revise", "rationale": "a note is spare",
+               "findings": [{"charter_principle": "A8", "file": "notes/a.txt", "kind": "correctness", "detail": "delete notes/a.txt"}]}
+    answers = {**_plan_answers(p1_review_1=p1_open, p1_review_2=p1_open, p1_review_3=fat, p2_review_1=APPROVE,
+                               initiative_review_1=open_ask, initiative_review_2=open_ask, initiative_review_3=fat,
+                               revise_1_review_1=APPROVE, revise_2_review_1=APPROVE),
+               "build@revise-1": _build("fix", "notes/fix.txt"), "build@revise-2": _build("more", "notes/more.txt"),
+               "build@p1-rev-1": _build("rev 1", "notes/rev-1.txt"), "build@p1-rev-2": _build("rev 2", "notes/rev-2.txt")}
+    launchable.scripted(answers)
+    _phases_built_and_merged(sandbox, env, name, clone)
+    (p1_reason,) = _owner(sandbox, "SELECT reason FROM review_rounds WHERE initiative = %s AND phase = 'p1' AND round = 3",
+                          args=(INITIATIVE,))[0][0]
+    assert p1_reason == "revision budget spent, only fat left: fat A8: delete notes/a.txt (notes/a.txt)", p1_reason
+    _two_revisions_then_the_cap_round(sandbox, env, name)
+    # The initiative review was shown p1's fat and listed the same fat: the one intake is the phase's, not a second.
+    intakes = sorted(p.name for p in (sandbox.workspace / "intake").glob("*cleanup-after-*.md"))
+    assert len(intakes) == 1 and "phase-p1" in intakes[0], intakes
+
+
 @pytest.fixture
 def forge_review_machine(forge_sandbox, forge_repo, tmp_path) -> Iterator[tuple]:
     launchable = make_launchable(forge_sandbox, forge_repo.path, tmp_path, {"forge": "auto"})
@@ -296,6 +376,11 @@ def test_a_revise_round_s_revision_phase_is_built_merged_and_reviewed_again_and_
     assert f"finished approved: the initiative review approved it in round 2 and the suite passed at {second[:12]}" in out, out
     assert _rounds(sandbox) == [(1, "revise", first), (2, "approve", second)]
     assert _suites(sandbox) == [("phase/suite/2", 1, second)]
+    # The stored round-1 row carries what it ordered, the list round 2's prompt is shown as "round 1 ordered: ...".
+    (stored,) = _owner(sandbox, "SELECT revision_json FROM review_rounds WHERE initiative = %s AND phase = '' AND round = 1",
+                       args=(INITIATIVE,))[0]
+    revision = json.loads(stored[0]) if isinstance(stored[0], str) else stored[0]
+    assert revision["ordered"] == ["notes/fix.txt: add notes/fix.txt [goal]"], revision
 
     # main moves before the land: no pull request at a tip the suite never ran at; the refreshed branch is pushed.
     sandbox.git(clone, "checkout", "--quiet", "main")
