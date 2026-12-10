@@ -22,7 +22,7 @@ import yaml
 
 import core
 from core import ledger, workstore
-from core.landing import resolve_land_at
+from core.landing import initiative_branch_name, resolve_land_at
 from core.manifest import append_ledger, build_manifest
 from graphs._contract import ContractViolation, landing_for
 from graphs.delivery.initiative_decompose import GRAPH_NAME as _DECOMPOSE_GRAPH_NAME
@@ -38,6 +38,7 @@ from graphs.delivery.initiative_decompose import (
 )
 from harness.artifacts import artifacts_root
 from harness.autonomy import split_by_policy
+from harness.branch_names import added_names_by_initiative
 from harness.checks import all_passed, checks_evidence, run_checks
 from harness.decompose_ports import DecomposePorts
 from harness.escalate import escalate_self_modification
@@ -524,6 +525,23 @@ def _decompose_open_initiatives(cartridge: Mapping[str, Any], workspace: Path) -
     except ContractViolation:
         return []
     return _open_initiative_rows(_work_store_initiatives(workspace / landing))
+
+
+def _decompose_branch_added(
+    cartridge: Mapping[str, Any], open_initiatives: Sequence[Mapping[str, Any]], repo: Path
+) -> dict[str, list[str]]:
+    """Edge: for each open initiative id, the sorted paths and top-level names its branch adds relative to main.
+
+    An initiative whose branch name cannot be rendered, or whose branch cannot be read, maps to an empty list."""
+    idents = [str(row.get("id") or "") for row in open_initiatives]
+    branches: dict[str, str] = {}
+    for row, ident in zip(open_initiatives, idents, strict=True):
+        try:
+            branches[ident] = initiative_branch_name(cartridge, {"id": ident, "title": row.get("title")}, None)
+        except ValueError:
+            continue
+    added = added_names_by_initiative(repo, branches)
+    return {ident: sorted(added.get(ident, ())) for ident in idents}
 
 
 def _file_decompose_follow_ups(
@@ -1158,6 +1176,12 @@ def _run_graph(
                 others = _decompose_open_initiatives(cartridge, Path(getattr(runner, "cwd", None) or Path.cwd()))
                 if others:
                     graph_args["open_initiatives"] = others
+            if graph_args.get("open_initiatives") and "branch_added" not in graph_args:
+                graph_args["branch_added"] = _decompose_branch_added(
+                    cartridge,
+                    graph_args["open_initiatives"],
+                    Path(graph_args.get("checkout") or getattr(runner, "cwd", None) or Path.cwd()),
+                )
         try:
             result = spec.run(graph_args, runner)
         except LintRefusal as exc:

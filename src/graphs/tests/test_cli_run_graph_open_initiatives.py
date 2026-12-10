@@ -6,6 +6,7 @@ graph args it is handed; the work store is a real directory tree under `tmp_path
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -157,3 +158,28 @@ def test_a_launch_hands_over_its_own_initiative_too_for_the_graph_to_drop(
 ) -> None:
     write(tmp_path / "work", "beta/p1/beta-t1.md", task_text("beta-t1", "src/b.py"))
     assert [r["id"] for r in launch(tmp_path, monkeypatch)["open_initiatives"]] == ["beta"]
+
+
+def git(repo: Path, *args: str) -> None:
+    identity = ("-c", "user.name=tester", "-c", "user.email=tester@example.invalid")
+    subprocess.run(["git", *identity, "-C", str(repo), *args], check=True, capture_output=True, timeout=60)
+
+
+def test_a_launch_passes_the_names_an_in_flight_branch_adds_under_the_initiatives_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = "src/tools/agent_tools/chair_kept_causes.py"
+    write(tmp_path / "work", "alpha/p1/alpha-t1.md", task_text("alpha-t1", f"{kept} (new)"))
+    write(tmp_path / "work", "beta/p1/beta-t1.md", task_text("beta-t1", "src/b.py"))
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
+    git(tmp_path, "checkout", "-q", "-b", "init/alpha")
+    write(tmp_path, kept, "KEPT_CAUSES = frozenset()\n")
+    git(tmp_path, "add", kept)
+    git(tmp_path, "commit", "-q", "-m", "work")
+    git(tmp_path, "checkout", "-q", "main")
+
+    added = launch(tmp_path, monkeypatch)["branch_added"]
+
+    assert {kept, "KEPT_CAUSES"} <= set(added["alpha"])
+    assert added["beta"] == []
