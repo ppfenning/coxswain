@@ -14,6 +14,7 @@ one keeps its tag and the manifest keeps naming it."""
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import tomllib
@@ -157,6 +158,33 @@ def declares_tag_trigger(workflow_text: str) -> bool:
     on = doc.get("on", doc.get(True))
     push = on.get("push") if isinstance(on, dict) else None
     return bool(push.get("tags")) if isinstance(push, dict) else False
+
+
+def declares_pr_trigger(workflow_text: str, base: str | None = None) -> bool:
+    """True when a GitHub Actions workflow triggers on `pull_request` for `base` (any base when `base` is None)."""
+    try:
+        doc = yaml.safe_load(workflow_text) or {}
+    except yaml.YAMLError:
+        return False
+    if not isinstance(doc, dict):
+        return False
+    on = doc.get("on", doc.get(True))
+    if on == "pull_request":
+        return True
+    if isinstance(on, list):
+        return "pull_request" in on
+    if not isinstance(on, dict) or "pull_request" not in on:
+        return False
+    pr = on["pull_request"]
+    if pr is None or not isinstance(pr, dict) or base is None:
+        return True
+    branches = pr.get("branches")
+    if isinstance(branches, list) and branches:
+        return any(fnmatch.fnmatchcase(base, str(pattern)) for pattern in branches)
+    ignored = pr.get("branches-ignore")
+    if isinstance(ignored, list) and ignored:
+        return not any(fnmatch.fnmatchcase(base, str(pattern)) for pattern in ignored)
+    return True
 
 
 def _bump_and_land(bump_step: dict, branch: str, body: str) -> list[dict]:
@@ -591,6 +619,11 @@ def required_checks_argv(base: str) -> list[str]:
     return ["gh", "api", f"repos/{{owner}}/{{repo}}/branches/{base}/protection/required_status_checks"]
 
 
+def required_ruleset_checks_argv(base: str) -> list[str]:
+    """`gh api` call reading the repository ruleset rules of `base`; gh fills `{owner}` and `{repo}`."""
+    return ["gh", "api", f"repos/{{owner}}/{{repo}}/rules/branches/{base}"]
+
+
 def pr_checks_json_argv(head: str | None = None) -> list[str]:
     """`gh pr checks [head] --json name,state,bucket`, a one-shot listing with no `--watch`."""
     return ["gh", "pr", "checks", *([head] if head else []), "--json", "name,state,bucket"]
@@ -729,6 +762,16 @@ def github_release_edit_argv(tag: str, notes_path: str) -> list[str]:
     return ["gh", "release", "edit", tag, "--notes-file", notes_path]
 
 
+def extract_release_notes_text(text: str, heading: str) -> str | None:
+    """The section of `text` from the line equal to `heading` through the line before the next `"## "` heading or end of file."""
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.rstrip("\n") == heading), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return "".join(lines[start:end])
+
+
 def extract_release_notes(notes_path: str, heading: str) -> str | None:
     """The text of `notes_path` from the line equal to `heading` (e.g.
     `"## coxswain-crew"`) through the line before the next `"## "` heading or
@@ -737,14 +780,10 @@ def extract_release_notes(notes_path: str, heading: str) -> str | None:
     task calls this the same way against a past release's notes file, with
     nothing else here to import alongside it."""
     try:
-        lines = Path(notes_path).read_text(encoding="utf-8").splitlines(keepends=True)
+        text = Path(notes_path).read_text(encoding="utf-8")
     except OSError:
         return None
-    start = next((i for i, line in enumerate(lines) if line.rstrip("\n") == heading), None)
-    if start is None:
-        return None
-    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return "".join(lines[start:end])
+    return extract_release_notes_text(text, heading)
 
 
 def umbrella_release_slug(manifest: Mapping, repository_url: str | None = None) -> str:
