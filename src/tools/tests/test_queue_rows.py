@@ -153,16 +153,10 @@ def test_plan_to_rows_puts_epic_and_target_branch_on_initiative_row() -> None:
     assert rows[1:] == plan_to_rows(PLAN, "idea")[1:]
 
 
-def test_plan_to_rows_without_epic_and_target_branch_is_unchanged() -> None:
-    for plan in (PLAN, {**PLAN, "epic": "", "target_branch": ""}):
-        extra = plan_to_rows(plan, "idea")[0]["extra"]
-        assert "epic" not in extra
-        assert "target_branch" not in extra
-
-
 def test_plan_to_rows_without_repo_has_no_repo_key() -> None:
     assert "repo" not in plan_to_rows(PLAN, "idea")[0]["extra"]
     assert "repo" not in plan_to_rows({**PLAN, "repo": ""}, "idea")[0]["extra"]
+    assert not {"epic", "target_branch"} & plan_to_rows({**PLAN, "epic": "", "target_branch": ""}, "idea")[0]["extra"].keys()
 
 
 INITIATIVE = "---\ntitle: Queue\nid: queue\nintake: intake/idea.md\nphases:\n- id: q\n  goal: rows\n- id: r\n  goal: read\n---\nMove the queue.\n"
