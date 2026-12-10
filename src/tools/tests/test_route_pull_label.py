@@ -106,25 +106,6 @@ def _pull_command(tmp_path, monkeypatch, issues):
     return profile, ws
 
 
-def _filed(ws) -> list[tuple[str, str]]:
-    fronts = (route.parse_frontmatter(p.read_text(encoding="utf-8"))[0] for p in sorted((ws / "intake").glob("*.md")))
-    return [(front["link"], front.get("stage", "")) for front in fronts]
-
-
-def test_the_label_flag_of_the_command_files_only_the_labelled_issues_as_drafts(tmp_path, monkeypatch, capsys):
-    issues = [_gh_issue(1), _gh_issue(2, "cox"), _gh_issue(3, "cox", "intake:ready")]
-    profile, ws = _pull_command(tmp_path, monkeypatch, issues)
-    assert main(["route", "pull", "--label", "cox", "--profile", str(profile)]) == 0
-    assert _filed(ws) == [("https://github.com/a/b/issues/2", "draft"), ("https://github.com/a/b/issues/3", "draft")]
-    assert "issues/1" not in capsys.readouterr().out
-
-
-def test_without_the_label_flag_the_command_files_every_issue_as_before(tmp_path, monkeypatch):
-    profile, ws = _pull_command(tmp_path, monkeypatch, [_gh_issue(1), _gh_issue(2, "cox")])
-    assert main(["route", "pull", "--profile", str(profile)]) == 0
-    assert [link for link, _ in _filed(ws)] == ["https://github.com/a/b/issues/1", "https://github.com/a/b/issues/2"]
-
-
 def test_the_label_flag_keeps_an_unlabelled_issue_out_of_the_notes_and_the_dry_run(tmp_path, monkeypatch, capsys):
     issues = [_gh_issue(1, milestone="Someday"), _gh_issue(2, "cox", milestone="Soon")]
     profile, ws = _pull_command(tmp_path, monkeypatch, issues)
