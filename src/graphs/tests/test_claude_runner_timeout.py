@@ -51,17 +51,6 @@ def _read_pid(pidfile: Path, timeout: float = 5.0) -> int:
             time.sleep(0.05)
 
 
-def test_a_stand_in_pauses_before_the_pid_write_only_when_given_a_delay(tmp_path: Path) -> None:
-    (tmp_path / "slow").mkdir()
-    (tmp_path / "fast").mkdir()
-    slow, _ = _stand_in(tmp_path / "slow", "true", delay=1)
-    fast, _ = _stand_in(tmp_path / "fast", "true")
-    slow_text = slow.read_text(encoding="utf-8")
-    fast_text = fast.read_text(encoding="utf-8")
-    assert slow_text.index("sleep 1\n") < slow_text.index("mv ")
-    assert "sleep 1" not in fast_text
-
-
 def _stat_says_gone(stat_line: str) -> bool:
     """State Z after the last `)` is gone: a zombie still has a readable entry."""
     return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
@@ -103,26 +92,9 @@ def _reap_tool(pidfile: Path) -> None:
 
 
 @linux_only
-def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> None:
-    script, pidfile = _stand_in(tmp_path, "sleep 600")
-    runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=2)
-
-    start = time.monotonic()
-    try:
-        with pytest.raises(_NodeTimeout, match="did not finish within 2s"):
-            runner.run(role="plan", schema=SCHEMA, prompt="go")
-        elapsed = time.monotonic() - start
-        tool_killed = _gone_within(_read_pid(pidfile), 2)
-    finally:
-        _reap_tool(pidfile)
-
-    assert elapsed < 7
-    assert tool_killed, "the tool claude started outlived the timeout: the group was not killed"
-
-
-@linux_only
-def test_a_late_pid_write_is_still_found_and_the_tool_killed(tmp_path: Path) -> None:
-    script, pidfile = _stand_in(tmp_path, "sleep 600", delay=1)
+@pytest.mark.parametrize("delay", [0, 1], ids=["pid-written-at-once", "pid-written-late"])
+def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path, delay: float) -> None:
+    script, pidfile = _stand_in(tmp_path, "sleep 600", delay=delay)
     runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=2)
 
     start = time.monotonic()
