@@ -142,7 +142,7 @@ today. It does not mean the release is otherwise good.
 
 | Component | Repository or path | Tag | Required or flag |
 | --- | --- | --- | --- |
-| dash |  | `v2026.12.2` |  (pinned) |
+| dash | `ppfenning/coxswain-dash` | `v2026.12.3` | flag: `dash`, provides `towpath` |
 
 See the [2026.12.3 release notes](2026.12.3.md) for what landed in each component.
 
