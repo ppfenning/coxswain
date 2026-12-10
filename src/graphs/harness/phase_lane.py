@@ -129,6 +129,7 @@ from harness.epic_build import (
     build_task,
     drop_lane,
     lifecycle_invocation,
+    release_task,
     settle_pool,
     task_checks,
     verify_of,
@@ -656,12 +657,14 @@ def _share_base(lane: Lane, task: str, base: str) -> tuple[bool, str]:
 
 
 def _cleanup(lane: Lane, tctx: TaskCtx, task: str) -> None:
-    """Edge. The task's database and scratch, then its worktree (a pooled one goes back with the pool) and branch."""
+    """Edge. The task's database and scratch, then its worktree (or pooled lease) and scratch branch."""
     phase = lane.claim.phase
     drop_lane(tctx, phase, task)
     if tctx.pool is None:
         remove_worktree(tctx.repo, tctx.task_worktree(phase, task))
         git_in("-C", str(tctx.repo), "branch", "-D", tctx.scratch_branch(task))
+    else:
+        release_task(tctx, phase, task)
 
 
 def _origin_progress(lane: Lane, tip: str) -> dict[str, str]:
@@ -1098,7 +1101,9 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     # initiative review files its own too, minus the fat whose phase has a filed intake (`carried`). A recorded
     # reason alone is not carried: a phase whose filing failed, or whose lane died after the round, is filed here.
     # The round is written before the intake, and a filing that fails never touches the approval.
-    if written and left is not None and (path := file_phase_fat_follow_up(ctx, c.phase, not_carried(left, carried))):
+    if written and left is not None and (
+        path := file_phase_fat_follow_up(lane.shared or ctx, c.phase, not_carried(left, carried))
+    ):
         lane.log(f"lane: filed the fat the review left at the cap: {path}")
     return written
 
@@ -1314,7 +1319,8 @@ def _schedule(lane: Lane, dag: Mapping[str, Sequence[str]], done: Sequence[str],
         while True:
             if not lane.stopping():
                 for task in lane_plan.next_tasks(dag, rolled, building.values(), threads - len(building), failed):
-                    base = lane_rollup.head(lane.phase_worktree)
+                    with lane_rollup.phase_lock((lane.shared or lane.ctx).repo, lane.claim.initiative, lane.claim.phase):
+                        base = lane_rollup.head(lane.phase_worktree)
                     lane.log(f"lane: building {task} on {base[:12]}")
                     building[pool.submit(_task, lane, task, base)] = task
             if not building:

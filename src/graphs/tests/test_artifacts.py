@@ -513,3 +513,63 @@ def test_the_probe_says_the_write_failed_on_a_root_it_cannot_write_or_link_in(tm
     linkless = ArtifactsRoot(LocalFileSystem(), str(tmp_path / "smb"), "file://smb")
     assert probe(linkless, "doctor-h-1", link=no_links) == ("write", "PermissionError")
 
+
+def test_step_artifacts_uploads_initiative_suite_logs_and_phase_review_transcripts(tmp_path, store_conn, root):
+    from harness.store_steps import phase_review_rows, step_key, step_row
+
+    store = Store(store_conn)
+    suite_log = tmp_path / "runs" / "ship-1" / "checks" / "initiative" / "@suite" / "1.log"
+    suite_log.parent.mkdir(parents=True)
+    suite_log.write_text("42 passed\n", encoding="utf-8")
+    suite_row = step_row(
+        run_id="ship-1", step=step_key("phase", "", "suite", 1), initiative="ship", phase="", task_id="",
+        kind="suite", round_=1, ok=True, verdict="pass", result={}, finished_at="",
+    )
+    (uploaded_suite,) = step_artifacts(
+        root, store_conn, [suite_row], {"checks": [{"name": "ticket", "log": "checks/initiative/@suite/1.log"}]},
+        runs_dir=tmp_path / "runs", run_id="ship-1", phase="initiative", task="",
+    )
+    assert [k.rpartition("@")[0] for k in keys_of(uploaded_suite)] == [
+        "v1/runs/ship-1/phase__suite__1/01-ticket.log"
+    ]
+
+    trace_dir = tmp_path / "runs" / "ship-1-trace"
+    trace_dir.mkdir(parents=True)
+    t_r1_rev = _write(trace_dir / "review_phase-1.jsonl", b'{"round": 1, "role": "review_phase"}\n')
+    t_r1_adv = _write(trace_dir / "review_adversary-1.jsonl", b'{"round": 1, "role": "review_adversary"}\n')
+    t_r2_rev = _write(trace_dir / "review_phase-2.jsonl", b'{"round": 2, "role": "review_phase"}\n')
+    store.record_call({"id": "c1", "task_id": "p1-review-1", "role": "review_phase", "ok": True, "trace": str(t_r1_rev)},
+                      run_id="ship-1", seq=1, phase_id="p1")
+    store.record_call({"id": "c2", "task_id": "p1-review-1", "role": "review_adversary", "ok": True, "trace": str(t_r1_adv)},
+                      run_id="ship-1", seq=2, phase_id="p1")
+    store.record_call({"id": "c3", "task_id": "p1-review-2", "role": "review_phase", "ok": True, "trace": str(t_r2_rev)},
+                      run_id="ship-1", seq=3, phase_id="p1")
+
+    review_result = {
+        "review": {"verdict": "revise", "findings": ["fix"]},
+        "adversary": {"verdict": "approve", "objections": []},
+        "arbitration": None,
+    }
+    rows_r1 = phase_review_rows(review_result, run_id="ship-1", initiative="ship", phase="p1", round_=1, subject_sha="abc")
+    uploaded_r1 = by_step(step_artifacts(
+        root, store_conn, rows_r1, review_result, runs_dir=tmp_path / "runs", run_id="ship-1", phase="p1", task="",
+    ))
+    assert [k.rpartition("@")[0] for k in keys_of(uploaded_r1["phase/review/1"])] == [
+        "v1/runs/ship-1/phase__review__1/transcript-review_phase-1.jsonl"
+    ]
+    assert [k.rpartition("@")[0] for k in keys_of(uploaded_r1["phase/adversary/1"])] == [
+        "v1/runs/ship-1/phase__adversary__1/transcript-review_adversary-1.jsonl"
+    ]
+
+    rows_r2 = phase_review_rows(
+        {"review": {"verdict": "approve", "findings": []}},
+        run_id="ship-1", initiative="ship", phase="p1", round_=2, subject_sha="def",
+    )
+    uploaded_r2 = by_step(step_artifacts(
+        root, store_conn, rows_r2, {"review": {"verdict": "approve"}},
+        runs_dir=tmp_path / "runs", run_id="ship-1", phase="p1", task="",
+    ))
+    assert [k.rpartition("@")[0] for k in keys_of(uploaded_r2["phase/review/2"])] == [
+        "v1/runs/ship-1/phase__review__2/transcript-review_phase-2.jsonl"
+    ]
+

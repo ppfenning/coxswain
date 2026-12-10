@@ -131,3 +131,63 @@ def test_a_phase_view_refuses_a_new_class_rather_than_retype_the_shared_runner()
 def test_items_lock_stays_out_of_comparison_and_repr() -> None:
     field = Ctx.__dataclass_fields__["items_lock"]
     assert (field.compare, field.repr) == (False, False)
+
+
+def test_phase_runner_invokes_fast_path_run_and_consult_while_isolating_inner_worktree() -> None:
+    from runner.protocol import NodeResult
+    from runner.system_one import Answer, Choice, Question, RoleSetting, RoleSpec
+
+    class _Decider:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def decide(self, question: Question, state: object) -> Answer:
+            self.calls += 1
+            return Answer(kind="choice", value="approve", probabilities={"approve": 0.95, "revise": 0.05}, confidence=0.95)
+
+    class _Leaf:
+        repo_dir: Path | None = None
+        repo_digest: str | None = None
+        check_commands: list[str] = []  # noqa: RUF012
+
+        def __init__(self) -> None:
+            self.seen_dirs: list[Path | None] = []
+
+        def run(self, **kwargs) -> NodeResult:
+            self.seen_dirs.append(self.repo_dir)
+            return NodeResult({"verdict": "approve", "findings": [], "rationale": "ok"})
+
+    spec = RoleSpec(
+        build=lambda req: (Choice("ok?", ("approve", "revise")), {}),
+        render=lambda ans: {"verdict": ans.value, "fast": True},
+        agrees=lambda ans, res: res.get("verdict") == ans.value,
+    )
+    leaf = _Leaf()
+    decider = _Decider()
+    fast = _DelegatingFastPath(
+        leaf, decider, {"review_charter": RoleSetting("on", 0.8), "plan": RoleSetting("shadow", 0.8)},
+        {"review_charter": spec, "plan": spec},
+    )
+    view = PhaseRunner(fast, Path("/wt/phase-a"), "dig-a", ["pytest -q"])
+
+    # Delegated attributes still read from the phase view, not the shared leaf.
+    assert (view.repo_dir, view.repo_digest, view.check_commands) == (Path("/wt/phase-a"), "dig-a", ["pytest -q"])
+    assert leaf.repo_dir is None
+
+    # consult() reaches FastPathRunner instead of failing on the inner leaf.
+    consulted = view.consult("review_charter", {"prompt": "check"})
+    assert consulted is not None and consulted[0].value == "approve"
+    assert decider.calls == 1
+
+    # run() executes FastPathRunner.run (consuming the consulted answer and short-circuiting in mode='on').
+    fast_out = view.run(role="review_charter", schema={}, prompt="check")
+    assert fast_out == {"verdict": "approve", "fast": True}
+    assert decider.calls == 1
+    assert leaf.seen_dirs == []
+
+    # When FastPathRunner delegates to self._inner.run, the inner leaf sees the phase view's repo_dir.
+    shadow_out = view.run(role="plan", schema={}, prompt="plan it")
+    assert shadow_out["verdict"] == "approve"
+    assert decider.calls == 2
+    assert leaf.seen_dirs == [Path("/wt/phase-a")]
+    assert leaf.repo_dir is None

@@ -84,3 +84,79 @@ def test_the_reviewer_s_diff_is_the_phase_s_own_after_its_base_moved(tmp_path):
     assert ok and "phase.txt" in diff and "other.txt" not in diff
     two_dot = _git("diff", "--no-renames", moved, tip, cwd=repo)
     assert "deleted file" in two_dot and "other.txt" in two_dot  # what the reviewer saw before
+
+
+def test_cleanup_releases_warm_pool_lease_so_subsequent_tasks_and_rebuilds_reuse_slot(tmp_path):
+    from harness import pool_edge
+    from harness.epic import Ctx, PoolSetting
+
+    repo, base = _repo(tmp_path)
+    (repo / "lock.txt").write_text("v1\n", encoding="utf-8")
+    _git("add", "lock.txt", cwd=repo)
+    _git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "lock", cwd=repo)
+    head = _git("rev-parse", "HEAD", cwd=repo)
+
+    pool_root = tmp_path / "_pool"
+    clock_t = [1000.0]
+
+    def tick() -> float:
+        clock_t[0] += 1.0
+        return clock_t[0]
+
+    ctx = Ctx(
+        repo=repo, cartridge={}, runner=None, specs={}, run_id="ship-p1-1", date="d",
+        max_parallel=1, ledger_path=tmp_path / "ledger.jsonl", provider_profile="p",
+        runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt", assume=None,
+        fix_attempts=None, initiative_id="ship", default_ref="main", environ={},
+        pool=PoolSetting(pool_root=pool_root, sync_argv=["true"], lock_names=["lock.txt"], keep=2, clock=tick),
+    )
+    tctx = phase_lane.TaskCtx.of(ctx, head)
+    lane = SimpleNamespace(claim=SimpleNamespace(initiative="ship", phase="p1"))
+
+    # Acquire a lease as build_task would, then run _cleanup; the slot must return to idle immediately.
+    for attempt in range(3):
+        task = "t1" if attempt < 2 else "t2"  # exercises both same-task collision rebuild and next task
+        lease = pool_edge.acquire(
+            tctx.repo, pool_root, branch=tctx.scratch_branch(task), base=head,
+            sync_argv=["true"], lock_names=["lock.txt"], keep=1, clock=tick,
+        )
+        tctx.pool_leases[("p1", task)] = (lease, "digest")
+        phase_lane._cleanup(lane, tctx, task)
+        assert ("p1", task) not in tctx.pool_leases
+
+
+def test_schedule_holds_phase_lock_around_head_read(tmp_path, monkeypatch):
+    import threading
+
+    repo, base = _repo(tmp_path)
+    tip = _commit(repo, "app.py", "b\n", "committed")
+    entered = threading.Event()
+    release = threading.Event()
+    seen_bases: list[str] = []
+
+    def _holder() -> None:
+        with lane_rollup.phase_lock(repo, "ship", "p1"):
+            entered.set()
+            # Simulate a transient unpushed commit that rolls back before phase_lock releases.
+            _commit(repo, "tmp.py", "transient\n", "transient")
+            release.wait(timeout=5)
+            lane_rollup.reset_to(repo, tip)
+
+    holder = threading.Thread(target=_holder)
+    holder.start()
+    assert entered.wait(timeout=5)
+
+    def _release_shortly() -> None:
+        release.set()
+
+    timer = threading.Timer(0.05, _release_shortly)
+    timer.start()
+    monkeypatch.setattr(phase_lane, "_task", lambda lane, task, base_sha: (seen_bases.append(base_sha) or True, tip))
+
+    lane = _stub_lane(repo, base, {"t1": {"id": "t1", "needs": []}})
+    failed = phase_lane._schedule(lane, {"t1": ()}, (), threads=1)
+    holder.join(timeout=5)
+    timer.cancel()
+
+    assert failed == {}
+    assert seen_bases == [tip]

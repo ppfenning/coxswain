@@ -230,3 +230,42 @@ def test_a_consulted_answer_is_used_by_one_run_and_not_the_next() -> None:
     assert decider.calls == 1
     fast.run(role="review_charter", schema={}, prompt=PROMPT)
     assert decider.calls == 2
+
+
+def test_consulted_answers_are_isolated_per_thread() -> None:
+    import threading
+
+    class _PromptDecider:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.lock = threading.Lock()
+
+        def decide(self, question, state) -> Answer:
+            with self.lock:
+                self.calls += 1
+            text = " ".join(str(v) for v in state.values())
+            return _answer("approve", 0.95) if "TASK_A" in text else _answer("revise", 0.25)
+
+    decider = _PromptDecider()
+    fast = FastPathRunner(
+        _Decisioned({"review_charter": APPROVE}), decider, {"review_charter": RoleSetting("shadow", 0.8)}, role_specs()
+    )
+    barrier = threading.Barrier(2)
+    logged: dict[str, tuple[str, float]] = {}
+
+    def worker(label: str) -> None:
+        prompt = PROMPT.replace("fix the bug", label)
+        fast.consult("review_charter", {"prompt": prompt})
+        barrier.wait(timeout=5)
+        out = fast.run(role="review_charter", schema={}, prompt=prompt)
+        logged[label] = (out.decision.system_one_answer, out.decision.system_one_confidence)
+
+    threads = [threading.Thread(target=worker, args=(lbl,)) for lbl in ("TASK_A", "TASK_B")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert decider.calls == 2
+    assert logged["TASK_A"] == ("approve", 0.95)
+    assert logged["TASK_B"] == ("revise", 0.25)

@@ -776,13 +776,20 @@ def checks_env(
     return {**ctx.environ, **workers, **lane, **lane_tmp_env(scratch)}
 
 
+def _defines(obj: object, name: str) -> bool:
+    """True when `obj` owns `name` itself (in its instance dict or its class hierarchy), not via `__getattr__`."""
+    return (hasattr(obj, "__dict__") and name in vars(obj)) or any(name in cls.__dict__ for cls in type(obj).__mro__)
+
+
 class PhaseRunner:
     """One phase's view of the shared runner: its own repo_dir, repo_digest and check_commands, nothing assigned to the shared one.
 
     Every other attribute and call forwards to the shared runner, and its methods run with this view as `self`,
     so the three values read per phase while counters and flags stay shared. A runner that delegates through
-    `_inner` gets a view of the inner runner too, and public names go there, as `_DelegatingFastPath` does.
-    A name the shared runner lacks stays absent, as the duck-typed `hasattr` checks expect.
+    `_inner` gets a view of the inner runner too: names defined on the wrapper itself (like `run` and `consult`)
+    bind onto this view so `self._inner` resolves to the inner view, while public names delegated through to
+    `_inner` go to that inner view. A name the shared runner lacks stays absent, as the duck-typed `hasattr`
+    checks expect.
     """
 
     _shared: object
@@ -827,7 +834,7 @@ class PhaseRunner:
             return self._view
         if name in self._own:
             return self._own[name]
-        if self._view is not None and not name.startswith("_"):
+        if self._view is not None and not name.startswith("_") and not _defines(self._shared, name):
             return getattr(self._view, name)
         value = getattr(self._shared, name)
         if isinstance(value, types.MethodType) and value.__self__ is self._shared:
@@ -837,7 +844,7 @@ class PhaseRunner:
     def __setattr__(self, name: str, value: object) -> None:
         if name in self._own:
             self._own[name] = value
-        elif self._view is not None and not name.startswith("_"):
+        elif self._view is not None and not name.startswith("_") and not _defines(self._shared, name):
             setattr(self._view, name, value)
         else:
             setattr(self._shared, name, value)

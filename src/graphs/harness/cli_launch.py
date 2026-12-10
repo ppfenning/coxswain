@@ -384,8 +384,19 @@ def _child_pids(
 
 
 def _terminate_children() -> None:
+    own_pgid = os.getpgrp()
     for pid in _child_pids(pgrep=_pgrep_children):
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            try:
+                pgid = os.getpgid(pid)
+            except PermissionError:
+                pgid = own_pgid
+            if pgid != own_pgid:
+                try:
+                    os.killpg(pgid, signal.SIGTERM)
+                    continue
+                except (ProcessLookupError, PermissionError):
+                    pass
             os.kill(pid, signal.SIGTERM)
 
 
