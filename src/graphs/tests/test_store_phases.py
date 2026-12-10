@@ -9,6 +9,7 @@ import pytest
 from harness import store_phases
 from harness.store_migrate import open_store
 from harness.store_phases import Claim
+from harness.store_write import upsert_work_item
 
 AT = "2026-11-20T00:00:00Z"
 PAST = "2000-01-01T00:00:00Z"
@@ -481,13 +482,25 @@ def test_the_rollups_and_the_last_review_round_of_a_phase_are_read_back(conn):
     assert store_phases.last_round(conn, "ship", "p1") == (2, "approve")
 
 
-def _smoke(round_, ok, sha, run="ship.p1-1", reason=""):
+def _smoke(round_, ok, sha, run="ship.p1-1", reason="", worker="w1"):
     from harness.store_steps import step_key, step_row
 
     return step_row(run_id=run, step=step_key("phase", "", "smoke", round_), initiative="ship", phase="p1", task_id="",
                     kind="smoke", round_=round_, ok=ok, verdict="passed" if ok else "failed",
                     result={"tip": sha, "cmds": ["smoke"], "reason": reason}, finished_at="", subject_sha=sha,
-                    worker="w1", claim_epoch=1)
+                    worker=worker, claim_epoch=1)
+
+
+def test_the_smokes_a_host_passed_are_read_back_whatever_the_phase_and_no_other_host_or_failure(conn):
+    store_phases.apply_changes(conn, [_change()], "chair-loop")
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    rows = [_smoke(1, True, "a1", run="ship.p1-1"), _smoke(1, False, "a2", run="ship.p1-2"),
+            _smoke(1, True, "a3", run="ship.p1-3", worker="w2"), _smoke(2, True, "a4", run="ship.p1-4")]
+    assert store_phases.put_steps_fenced(conn, rows, "w1", claim.epoch)
+    host = store_phases.recent_smoke_rows(conn, 50, "w1")
+    assert [(r["run_id"], r["worker"]) for r in host] == [("ship.p1-4", "w1"), ("ship.p1-1", "w1")]
+    assert [r["run_id"] for r in store_phases.recent_smoke_rows(conn, 1, "w1")] == ["ship.p1-4"]
+    assert store_phases.recent_smoke_rows(conn, 50, "nobody") == []
 
 
 def test_the_phase_smoke_rows_are_read_back_decoded_for_every_run_or_one(conn):
@@ -563,6 +576,21 @@ def test_a_round_is_written_with_its_review_step_only_under_the_claim_and_once(c
     assert [s["step"] for s in steps_for(conn, "ship.p1-1")] == ["phase/review/1"]
 
 
+def test_phase_rounds_lists_every_phase_s_rounds_and_leaves_out_the_initiative_review_s_own(conn):
+    from harness.store_steps import round_row
+
+    store_phases.apply_changes(conn, [_change()], "chair-loop")
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    own = round_row(initiative="ship", phase="", round_=1, verdict="approve", reason="whole", head_sha="h1",
+                    run_id="ship.init-1", worker="w1", claim_epoch=1)
+    store_phases.put_steps_fenced(conn, [], "w1", claim.epoch,
+                                  rounds=[_review_round(1, "revise", "again"), _review_round(2, "approve", "fat"), own])
+    assert store_phases.phase_rounds(conn, "ship") == [
+        {"phase": "p1", "round": 1, "verdict": "revise", "reason": "again"},
+        {"phase": "p1", "round": 2, "verdict": "approve", "reason": "fat"},
+    ]
+
+
 def test_a_reopen_ends_the_review_episode_once_and_a_withdrawn_phase_with_no_round_gets_none(conn):
     store_phases.apply_changes(conn, [_change(), _change("p2", seq=1)], "chair-loop")
     claim = store_phases.claim_next(conn, "w1", [], 1)
@@ -626,6 +654,32 @@ def test_a_review_that_carries_a_place_moves_the_row_there_and_one_without_keeps
     assert store_phases.apply_changes(conn, [review], "chair-loop") == 1
     row = store_phases.get_row(conn, "ship", "p1")
     assert (row["state"], row["band"], row["seq"]) == ("ready", 0, 3)
+
+
+def _sha(conn):
+    return store_phases.get_row(conn, "ship", "p1")["cartridge_sha"]
+
+
+def test_a_reopen_a_review_and_a_rereview_restamp_the_sha_and_one_without_keeps_the_rows(conn):
+    """A phase queued again builds with the snapshot published for that queue; a write carrying none leaves its own."""
+    store_phases.apply_changes(conn, [_change(cartridge_sha="sha-a")], "chair-loop")
+    assert _sha(conn) == "sha-a"
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    again = {"initiative": "ship", "phase": "p1", "epoch": claim.epoch, "reason": "again"}
+    for state, outcome, op in (("finished", "failed", "reopen"), ("built", "", "review"), ("finished", "revised", "rereview")):
+        _set(conn, "p1", state=state, outcome=outcome, lease_until="", cartridge_sha="sha-a")
+        assert store_phases.apply_changes(conn, [{**again, "op": op}], "chair-loop") == 1
+        assert _sha(conn) == "sha-a", f"a {op} with no sha keeps the row's"
+        _set(conn, "p1", state=state, outcome=outcome, lease_until="")
+        assert store_phases.apply_changes(conn, [{**again, "op": op, "cartridge_sha": "sha-b"}], "chair-loop") == 1
+        assert _sha(conn) == "sha-b", f"a {op} carrying one restamps the row"
+
+
+def test_the_operator_reopen_stamps_the_latest_published_sha_it_is_given(conn):
+    store_phases.apply_changes(conn, [_change(cartridge_sha="sha-a")], "chair-loop")
+    _set(conn, "p1", state="finished", outcome="failed", attempts=3, lease_until="")
+    done = store_phases.reopen_phase(conn, "ship", "p1", "op", "again", cartridge_sha="sha-b")
+    assert done.verdict == "reopen" and _sha(conn) == "sha-b"
 
 
 def _old_park(conn, claim):
@@ -742,3 +796,66 @@ def test_reopen_refuses_a_claimed_an_approved_and_an_unqueued_phase_and_a_dry_ru
     assert store_phases.reopen_phase(conn, "ship", "p9", "pat", "x").verdict == "absent"
     assert store_phases.reopen_phase(conn, "ship", "p2", "pat", "x", dry_run=True).verdict == "reopen"
     assert {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")} == before
+
+
+def test_an_initiative_review_is_not_claimed_while_a_fix_row_is_open(conn):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5), _change("fix-1")], "chair-loop")
+    first = store_phases.claim_next(conn, "w1", [], 1)
+    assert first is not None and first.phase == "fix-1"
+    assert store_phases.claim_next(conn, "w2", [], 1) is None  # the fix row is claimed: the review stays ready
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "ready"
+    _set(conn, "fix-1", state="finished", outcome="approved", lease_until="")
+    second = store_phases.claim_next(conn, "w2", [], 1)
+    assert second is not None and second.phase == "initiative"
+
+
+def test_reopening_an_initiative_review_beside_an_open_fix_row_leaves_it_waiting(conn):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5), _change("fix-1")], "chair-loop")
+    _set(conn, "initiative", state="finished", outcome="quarantined")
+    reopen = _change("initiative", op="reopen", seq=5, epoch=0, reason="the operator re-grounded the fix")
+    assert store_phases.apply_changes(conn, [reopen], "chair-loop") == 1
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "waiting"
+    _set(conn, "fix-1", state="finished", outcome="approved")
+    release = {"op": "release", "initiative": "ship", "phase": "initiative", "reason": "the fix finished"}
+    assert store_phases.apply_changes(conn, [release], "chair-loop") == 1
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "ready"
+
+
+def _reopen_beside_fix_task(conn, task_state):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5)], "chair-loop")
+    _set(conn, "initiative", state="finished", outcome="quarantined")
+    upsert_work_item(conn, "ship", "t-fix", "fix-1", task_state, [], AT, "chair-loop")
+    conn.execute(f"UPDATE work_items SET kind = 'task' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
+    reopen = _change("initiative", op="reopen", seq=5, epoch=0, reason="the operator re-grounded the fix")
+    assert store_phases.apply_changes(conn, [reopen], "chair-loop") == 1
+    return store_phases.get_row(conn, "ship", "initiative")["state"]
+
+
+def test_reopening_an_initiative_review_beside_a_fix_task_with_no_queue_row_leaves_it_waiting(conn):
+    assert _reopen_beside_fix_task(conn, "ready") == "waiting"
+
+
+def test_reopening_an_initiative_review_beside_an_approved_fix_task_makes_it_ready(conn):
+    assert _reopen_beside_fix_task(conn, "approved") == "ready"
+
+
+def test_a_ready_initiative_review_is_not_claimed_beside_a_ready_fix_task_with_no_queue_row(conn):
+    store_phases.apply_changes(conn, [_change("initiative", seq=5)], "chair-loop")
+    upsert_work_item(conn, "ship", "t-fix", "fix-1", "ready", [], AT, "chair-loop")
+    conn.execute(f"UPDATE work_items SET kind = 'task' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
+    assert store_phases.claim_next(conn, "w1", [], 1) is None
+    assert store_phases.get_row(conn, "ship", "initiative")["state"] == "ready"
+    conn.execute(f"UPDATE work_items SET state = 'approved' WHERE task_id = {conn.dialect.placeholder}", ("t-fix",))
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    assert claim is not None and claim.phase == "initiative"
+
+
+def test_intake_titles_names_only_the_titles_a_filed_intake_row_carries(conn):
+    p = conn.dialect.placeholder
+    upsert_work_item(conn, "ship", "intake-1", "", "ready", [], AT, "chair-loop")
+    conn.execute(f"UPDATE work_items SET kind = 'intake', title = {p} WHERE task_id = {p}",
+                 ("Cleanup after phase p1 of ship", "intake-1"))
+    upsert_work_item(conn, "ship", "t-other", "p1", "ready", [], AT, "chair-loop")
+    both = ["Cleanup after phase p1 of ship", "Cleanup after phase p2 of ship"]
+    assert store_phases.intake_titles(conn, both) == {"Cleanup after phase p1 of ship"}
+    assert store_phases.intake_titles(conn, []) == set()

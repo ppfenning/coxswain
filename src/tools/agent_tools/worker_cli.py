@@ -20,8 +20,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
-from agent_tools import worker, worker_ports, worker_restart
+from agent_tools import cartridge_snapshot, worker, worker_ports, worker_restart
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
+from harness.worker_identity import worker_view
 
 
 def claim_of(row: Mapping[str, object], now: str) -> dict[str, object] | None:
@@ -71,7 +72,9 @@ def status_lines(
 ) -> list[str]:
     """Pure. One line per queued phase, then one per worker, as of the store's `now`. A worker in `draining` (name to the
     run names of the claims still on its host, None when unknown) shows `draining`, their count and names, or `drained`
-    when none are left, in place of its row state and lane limit. A claim with no run name yet reads `not launched yet`."""
+    when none are left, in place of its standing and lane limit. A claim with no run name yet reads `not launched yet`.
+    A worker line ends with the cartridge snapshot that worker's own last launch built with (its row's
+    `cartridge_sha`), once it built with one."""
     lines: list[str] = []
     for row in phases:
         state = str(row.get("state"))
@@ -90,22 +93,25 @@ def status_lines(
     if not phases:
         lines.append("the phase queue is empty")
     lines.append("")
-    for row in workers:
-        caps = row.get("capabilities_json")
-        left = draining or {}
-        name = str(row.get("name"))
+    left = draining or {}
+    for view in (worker_view(w, now) for w in workers):
+        caps = view.get("capabilities_json")
+        age = view["beat_age_s"]
+        name = str(view.get("name"))
         runs = left.get(name)
         if name not in left:
-            shown = f"{row.get('state')}, {row.get('lanes')} lane(s)"
+            shown = f"{view['state']}, {view.get('lanes')} lane(s)"
         elif runs is None:
             shown = "draining, claims unknown"
         elif not runs:
             shown = "drained"
         else:
             shown = f"draining, {len(runs)} claim(s) left: {', '.join(r for r in runs if r) or 'not launched yet'}"
-        lines.append(f"worker {row.get('name')}: {shown}, "
-                     f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {row.get('beat_at')}"
-                     + (f", machine {row.get('machine_id')}" if row.get("machine_id") else ""))
+        lines.append(f"worker {view.get('name')}: {shown}, "
+                     f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {view.get('beat_at')}"
+                     + (f" ({worker_identity.beat_age_text(age)} ago)" if isinstance(age, int) else "")
+                     + (f", machine {view.get('machine_id')}" if view.get("machine_id") else "")
+                     + (f", cartridges {str(view.get('cartridge_sha'))[:12]}" if view.get("cartridge_sha") else ""))
     if not workers:
         lines.append("no worker has registered")
     return lines
@@ -182,7 +188,8 @@ def cmd_status(a: argparse.Namespace) -> int:
     draining = draining_claims(workers, reading, socket.gethostname(), worker_identity.machine_id(ws))
     if a.json:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
-        print(json.dumps({"now": now, "phases": shown, "workers": workers, "draining": draining}, indent=2, default=str))
+        workers_shown = [worker_view(w, now) for w in workers]
+        print(json.dumps({"now": now, "phases": shown, "workers": workers_shown, "draining": draining}, indent=2, default=str))
     else:
         print("\n".join(status_lines(phases, workers, now, draining)))
     return 0
@@ -223,9 +230,12 @@ def cmd_reopen(a: argparse.Namespace) -> int:
     if ws is None:
         return 2
     by = str(a.by or _os_user())
+    # The latest snapshot the chair published, read and never published from here: this machine's copy may be stale.
+    sha = cartridge_snapshot.latest_sha(ws / "runs")
     store = worker_ports.Store(ws / "runs")
     try:
-        done = store.call(lambda c: store_phases.reopen_phase(c, *key, by, str(a.reason), dry_run=bool(a.dry_run)))
+        done = store.call(
+            lambda c: store_phases.reopen_phase(c, *key, by, str(a.reason), dry_run=bool(a.dry_run), cartridge_sha=sha))
     finally:
         store.close()
     if a.dry_run and done.verdict == "reopen":

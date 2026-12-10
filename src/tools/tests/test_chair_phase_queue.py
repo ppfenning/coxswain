@@ -67,6 +67,24 @@ def test_a_held_closed_or_stopped_phase_is_not_wanted():
     assert [r["phase"] for r in chair_phase_queue.rows(initiatives, True, held_phases={("ship", "p1")})] == ["p2"]
 
 
+def test_every_write_that_queues_a_phase_again_carries_the_published_sha_and_the_others_do_not():
+    ops = ["insert", "reopen", "review", "rereview", "update", "withdraw", "mark_lost"]
+    changes = [{"op": op, "initiative": "ship", "phase": "p1"} for op in ops]
+    pinned = chair_phase_queue.pin_changes(changes, "sha-b")
+    assert [c.get("cartridge_sha") for c in pinned] == ["sha-b"] * 4 + [None] * 3
+    assert all("cartridge_sha" not in c for c in changes), "the planned changes are not mutated"
+    assert chair_phase_queue.pin_changes(changes, None) == changes
+
+
+def test_only_changes_that_queue_a_phase_to_build_ask_for_a_publish():
+    def change(op):
+        return {"op": op, "initiative": "ship", "phase": "p1"}
+
+    assert chair_phase_queue.pins([change("update"), change("mark_lost"), change("rereview")])
+    assert not chair_phase_queue.pins([change("update"), change("withdraw"), change("mark_lost")])
+    assert not chair_phase_queue.pins([])
+
+
 def test_a_new_phase_is_inserted_and_a_stored_one_left_alone():
     want = chair_phase_queue.rows([_phase_initiative("ship", ("p1", [_task("t1", "p1")]))], True)
     assert _ops(chair_phase_queue.changes(want, [], STAMP)) == [("insert", "ship", "p1")]
@@ -126,6 +144,32 @@ def test_the_tick_withdraws_a_held_initiative_s_phase():
     facts = {**_tick_facts(initiatives=initiatives, held_initiatives=["ship"]), "phase_queue": _queue([_stored("p1")])}
     (action,) = [a for a in plan_tick(facts, NOW) if a["kind"] == "queue_phases"]
     assert _ops(action["changes"]) == [("withdraw", "ship", "p1")]
+
+
+def test_the_tick_withdraws_the_ready_row_of_a_phase_whose_every_task_is_dropped():
+    initiatives = [_phase_initiative("ship", ("p1", [_task("t1", "p1")]), ("p2", [_task("t2", "p2")]))]
+    dropped = [{"initiative": "ship", "phase": "p1", "task_id": "t1", "state": "dropped"}]
+    queue = {**_queue([_stored("p1"), _stored("p2", seq=1)]), "tasks": dropped}
+    (action,) = [a for a in plan_tick({**_tick_facts(initiatives=initiatives), "phase_queue": queue}, NOW) if a["kind"] == "queue_phases"]
+    assert [o for o in _ops(action["changes"]) if o[0] == "withdraw"] == [("withdraw", "ship", "p1")]  # p2 only moves up
+
+
+def test_only_a_phase_with_every_task_dropped_is_listed():
+    def row(phase, state, task_id):
+        return {"initiative": "ship", "phase": phase, "task_id": task_id, "state": state}
+
+    tasks = [row("p1", "dropped", "a"), row("p1", "dropped", "b"), row("p2", "dropped", "c"), row("p2", "ready", "d")]
+    assert chair_phase_queue.dropped_phases(tasks) == frozenset({("ship", "p1")})
+    assert chair_phase_queue.dropped_phases([]) == frozenset()
+
+
+def test_a_phase_with_a_dropped_and_a_ready_task_keeps_its_ready_row():
+    initiatives = [_phase_initiative("ship", ("p1", [_task("t2", "p1")]))]
+    tasks = [{"initiative": "ship", "phase": "p1", "task_id": "t1", "state": "dropped"},
+             {"initiative": "ship", "phase": "p1", "task_id": "t2", "state": "ready"}]
+    queue = {**_queue([_stored("p1")]), "tasks": tasks}
+    planned = plan_tick({**_tick_facts(initiatives=initiatives), "phase_queue": queue}, NOW)
+    assert not [a for a in planned if a["kind"] == "queue_phases"]
 
 
 def test_no_old_model_action_is_planned_for_a_phase_initiative():

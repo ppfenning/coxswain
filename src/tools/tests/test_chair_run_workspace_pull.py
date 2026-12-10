@@ -7,7 +7,7 @@ NOW = datetime(2026, 9, 26, 18, 5, tzinfo=UTC)
 LEASE = {"holder": "me", "host": "box", "epoch": 3, "mine": False, "released": True, "stale": False}
 FACTS = {
     "lease": LEASE,
-    "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False},
+    "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2},
     "dispatch": {"max_in_flight": 4, "live_runs": 0, "hosts": []},
     "approved": [], "initiatives": [], "quarantines": [], "intake": [],
     "work_store_ready": False, "sources_configured": False,

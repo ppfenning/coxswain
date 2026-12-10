@@ -170,6 +170,7 @@ into a scratch copy of the tree and confirming that they fail.
 | `test_lander_record_auto.py` | `cox chair run --once`, `cox worker once` and `cox lander once`, with no `cox lander adopt`, to a real clone of a bare origin and a Postgres store | A phase-model initiative with no landing record once the chair queues its phases (E1, 2026-11-21), so its approved phases never reach the initiative branch; a second record, or one not stamped `lane_model: phase`. It failed on the tree before the fix: the lander said "nothing to do". |
 | `test_lander_unreadable_record.py` | `cox lander once`, `status` and `adopt` to a Postgres store holding one malformed landing record | One bad row stopping every lander pass in the store, a stall nobody is told of (or told of twice), or any reader writing into the bad row. |
 | `test_chair_dry_run_read_only.py` | `cox chair run --once --dry-run` to a Postgres store, read-only for every session and then writable | A dry run that writes: its courier read once migrated the store (a `CREATE TABLE`, refused on a read-only store) and loaded `courier.jsonl` into the empty log. `schema_version` and every table's row count must not change. Both cases failed before the fix. |
+| `test_chair_go_degraded_launch.py` | `cox chair run --once` and the installed `cox route launch`, with the pacing verdict read from a cached ccusage block and the profile's `window_ceiling_usd` | A go_degraded verdict launching nothing, or launching without the verdict's tier and effort ceilings: the epic must start with both, recorded in `<run>.ceiling.json`. Under a stop verdict no `ship-*.launched.json` may be written, and `cox usage assess` must read the same spend as `stop`. |
 | `test_chair_tick_cache.py` | the chair's store readers to Postgres's change counters | A quiet tick that reads the store again, or a write that re-reads readers of other tables (H6). |
 | `test_chair_actions_window.py` | `cox chair run --dry-run` and the chair's wiring to a Postgres store holding 34,000 `chair_actions` rows | A quiet tick that reads the whole `chair_actions` window again, a row written behind the tail that the kept window misses, or an intake's decompose runs that differ when read from the tick's shared reads (H6). |
 | `test_unit_env_doctor.py` | a hand-run `cox setup doctor` to the units' env file | The object_store keys held only in the file the upgrade unit names (written by `cox upgrade --install-timer --environment-file`) and missing from the shell: the required rows fail and a good `cox upgrade` rolls back. Also a file value overriding one the shell already sets (the shell must win). Each test failed with the doctor's loading taken out. |
@@ -214,7 +215,7 @@ A phase and an initiative check different amounts of the suite (each is a sectio
 
 | Level | Command | Forgejo |
 | --- | --- | --- |
-| phase | `pytest -q -rs smoke -m "not forge"` | never started |
+| phase | `pytest -q -rfEs smoke -m "not forge"` | never started |
 | initiative | `pytest -q -rs smoke` | started once, for the `forge` tests |
 
 Every test marked `forge` needs Forgejo's API, not only a git remote: `test_forge_land.py` opens, polls and merges a
@@ -251,13 +252,24 @@ facts:
   `COX_SMOKE_TIMINGS=smoke/timings.json pytest -q -rs -p smoke.timings -m "not forge" smoke`. A test's seconds are its
   setup, call and teardown, less the session fixtures it set up, which every shard pays once whatever it holds. A run
   on a few files rewrites only theirs; a file whose every test was deselected weighs 0.
-- **Lane checks.** On the phase model, `.agent-checks` runs `pytest -q -rs smoke -m "not forge"` at the phase level
+- **Lane checks.** On the phase model, `.agent-checks` runs `pytest -q -rfEs smoke -m "not forge"` at the phase level
   (`# level: phase`). It runs once per phase, in the phase worktree, after every task has rolled up, and never in a
-  task's own checks. The whole `pytest -q -rs smoke` is in its initiative level. An old-model task reads the file as
-  one flat list, as before levels, and so still runs `pytest -q -rs smoke` in its own checks. A lane host with docker
-  runs it against its own container. A host with no docker on PATH skips it and prints the reason. A host whose
-  `docker` is on PATH but whose daemon does not answer fails, because that is a host fault a skip would hide. Set
-  `COX_SMOKE_SKIP_BROKEN_DOCKER=1` on such a host to skip there instead.
+  task's own checks. The phase smoke now prints each failing test's id as a `FAILED smoke/...::test` line, because
+  `-rfEs` lists failures and errors beside skips. The `smoke` step row names the failing tests (`failed`, every
+  `FAILED` and `ERROR` id), keeps the tail of each failed check's output, and names as `log` the whole output, the
+  run's artifact `checks/<phase>/@smoke/round-<round>/<n>.log` (one folder per review round, so a later smoke does not
+  overwrite it); the smoke's reason names every failing test too, so the reason a phase is queued or finished with
+  says which. A failure whose tests all pass on one immediate serial re-run (`checks.run_checks`) is recorded as
+  flaky, naming them under `flakes`, and does not finish the phase. A failure that is not a harness fault goes to the
+  phase review as evidence; an approve of that round is written as a quarantine. A smoke over three times the median
+  of the passed smokes the same host ran with the same commands, of any phase, is marked `slow` on its row
+  (`duration_s`, `usual_s`, `slow`) and the run log names the host; a host with fewer than three such smokes on
+  record has no usual time and never has a `slow` one. The whole `pytest -q -rs
+  smoke` is in its initiative level. An old-model task reads the file as one flat list, as before levels, and so
+  still runs `pytest -q -rs smoke` in its own checks. A lane host with docker runs it against its own container. A
+  host with no docker on PATH skips it and prints the reason. A host whose `docker` is on PATH but whose daemon does
+  not answer fails, because that is a host fault a skip would hide. Set `COX_SMOKE_SKIP_BROKEN_DOCKER=1` on such a
+  host to skip there instead.
 
 Every container carries the label `coxswain-smoke=1`. It also carries its session's id (`coxswain-smoke.session`,
 printed in the pytest header as `smoke session: <id>`) and its start time (`coxswain-smoke.started`, epoch
@@ -321,6 +333,43 @@ A worker points the suite at the server by setting this in its unit environment:
 ```sh
 COX_SMOKE_POSTGRES_URL=postgresql://postgres:smoke@127.0.0.1:55432/postgres
 ```
+
+## A slow host: scaling the phase smoke timeouts
+
+Each check of a phase's smoke is bounded by its `# timeout:` mark, or by the runner's default of 600 seconds when it
+has none. A host that runs the suite several times slower than Linux does, a macOS worker on Docker Desktop for one,
+times out every phase it claims. The operator sets a factor in that worker's own service environment, and the lane
+multiplies every phase smoke timeout by it:
+
+```sh
+COX_SMOKE_TIMEOUT_SCALE=3
+```
+
+The value is a number from 1 to 10. Unset or empty means 1. A value outside that range, below 1 or above 10, and a
+value that is not a number leave the timeouts unscaled, and the lane logs one line that names the value. A factor other
+than 1 is logged too. Each timeout is multiplied and rounded up to a whole second. The factor reaches the lane
+through the worker's environment, so set it where the worker's other variables are set and restart the worker. It
+scales the phase smoke and the task checks. The lander's gates keep their own timeouts. The reuse of an earlier smoke
+row compares the commands only, so a scaled run still matches a row an unscaled one wrote.
+
+A task check that runs the whole smoke suite, with no file or node of it named, takes the phase smoke's timeout. The
+lane finds the first check of the phase level that runs the same suite, and the task check gets the larger of its own
+timeout, or the 600 second default, and that check's. The worker's factor then multiplies the result, so a suite
+that has 2400 seconds in the phase smoke has 7200 seconds as a task check at a factor of 3. A marker expression or
+a report flag does not make a command narrower. `pytest`, `python -m pytest`, `uv run pytest` and `uv run --frozen pytest` all count as running
+the suite. A check without `-m "not forge"` can run more tests than the phase check, and it still gets that check's
+timeout: nothing has measured whether that is enough for the wider run. `smoke/timings.json` is not consulted. When no
+check of the phase level runs the suite, the task check keeps its own timeout. The task's `checks:timeouts` evidence
+row names each check given the suite's timeout and the seconds it got, and the lane copies that row to the run log.
+
+To see where a slow host spends its time, run the smoke suite there with the slowest tests listed:
+
+```sh
+pytest smoke --durations=25
+```
+
+Read the container start, the warm Postgres and the image pulls first, since they are the usual cost on a host that
+runs docker in a virtual machine. The macOS measurement is an operator step. This change does not record it.
 
 ## Adding a smoke test
 

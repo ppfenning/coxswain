@@ -1114,7 +1114,7 @@ WORKER_GROUP = commands.Group(
         "it qualifies for, runs it through the harness on this machine, and keeps its claim alive while it runs.\n"
         "Nothing reaches a worker over ssh: it pulls."
     ),
-    epilog="examples:\n  cox worker status\n  cox worker once\n  cox worker run --capability os:macos\n  cox worker checkout https://example.org/app.git ~/repos/app\n  cox worker forget devbox\n  cox worker reopen ship/p1 --reason \"the flaky check is fixed\"",
+    epilog="examples:\n  cox worker status\n  cox worker once\n  cox worker run --capability os:macos\n  cox worker service --install\n  cox worker checkout https://example.org/app.git ~/repos/app\n  cox worker forget devbox\n  cox worker reopen ship/p1 --reason \"the flaky check is fixed\"",
 )
 WORKER_COMMANDS = [
     commands.Command(
@@ -1129,6 +1129,20 @@ WORKER_COMMANDS = [
         "status", "worker", "every queued phase with its claim and every registered worker, a draining one with the claims it still holds",
         (commands.Arg(("--json",), {"action": "store_true", "help": "print the status as JSON"}), _PROFILE_ARG),
         "agent_tools.cli:_worker_status", False, (), defaults={"profile": None},
+    ),
+    commands.Command(
+        "service", "worker", "write or show the systemd user unit or launchd agent; never runs the service manager",
+        (
+            commands.Arg(("--install",), {"action": "store_true", "help": "write the file and print the lines to run"}),
+            commands.Arg(("--status",), {"action": "store_true", "help": "print the file as it is on disk"}),
+            commands.Arg(("--environment-file",), {"help": "an EnvironmentFile for the unit (default: the chair's)"}),
+            commands.Arg(("--lanes",), {"type": int, "help": "phases it runs at once, passed to `worker run`"}),
+            commands.Arg(("--name",), {"help": "the worker's name, passed to `worker run`"}),
+            commands.Arg(("--capability",), {"action": "append", "metavar": "TOKEN",
+                                             "help": "a capability passed to `worker run`; repeatable"}),
+            _PROFILE_ARG,
+        ),
+        "agent_tools.cli:_worker_service", False, (), defaults={"profile": None},
     ),
     commands.Command(
         "checkout", "worker", "clone a repository here, borrowing objects from this machine's git mirror", (

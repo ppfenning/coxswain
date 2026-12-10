@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from harness import worker_identity as wi
+from harness.extras_tests import linux_only
 
 NOW = "2026-11-21T10:00:00Z"
 FRESH = "2026-11-21T09:59:30Z"
@@ -40,6 +41,42 @@ def test_a_row_is_stale_only_once_its_beat_is_stale_s_old():
     assert wi.STALE_S >= 10 * wi.BEAT_S, "a live worker misses many beats before it can look stale"
 
 
+@pytest.mark.parametrize(("beat", "state", "age", "counted"), [
+    ("2026-11-21T09:59:40Z", "up", 20, 2),
+    ("2026-11-21T09:58:30Z", "up", 90, 2),
+    ("2026-11-21T09:58:29Z", "stale", 91, 0),
+    ("2026-11-21T09:45:00Z", "stale", 900, 0),
+    ("2026-11-21T09:44:59Z", "gone", 901, 0),
+    ("2026-11-18T10:00:00Z", "gone", 259200, 0),
+])
+def test_a_row_reads_up_through_three_beats_stale_through_stale_s_and_gone_after(beat, state, age, counted):
+    found = {**row(beat=beat), "lanes": 2}
+    assert wi.standing(found, NOW) == (state, age)
+    assert wi.counted_lanes(found, NOW) == counted
+
+
+@pytest.mark.parametrize(("seconds", "text"), [
+    (None, ""), (0, "0s"), (119, "119s"), (120, "2m00s"), (3599, "59m59s"), (3900, "1h05m"), (86400, "1d00h"),
+    (259200, "3d00h"), (-5, "0s"),
+])
+def test_a_beat_age_reads_in_its_largest_unit(seconds, text):
+    assert wi.beat_age_text(seconds) == text
+
+
+def test_a_beat_that_cannot_be_read_is_gone_with_no_age():
+    assert wi.standing(row(beat="not-a-time"), NOW) == ("gone", None)
+    assert wi.standing(row(beat=""), NOW) == ("gone", None)
+    assert wi.counted_lanes({**row(beat="not-a-time"), "lanes": 2}, NOW) == 0
+
+
+@pytest.mark.parametrize("stored", ["stopping", "stopped"])
+def test_a_stopping_row_keeps_its_state_whatever_its_beat(stored):
+    assert wi.standing(row(state=stored), NOW) == (stored, 30)
+    assert wi.standing(row(state=stored, beat=OLD), NOW) == (stored, 3600)
+    assert wi.standing(row(state=stored, beat="not-a-time"), NOW) == (stored, None)
+    assert wi.counted_lanes({**row(state=stored), "lanes": 2}, NOW) == 0
+
+
 def test_what_is_said_names_the_other_machine_and_how_to_fix_it():
     refused = wi.takeover_note("devbox", "refused", row(), "desk")
     assert "devbox is registered and live from machine laptop" in refused and "--name" in refused
@@ -71,7 +108,7 @@ def test_with_no_machine_id_the_workspace_keeps_one_of_its_own(tmp_path: Path):
     assert wi.machine_id(tmp_path / "elsewhere", platform="plan9") != first
 
 
-@pytest.mark.skipif(not Path("/etc/machine-id").is_file(), reason="this machine has no /etc/machine-id")
+@linux_only
 def test_on_linux_the_machine_id_is_systemd_s(tmp_path: Path):
     assert wi.machine_id(tmp_path, platform="linux") == Path("/etc/machine-id").read_text().strip()
     assert not (tmp_path / wi.FALLBACK_FILE).exists()

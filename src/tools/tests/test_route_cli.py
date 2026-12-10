@@ -995,8 +995,8 @@ def test_launch_epic_passes_a_chosen_base_for_a_repo_with_no_origin_and_nothing_
 def test_a_remote_launch_refuses_an_explicit_base_the_host_command_would_drop():
     import argparse
 
-    assert cli._dropped_ceilings(argparse.Namespace(base="develop")) == ["--base"]
-    assert cli._dropped_ceilings(argparse.Namespace(base=None)) == []
+    assert cli._dropped_options(argparse.Namespace(base="develop")) == ["--base"]
+    assert cli._dropped_options(argparse.Namespace(base=None)) == []
 
 
 @pytest.mark.usefixtures("board_store")
@@ -1972,6 +1972,73 @@ def test_launch_epic_with_a_tightening_ceiling_writes_the_overlaid_profile_and_c
     assert _wait_for(recorded)
     argv = json.loads(recorded.read_text())
     assert argv[argv.index("--provider-profile") + 1] == str(overlaid_path)
+
+
+def _epic_launch_with_ceilings(tmp_path, provider, *flags):
+    """Run the real `cox route launch epic` against `provider`; returns `(rc, ws, harness_dir)`."""
+    harness_dir = _write_harness(tmp_path)
+    ws = tmp_path / "workspace"
+    (ws / "runs").mkdir(parents=True)
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    initiative_dir = ws / "work" / "demo"
+    initiative_dir.mkdir(parents=True)
+    (initiative_dir / "initiative.md").write_text("---\nid: demo\ntitle: Demo\n---\n\nBody\n")
+    profile = _write_launch_profile(tmp_path, harness_dir, ws, provider_profile=provider)
+    rc = main(["route", "launch", "epic", "--profile", str(profile), "--initiative", str(initiative_dir), "--repo", str(repo), *flags])
+    return rc, ws, harness_dir
+
+
+@pytest.mark.usefixtures("board_store")
+def test_fit_ceilings_launches_at_the_profiles_top_when_the_verdict_ceiling_is_above_it(tmp_path):
+    provider = _write_provider_profile(tmp_path, tier="standard", effort="high")
+    rc, ws, harness_dir = _epic_launch_with_ceilings(tmp_path, provider, "--tier-ceiling", "deep", "--fit-ceilings")
+    assert rc == 0
+    assert _wait_for(ws / "runs" / "demo-1.pid")
+    record = json.loads((ws / "runs" / "demo-1.ceiling.json").read_text())
+    assert record["requested"] == {"tier": "deep", "effort": None}
+    assert record["applied"] == {"tier": "standard", "effort": None}
+    assert _wait_for(harness_dir / "recorded_argv.json")
+
+
+@pytest.mark.usefixtures("board_store")
+def test_fit_ceilings_names_each_ceiling_it_drops_for_a_profile_that_declares_no_tiers(tmp_path, capsys):
+    provider = tmp_path / "provider.yaml"
+    provider.write_text("command: claude\n")
+    rc, ws, _ = _epic_launch_with_ceilings(tmp_path, provider, "--tier-ceiling", "standard", "--effort-ceiling", "high", "--fit-ceilings")
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "routing: ceiling fitted: tier standard -> none" in out
+    assert "routing: ceiling fitted: effort high -> none" in out
+    assert _wait_for(ws / "runs" / "demo-1.pid")
+
+
+def test_fitted_notes_name_a_lowered_or_dropped_ceiling_and_are_empty_when_nothing_changed():
+    from agent_tools.cli_route_launch import fitted_notes
+
+    assert fitted_notes(("standard", "high"), ("standard", "high")) == []
+    assert fitted_notes((None, None), (None, None)) == []
+    assert fitted_notes(("standard", None), ("cheap", None)) == ["routing: ceiling fitted: tier standard -> cheap"]
+    assert len(fitted_notes(("standard", "high"), (None, None))) == 2
+
+
+@pytest.mark.usefixtures("board_store")
+def test_fit_ceilings_names_a_ceiling_it_lowers_for_a_profile_that_tops_out_below_it(tmp_path, capsys):
+    provider = _write_provider_profile(tmp_path, tier="cheap", effort="low")
+    rc, ws, _ = _epic_launch_with_ceilings(tmp_path, provider, "--tier-ceiling", "standard", "--fit-ceilings")
+    assert rc == 0
+    assert "routing: ceiling fitted: tier standard -> cheap" in capsys.readouterr().out
+    assert _wait_for(ws / "runs" / "demo-1.pid")
+
+
+@pytest.mark.usefixtures("board_store")
+def test_a_ceiling_without_fit_ceilings_still_refuses_a_profile_that_declares_no_tiers(tmp_path, capsys):
+    provider = tmp_path / "provider.yaml"
+    provider.write_text("command: claude\n")
+    rc, ws, _ = _epic_launch_with_ceilings(tmp_path, provider, "--tier-ceiling", "standard")
+    assert rc == 2
+    assert "unset" in capsys.readouterr().out
+    assert not list((ws / "runs").glob("*.ceiling.json"))
 
 
 def test_launch_with_no_ceiling_flags_writes_no_ceiling_record(tmp_path, capsys):

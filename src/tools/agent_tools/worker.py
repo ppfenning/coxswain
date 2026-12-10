@@ -27,8 +27,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from agent_tools import lane_prereqs, machine_refusal
-from harness import initiative_review, phase_pick
+from agent_tools import forge_probe, lane_prereqs, machine_refusal
+from harness import initiative_review, network_fault, phase_pick, ref_lock_fault
 
 if TYPE_CHECKING:
     from harness.store_phases import Claim
@@ -94,13 +94,16 @@ def bounded_url(url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(query)))
 
 
-def launch_argv(initiative: str, phase: str, run_id: str, label: str, worker: str, epoch: int) -> list[str]:
+def launch_argv(initiative: str, phase: str, run_id: str, label: str, worker: str, epoch: int,
+                cartridge_sha: str = "") -> list[str]:
     """The phase lane's launch, run in the workspace: the harness's `phase-lane` for the one claimed phase, here,
     under the run id the claim recorded and the claim's epoch, which every write of the lane is fenced on.
-    `--no-claim` because a worker never takes the landing loop."""
+    `--no-claim` because a worker never takes the landing loop. `cartridge_sha` is the snapshot the chair published
+    when it queued the phase; the launch builds with it, and a row without one passes no flag."""
     return [
         "cox", "route", "launch", "epic", "--local", "--initiative", f"work/{initiative}", "--phase", phase,
         "--run-id", run_id, "--label", label, "--no-claim", "--lane-worker", worker, "--claim-epoch", str(epoch),
+        *(["--cartridge-sha", cartridge_sha] if cartridge_sha else []),
     ]
 
 
@@ -116,17 +119,38 @@ def refused(returncode: int, output: str) -> bool:
     return returncode == 2 and any(marker in output for marker in REFUSALS)
 
 
+def network_verdict(why: str, attempts: int, prior: str = "") -> phase_pick.Verdict:
+    """The nack for a launch or a phase smoke that hit a network error (`why`), after the claim's `prior` reason. A
+    network error is the machine's link failing, not the phase, so it is bounded as a machine's refusal is and shares
+    its count (`machine_refusal.REFUNDS`, `machine_refusal.refunds_of`): while the episode has refunds left the claim
+    goes back after the backoff with its attempt refunded and the count one up; past them it counts its attempt, as a
+    failed launch's does, so output that always reports a network error still runs the phase out of attempts."""
+    refunds = machine_refusal.refunds_of(prior)
+    if refunds < machine_refusal.REFUNDS:
+        return phase_pick.refusal(machine_refusal.with_refunds(why, refunds + 1), attempts)
+    counted = f"{why}; counted, after {machine_refusal.REFUNDS} refunded this episode"
+    found = phase_pick.verdict([], attempts, launch_error=counted)
+    return replace(found, reason=machine_refusal.with_refunds(found.reason, refunds))
+
+
 def launch_verdict(returncode: int, output: str, attempts: int,
                    prior: str = "") -> tuple[phase_pick.Verdict, machine_refusal.Refusal | None]:
     """The nack for a launch that exited before its lane started, and the refusal of this machine's that caused it, if
     one did. This machine's refusal (`machine_refusal.of`: a dirty or missing checkout, a guard of the machine's)
     gives the claim back at once with its attempt refunded, `machine_refusal.REFUNDS` times an episode (counted on the
     claim's `prior` reason; past them it counts), and the worker sets the repository aside; a gate's
-    (`refused`) gives it back refunded after the backoff; anything else is a failed launch, a counted attempt."""
-    last = next((line for line in reversed(output.splitlines()) if line.strip()), "")
+    (`refused`) gives it back refunded after the backoff; output that reports a network error does too, within the
+    episode's cap (`network_verdict`), and counts its attempt past it (no repository is set aside either way); a
+    routing fetch that failed on `cannot lock ref` (`ref_lock_fault`) is the harness's fault and goes back the same way;
+    anything else is a failed launch, a counted attempt."""
+    last = forge_probe.one_line(output, "")
     found = machine_refusal.of(returncode, output)
     if found is not None:
         return machine_refusal.verdict(found, attempts, prior), found
+    if network_fault.is_network_error(output):
+        return network_verdict(f"the launch hit a network error: {last}", attempts, prior), None
+    if ref_lock_fault.is_ref_lock_fault(output):
+        return network_verdict(f"the launch hit a ref-lock fault: {last}", attempts, prior), None
     if refused(returncode, output):
         return phase_pick.refusal(f"the launch was refused: {last}", attempts), None
     return phase_pick.verdict([], attempts, launch_error=f"the launch exited {returncode}: {last}"), None
@@ -174,8 +198,19 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     `phase_pick.LOST_REFUNDS` times an episode (`phase_pick.lost_refund`). What the store holds still decides an ack
     or a real failure; any retry, including one the attempts would otherwise have ended, goes back with the attempt
     refunded (`phase_pick.refusal`) and the episode's count one up on the row's reason. A loss at the first check, or
-    one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up."""
+    one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up.
+
+    A phase review that has not decided, whose failed smoke reports a network error, goes back as a launch that hit one
+    does (`network_verdict`): refunded after the backoff within the episode's cap, a counted attempt past it. Only
+    `smoke.network` decides it, as recorded from the checks' tails by `checks.failed_on_network`; the reason's text is not
+    searched for a marker."""
     prior = str(claim.row.get("reason") or "")
+    smoke = facts.smoke
+    decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
+    if (not decided and claim.row.get("kind") != initiative_review.KIND and smoke is not None and not smoke.ok
+            and smoke.network):
+        last = forge_probe.one_line(smoke.reason, "")
+        return network_verdict(f"the check hit a network error: {last}", attempts_of(claim), prior)
     refunds = phase_pick.refunds_of(prior)[0]
     refund = bool(facts.lost) and phase_pick.lost_refund(prior, facts.checked)
     attempts = attempts_of(claim) - (1 if refund else 0)
@@ -193,6 +228,22 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
                else f"after {refunds} refunded this episode")
     why = f"{phase_pick.GAVE_UP} ({facts.lost}); counted, {counted}; {found.reason}"
     return replace(found, reason=phase_pick.with_refunds(why, *phase_pick.refunds_of(prior)))
+
+
+def lane_outcome(claim: Claim, facts: LaneFacts) -> tuple[phase_pick.Verdict, machine_refusal.Refusal | None]:
+    """`lane_verdict`, and the refusal of this machine's that caused it, if one did. A phase smoke that timed out a
+    second time on this worker (`phase_pick.smoke_host_fault`), on a phase whose review has not decided, is the
+    machine's fault, not the phase's: it goes back as this machine's refusal (`machine_refusal.verdict`), at once with
+    its attempt refunded, `machine_refusal.REFUNDS` times an episode and counted past them, and the worker sets the
+    repository aside. That set-aside is per repository, not per smoke, which is the closest the worker's
+    advertisement gets to the phases that carry a smoke. The first timeout, and an initiative review, keep
+    `lane_verdict`."""
+    decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
+    why = "" if decided or claim.row.get("kind") == initiative_review.KIND else phase_pick.smoke_host_fault(facts.smoke)
+    if not why:
+        return lane_verdict(claim, facts), None
+    refusal = machine_refusal.Refusal("machine", why)
+    return machine_refusal.verdict(refusal, attempts_of(claim), str(claim.row.get("reason") or "")), refusal
 
 
 def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapping[str, object]], phase: str,
@@ -217,14 +268,32 @@ def _fault(row: Mapping[str, object]) -> bool:
     return row.get("ok") not in (1, True) and isinstance(result, Mapping) and result.get("harness_fault") is True
 
 
+def _timed_out(row: Mapping[str, object]) -> bool:
+    result = row.get("result_json")
+    checks = result.get("checks") if isinstance(result, Mapping) else None
+    return isinstance(checks, Sequence) and not isinstance(checks, str) and any(
+        isinstance(c, Mapping) and c.get("outcome") == "timed_out" for c in checks)
+
+
+def _host_of(row: Mapping[str, object]) -> str:
+    result = row.get("result_json")
+    return str(result.get("host") or "") if isinstance(result, Mapping) else ""
+
+
 def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]]) -> phase_pick.SmokeSeen:
     """A `smoke` step row as the worker reads it; a row with no reason says its verdict. A harness fault counts every
-    harness fault of the phase at the same tip, in any run."""
+    harness fault of the phase at the same tip, in any run. A timed-out check counts every smoke row of the phase
+    with one on the row's host, in any run and at any tip. `network_fault` is read as recorded; an older row reads false."""
     result = row.get("result_json")
     reason = str(result.get("reason") or "") if isinstance(result, Mapping) else ""
     faults = sum(1 for r in smokes if _fault(r) and r.get("subject_sha") == row.get("subject_sha")) if _fault(row) else 0
+    network = isinstance(result, Mapping) and result.get("network_fault") is True
+    host = _host_of(row)
+    timeouts = sum(1 for r in smokes if _timed_out(r) and _host_of(r) == host) if host and _timed_out(row) else 0
+    reviewable = isinstance(result, Mapping) and result.get("reviewable") is True
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
-                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults)
+                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts,
+                                network, reviewable=reviewable)
 
 
 @dataclass(frozen=True)
@@ -434,7 +503,10 @@ def reap(ports: Ports, leases: Leases) -> None:
                     ports.set_aside(claim, refusal)
                 settle(ports, leases, claim, launch)
         elif isinstance(held.run, Running) and not ports.alive(held.run):
-            settle(ports, leases, claim, lane_verdict(claim, ports.lane_facts(claim, held.run.run_id)))
+            ended, refusal = lane_outcome(claim, ports.lane_facts(claim, held.run.run_id))
+            if refusal is not None:  # before the claim goes back, so this worker's next pass cannot take it again
+                ports.set_aside(claim, refusal)
+            settle(ports, leases, claim, ended)
         elif isinstance(held.run, Running):
             mark, stalled = phase_pick.lane_stalled(held.mark, ports.lane_mark(held.run), ports.monotonic())
             leases.see(claim, mark)
