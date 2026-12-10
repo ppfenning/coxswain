@@ -202,14 +202,14 @@ def _gather_at_pin(dash, tag: str = "v0.2.0") -> dict:
     return release_check.gather_pinned_facts(manifest, {"dash": str(dash)})
 
 
-def test_gather_version_facts_at_the_pin_reads_the_cargo_toml_at_the_tag_not_the_working_tree(tmp_path):
+def test_gather_pinned_facts_reads_the_cargo_toml_at_the_tag_not_the_working_tree(tmp_path):
     dash = _dash_repo(tmp_path, {"Cargo.toml": '[package]\nversion = "0.2.0"\n'})
     facts = _gather_at_pin(dash)
     assert facts["pinned_cargos"] == {"dash": {"package": {"version": "0.2.0"}}}
     assert facts["versions_skipped"] == {}
 
 
-def test_gather_version_facts_at_the_pin_names_why_the_cargo_toml_could_not_be_read(tmp_path):
+def test_gather_pinned_facts_names_why_the_cargo_toml_could_not_be_read(tmp_path):
     cargo = {"Cargo.toml": '[package]\nversion = "0.2.0"\n'}
     missing_tag = _gather_at_pin(_dash_repo(_mkdir(tmp_path / "a"), cargo), "v0.9.0")
     no_cargo = _gather_at_pin(_dash_repo(_mkdir(tmp_path / "b"), {"README": "x"}))
@@ -223,7 +223,7 @@ def _mkdir(path):
     return path
 
 
-def test_gather_version_facts_at_the_pin_says_when_the_checkout_is_not_a_git_repository(tmp_path):
+def test_gather_pinned_facts_says_when_the_checkout_is_not_a_git_repository(tmp_path):
     dash = tmp_path / "dash"
     dash.mkdir()
     (dash / "Cargo.toml").write_text('[package]\nversion = "0.3.0"\n')

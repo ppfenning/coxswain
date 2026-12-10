@@ -1786,15 +1786,15 @@ def _release_check(a: argparse.Namespace) -> int:
     component_dirs = release_check.component_dirs_for(umbrella, manifest, overrides, root)
     plan = release_check.facts_plan(umbrella, manifest, component_dirs)
     facts = {
-        **plan, **release_check_cli.gather_cli_facts(umbrella),
+        **plan,
+        **release_check_cli.gather_cli_facts(umbrella),
         **release_check_manifest.gather_manifest_facts(manifest, str(manifest_path), plan["component_docs"], plan["release_notes"]),
         **release_check_notes.gather_notes_facts(umbrella, manifest, subprocess.run, component_dirs),
         **release_check_pages.gather_page_facts(umbrella, manifest, subprocess.run, component_dirs),
         **release_check_readmes.gather_readmes_facts(
             plan["readmes"], manifest, release_check_readmes.resolve_docs_base(str(Path(umbrella) / "mkdocs.yml"))
         ),
-        **release_check.gather_version_facts(manifest, str(manifest_path), component_dirs, umbrella),
-        **release_check.gather_pinned_facts(manifest, component_dirs),
+        **release_check.gather_version_facts(manifest, str(manifest_path), component_dirs, umbrella), **release_check.gather_pinned_facts(manifest, component_dirs),
         **release_check_index.gather_release_index_facts(umbrella),
     }
     drifts = release_check.run_checks(facts)
