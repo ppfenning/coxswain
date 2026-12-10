@@ -111,6 +111,7 @@ from agent_tools.cli_runs import _approved_branch_merged, _repo_for, _wrongly_re
 from agent_tools.cli_runs_fetch import _lane_host_candidates, _profile_lane_hosts, _store_held_records
 from agent_tools.cli_stats import _json_or
 from agent_tools.cli_usage import _chair_meter, _profile_month, _reconcile_ceilings, _resolved_pacing_policy
+from agent_tools.intake_pull_policy import resolve_pull_policy
 from agent_tools.store_dialect import is_postgres
 
 
@@ -1160,6 +1161,7 @@ def _chair_run_deps(
         initiative_states=initiative_states,
         work_rows=work_rows,
         repos=lambda: _initiative_repos(chair_read_quarantined.initiative_files(ws, work_files()), home),
+        pull_policy=lambda: resolve_pull_policy(*_team_cartridge(profile)),  # an unresolvable cartridge pulls nothing
         cartridge=lambda: _team_cartridge(profile)[0],  # {} when unreadable: land_at then reads the default
         land_at_values=lambda: _initiative_land_at(chair_read_quarantined.initiative_files(ws, work_files())),
         actions=actions,

@@ -172,3 +172,64 @@ def test_targets_follow_the_plan_pinned_at_its_tag_tagged_and_umbrella_at_the_ti
 
 def test_a_hit_location_drops_the_matched_text():
     assert release_clean.hit_location("a/b.md:12: names: 'Someone: x'") == "a/b.md:12 names"
+
+
+def test_clean_gate_checks_release_branch_on_resume_instead_of_origin_main(tmp_path):
+    """BUG-106: on resume, _clean_gate scans origin/release/<version> (or rehearsed / tag), not origin/main."""
+    dash = _repo(tmp_path / "dash", {"README.md": "dash\n"}, tag="v0.42.0")
+    cox = _repo(tmp_path / "coxswain", {"README.md": "clean\n"})
+    branch = f"release/{V}"
+    # Scenario 1: release branch holds a personal reference while main later removed it -> must REFUSE.
+    _commit(cox, {"leak.md": f"see {HOME}\n"})
+    _git("update-ref", f"refs/remotes/origin/{branch}", "HEAD", cwd=cox)
+    branch_sha = subprocess.check_output(["git", "-C", str(cox), "rev-parse", "HEAD"], text=True).strip()
+    _commit(cox, {"leak.md": None, "README.md": "cleaned on main\n"})
+
+    def run_for(branch_present: bool):
+        def run(argv, cwd):
+            if argv[3:4] == ["ls-remote"] and f"refs/heads/{branch}" in argv:
+                return (0, f"{branch_sha}\trefs/heads/{branch}\n") if branch_present else (0, "")
+            if argv[3:4] == ["symbolic-ref"]:
+                return 0, "refs/remotes/origin/main\n"
+            return 0, ""
+        return run
+
+    steps = [{"kind": "pinned", "component": "dash", "tag": "v0.42.0"},
+             {"kind": "tag_self", "component": "coxswain", "tag": f"v{V}"}]
+    unclean, _ = cli._clean_gate(
+        steps, str(tmp_path), {}, str(cox), {}, version=V,
+        resuming={"coxswain"}, run=run_for(True),
+    )
+    assert [s["component"] for s in unclean] == ["coxswain"]
+    assert f"personal reference at origin/{branch}: leak.md:1 home-path" in unclean[0]["detail"]
+
+    # Scenario 2: release branch is clean while main moved to an unclean commit -> must PASS.
+    cox2 = _repo(tmp_path / "coxswain2", {"README.md": "clean release\n"})
+    _git("update-ref", f"refs/remotes/origin/{branch}", "HEAD", cwd=cox2)
+    clean_sha = subprocess.check_output(["git", "-C", str(cox2), "rev-parse", "HEAD"], text=True).strip()
+    _commit(cox2, {"leak.md": f"see {HOME}\n"})
+    unclean2, _ = cli._clean_gate(
+        steps, str(tmp_path), {}, str(cox2), {}, version=V,
+        resuming={"coxswain"}, run=lambda argv, cwd: (
+            (0, f"{clean_sha}\trefs/heads/{branch}\n") if argv[3:4] == ["ls-remote"]
+            else (0, "refs/remotes/origin/main\n") if argv[3:4] == ["symbolic-ref"]
+            else (0, "")
+        ),
+    )
+    assert unclean2 == []
+
+    # Scenario 3: rehearsal record before release branch exists checks the recorded sha, not origin/main.
+    unclean3, _ = cli._clean_gate(
+        steps, str(tmp_path), {}, str(cox2), {}, version=V,
+        rehearsed={"coxswain": clean_sha}, has_record=True, run=run_for(False),
+    )
+    assert unclean3 == []
+
+    # Scenario 4: merged_back checks v<version> tag, not origin/main.
+    _git("tag", f"v{V}", clean_sha, cwd=cox2)
+    unclean4, _ = cli._clean_gate(
+        steps, str(tmp_path), {}, str(cox2), {}, version=V,
+        merged_back={"coxswain"}, run=run_for(False),
+    )
+    assert unclean4 == []
+    assert dash.is_dir()
