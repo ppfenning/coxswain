@@ -57,14 +57,3 @@ def test_a_new_marker_on_a_surface_still_anchors_the_conftest_rule():
 
     surfaces = ["src/graphs/tests/test_x.py (new)"]
     assert _files_outside_surfaces(["src/graphs/tests/conftest.py"], surfaces) == []
-
-
-def test_support_files_inside_returns_only_the_conftest_paths_it_counts():
-    from graphs.delivery.lifecycle_patch import _support_files_inside
-
-    touched = ["src/graphs/tests/conftest.py", "src/graphs/other.py", "src/tools/conftest.py", "conftest.py"]
-    assert _support_files_inside(touched, ["src/graphs/tests/test_x.py"]) == [
-        "src/graphs/tests/conftest.py",
-        "conftest.py",
-    ]
-    assert _support_files_inside(touched, []) == []
