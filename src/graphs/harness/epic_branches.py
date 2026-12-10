@@ -656,14 +656,22 @@ def phase_branches_to_fetch(
     return list(dict.fromkeys([branch, *parent_branches, *required])), required, loose
 
 
-def open_review_pr(ctx: Ctx, *, title: str, body: str, head: str, base: str) -> tuple[bool, str]:
-    """Open a PR for `head` against `base`; the detail is its URL on success."""
+def open_review_pr(
+    ctx: Ctx, *, title: str, body: str, head: str, base: str, draft: bool = False
+) -> tuple[bool, str]:
+    """Open a PR for `head` against `base`, as a draft when asked; the detail is its URL on success."""
     # A hung gh is exit 124 with `gh pr timed out after 120 seconds` as stderr, reported as any failed create.
     proc = bounded_proc.completed(
-        ["gh", "pr", "create", "--title", title, "--body", body, "--head", head, "--base", base],
+        ["gh", "pr", "create", "--title", title, "--body", body, "--head", head, "--base", base,
+         *(["--draft"] if draft else [])],
         _GH_TIMEOUT_SECONDS, cwd=ctx.repo, capture_output=True, text=True,
     )
     return proc.returncode == 0, (proc.stdout if proc.returncode == 0 else proc.stderr or proc.stdout).strip()
+
+
+def existing_pr(ctx: Ctx, head: str) -> tuple[bool, str]:
+    """The public face of the PR lookup, for callers outside this module: (known, url) for `head`."""
+    return _existing_pr(ctx, head)
 
 
 def _existing_pr(ctx: Ctx, head: str) -> tuple[bool, str]:

@@ -495,6 +495,25 @@ def test_the_lane_env_file_is_read_as_its_two_lines():
     assert plan.lane_env_lines("/only/one\n") is None
 
 
+def test_the_gh_shim_log_reads_back_each_create_in_order_with_its_draft_flag():
+    log = (
+        '["pr", "view", "epic/x/p1", "--json", "url"]\n'
+        '["pr", "create", "--title", "t", "--body", "b", "--head", "epic/x/p1", "--base", "main", "--draft"]\n'
+        "not json\n"
+        '["pr", "create", "--title", "t", "--body", "b", "--head", "epic/x/p2", "--base", "epic/x/p1"]\n'
+    )
+    assert plan.gh_creates(log) == [
+        {"base": "main", "head": "epic/x/p1", "draft": True},
+        {"base": "epic/x/p1", "head": "epic/x/p2", "draft": False},
+    ]
+    assert plan.gh_creates("") == []
+
+
+def test_the_team_cartridge_carries_phase_prs_only_when_asked():
+    assert "phase_prs" not in plan.team_cartridge_text("acme", "/w")
+    assert '"phase_prs": "stacked"' in plan.team_cartridge_text("acme", "/w", phase_prs="stacked")
+
+
 def test_the_skill_plugin_holds_a_manifest_and_one_body_per_bound_skill():
     files = plan.skill_plugin_files({"plan": "p:plan", "build": "p:build"})
     assert sorted(files) == [".claude-plugin/plugin.json", "skills/build/SKILL.md", "skills/plan/SKILL.md"]
