@@ -104,8 +104,9 @@ def test_stacked_phase_prs_open_as_drafts_in_dependency_order(launchable, repo, 
     ], run_log
 
 
-def test_a_child_phase_is_held_when_the_forge_cannot_say_whether_its_parent_has_a_pr(launchable, repo, tmp_path):
-    """`gh pr view` of the p1 head fails with a forge error, not 'no pull requests': p1 gets no PR, and p2 is held
-    rather than opened against a branch with no PR."""
+def test_a_child_phase_is_not_built_while_its_parent_has_no_pr(launchable, repo, tmp_path):
+    """`gh pr view` of the p1 head fails with a forge error, not 'no pull requests': p1 is built but gets no PR, so it
+    is recorded awaiting_land and p2 is never launched. The hold rule itself is tested on literal sets."""
     gh_log, run_log = _run_stacked(launchable, tmp_path, fail_view=f"epic/{INITIATIVE}/p1")
     assert plan.gh_creates(gh_log) == [], run_log
+    assert f"epic/{INITIATIVE}/p2" not in gh_log, run_log
