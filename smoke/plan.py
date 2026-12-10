@@ -1078,3 +1078,32 @@ def forge_users(fixtures_by_test: Mapping[str, Iterable[str]], marked: Iterable[
     would start the sandbox forge in a run that deselects the forge tests."""
     skip = set(marked)
     return sorted(node for node, names in fixtures_by_test.items() if node not in skip and fixture in set(names))
+
+
+# The `gh project field-list` answer the fake `gh` below prints: the State column with its options, and the text columns.
+FIELDS = {"fields": [
+    {"id": "F_STATE", "name": "State", "options": [{"id": f"O_{name.upper()}", "name": name}
+                                                    for name in ("Queued", "Decomposed", "Ready", "Running", "Quarantined", "Landed")]},
+    *({"id": f"F_{name.upper()}", "name": name} for name in ("Phase", "Run", "Cost", "Gate", "PR")),
+]}
+
+# A `gh` that answers the calls `route_sync_gh` makes and appends each argv to {log}; issue numbers count up from 41.
+FAKE_GH = """#!/bin/sh
+printf '%s\\n' "$*" >> {log}
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "issue list") echo '[]' ;;
+  "issue create")
+    n=$(( $(cat {count} 2>/dev/null || echo 40) + 1 ))
+    echo "$n" > {count}
+    echo "https://github.com/acme/app/issues/$n" ;;
+  "pr list") echo '[]' ;;
+  "project view") echo '{{"id": "PVT_1"}}' ;;
+  "project field-list") cat {fields} ;;
+  "project item-list") echo '{{"items": []}}' ;;
+  "project item-add") echo '{{"id": "PVTI_1"}}' ;;
+  "api graphql") echo '{{"data": {{"node": {{"parent": null}}}}}}' ;;
+  api*) echo "NODE_1" ;;
+esac
+exit 0
+"""

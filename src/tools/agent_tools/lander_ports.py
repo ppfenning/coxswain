@@ -162,8 +162,7 @@ def task_rows(store_rows: Sequence[Mapping[str, object]], files: Mapping[str, Ma
 def head_issue(rows: Sequence[Mapping[str, object]]) -> str | None:
     """Pure. The issue number on the initiative's own store row, as a string, or None when it has none."""
     head = next((r for r in rows if r.get("kind") == "initiative"), None)
-    issue = _extra((head or {}).get("extra")).get("issue")
-    return str(issue) if issue and str(issue).isdigit() else None
+    return file_issue(_extra((head or {}).get("extra")))
 
 
 def file_issue(fields: Mapping[str, object]) -> str | None:

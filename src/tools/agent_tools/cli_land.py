@@ -600,7 +600,8 @@ def _runs_land(a: argparse.Namespace) -> int:
             task_facts=_phase_task_facts(repo, f"epic/{initiative}/{phase}", items, task_records),
             already_merged=already_merged, ticket_tasks=ticket_tasks, ticket_present=ticket_present,
             ticket_records=[r for r in earlier if r["task"] in ticket_present], ticket_unrecorded=ticket_unrecorded,
-            reference=_phase_land_reference(profile, str(runs_dir.parent), initiative, last_phase, repo),
+            reference=_phase_land_reference(profile, str(runs_dir.parent), initiative, last_phase, repo,
+                                            tracker=_resolved_tracker(profile, runs_dir)),
         )
         if inferred:  # a re-run named by no phase, after the PR merged, leaves a task already done (by hand or by a first run) alone
             finished = {i["id"] for i in items if i["status"] == "done"}
