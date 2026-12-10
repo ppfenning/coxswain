@@ -155,26 +155,16 @@ def gather_pinned_facts(manifest: Mapping, component_dirs: Mapping[str, str]) ->
     }
 
 
-def gather_version_facts_at_pin(manifest: Mapping, manifest_path: str, component_dirs: Mapping[str, str],
-                                umbrella: str) -> dict:
-    """`gather_version_facts` plus `gather_pinned_facts`: what `release-check` measures."""
-    return {**gather_version_facts(manifest, manifest_path, component_dirs, umbrella),
-            **gather_pinned_facts(manifest, component_dirs)}
-
-
-def gather_version_facts(manifest: Mapping, manifest_path: str, component_dirs: Mapping[str, str],
-                         umbrella: str) -> dict:
+def gather_version_facts(manifest: Mapping, manifest_path: str, component_dirs: Mapping[str, str], umbrella: str) -> dict:
     """Edge for `check_versions`: the manifest's declared version, and each
     component's and the umbrella's pyproject.toml read off disk (`{}` when
-    absent), plus each component's working-tree Cargo.toml in `component_cargos` — the fact a
-    Rust-only component's `[package].version` is read from, since it carries no
-    pyproject.toml at all, and the version `release` bumps from. It reads the working tree only, so the release
-    gate loses no row; `gather_version_facts_at_pin` adds the read at each component's manifest tag."""
+    absent), plus each component's Cargo.toml read the same way into
+    `component_cargos` — the fact a Rust-only component's `[package].version`
+    is read from, since it carries no pyproject.toml at all."""
 
     def read(path: Path) -> dict:
         return tomllib.loads(path.read_text()) if path.exists() else {}
 
-    components = manifest.get("components", {})
     version = manifest.get("coxswain", {}).get("version")
     # Both `release` and `release-check` gather here, so the one notes read for the blank check lives at this edge.
     notes_path = Path(umbrella) / "docs" / "releases" / f"{version}.md" if version else None
@@ -182,7 +172,7 @@ def gather_version_facts(manifest: Mapping, manifest_path: str, component_dirs: 
         "notes_text": notes_path.read_text() if notes_path and notes_path.exists() else "",
         "expected_version": version,
         "manifest_path": manifest_path,
-        "components": components,
+        "components": manifest.get("components", {}),
         "component_pyprojects": {name: read(Path(d) / "pyproject.toml") for name, d in component_dirs.items()},
         "component_cargos": {name: read(Path(d) / "Cargo.toml") for name, d in component_dirs.items()},
         "umbrella_pyproject": read(Path(umbrella) / "pyproject.toml"),
