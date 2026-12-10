@@ -1,4 +1,4 @@
-from graphs.delivery.checkpoint import CheckpointSignals, Resume, Revise, checkpoint_decision
+from graphs.delivery.checkpoint import CheckpointSignals, Resume, Revise, checkpoint_decision, checkpoint_ledger_line
 
 FRACTIONS = (1.0, 2.0)
 
@@ -59,3 +59,18 @@ def test_otherwise_resumes():
         files_outside_surfaces=(),
     )
     assert checkpoint_decision(signals, FRACTIONS) == Resume()
+
+
+def test_ledger_line_records_the_support_files_counted_inside():
+    signals = CheckpointSignals(
+        spend_usd=0.5,
+        guide_usd=1.0,
+        checkpoint_index=0,
+        turns=3,
+        diff_grew=True,
+        checks_pass=True,
+        files_outside_surfaces=(),
+        support_inside=("src/graphs/tests/conftest.py",),
+    )
+    line = checkpoint_ledger_line(ts="t0", task="t", role="builder", signals=signals, decision=Resume())
+    assert "src/graphs/tests/conftest.py" in line["support_inside"]

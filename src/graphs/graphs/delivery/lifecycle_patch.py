@@ -234,7 +234,8 @@ TEST_ADJACENT = frozenset({"smoke/timings.json"})
 
 def _support_files_inside(touched: Sequence[str], surfaces: Sequence[str]) -> list[str]:
     """The `conftest.py` paths in `touched` whose directory is a surface's directory or an ancestor of it; a surface ending in `/` is a directory itself."""
-    surface_dirs = [s_.rstrip("/") if s_.endswith("/") else s_.rpartition("/")[0] for s_ in surfaces]
+    named = [re.sub(r"\s*\([^)]*\)\s*$", "", str(s_)) for s_ in surfaces]
+    surface_dirs = [s_.rstrip("/") if s_.endswith("/") else s_.rpartition("/")[0] for s_ in named]
     return [
         path
         for path in touched
@@ -261,7 +262,7 @@ def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> 
         return []
     declared = {re.sub(r"\s*\([^)]*\)\s*$", "", str(s_)) for s_ in surfaces}
     dirs = tuple(d for d in declared if d.endswith("/"))
-    support = set(_support_files_inside(touched, sorted(declared)))
+    support = set(_support_files_inside(touched, surfaces))
     return [
         path
         for path in drop_pending_snapshots(touched)
