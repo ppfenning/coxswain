@@ -21,6 +21,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import uuid4
 
+from core.bounded_proc import GIT_TIMEOUT_SECONDS, completed_in_group
 from graphs._contract import require, require_cartridge
 from graphs._spec import GraphSpec, Need
 from graphs.delivery.lifecycle_review import _abstained_adversary, _abstained_review, _reviewer_answer
@@ -28,7 +29,7 @@ from graphs.delivery.lifecycle_schemas import ADVERSARY_SCHEMA, ARBITRATE_SCHEMA
 from harness.check_gate import _common_dir
 from harness.check_reuse import run_checks_reusing
 from harness.checks import all_passed, checks_evidence
-from harness.worktree import apply_patch, create_worktree
+from harness.worktree import apply_patch, create_worktree, link_venv, remove_worktree
 from runner.protocol import NodeRunner
 
 __all__ = ["GRAPH_NAME", "SPEC", "run"]
@@ -55,16 +56,28 @@ def _verify_evidence(
     """Apply `diff` in a fresh worktree of `ref` and run the repo's own configured checks."""
     if not checks_config:
         return True, []
+    repo_path = Path(repo)
+    branch = f"review-diff-{uuid4().hex[:8]}"
     with TemporaryDirectory() as scratch:
         worktree = Path(scratch) / "worktree"
-        ok, detail = create_worktree(Path(repo), worktree, branch=f"review-diff-{uuid4().hex[:8]}", base=ref)
+        ok, detail = create_worktree(repo_path, worktree, branch=branch, base=ref)
         if not ok:
             return False, [{"check": "checks:worktree", "output": f"FAIL — {detail}"}]
-        applied, detail = apply_patch(diff, worktree)
-        if not applied:
-            return False, [{"check": "checks:apply", "output": f"FAIL — {detail}"}]
-        results = run_checks_reusing(worktree, checks_config, ledger_dir=_common_dir(Path(repo)))
-        return all_passed(results), checks_evidence(results)
+        try:
+            link_venv(repo_path, worktree)
+            applied, detail = apply_patch(diff, worktree)
+            if not applied:
+                return False, [{"check": "checks:apply", "output": f"FAIL — {detail}"}]
+            results = run_checks_reusing(worktree, checks_config, ledger_dir=_common_dir(repo_path))
+            return all_passed(results), checks_evidence(results)
+        finally:
+            remove_worktree(repo_path, worktree)
+            completed_in_group(
+                ["git", "-C", str(repo_path), "branch", "-D", branch],
+                timeout=GIT_TIMEOUT_SECONDS,
+                capture_output=True,
+                text=True,
+            )
 
 
 def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:

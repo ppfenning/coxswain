@@ -777,3 +777,71 @@ def test_the_default_source_passes_no_decision(cart) -> None:
     runner = _decided(cart, {"validate_chunk": CHUNK_OK, "validate_phase": PHASE_MET})
     assert len(runner.calls) == 3
     assert all(c["router_decision"] is None for c in runner.calls)
+
+
+def test_malformed_refusal_retry_keeps_needs_evidence_files_and_unread_notes(cart, tmp_path) -> None:
+    """BUG-086: a malformed refusal after needs_evidence keeps the supplied file contents on retry."""
+    target = tmp_path / "migrations" / "0007_add_col.sql"
+    target.parent.mkdir(parents=True)
+    target.write_text("ALTER TABLE vendor ADD COLUMN drift_flag boolean;\n")
+    asks_both = {
+        "satisfied": False,
+        "gaps": [],
+        "reasoning": "need both files",
+        "needs_evidence": ["migrations/0007_add_col.sql", "../secrets.env"],
+    }
+    malformed = {"satisfied": False, "gaps": ["missing check"], "reasoning": "incomplete", "defects": []}
+    well_formed = {
+        "satisfied": False,
+        "gaps": ["missing check"],
+        "reasoning": "named now",
+        "defects": [{"claim": "missing check", "where": {"file": "patch_apply"}}],
+    }
+
+    result, runner = run(
+        cart,
+        {"validate_chunk": [asks_both, malformed, well_formed, CHUNK_OK], "validate_phase": PHASE_MET},
+        worktree=tmp_path,
+    )
+    chunk_calls = [c for c in runner.calls if c["role"] == "validate_chunk"]
+    assert len(chunk_calls) == 4
+    retry_prompt = chunk_calls[2]["prompt"]
+    assert "Evidence you asked for" in retry_prompt
+    assert "ALTER TABLE vendor ADD COLUMN drift_flag boolean;" in retry_prompt
+    assert "../secrets.env (outside the worktree)" in retry_prompt
+    assert "names no defect" in retry_prompt
+
+    by_task = {v["task"]: v for v in result["chunk_verdicts"]}
+    assert by_task["t1-probe"]["satisfied"] is False
+    assert by_task["t1-probe"]["evidence_supplied"] == ["migrations/0007_add_col.sql"]
+    assert by_task["t1-probe"]["evidence_unread"] == ["../secrets.env (outside the worktree)"]
+
+
+def test_malformed_refusal_retry_catches_placeholders_and_reports_harness_fault(cart) -> None:
+    """BUG-086: malformed-refusal retry routes through `_verdict` so placeholders are retried or faulted."""
+    malformed = {"satisfied": False, "gaps": ["no migration"], "reasoning": "incomplete", "defects": []}
+    satisfied_placeholder = {
+        "satisfied": True,
+        "gaps": [],
+        "reasoning": "Placeholder pending verification via file reads; will follow up.",
+    }
+    # Single placeholder on malformed retry recovers on `_verdict`'s second ask.
+    result_ok, runner_ok = run(
+        cart,
+        {"validate_chunk": [malformed, satisfied_placeholder, CHUNK_OK, CHUNK_OK], "validate_phase": PHASE_MET},
+    )
+    assert len([c for c in runner_ok.calls if c["role"] == "validate_chunk"]) == 4
+    by_task_ok = {v["task"]: v for v in result_ok["chunk_verdicts"]}
+    assert by_task_ok["t1-probe"]["satisfied"] is True
+
+    # Double placeholder on malformed retry becomes a harness fault (satisfied=False), never abstained or accepted.
+    for double_placeholder in (PLACEHOLDER, satisfied_placeholder):
+        result_fault, runner_fault = run(
+            cart,
+            {"validate_chunk": [malformed, double_placeholder, double_placeholder, CHUNK_OK], "validate_phase": PHASE_MET},
+        )
+        assert len([c for c in runner_fault.calls if c["role"] == "validate_chunk"]) == 4
+        by_task_fault = {v["task"]: v for v in result_fault["chunk_verdicts"]}
+        assert by_task_fault["t1-probe"]["satisfied"] is False
+        assert "harness fault" in " ".join(by_task_fault["t1-probe"]["gaps"])
+        assert "validation" not in by_task_fault["t1-probe"]

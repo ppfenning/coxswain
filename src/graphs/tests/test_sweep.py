@@ -130,3 +130,49 @@ def test_run_delegates_the_review_pair_to_review_entry(tmp_path: Path, cartridge
     assert result["verify"]["verdict"] == "pass"
     assert result["review"]["verdict"] == "approve"
     assert {c["role"] for c in scripted.calls} == {"sweep_plan", "review_charter", "review_adversary"}
+
+
+def test_sweep_apply_includes_newly_created_files_from_script_and_excludes_check_byproducts(
+    tmp_path: Path, cartridge: dict
+) -> None:
+    """BUG-083: newly created untracked files are staged before diff capture, and check byproducts are not."""
+    from graphs.delivery import review_entry
+
+    _seed_repo(tmp_path)
+    cartridge["landing_areas"]["checks"] = [{"name": "touch-byproduct", "cmd": "printf 'junk\\n' > check_byproduct.tmp"}]
+    plan = {
+        "application": {"kind": "script", "body": "printf 'created_content\\n' > brand_new.txt"},
+        "postcondition": [],
+        "exceptions": [],
+    }
+    applied = sweep.sweep_apply(cartridge, ScriptedRunner({}), str(tmp_path), plan)
+
+    assert applied["applied"], applied
+    assert "brand_new.txt" in applied["diff"]
+    assert "+created_content" in applied["diff"]
+    assert "new file mode" in applied["diff"]
+    assert "check_byproduct.tmp" not in applied["diff"]
+
+    passed, evidence = review_entry._verify_evidence(
+        str(tmp_path), "HEAD", applied["diff"], [{"name": "exists", "cmd": "test -f brand_new.txt"}]
+    )
+    assert passed, evidence
+
+
+def test_sweep_apply_includes_newly_created_files_from_build_patch(tmp_path: Path, cartridge: dict) -> None:
+    """BUG-083: a kind='build' patch adding a new file appears in `applied['diff']`."""
+    _seed_repo(tmp_path)
+    (tmp_path / "added_by_build.txt").write_text("hello build\n", encoding="utf-8")
+    patch = subprocess.run(
+        ["git", "diff", "--no-index", "--", "/dev/null", "added_by_build.txt"],
+        cwd=tmp_path, capture_output=True, text=True,
+    ).stdout
+    (tmp_path / "added_by_build.txt").unlink()
+
+    build_response = {"patch": patch, "summary": "add file", "files_touched": ["added_by_build.txt"], "commands_run": []}
+    plan = {"application": {"kind": "build", "body": "add file"}, "map": [], "exceptions": [], "postcondition": []}
+    applied = sweep.sweep_apply(cartridge, ScriptedRunner({"sweep_build": build_response}), str(tmp_path), plan)
+
+    assert applied["applied"], applied
+    assert "added_by_build.txt" in applied["diff"]
+    assert "+hello build" in applied["diff"]

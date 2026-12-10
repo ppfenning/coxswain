@@ -461,13 +461,14 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
                         if text is None
                     ),
                 ]
+                evidence_prompt = _second_chunk_prompt(chunk_prompt, read_pairs, unread)
                 second_raw, second_stalled = _verdict(
                     runner,
                     role="validate_chunk",
                     hints=_chunk_hints(task),
                     schema=VALIDATE_CHUNK_SCHEMA,
                     context=context,
-                    prompt=_second_chunk_prompt(chunk_prompt, read_pairs, unread),
+                    prompt=evidence_prompt,
                     source=source,
                 )
                 base_verdict = _harness_fault_verdict(second_raw) if second_stalled else second_raw
@@ -475,6 +476,7 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
                 evidence_supplied: list[str] | None = [path for path, _ in read_pairs]
                 evidence_unread = [f"{path} ({reason})" for path, reason in unread]
             else:
+                evidence_prompt = chunk_prompt
                 base_verdict = first_verdict
                 verdict_is_harness_fault = stalled
                 evidence_supplied = None
@@ -487,25 +489,27 @@ def run(args: Mapping[str, Any], runner: NodeRunner) -> dict[str, Any]:
             if not verdict_is_harness_fault:
                 malformation = _malformed_defect_refusal(base_verdict, task)
                 if malformation:
-                    retried = dict(
-                        runner.run(
-                            role="validate_chunk",
-                            hints=_chunk_hints(task),
-                            schema=VALIDATE_CHUNK_SCHEMA,
-                            context=context,
-                            **_decision(source, "validate_chunk", _chunk_hints(task)),
-                            prompt=(
-                                f"{chunk_prompt}\n\n"
-                                f"Your refusal names no defect: {malformation}. A defect "
-                                "must carry {\"claim\": ..., \"where\": {\"file\": ...}}, "
-                                "and file must be a path in the diff or a `check` from the "
-                                "evidence you were given. Answer again, naming one."
-                            ),
-                        )
+                    retried_raw, retried_stalled = _verdict(
+                        runner,
+                        role="validate_chunk",
+                        hints=_chunk_hints(task),
+                        schema=VALIDATE_CHUNK_SCHEMA,
+                        context=context,
+                        source=source,
+                        prompt=(
+                            f"{evidence_prompt}\n\n"
+                            f"Your refusal names no defect: {malformation}. A defect "
+                            "must carry {\"claim\": ..., \"where\": {\"file\": ...}}, "
+                            "and file must be a path in the diff or a `check` from the "
+                            "evidence you were given. Answer again, naming one."
+                        ),
                     )
-                    base_verdict = retried
-                    if _malformed_defect_refusal(retried, task):
-                        abstained = {"verdict": "abstained", "reason": "malformed refusal x2"}
+                    if retried_stalled:
+                        base_verdict = _harness_fault_verdict(retried_raw)
+                    else:
+                        base_verdict = retried_raw
+                        if _malformed_defect_refusal(retried_raw, task):
+                            abstained = {"verdict": "abstained", "reason": "malformed refusal x2"}
 
             if abstained is not None:
                 entry = {
