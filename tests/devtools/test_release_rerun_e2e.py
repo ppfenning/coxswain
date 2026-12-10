@@ -241,3 +241,45 @@ def test_a_rerun_with_a_landed_bump_leaves_the_checkout_clean_and_reaches_merge_
     assert switches and set(switches) == {"checkout"}, switches
     assert _git(env, "-C", str(umbrella), "status", "--porcelain") == ""
     assert _git(env, "-C", str(umbrella), "rev-parse", "--abbrev-ref", "HEAD") == "main"
+
+
+def test_a_rerun_whose_main_moved_ahead_with_newer_index_and_notes_still_uses_release_branch_files(tmp_path):
+    """BUG-105: on resume, commit_index and github_release must read docs/releases/index.md and
+    docs/releases/<version>.md from source (origin/release/<version>), not from local main."""
+    env, work, origin = _world(tmp_path, _stale_index())
+    umbrella = work / "coxswain"
+    index = "docs/releases/index.md"
+    notes_rel = f"docs/releases/{_V}.md"
+    newer = "2026.12.0"
+    main_index = release.release_index_text(
+        release.release_index_text(_stale_index(), _V, tomllib.loads(_MANIFEST_AT.format(v=_V)), tagged=set()),
+        newer, tomllib.loads(_MANIFEST_AT.format(v=newer)), tagged=set(),
+    )
+    main_notes = f"# {_V}\n\nEdited on main after the cut.\n\nCut with `--allow-no-rehearsal`: {_REASON}.\n"
+    _commit(env, umbrella, {index: main_index, notes_rel: main_notes}, "docs: post-cut updates on main")
+    _git(env, "-C", str(umbrella), "push", "-q", "origin", "main")
+
+    rerun = _release(env, work)
+    assert f"commit_index coxswain: {index} on {_BRANCH}-bump" in rerun.stdout
+    assert "nothing changed" not in rerun.stdout
+    tagged_index = _git(env, "--git-dir", str(origin), "show", f"refs/tags/v{_V}:{index}")
+    assert f"## `{_V}`" in tagged_index
+    assert newer not in tagged_index
+    state = json.loads(Path(env["GH_STUB_STATE"]).read_text())
+    assert state["releases"][f"{origin}#v{_V}"] == _notes()
+
+
+def test_a_rerun_without_merge_publishes_source_notes_even_when_main_notes_differ(world):
+    """BUG-105: when bump already landed (so merge does not switch umbrella off main), github_release
+    must still publish docs/releases/<version>.md from source, not local main."""
+    env, work, origin = world
+    umbrella = work / "coxswain"
+    notes_rel = f"docs/releases/{_V}.md"
+    main_notes = f"# {_V}\n\nPost-cut edit on main.\n\nCut with `--allow-no-rehearsal`: {_REASON}.\n"
+    _commit(env, umbrella, {notes_rel: main_notes}, "docs: edit release notes on main")
+    _git(env, "-C", str(umbrella), "push", "-q", "origin", "main")
+
+    rerun = _release(env, work)
+    assert rerun.returncode == 0, rerun.stdout + rerun.stderr
+    state = json.loads(Path(env["GH_STUB_STATE"]).read_text())
+    assert state["releases"][f"{origin}#v{_V}"] == _notes()
