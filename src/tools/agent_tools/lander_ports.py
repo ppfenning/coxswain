@@ -564,8 +564,9 @@ def initiatives_in(ws: Path) -> list[str]:
 
 
 def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None, log: Callable[[str], None] = print,
-          conn: Connection | None = None, forge_module: ForgeModule | None = None) -> lander.Ports:
-    """Edge. The ports for the workspace `ws` under routing profile `profile`."""
+          conn: Connection | None = None, forge_module: ForgeModule | None = None, profile_path: str | None = None) -> lander.Ports:
+    """Edge. The ports for the workspace `ws` under routing profile `profile`, read from the file `profile_path`
+    (None: the env var, then the default path)."""
     from agent_tools import cli
     from core import workstore
     from core.cartridge import OVERLAY_ALLOWED_KEYS
@@ -690,7 +691,7 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
         issue back from the store row. With no tracker configured nothing runs, so an install that has not opted in is unchanged."""
         if cli._resolved_tracker(dict(profile), runs_dir) == "none":
             return None
-        sync = argparse.Namespace(item=f"initiative:{initiative}", workspace=str(ws), dry_run=False, project=None, profile=None)
+        sync = argparse.Namespace(item=f"initiative:{initiative}", workspace=str(ws), dry_run=False, project=None, profile=profile_path)
         out = io.StringIO()
         with WORKSPACE_WRITES, contextlib.redirect_stdout(out):
             code = cli._route_sync(sync)
