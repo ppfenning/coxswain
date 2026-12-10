@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from runner import ScriptedRunner
+from runner.model_pool import PoolConfig, parse_model_pool_block
 from runner.system_one import ConfigError, DecisionRunner, FastPathRunner, SystemOneConfig, parse_system_one_block
 from runner.system_one_specs import role_specs
 from runner.system_one_tier import TierDecider
@@ -62,6 +63,14 @@ def _active_config(profile: Mapping[str, Any]) -> SystemOneConfig | None:
     if isinstance(config, ConfigError):
         raise ValueError(f"system_one: {config.error}")
     return None if all(s.mode == "off" for s in config.roles.values()) else config
+
+
+def _active_pool_config(profile: Mapping[str, Any]) -> PoolConfig | None:
+    """The parsed `model_pool` block, or None when it is absent or off. A bad block raises."""
+    config = parse_model_pool_block(profile)
+    if isinstance(config, ConfigError):
+        raise ValueError(f"model_pool: {config.error}")
+    return config
 
 
 def _decider(config: SystemOneConfig, profile: Mapping[str, Any], real: Any) -> DecisionRunner:
@@ -267,6 +276,7 @@ def build_runner(
     from runner.anthropic_runner import load_provider_profile
 
     profile = load_provider_profile(provider_profile)
+    _active_pool_config(profile)  # refuses a malformed block; the next phase uses the result
     factory = _runner_factory(profile.get("runner") or "anthropic")
     real = factory(profile, role_skills=role_skills or {}, workdir=workdir, repo=repo)
     return _with_fast_path(real, profile, notes)
