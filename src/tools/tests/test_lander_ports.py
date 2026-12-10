@@ -103,9 +103,50 @@ def test_the_sync_port_runs_nothing_when_no_tracker_is_configured(ws: Path, port
     assert sorted(p.name for p in ws.rglob("*") if p.is_file()) == before, "no file was written"
 
 
-def test_the_sync_namespace_names_the_one_item_and_the_profile_file_it_was_given(tmp_path: Path) -> None:
-    sync = lander_ports.sync_namespace("demo", tmp_path / "ws", str(tmp_path / "profile.yaml"))
-    assert (sync.item, sync.workspace, sync.profile) == ("initiative:demo", str(tmp_path / "ws"), str(tmp_path / "profile.yaml"))
+FAKE_GH = """#!/bin/sh
+printf '%s\\n' "$*" >> {log}
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "issue list") echo '[]' ;;
+  "issue create") echo "https://github.com/acme/app/issues/51" ;;
+  "pr list") echo '[]' ;;
+  "project view") echo '{{"id": "PVT_1"}}' ;;
+  "project field-list") cat {fields} ;;
+  "project item-list") echo '{{"items": []}}' ;;
+  "project item-add") echo '{{"id": "PVTI_1"}}' ;;
+  "api graphql") echo '{{"data": {{"node": {{"parent": null}}}}}}' ;;
+  api*) echo "NODE_1" ;;
+esac
+exit 0
+"""
+
+
+def test_the_sync_port_returns_the_issue_a_real_tracker_made_and_adds_it_to_the_board(ws: Path, tmp_path: Path, monkeypatch) -> None:
+    fakes, log = tmp_path / "fakebin", tmp_path / "gh.log"
+    fakes.mkdir()
+    fields = tmp_path / "gh.fields"
+    states = [{"id": f"O_{n.upper()}", "name": n} for n in ("Queued", "Decomposed", "Ready", "Running", "Quarantined", "Landed")]
+    fields.write_text(json.dumps({"fields": [{"id": "F_STATE", "name": "State", "options": states},
+                                             *({"id": f"F_{n.upper()}", "name": n} for n in ("Phase", "Run", "Cost", "Gate", "PR"))]}),
+                      encoding="utf-8")
+    (fakes / "gh").write_text(FAKE_GH.format(log=log, fields=fields), encoding="utf-8")
+    (fakes / "gh").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fakes}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    git(tmp_path / "repo", "remote", "add", "origin", "https://github.com/acme/app.git")
+    write(ws / "work" / "fresh" / "initiative.md", {"id": "fresh", "title": "Fresh", "repo": str(tmp_path / "repo")})
+    keys = {"workspace_dir": str(ws), "tracker": "github-projects", "tracker_project": "org-a/7"}
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("".join(f"{k}: {v}\n" for k, v in keys.items()), encoding="utf-8")
+    lines: list[str] = []
+    made = lander_ports.build(ws, keys, worker="lander-test", log=lines.append, forge_module=object(), profile_path=str(profile))
+    try:
+        issue = made.sync_issue("fresh")
+    finally:
+        made.conn.close()
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert (issue, lines) == ("51", []), calls
+    assert any(c.startswith("project item-add 7 --owner org-a ") for c in calls), calls
 
 
 def test_the_sync_port_syncs_from_the_profile_file_the_lander_was_started_with(ws: Path, tmp_path: Path, monkeypatch) -> None:

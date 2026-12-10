@@ -235,7 +235,7 @@ def cmd_once(a: argparse.Namespace) -> int:
     if found is None:
         return 2
     ws, profile = found
-    path = getattr(a, "profile", None)
+    path = a.profile  # `once` and `run` both declare `--profile` with a None default
     ports = lander_ports.build(ws, profile, profile_path=path)
     lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker, profile_path=path), lambda: _caps(profile), wait=True)
     try:
@@ -253,7 +253,7 @@ def cmd_run(a: argparse.Namespace) -> int:
     if found is None:
         return 2
     ws, profile = found
-    path = getattr(a, "profile", None)
+    path = a.profile  # `once` and `run` both declare `--profile` with a None default
     ports = lander_ports.build(ws, profile, profile_path=path)
     print(f"lander: {ports.worker} on {ws}, every {a.interval:g}s")
     lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker, profile_path=path), lambda: _caps(profile), wait=False)
