@@ -383,3 +383,21 @@ def test_the_once_text_carries_lease_and_heartbeat_columns_at_120_columns():
     once = lines[1:]  # header, then rows sorted by run: expd-1, fnc-1, held-1, rem-1
     assert [_right(once, i, "HB") for i in (3, 1, 4)] == ["7s", "3m", "2m"]
     assert _right(once, 3, "ELAPSED") == "15m"
+
+
+def test_a_long_machine_name_is_cut_so_the_ceil_column_stays_on_screen():
+    host = "sjc22-be105-89792dd7-cf91-4b4a-abed-83d676ee0123.example"
+    ceiling = {"requested": {"tier": "standard", "effort": None}, "applied": {"tier": "standard", "effort": "high"}}
+    r = row("r1", True, ["build"], [], [], ceiling=ceiling, host=host)
+
+    header, body = render([r], 120)
+
+    assert "CEIL" in header
+    assert "standard/high" in body
+    assert "sjc22-be105-89792dd…" in body
+    assert host not in body
+
+
+def test_a_short_machine_name_and_no_machine_render_as_they_are():
+    assert "lane-2" in render([row("r1", True, [], [], [], host="lane-2")], 120)[1]
+    assert render([row("r1", True, [], [], [])], 120)[1].split()[1] == "?"

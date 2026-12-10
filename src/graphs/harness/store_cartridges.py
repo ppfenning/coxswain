@@ -19,6 +19,19 @@ def get(conn: Connection, sha: str) -> str | None:
     return None if row is None else str(row[0])
 
 
+def touch(conn: Connection, sha: str, at: str) -> None:
+    """A repeat publish of a stored sha: its `at` moves forward to `at`, never back, so a revert makes it the latest."""
+    p = conn.dialect.placeholder
+    conn.execute(f"UPDATE cartridge_snapshots SET at = {p} WHERE sha = {p} AND at < {p}", (at, sha, at))
+
+
+def latest(conn: Connection) -> str | None:
+    """The sha of the snapshot most recently published, a republish of an older sha counting (newest `at`, then sha), None when none was.
+    `at` has one-second resolution, so two publishes in the same second tie and the larger sha wins, not the later publish."""
+    row = conn.query_one("SELECT sha FROM cartridge_snapshots ORDER BY at DESC, sha DESC LIMIT 1", ())
+    return None if row is None else str(row[0])
+
+
 def has(conn: Connection, sha: str) -> bool:
     p = conn.dialect.placeholder
     return conn.query_one(f"SELECT 1 FROM cartridge_snapshots WHERE sha = {p}", (sha,)) is not None

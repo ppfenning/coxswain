@@ -3,8 +3,8 @@
     review_phase -> review_adversary -> [arbitrate] -> emit
 
 The phase lane (L6) builds a phase's tasks without a review each: a task is planned, built, checked and rolled up
-onto the phase branch, and the phase is reviewed once, after its smoke has passed at the branch's tip. This graph is
-that review. Its reviewer, adversary and arbiter are lifecycle-propose's own (`_review_round`), under the same tier
+onto the phase branch, and the phase is reviewed once, after its smoke has run at the branch's tip, passed or failed
+for real (an approve over a failed smoke is written as a quarantine). This graph is that review. Its reviewer, adversary and arbiter are lifecycle-propose's own (`_review_round`), under the same tier
 arithmetic and arbitration trigger, lifted from one task's patch to the branch's diff against its base. The smoke's
 checks fill the slot a build's `commands_run` fills there, so the reviewers meet them under the sentence that says
 the harness ran them.
@@ -58,8 +58,38 @@ QUESTIONS = (
     "changed. Each is a finding with its file.\n"
     "approve: the goal is met and there is no fat. revise: one revision of the branch fixes every finding; say "
     "exactly what to change, file by file, since the findings are the revision task. reject: the goal is missed in a "
-    "way one revision cannot fix; the rationale is the reason the phase is quarantined."
+    "way one revision cannot fix; the rationale is the reason the phase is quarantined. When the smoke failed, the "
+    "failing tests are a finding to fix in one revision, and the phase is never approved with a failing smoke."
 )
+
+_IDS_CAP = 700  # characters of failing ids kept per check
+_TEXT_CAP = 1100  # characters of failure text per check; the summary line adds about 300 more
+_TAIL_LINES = 15
+
+
+def _as_lines(value: Any) -> list[str]:
+    """Non-blank lines of a string, or of each item of a list; anything else has none."""
+    if isinstance(value, str):
+        parts = value.splitlines()
+    elif isinstance(value, (list, tuple)):
+        parts = [line for item in value for line in str(item).splitlines()]
+    else:
+        parts = []
+    return [p.rstrip() for p in parts if p.strip()]
+
+
+def _failure_text(check: Mapping[str, Any]) -> str:
+    """What names the failing tests: failed ids one per line, a flaky line, the output's last lines; capped."""
+    flaky = _as_lines(check.get("flaky"))
+    flake_block = f"flaky (passed on re-run, not a failure): {', '.join(flaky)[:200]}" if flaky else ""
+    if check.get("passed") is True:
+        return flake_block
+    ids = "\n".join(_as_lines(check.get("failed")))[:_IDS_CAP]
+    ids_block = f"failing tests:\n{ids}" if ids else ""
+    tail = "\n".join(_as_lines(check.get("output_tail"))[-_TAIL_LINES:])
+    room = _TEXT_CAP - len(ids_block) - len(flake_block) - len("output tail:\n") - 2
+    tail_block = f"output tail:\n{tail[-room:]}" if tail and room > 0 else ""
+    return "\n".join(block for block in (ids_block, flake_block, tail_block) if block)
 
 
 def _counts(check: Mapping[str, Any]) -> str:
@@ -69,11 +99,12 @@ def _counts(check: Mapping[str, Any]) -> str:
 
 
 def _smoke_output(check: Mapping[str, Any]) -> str:
-    """How a check came out: pass or fail and exit, its outcome, its counts, and the tail of one that failed."""
-    tail = str(check.get("output_tail") or "").strip() if check.get("passed") is not True else ""
+    """How a check came out: pass or fail and exit, its outcome, its counts, then what names its failing or flaky
+    tests and the tail of one that failed (`_failure_text`)."""
     head = f"{'passed' if check.get('passed') is True else 'failed'} (exit {check.get('exit_code')})"
     outcome = " ".join(str(check.get("outcome") or "").split())[:300]
-    return ": ".join([head, *(part for part in (outcome, _counts(check)) if part)]) + (f"\n{tail}" if tail else "")
+    text = _failure_text(check)
+    return ": ".join([head, *(part for part in (outcome, _counts(check)) if part)]) + (f"\n{text}" if text else "")
 
 
 def _smoke_rows(smoke: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -94,8 +125,33 @@ INITIATIVE_QUESTIONS = (
     .replace("revise: one revision of the branch", "revise: one revision phase of the branch")
     .replace("the findings are the revision task", "the findings are the revision phase's task")
     .replace("reason the phase is quarantined", "reason the initiative is held")
+    .replace("when it has no row, the lane has nothing to read, and the finding asks for a lane rerun of that file and names it.",
+             "the ticket lists the row of each smoke file the initiative adds or changes that the lane ran at this tip: "
+             "judge that row, and never ask for a row the ticket shows. A named file the ticket does not list with a "
+             "row, or names as not run, has no row: ask for a lane rerun of that file, and name it.")
     .replace("the phase", "the initiative")
 )
+
+
+def _row_text(row: Mapping[str, Any]) -> str:
+    ids = [str(i) for i in row.get("failing_ids") or []]
+    return f"{row.get('status') or 'skipped'} ({row.get('source') or 'not-run'})" + (f", failing: {', '.join(ids)}" if ids else "")
+
+
+def _smoke_rows_paragraph(rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The ticket's smoke paragraphs: the files the lane ran at this tip, each with its row, and apart from them the
+    files it did not run (source `not-run`), which have no row and are named for a rerun. Nothing without rows."""
+    given = [r for r in rows if isinstance(r, Mapping)]
+    ran = [r for r in given if (r.get("source") or "not-run") != "not-run"]
+    unrun = [str(r.get("path")) for r in given if r not in ran]
+    return [
+        *(["Smoke rows the lane holds at this tip, one per smoke file the initiative adds or changes that ran (a file "
+           "listed here has a row; a review that asks only for its row is wrong):\n"
+           + "\n".join(f"- {r.get('path')}: {_row_text(r)}" for r in ran)] if ran else []),
+        *([f"Smoke files the initiative adds or changes that the lane has not run at this tip, so they have no row: "
+           f"{', '.join(unrun)}. A review that needs their evidence asks for a lane rerun of exactly these files."]
+          if unrun else []),
+    ]
 
 
 def _ticket(args: Mapping[str, Any]) -> str:
@@ -111,6 +167,9 @@ def _ticket(args: Mapping[str, Any]) -> str:
         f"THE {subject.upper()}'S GOAL, which is what you are judging against:\n{args.get('goal') or ''}",
         *([f"Its tasks: {', '.join(str(t) for t in args.get('tasks') or [])}"] if args.get("tasks") else []),
         *([f"What earlier rounds of this {subject} said (their revisions are in the diff):{asked}{ordered}"] if asked else []),
+        *(["Fat its phases were approved with at their round cap, left standing (judge the goal, not these):\n"
+           + "\n".join(f"- {line}" for line in fat)] if (fat := args.get("fat_left")) else []),
+        *(_smoke_rows_paragraph(args.get("smoke_rows") or []) if whole else []),
         INITIATIVE_QUESTIONS if whole else QUESTIONS,
     ])
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from harness import review_loop
-from harness.review_loop import BUDGET_SPENT, REOPENED, Progress, Round, Step
+from harness.review_loop import APPROVED_FAILING, BUDGET_SPENT, FAT_LEFT, REOPENED, Progress, Round, Step
 
 
 def _rounds(*verdicts: str) -> list[Round]:
@@ -107,9 +107,87 @@ def test_a_reopened_episode_gets_its_own_three_rounds():
 def test_recorded_writes_a_revise_the_budget_cannot_buy_as_its_quarantine():
     rounds = _rounds("revise", "revise")
     assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3])) == (
-        "quarantine", f"{BUDGET_SPENT}: dup")
-    assert review_loop.recorded(rounds[:1], 2, "revise", "dup", Progress.of([1], [2])) == ("revise", "dup")
-    assert review_loop.recorded(rounds, 3, "approve", "fine", Progress()) == ("approve", "fine")
+        "quarantine", f"{BUDGET_SPENT}: dup", None)
+    assert review_loop.recorded(rounds[:1], 2, "revise", "dup", Progress.of([1], [2])) == ("revise", "dup", None)
+    assert review_loop.recorded(rounds, 3, "approve", "fine", Progress()) == ("approve", "fine", None)
+
+
+def _output(*kinds: str, objection: str = "") -> dict:
+    """A `phase-review` result whose reviewer found one finding of each kind, and the adversary one objection."""
+    return {"review": {"verdict": "revise", "findings": [
+                {"charter_principle": "A8", "detail": f"a {k} ask", "file": "t.py", "kind": k} for k in kinds]},
+            "adversary": {"verdict": "revise", "objections": [{"claim": "c", "why_wrong": "w", "kind": objection}]
+                          if objection else []}}
+
+
+def test_recorded_approves_a_cap_round_that_asks_only_for_fat_and_style():
+    rounds = _rounds("revise", "revise")
+    assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3]), output=_output("fat", "style")) == (
+        "approve", f"{BUDGET_SPENT}, only fat left: fat A8: a fat ask (t.py); style A8: a style ask (t.py)", [
+            {"kind": "fat", "charter_principle": "A8", "detail": "a fat ask", "file": "t.py"},
+            {"kind": "style", "charter_principle": "A8", "detail": "a style ask", "file": "t.py"}])
+
+
+def test_recorded_quarantines_a_cap_round_with_any_other_ask():
+    rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
+    quarantine = ("quarantine", f"{BUDGET_SPENT}: dup", None)
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("fat", "correctness")) == quarantine
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("goal")) == quarantine
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output("fat", objection="correctness")) == quarantine
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress, output=_output()) == quarantine
+    assert review_loop.recorded(rounds, 3, "revise", "dup", progress) == quarantine
+
+
+def _arbitrated(sided_with: str, review_verdict: str = "revise", *kinds: str, objection: str) -> dict:
+    out = _output(*kinds, objection=objection)
+    return {**out, "review": {**out["review"], "verdict": review_verdict},
+            "arbitration": {"verdict": "revise", "sided_with": sided_with, "reasoning": "r"}}
+
+
+def test_recorded_approves_a_cap_round_whose_correctness_objection_the_arbiter_dismissed():
+    rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
+    verdict, reason, left = review_loop.recorded(
+        rounds, 3, "revise", "dup", progress, output=_arbitrated("reviewer", "revise", "fat", objection="correctness"))
+    assert (verdict, reason) == ("approve", f"{FAT_LEFT}fat A8: a fat ask (t.py)")
+    assert [item["kind"] for item in left] == ["fat"]
+
+
+def test_recorded_quarantines_a_cap_round_whose_correctness_objection_the_arbiter_upheld():
+    rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
+    assert review_loop.recorded(
+        rounds, 3, "revise", "dup", progress, output=_arbitrated("adversary", "revise", "fat", objection="correctness")
+    ) == ("quarantine", f"{BUDGET_SPENT}: dup", None)
+
+
+def test_recorded_approves_a_cap_round_whose_revise_comes_from_an_upheld_fat_objection_alone():
+    rounds, progress = _rounds("revise", "revise"), Progress.of([1, 2], [3])
+    assert review_loop.recorded(
+        rounds, 3, "revise", "dup", progress, output=_arbitrated("adversary", "approve", objection="fat")
+    ) == ("approve", f"{FAT_LEFT}fat c: w", [{"kind": "fat", "claim": "c", "detail": "w", "file": ""}])
+
+
+def test_recorded_leaves_a_fat_only_round_below_the_cap_a_revise():
+    assert review_loop.recorded(_rounds("revise"), 2, "revise", "dup", Progress.of([1], [2]), output=_output("fat")) == (
+        "revise", "dup", None)
+
+
+def test_recorded_writes_an_approve_over_a_failed_smoke_as_a_quarantine_and_leaves_the_rest():
+    assert review_loop.recorded([], 1, "approve", "fine", Progress(), smoke_failed=True) == (
+        "quarantine", f"{APPROVED_FAILING}: fine", None)
+    assert review_loop.recorded([], 1, "approve", "", Progress(), smoke_failed=True) == (
+        "quarantine", APPROVED_FAILING, None)
+    assert review_loop.recorded([], 1, "approve", "fine", Progress(), smoke_failed=False) == ("approve", "fine", None)
+    assert review_loop.recorded([], 1, "revise", "fix", Progress(), smoke_failed=True) == ("revise", "fix", None)
+    assert review_loop.recorded([], 1, "quarantine", "no", Progress(), smoke_failed=True) == ("quarantine", "no", None)
+    rounds = _rounds("revise", "revise")
+    assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3]), smoke_failed=True) == (
+        "quarantine", f"{BUDGET_SPENT}: dup", None)
+
+
+def test_a_fat_only_revise_at_the_cap_is_not_approved_while_the_smoke_failed():
+    rounds = _rounds("revise", "revise")
+    assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3]), output=_output("fat"),
+                                smoke_failed=True) == ("quarantine", f"{BUDGET_SPENT}: dup", None)
 
 
 def test_rounds_of_reads_store_rows_in_round_order():

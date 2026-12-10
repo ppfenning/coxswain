@@ -9,7 +9,8 @@ approves or quarantines the phase. `next` reads where that stands from three fac
   the chair reopens a finished phase (work came back to it) it writes a `reopened` row (`REOPENED`), and every round
   up to it belongs to an episode that is over. So a reopened phase never finishes on the `approve` of the last one;
 - what git shows (`Progress.revisions`: the rounds whose revision commit is on the phase branch) and what the lane has
-  seen pass (`Progress.smoked`: the rounds whose smoke passed at the branch's current tip);
+  seen run (`Progress.smoked`: the rounds whose smoke passed, or failed in a way the review can judge, at the
+  branch's current tip);
 - the revision budget: at most `cap` review rounds an episode, and, when the phase has a budget (`budget` > 0), the
   money the episode's rounds and revisions have spent (`spent`).
 
@@ -18,9 +19,15 @@ the one after the last row, whatever it was.
 
 A revise whose revision the budget cannot buy is not a revision: the lane records that round as a quarantine with
 `BUDGET_SPENT` as its reason (`recorded`), so the store holds the verdict that finished the phase and the worker
-reads it as every other round's. A revise the budget stops buying only after it was written (the revision's own
-cost spent the rest, or the budget or cap was lowered) gets a quarantine round of its own (`unwritten`), for the same
-reason.
+reads it as every other round's. A review that approves a phase whose smoke at that tip failed is recorded as a
+quarantine with `APPROVED_FAILING` as its reason, never as the approve. A revise the budget stops buying only after
+it was written (the revision's own cost spent the rest, or the budget or cap was lowered) gets a quarantine round of
+its own (`unwritten`), for the same reason.
+
+The exception is a revise whose findings are all fat or style: only the review's `kind` on each finding tells them
+from a correctness or goal finding. Such a revise the budget cannot buy is recorded as an approval, its reason listing
+the fat left, so a phase that meets its goal is not quarantined over a deletion; never while the smoke at that tip
+failed, since a phase is never approved with a failing smoke.
 """
 
 from __future__ import annotations
@@ -29,9 +36,13 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
+from graphs.delivery.review_fat import deferred_fat, deferred_fat_text
+
 __all__ = [
+    "APPROVED_FAILING",
     "BUDGET_SPENT",
     "CAP",
+    "FAT_LEFT",
     "QUARANTINE_TASK",
     "REOPENED",
     "REVIEW_CAUSE",
@@ -50,6 +61,8 @@ __all__ = [
 CAP = 3  # review rounds an episode may hold
 REOPENED = "reopened"  # the chair's row that closes an episode when it reopens the phase
 BUDGET_SPENT = "revision budget spent"
+APPROVED_FAILING = "the review approved a phase whose smoke had failed"
+FAT_LEFT = f"{BUDGET_SPENT}, only fat left: "  # the reason an approve at the cap starts with; the initiative review reads it
 # The chair's reaction to a quarantined phase: one `queue_phases` change per task (`store_api.phase_changes_on`), whose
 # quarantine carries the cause triage reads, the review's.
 QUARANTINE_TASK = "quarantine_task"
@@ -74,7 +87,7 @@ class Round:
 @dataclass(frozen=True)
 class Progress:
     """What the lane knows besides the rounds: the rounds whose revision commit git shows on the phase branch, and the
-    rounds whose smoke passed at the branch's current tip."""
+    rounds whose smoke has run at the branch's current tip, passed or failed in a way the review judges."""
 
     revisions: frozenset[int] = frozenset()
     smoked: frozenset[int] = frozenset()
@@ -159,13 +172,26 @@ def unwritten(rounds: Sequence[Round], step: Step) -> Round | None:
 
 
 def recorded(rounds: Sequence[Round], number: int, verdict: str, reason: str, progress: Progress, cap: int = CAP,
-             spent: float = 0.0, budget: float = 0.0) -> tuple[str, str]:
-    """The (verdict, reason) the lane writes for round `number`, whose review said `verdict`: as it said, except a
-    revise the budget cannot buy (`next` would finish it), which is written as the quarantine it comes to."""
+             spent: float = 0.0, budget: float = 0.0, output: Mapping[str, object] | None = None,
+             smoke_failed: bool = False) -> tuple[str, str, list[dict[str, str]] | None]:
+    """The (verdict, reason, left) the lane writes for round `number`, whose review (`output`, the `phase-review`
+    result) said `verdict`: as it said, except an approve while the smoke at that tip failed (`smoke_failed`), which
+    is written as a quarantine, and a revise the budget cannot buy (`next` would finish it). That is written as the
+    quarantine it comes to, unless every ask the round would revise is fat or style (`deferred_fat`: the findings that
+    say something, and the objections the arbiter upheld) and the smoke did not fail: then the phase is approved and
+    the reason lists the fat left, which the next review reads as a previous round's. `left` is that fat, the one
+    source of the reason and of the follow-up; None for any other round."""
+    if verdict == "approve" and smoke_failed:
+        return "quarantine", f"{APPROVED_FAILING}: {reason}" if reason else APPROVED_FAILING, None
     if verdict != "revise":
-        return verdict, reason
+        return verdict, reason, None
     step = next([*rounds, Round(number, "revise", reason)], progress, cap, spent, budget)
-    return ("quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT) if step.action == "finish" else (verdict, reason)
+    if step.action != "finish":
+        return verdict, reason, None
+    left = None if smoke_failed else deferred_fat(_findings(output or {}), _upheld_objections(output or {}))
+    if left is not None:
+        return "approve", f"{FAT_LEFT}{deferred_fat_text(left)}", left
+    return "quarantine", f"{BUDGET_SPENT}: {reason}" if reason else BUDGET_SPENT, None
 
 
 def revision_id(phase: str, number: int) -> str:
@@ -199,18 +225,22 @@ def _findings(output: Mapping[str, object]) -> list[Mapping[str, object]]:
     return [f for f in _items(_part(output, "review").get("findings")) if _text(f.get("detail"))]
 
 
-def _asks(output: Mapping[str, object]) -> list[str]:
-    """What the reviewers asked to change, one line each: the reviewer's findings, then, when the arbiter sided with
-    the adversary or no arbiter ran, the adversary's objections."""
+def _upheld_objections(output: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The adversary's objections that stand: none unless it asked for a change, and none when the arbiter sided with
+    the reviewer. Both the revision's asks and the cap's fat are read from this list."""
     adversary = _part(output, "adversary")
     sided = _text(_part(output, "arbitration").get("sided_with"))
-    lines = [f"{_text(f.get('file')) or '(no file)'}: {_text(f.get('detail'))}"
-             + (f" [{_text(f.get('charter_principle'))}]" if _text(f.get("charter_principle")) else "")
-             for f in _findings(output)]
-    if adversary.get("verdict") not in (None, "approve") and sided in ("", "adversary"):
-        lines += [f"{_text(o.get('claim'))}: {_text(o.get('why_wrong'))}"
-                  for o in _items(adversary.get("objections")) if _text(o.get("why_wrong"))]
-    return lines
+    if adversary.get("verdict") in (None, "approve") or sided not in ("", "adversary"):
+        return []
+    return [o for o in _items(adversary.get("objections")) if _text(o.get("why_wrong"))]
+
+
+def _asks(output: Mapping[str, object]) -> list[str]:
+    """What the reviewers asked to change, one line each: the reviewer's findings, then the upheld objections."""
+    return [f"{_text(f.get('file')) or '(no file)'}: {_text(f.get('detail'))}"
+            + (f" [{_text(f.get('charter_principle'))}]" if _text(f.get("charter_principle")) else "")
+            for f in _findings(output)] + [f"{_text(o.get('claim'))}: {_text(o.get('why_wrong'))}"
+                                           for o in _upheld_objections(output)]
 
 
 

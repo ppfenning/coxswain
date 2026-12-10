@@ -7,10 +7,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from agent_tools import tmpdir_check
 from agent_tools.tmpdir_check import UnitTmpdir
+from harness.extras_tests import linux_only
 
 # A host like the E1 one: / on ext4, /tmp a tmpfs with user quotas, /var/tmp on the root disk, a big quota'd /srv.
 MOUNTINFO = """\
@@ -126,6 +125,7 @@ def test_an_environ_blob_gives_its_tmpdir_or_tmp_without_one():
     assert tmpdir_check.environ_tmpdir(b"A=1\0") == "/tmp"
 
 
+@linux_only
 def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one(tmp_path):
     known = str(tmp_path / "scratch")
     child = subprocess.Popen(
@@ -135,10 +135,7 @@ def test_a_processs_environ_gives_its_tmpdir_and_tmp_without_one(tmp_path):
     try:
         # Until the child has exec'd, /proc/<pid>/environ is still the parent's; its first line means it has.
         assert child.stdout is not None and child.stdout.readline().strip() == "up"
-        try:
-            raw = Path(f"/proc/{child.pid}/environ").read_bytes()
-        except OSError:  # macOS lane hosts have no /proc; the pure byte cases are their own test
-            pytest.skip("a child's environ file is not readable here")
+        raw = Path(f"/proc/{child.pid}/environ").read_bytes()
         assert tmpdir_check.environ_tmpdir(raw) == known
     finally:
         child.terminate()

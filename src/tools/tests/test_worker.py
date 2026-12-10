@@ -73,6 +73,19 @@ def test_status_says_who_holds_a_claim_and_when_one_has_lapsed():
     assert worker_cli.status_lines([], [], NOW) == ["the phase queue is empty", "", "no worker has registered"]
 
 
+def test_status_shows_the_cartridge_snapshot_each_worker_s_own_last_launch_built_with():
+    workers = [
+        {"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "abc123" * 8},
+        {"name": "w2", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "def456" * 8},
+        {"name": "w3", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": ""},
+    ]
+    assert worker_cli.status_lines([], workers, NOW)[-3:] == [
+        f"worker w1: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges abc123abc123",
+        f"worker w2: up, 1 lane(s), [], beat {NOW} (0s ago), cartridges def456def456",
+        f"worker w3: up, 1 lane(s), [], beat {NOW} (0s ago)",
+    ]
+
+
 def test_status_reads_a_worker_s_standing_from_its_beat_age_not_its_stored_state():
     stale = {"name": "host-b", "state": "up", "lanes": 1, "capabilities_json": ["docker"], "beat_at": "2026-11-20T09:58:00Z"}
     gone = {"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": ["docker"], "beat_at": "2026-11-17T10:00:00Z",
@@ -137,6 +150,25 @@ def test_a_launch_that_exits_on_a_network_error_is_a_refunded_retry_that_sets_no
     assert found.kind == "retry" and found.refund is True, found
     assert found.reason == f"the launch hit a network error: {NETWORK_EXIT.strip()} [machine refusals refunded: 1]", found
     assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
+
+
+REF_LOCK_EXIT = "routing: git fetch origin in the checkout exited 1: error: cannot lock ref refs/remotes/origin/main\n"
+
+
+def test_a_launch_that_exits_on_a_ref_lock_is_a_refunded_retry_that_sets_no_repository_aside():
+    found, refusal = worker.launch_verdict(2, REF_LOCK_EXIT, 2)
+    gate, _ = worker.launch_verdict(2, "routing: usage stop: weekly ceiling", 2)
+    assert refusal is None
+    assert found.kind == "retry" and found.refund is True, found
+    assert found.reason == f"the launch hit a ref-lock fault: {REF_LOCK_EXIT.strip()} [machine refusals refunded: 1]", found
+    assert (found.kind, found.refund, found.wait_s) == (gate.kind, gate.refund, gate.wait_s), (found, gate)
+
+
+def test_a_fetch_that_failed_on_the_network_keeps_the_network_reason_and_any_other_exit_still_counts():
+    down, _ = worker.launch_verdict(2, NETWORK_EXIT, 2)
+    other, _ = worker.launch_verdict(2, "routing: git fetch origin in the checkout exited 1: fatal: bad object", 2)
+    assert down.reason.startswith("the launch hit a network error:"), down
+    assert (other.kind, other.refund) == ("retry", False), other
 
 
 QUIET = "the phase smoke failed: check 'smoke' failed: exit 1"  # no marker on its last line; its tails reported the outage
@@ -440,6 +472,15 @@ def test_a_lanes_smoke_is_the_last_smoke_row_its_own_run_wrote_with_its_reason()
     assert worker.lane_facts([], [], "p1", None, [failed, passed], "r2").smoke is None  # another run's are not its own
     assert worker.lane_facts([], [], "p1", None, [{"run_id": "r1", "ok": 0, "result_json": None}], "r1").smoke == (
         phase_pick.SmokeSeen(False, "the phase smoke was not recorded", 0))
+
+
+def test_a_smoke_row_that_says_it_is_reviewable_gives_a_smoke_that_is_and_a_row_without_the_key_does_not():
+    row = _smoke("r1", 0, reason="the phase smoke failed: wiring")
+    assert worker.lane_facts([], [], "p1", None, [row], "r1").smoke == phase_pick.SmokeSeen(
+        False, "the phase smoke failed: wiring", 0)
+    reviewable = {**row, "result_json": {**row["result_json"], "reviewable": True}}
+    assert worker.lane_facts([], [], "p1", None, [reviewable], "r1").smoke == phase_pick.SmokeSeen(
+        False, "the phase smoke failed: wiring", 0, reviewable=True)
 
 
 def test_a_harness_fault_counts_every_harness_fault_of_the_phase_at_that_tip():

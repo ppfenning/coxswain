@@ -16,7 +16,7 @@ from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
 
-__all__ = ["artifacts_rows", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
+__all__ = ["artifacts_rows", "cartridge_snapshot_row", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
 
 _MISSING = object()
 _SKIPPED = "skipped: no profile"
@@ -755,6 +755,37 @@ def lane_host_paths_row(hosts: Sequence[ObservedHost]) -> dict:
     if findings:
         return {"check": check, "ok": True, "warn": True, "detail": "; ".join(findings)}
     return {"check": check, "ok": True, "detail": f"{len(hosts)} hosts on the monorepo checkout"}
+
+
+def cartridge_snapshot_row(
+    snapshots: Mapping[str, Mapping[str, str | None]], latest: str | None, chair: str | None = None,
+) -> dict:
+    """Warn-only: a host whose built cartridges (`on_disk`) or whose own workspace copy (`local`) are stale against the
+    chair's last published `latest`. A host that has not built with a snapshot yet is not stale, and nor is a copy
+    that matches the chair host's own (`chair`, by host name): the chair publishes its copy only when it queues a
+    phase, so that copy is waiting for the next queue, and the row says so without warning. A host with no workspace
+    copy recorded is not warned about its copy."""
+    check = "lane host cartridges"
+    if latest is None:
+        return {"check": check, "ok": True, "detail": "the chair has published no cartridge snapshot to compare against"}
+    pending = (snapshots.get(chair) or {}).get("local") if chair is not None else None
+    built = [
+        f"{name} holds cartridges {str(held['on_disk'])[:12]}, the chair's latest published are {latest[:12]}"
+        for name, held in sorted(snapshots.items())
+        if held.get("on_disk") not in (None, latest)
+    ]
+    own = [
+        f"{name}'s own workspace cartridges are {str(held['local'])[:12]}, the chair's latest published are {latest[:12]}"
+        for name, held in sorted(snapshots.items())
+        if held.get("local") not in (None, latest, pending)
+    ]
+    notes = [f"{name} has not built with a snapshot yet" for name, held in sorted(snapshots.items()) if held.get("on_disk") is None]
+    if pending not in (None, latest):
+        notes.append(f"the chair's own cartridges ({str(pending)[:12]}) are not published yet: the next queued phase publishes them")
+    findings = [*built, *own]
+    if findings:
+        return {"check": check, "ok": True, "warn": True, "detail": "; ".join([*findings, *notes])}
+    return {"check": check, "ok": True, "detail": "; ".join([f"{len(snapshots)} hosts hold the chair's latest published cartridges", *notes])}
 
 
 _STORE_CHECK = "shared store"
