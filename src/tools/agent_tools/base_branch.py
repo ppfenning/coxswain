@@ -16,7 +16,8 @@ from typing import Any
 
 import yaml
 
-from agent_tools import bounded_run
+from agent_tools import bounded_run, git_fetch_lock
+from harness import ref_lock_fault
 
 Run = Callable[[list[str]], tuple[int, str]]
 
@@ -57,6 +58,13 @@ def run_git(argv: list[str]) -> tuple[int, str]:
     return done.returncode, done.stdout + done.stderr
 
 
+def fetch_failure_detail(out: str) -> str:
+    """At most 120 characters of a failed fetch's output; the line that names a ref-lock failure comes first when there is one,
+    so the worker's `ref_lock_fault` still sees it behind a long `From ...` preamble."""
+    lock_line = next((line for line in out.splitlines() if ref_lock_fault.is_ref_lock_text(line)), None)
+    return (lock_line if lock_line is not None else out).strip()[:120]
+
+
 def configured_base(repo: str) -> str | None:
     """Edge. The repo's `base:` setting from its overlay file; None when the file is absent, unreadable or silent."""
     try:
@@ -90,9 +98,9 @@ def base_ref(repo: str, flag: str | None = None, configured: str | None = None, 
     name = base_name(repo, flag, configured, run)
     if not has_origin(repo, run):
         return name
-    code, out = run(["git", "-C", repo, "fetch", "origin"])
+    code, out = git_fetch_lock.fetch_origin(repo, run)
     if code != 0:
-        raise BaseError(f"git fetch origin in {repo} exited {code}: {out.strip()[:120]}")
+        raise BaseError(f"git fetch origin in {repo} exited {code}: {fetch_failure_detail(out)}")
     ref = f"origin/{name}"
     if run(["git", "-C", repo, "rev-parse", "--verify", "-q", f"refs/remotes/{ref}"])[0] != 0:
         raise BaseError(f"{ref} does not resolve in {repo}; pass --base or set base: in {OVERLAY}")

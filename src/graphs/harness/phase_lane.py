@@ -38,9 +38,11 @@ A worker claims a phase (`store_phases.claim_next`) and starts this lane under t
    at the new tip and the next round; until a round approves or quarantines the phase, or the revision budget (three
    rounds an episode, and the phase's `budget_usd` when it has one) is spent, which is a quarantine. Only the current
    episode's rounds count: a reopened phase never finishes on the last episode's verdict. The worker finishes the
-   claim on the round (`phase_pick.lane_verdict`). A failed smoke writes no review: the worker finishes the phase
-   failed, or retries a harness fault once. A review that decided nothing (a node failed, both reviewers abstained)
-   writes no round, and the next claim reviews again.
+   claim on the round (`phase_pick.lane_verdict`). A failed smoke that is not a harness fault is evidence for the
+   review (`lane_smoke.Smoke.reviewable`), and a review that approves over it is written as a quarantine
+   (`review_loop.recorded`); a reviewable smoke whose round never decided goes back to the queue within the attempt
+   cap. A harness fault writes no review, and the worker retries it once. A review that decided nothing (a node
+   failed, both reviewers abstained) writes no round, and the next claim reviews again.
 
 **What is fenced, and what is left.** Every step row is written only while the claim is held, by the store's clock
 (`store_phases.put_steps_fenced`: one transaction, under a share lock on the claim row), so a lane that lost its claim
@@ -103,6 +105,7 @@ from graphs._contract import ContractViolation
 from graphs.delivery.review_fat import not_carried
 from harness import (
     initiative_review,
+    initiative_smoke,
     lane_feedback,
     lane_merge,
     lane_plan,
@@ -240,12 +243,14 @@ def smoke_due(failed: Mapping[str, str], stopping: bool) -> bool:
 
 def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: LaneClaim, number: int, goal: str,
                 tasks: Sequence[str], patch: str, smoke: Mapping[str, object],
-                held: Sequence[review_loop.Round], fat_left: Sequence[str] = ()) -> dict[str, Any]:
+                held: Sequence[review_loop.Round], fat_left: Sequence[str] = (),
+                smoke_rows: Sequence[Mapping[str, object]] = ()) -> dict[str, Any]:
     """Pure. The `phase-review` graph's arguments for review round `number`: its graph run (`<run>:<phase>-review-N`,
     the task its model calls are recorded under), the phase's goal and tasks, the branch's diff against its base, the
     smoke at the tip, and what the episode's earlier rounds said. The initiative review's claim
     (`initiative_review.QUEUE_PHASE`) reviews the whole initiative: its run is `<run>:initiative-review-N`, and
-    `fat_left` names the fat its phases were approved with at their round cap."""
+    `fat_left` names the fat its phases were approved with at their round cap, and `smoke_rows` (the initiative's
+    only) holds one {path, status, failing_ids, source} row per smoke file it changed, read at the tip it judges."""
     return {
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
         "initiative": claim.initiative, "phase": claim.phase, "round": number, "goal": goal, "tasks": list(tasks),
@@ -254,6 +259,7 @@ def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: L
                       "ordered": review_loop.ordered_of(r.revision)} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
         **({"fat_left": list(fat_left)} if fat_left else {}),
+        **({"smoke_rows": [dict(r) for r in smoke_rows]} if claim.phase == initiative_review.QUEUE_PHASE else {}),
     }
 
 
@@ -834,13 +840,16 @@ def _attempt(lane: Lane, task: str, base: str, rebuild: bool = False) -> Rolled:
         _cleanup(lane, tctx, task)
 
 
+SMOKE_HISTORY = 200  # the latest passed smoke rows of every phase: where a host's usual smoke time is read from
 SMOKE_SCRATCH = "@smoke"  # the smoke's scratch name: `@` keeps it apart from every task id (`epic_branches.scratch_dir`)
 
 
 def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     """Edge. The phase smoke at `tip` before review round `round_`, in the phase worktree (checked out at `tip`): the
     level gate run once, or an earlier passing run of it on this host (the worker) at this tip reused
-    (`lane_smoke.reusable`), then the `smoke` step row. Whether it passed; a lost claim writes no row and is False.
+    (`lane_smoke.reusable`), then the `smoke` step row. True when the lane carries on to the review: the smoke passed,
+    or it failed for a reason that is not a harness fault (`reviewable`) and the review takes it as evidence. False
+    for a harness fault, a stopping lane, and a lost claim, which writes no row.
 
     The phase worktree is in the lane's own clone when it has one (`_own_clone`), which has no venv; the tasks build
     in the shared checkout and their checks run under its venv. The smoke runs under that same venv: its `bin` is
@@ -865,7 +874,9 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
     cmds = [str(check.get("cmd") or "") for check in checks]
     with lane.store_lock:
         prior = lane_smoke.reusable(store_phases.smoke_rows(lane.conn, c.initiative, c.phase), tip, cmds, c.worker)
+        history = store_phases.recent_smoke_rows(lane.conn, SMOKE_HISTORY, c.worker) if prior is None else []
     results: list[dict[str, object]] = []
+    run_timing: dict[str, object] | None = None
     if prior is not None:
         smoke = lane_smoke.Smoke(True, "reused")
         stored = prior.get("result_json")
@@ -884,24 +895,31 @@ def _smoke(lane: Lane, tip: str, round_: int) -> bool:
             link_venv(shared.repo, lane.phase_worktree)
             try:
                 with repo_gate_lock(shared.repo):
+                    began = time.monotonic()
                     results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
-                                              log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
-                                              log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
+                                              log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH / f"round-{round_}",
+                                              log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/round-{round_}/"))
+                    took = round(time.monotonic() - began, 1)
+                run_timing = lane_smoke.timing(took, lane_smoke.usual_s(history, cmds))
             finally:
                 drop_lane(ctx, c.phase, SMOKE_SCRATCH)
         smoke = lane_smoke.gated(results)
-        result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results)
+        result = lane_smoke.result_json(tip, cmds, c.worker, smoke, results, run_timing=run_timing)
+        if run_timing and run_timing["slow"]:  # information only: nothing below reads it
+            lane.log(f"lane: the phase smoke took {run_timing['duration_s']:.0f}s against a usual "
+                     f"{run_timing['usual_s']:.0f}s on {c.worker}: look at the host's load or docker, not the phase")
     row = step_row(run_id=ctx.run_id, step=step_key("phase", "", "smoke", round_), initiative=c.initiative,
                    phase=c.phase, task_id="", kind="smoke", round_=round_, ok=smoke.ok, verdict=smoke.verdict,
                    result=cast(JsonObject, json.loads(json.dumps(result, default=str))), finished_at="",
                    started_at=started, subject_sha=tip, worker=c.worker, claim_epoch=c.epoch)
     written = lane.put([row], {"checks": results})
     lane.log(f"lane: the phase smoke at {tip[:12]} {smoke.verdict}"
+             + (f", flaky: {', '.join(smoke.flaky)}" if smoke.flaky else "")
              + (f": {' '.join(smoke.reason.split())[:300]}" if smoke.reason else "")
              + ("; the smoke files a review named failed, for the review to read"
                 if lane_smoke.named_failed(results) else "")
              + ("" if written else "; its row was not written, the claim is gone"))
-    return smoke.ok and written
+    return (smoke.ok or smoke.reviewable) and written
 
 
 # -- the review loop (L6) --------------------------------------------------------------------------------------------
@@ -913,8 +931,8 @@ def _revisions_at(lane: Lane, tip: str) -> tuple[int, ...]:
 
 
 def _smoke_at(lane: Lane, tip: str, number: int) -> Mapping[str, object]:
-    """Edge. This run's smoke before round `number` at `tip`, as the review reads it: its verdict and each check with
-    the command it ran; empty when there is none."""
+    """Edge. This run's smoke before round `number` at `tip`, as the review reads it: its verdict, each check with
+    the command it ran, and whether its level gate failed for real (`reviewable`); empty when there is none."""
     c = lane.claim
     with lane.store_lock:
         rows = store_phases.smoke_rows(lane.conn, c.initiative, c.phase, lane.ctx.run_id)
@@ -926,7 +944,8 @@ def _smoke_at(lane: Lane, tip: str, number: int) -> Mapping[str, object]:
     cmds = [str(x) for x in cast("list[object]", found.get("cmds") or [])]
     checks = [cast("Mapping[str, object]", x) for x in cast("list[object]", found.get("checks") or []) if isinstance(x, Mapping)]
     named = [{**ch, **({"cmd": cmds[i]} if len(cmds) == len(checks) else {})} for i, ch in enumerate(checks)]
-    return {"verdict": str(row.get("verdict") or ""), "reason": str(found.get("reason") or ""), "checks": named}
+    return {"verdict": str(row.get("verdict") or ""), "reason": str(found.get("reason") or ""), "checks": named,
+            "reviewable": found.get("reviewable") is True}
 
 
 def _cost(lane: Lane, tasks: Sequence[str]) -> float:
@@ -949,6 +968,49 @@ def review_diff(worktree: Path, base_sha: str, tip: str) -> tuple[bool, str]:
     return git_raw("-C", str(worktree), "diff", "--no-color", "--no-renames", f"{base_sha}...{tip}")
 
 
+def _run_smoke_files(lane: Lane, tip: str, todo: Sequence[str]) -> list[initiative_smoke.SmokeRow]:
+    """Edge. Each smoke file in `todo` run once in the review worktree at `tip`, as one row each; a file whose check
+    returned no result has none."""
+    c, ctx = lane.claim, lane.ctx
+    lane.log(f"lane: the initiative's smoke files run at {tip[:12]}: {' '.join(todo)}")
+    checks = [{"name": f"smoke-file:{f}", "cmd": smoke_proof.smoke_command([f]), "timeout": lane_smoke.NAMED_SMOKE_TIMEOUT_S}
+              for f in todo]
+    factor, _ = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
+    shared = lane.shared or ctx
+    env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH, gate=True)
+    link_venv(shared.repo, lane.phase_worktree)
+    try:
+        with repo_gate_lock(shared.repo):
+            results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
+                                      log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
+                                      log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
+    finally:
+        drop_lane(ctx, c.phase, SMOKE_SCRATCH)
+    by_name = {str(r.get("name")): r for r in results}
+    return [initiative_smoke.row_from_check(f, by_name[f"smoke-file:{f}"], "lane-run")
+            for f in todo if f"smoke-file:{f}" in by_name]
+
+
+def _initiative_smoke_rows(lane: Lane, tip: str) -> list[dict[str, object]]:
+    """Edge. One row per smoke file the initiative adds or changes between `lane.base_sha` and `tip`, for the initiative
+    review's input (`smoke_rows`): the suite's own row where a suite ran at exactly `tip` and selected the file, else
+    the file run once here, at `tip`, in the review worktree. A file the worktree lacks, or that a stopping lane never
+    started, is a `skipped` row. No phase's smoke row is read, so a revision phase's earlier run is never reused."""
+    c = lane.claim
+    ok, text = git_raw("-C", str(lane.phase_worktree), "diff", "--name-only", "--no-renames", "--diff-filter=d",
+                       f"{lane.base_sha}...{tip}", "--", "smoke")
+    changed = sorted(smoke_proof.smoke_files(*text.splitlines())) if ok else []
+    with lane.store_lock:
+        stored_rows = store_phases.suite_rows(lane.conn, c.initiative, lane.scope)
+    suite = initiative_smoke.suite_smoke_rows(*initiative_smoke.suite_at_tip(stored_rows, tip))
+    todo = [f for f in initiative_smoke.unrun_files(changed, suite) if (lane.phase_worktree / f).is_file()]
+    ran = _run_smoke_files(lane, tip, todo) if todo and not lane.stopping() else []
+    merged = initiative_smoke.merge_rows(changed, suite, ran)
+    lane.log(f"lane: the initiative review's smoke rows at {tip[:12]}: "
+             + ("; ".join(f"{r.path} {r.status} ({r.source})" for r in merged) or "none"))
+    return initiative_smoke.as_input(merged)
+
+
 def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: str, progress: review_loop.Progress,
             pending_usd: float) -> bool:
     """Edge. Review round `number` of the phase at `tip`: the `phase-review` graph over the branch's diff against its
@@ -967,8 +1029,10 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
         filed = store_phases.intake_titles(
             lane.conn, [initiative_review.cleanup_title(line.partition(": ")[0], c.initiative) for line in fat])
     carried = initiative_review.carried_lines(fat, filed, c.initiative)
+    smoke_rows = _initiative_smoke_rows(lane, tip) if c.phase == initiative_review.QUEUE_PHASE else []
+    smoke_row = _smoke_at(lane, tip, number)
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
-                       _smoke_at(lane, tip, number), held, fat)
+                       smoke_row, held, fat, smoke_rows)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)
@@ -990,7 +1054,8 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     spent = sum(r.cost_usd for r in held) + cost
     verdict, reason, left = review_loop.recorded(rounds, number, str(result.get("verdict") or ""),
                                                  str(result.get("reason") or ""), progress, spent=spent,
-                                                 budget=lane.budget, output=result)
+                                                 budget=lane.budget, output=result,
+                                                 smoke_failed=smoke_row.get("reviewable") is True)
     revision = ({} if verdict != "revise" else review_loop.revision_task(number, result) if lane.rows_phase is None
                 else initiative_review.revision_task(c.initiative, number, result))
     decided = round_row(initiative=c.initiative, phase=lane.scope, round_=number, verdict=verdict, reason=reason,
@@ -1026,11 +1091,12 @@ def _revise(lane: Lane, revision: Mapping[str, object]) -> tuple[bool, str]:
 def _review_phase(lane: Lane) -> bool:
     """Edge. The review loop, once every task has rolled up: each step `review_loop.next` gives, until it finishes the
     phase (True: a round approved or quarantined it, and the worker finishes the claim on that round) or a step fails
-    (False: a smoke failed, a review decided nothing, a revision did not roll up, or the lane is stopping). Each step
-    re-reads the rounds from the store and the revisions from git, so a lane that claims midway carries on where the
-    last one stopped; only the smoke is the run's own, since a new tip needs its own."""
+    (False: a smoke could not be judged (a harness fault), a review decided nothing, a revision did not roll up, or
+    the lane is stopping). A smoke that failed for real is a smoke that has run: the review takes it as evidence. Each
+    step re-reads the rounds from the store and the revisions from git, so a lane that claims midway carries on where
+    the last one stopped; only the smoke is the run's own, since a new tip needs its own."""
     c = lane.claim
-    smoked: set[tuple[int, str]] = set()  # (round, tip) whose smoke passed in this run
+    smoked: set[tuple[int, str]] = set()  # (round, tip) whose smoke ran in this run, passed or failed for real
     pending = 0.0  # the revision built since the last round, until a round counts it
     taken: set[tuple[str, int, str]] = set()  # every step this run took, at the tip it took it
     while not lane.stopping():

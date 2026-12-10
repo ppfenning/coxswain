@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from harness import review_loop
-from harness.review_loop import BUDGET_SPENT, FAT_LEFT, REOPENED, Progress, Round, Step
+from harness.review_loop import APPROVED_FAILING, BUDGET_SPENT, FAT_LEFT, REOPENED, Progress, Round, Step
 
 
 def _rounds(*verdicts: str) -> list[Round]:
@@ -169,6 +169,25 @@ def test_recorded_approves_a_cap_round_whose_revise_comes_from_an_upheld_fat_obj
 def test_recorded_leaves_a_fat_only_round_below_the_cap_a_revise():
     assert review_loop.recorded(_rounds("revise"), 2, "revise", "dup", Progress.of([1], [2]), output=_output("fat")) == (
         "revise", "dup", None)
+
+
+def test_recorded_writes_an_approve_over_a_failed_smoke_as_a_quarantine_and_leaves_the_rest():
+    assert review_loop.recorded([], 1, "approve", "fine", Progress(), smoke_failed=True) == (
+        "quarantine", f"{APPROVED_FAILING}: fine", None)
+    assert review_loop.recorded([], 1, "approve", "", Progress(), smoke_failed=True) == (
+        "quarantine", APPROVED_FAILING, None)
+    assert review_loop.recorded([], 1, "approve", "fine", Progress(), smoke_failed=False) == ("approve", "fine", None)
+    assert review_loop.recorded([], 1, "revise", "fix", Progress(), smoke_failed=True) == ("revise", "fix", None)
+    assert review_loop.recorded([], 1, "quarantine", "no", Progress(), smoke_failed=True) == ("quarantine", "no", None)
+    rounds = _rounds("revise", "revise")
+    assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3]), smoke_failed=True) == (
+        "quarantine", f"{BUDGET_SPENT}: dup", None)
+
+
+def test_a_fat_only_revise_at_the_cap_is_not_approved_while_the_smoke_failed():
+    rounds = _rounds("revise", "revise")
+    assert review_loop.recorded(rounds, 3, "revise", "dup", Progress.of([1, 2], [3]), output=_output("fat"),
+                                smoke_failed=True) == ("quarantine", f"{BUDGET_SPENT}: dup", None)
 
 
 def test_rounds_of_reads_store_rows_in_round_order():

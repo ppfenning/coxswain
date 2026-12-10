@@ -46,6 +46,7 @@ __all__ = [
     "phase_rounds",
     "plan_removal",
     "put_steps_fenced",
+    "recent_smoke_rows",
     "record_cartridges",
     "register",
     "release",
@@ -599,6 +600,19 @@ def smoke_rows(conn: Connection, initiative: str, phase: str, run_id: str = "") 
     return _kind_rows(conn, "smoke", initiative, phase, run_id)
 
 
+def recent_smoke_rows(conn: Connection, limit: int, worker: str) -> list[Row]:
+    """Edge. The latest passed `smoke` step rows `worker` wrote, of every phase and run, newest first, at most `limit`,
+    in the shape `smoke_rows` gives: the history a phase's first smoke reads its host's usual time from. Other hosts'
+    smokes never crowd the host's own out of the window."""
+    p = conn.dialect.placeholder
+    rows = conn.query_all(
+        f"SELECT {', '.join(_KIND_COLUMNS)} FROM step_results WHERE kind = {p} AND ok = {p} AND worker = {p} "
+        f"ORDER BY finished_at DESC, run_id DESC, step DESC LIMIT {p}",
+        ("smoke", 1, worker, limit),
+    )
+    return _kind_decoded(rows)
+
+
 def task_attempt_rows(conn: Connection, initiative: str, phase: str, task: str) -> list[Row]:
     """Edge. The task's `handoff` and `checks` step rows of the phase's current episode, passed or failed, of every
     run: those written after the last `reopened` round (`review_loop.REOPENED`; every one when the phase was never
@@ -631,14 +645,20 @@ def task_run_rows(conn: Connection, initiative: str, phase: str, task: str, run_
 
 def _kind_rows(conn: Connection, kind: str, initiative: str, phase: str, run_id: str) -> list[Row]:
     p = conn.dialect.placeholder
-    columns = ("run_id", "round", "ok", "verdict", "subject_sha", "result_json", "finished_at", "worker")
     own = f" AND run_id = {p}" if run_id else ""
     rows = conn.query_all(
-        f"SELECT {', '.join(columns)} FROM step_results WHERE kind = {p} AND initiative = {p} AND phase = {p}{own} "
+        f"SELECT {', '.join(_KIND_COLUMNS)} FROM step_results WHERE kind = {p} AND initiative = {p} AND phase = {p}{own} "
         f"ORDER BY finished_at, run_id, step",
         (kind, initiative, phase, *((run_id,) if run_id else ())),
     )
-    return [{**dict(zip(columns, r, strict=True)), "result_json": json_load(r[5])} for r in rows]
+    return _kind_decoded(rows)
+
+
+_KIND_COLUMNS = ("run_id", "round", "ok", "verdict", "subject_sha", "result_json", "finished_at", "worker")
+
+
+def _kind_decoded(rows: Sequence[Sequence[Cell]]) -> list[Row]:
+    return [{**dict(zip(_KIND_COLUMNS, r, strict=True)), "result_json": json_load(r[5])} for r in rows]
 
 
 # -- the registry -------------------------------------------------------------------------------------------------

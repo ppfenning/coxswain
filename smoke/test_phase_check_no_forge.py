@@ -1,4 +1,4 @@
-"""L3: the phase-level smoke check (`pytest -q -rs smoke -m "not forge"`) needs no forge.
+"""L3: the phase-level smoke check (`pytest -q -rfEs smoke -m "not forge"`) needs no forge.
 
 - **Git-only behaviours.** Each behaviour the lander and the phase roll-up rely on that is only about git (push after
   merge, re-merge, roll-up, resume from task commits) names, in `plan.GIT_ONLY_BEHAVIOURS`, smoke tests that carry no
