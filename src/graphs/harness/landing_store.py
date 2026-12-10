@@ -140,38 +140,29 @@ def list_items(conn: Connection, states: Sequence[str] | None = None) -> list[di
     return [item for item in map(_item, rows) if states is None or item["state"] in states]
 
 
-def requeued_at(state: str, queued_at: str, now: str) -> str:
-    """Pure. When an item that is queued again counts as queued from. A `failed` item keeps its first queueing, so an
-    item that fails on every pass still ages, and the queue alarm sees it; one that was `done` is new work."""
-    return queued_at if state == "failed" and queued_at else now
-
-
 def enqueue(conn: Connection, kind: str, initiative: str, *, repo: str, now: str, phase: str = "", parent: str = "",
             reason: str = "", retry: bool = False) -> bool:
     """Queue one item. True when this call queued it: a new item, or one that was `done`, `failed` or `removed`.
 
     An item already `queued` or `claimed` is left alone, so an event and the sweep may both name it. Queueing again
-    keeps `attempts` and `last_error`, so a retried item still shows its history, and a `failed` item keeps its
-    `queued_at` (`requeued_at`). With `retry`, the item starts over: `attempts` is 0 and `last_error` is empty."""
+    keeps `attempts` and `last_error`, so a retried item still shows its history, and a `failed` item keeps its first
+    `queued_at` (when non-empty) so it continues to age. With `retry`, the item starts over: `attempts` is 0 and
+    `last_error` is empty."""
     ident = item_id(kind, initiative, phase)
     p = conn.dialect.placeholder
-    with conn.transaction():
-        found = get_item(conn, ident)
-        if found is None:
-            row = (ident, kind, initiative, phase, repo, parent, "queued", reason, now, "", "", "", 0, "", now)
-            conn.execute(
-                f"INSERT INTO land_queue ({', '.join(_ITEM_COLUMNS)}) VALUES ({', '.join([p] * len(_ITEM_COLUMNS))})", row
-            )
-            return True
-        if found["state"] in ("queued", "claimed"):
-            return False
-        fresh = "attempts = 0, last_error = '', " if retry else ""
-        conn.execute(
-            f"UPDATE land_queue SET state = 'queued', reason = {p}, queued_at = {p}, repo = {p}, parent = {p}, "
-            f"claimed_by = '', claimed_at = '', lease_until = '', {fresh}updated_at = {p} WHERE id = {p}",
-            (reason, requeued_at(str(found["state"]), str(found.get("queued_at") or ""), now), repo, parent, now, ident),
-        )
-        return True
+    row = (ident, kind, initiative, phase, repo, parent, "queued", reason, now, "", "", "", 0, "", now)
+    fresh = "attempts = 0, last_error = '', " if retry else ""
+    sql = (
+        f"INSERT INTO land_queue ({', '.join(_ITEM_COLUMNS)}) VALUES ({', '.join([p] * len(_ITEM_COLUMNS))}) "
+        "ON CONFLICT (id) DO UPDATE SET "
+        "state = 'queued', reason = excluded.reason, "
+        "queued_at = CASE WHEN land_queue.state = 'failed' AND land_queue.queued_at <> '' "
+        "THEN land_queue.queued_at ELSE excluded.queued_at END, "
+        "repo = excluded.repo, parent = excluded.parent, "
+        f"claimed_by = '', claimed_at = '', lease_until = '', {fresh}updated_at = excluded.updated_at "
+        "WHERE land_queue.state NOT IN ('queued', 'claimed')"
+    )
+    return conn.execute(sql, row) == 1
 
 
 def claim(conn: Connection, ident: str, worker: str, *, now: str, lease_until: str) -> bool:

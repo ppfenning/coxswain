@@ -742,3 +742,114 @@ def test_pg_dump_command_keeps_the_password_out_of_argv_and_in_pgpassword(url, d
     assert argv == ["pg_dump", "-Fc", f"--dbname={dbname}", "-f", str(tmp_path / "x.dump")]
     assert env == ({"PGPASSWORD": password} if password else {})
     assert not any("s3cret" in a or "p@ss" in a or "p%40ss" in a or ":pw@" in a or "password=" in a for a in argv)
+
+
+def test_migrate_when_already_at_newest_executes_no_ddl_or_transactions(conn, monkeypatch):
+    mods = [fake(1, ONE), fake(2, TWO)]
+    assert migrate(conn, NOW, mods) == 2
+    writes: list[str] = []
+    monkeypatch.setattr(conn, "execute", lambda sql, params=(): writes.append(sql) or 0)
+    monkeypatch.setattr(conn, "transaction", lambda: pytest.fail("must not open a transaction when up to date"))
+    assert migrate(conn, NOW, mods) == 2
+    assert writes == []
+
+
+def test_migrate_creates_schema_version_under_advisory_lock_inside_transaction_on_postgres():
+    events: list[str] = []
+    state = {"created": False, "version": None}
+
+    class _Cur:
+        rowcount = 0
+
+        def __init__(self, sql_log):
+            self.sql_log = sql_log
+            self._rows = []
+
+        def execute(self, sql, params=()):
+            self.sql_log.append(sql)
+            if "CREATE TABLE IF NOT EXISTS schema_version" in sql:
+                state["created"] = True
+            elif sql.startswith("INSERT INTO schema_version"):
+                state["version"] = params[0]
+            if "information_schema.tables" in sql:
+                self._rows = [(1,)] if state["created"] else []
+            elif "SELECT MAX(version)" in sql:
+                self._rows = [(state["version"],)] if state["version"] is not None else [(None,)]
+            else:
+                self._rows = []
+
+        def fetchall(self):
+            return self._rows
+
+    class _Raw:
+        def cursor(self):
+            return _Cur(events)
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    pg = Connection(_Raw(), POSTGRES, begin="BEGIN")
+    assert migrate(pg, NOW, [fake(1, ONE)]) == 1
+    begin_idx = events.index("BEGIN")
+    create_idx = next(i for i, s in enumerate(events) if "CREATE TABLE IF NOT EXISTS schema_version" in s)
+    lock_idx = next(i for i, s in enumerate(events) if "pg_advisory_xact_lock" in s)
+    commit_idx = next(i for i, s in enumerate(events) if s == "COMMIT" and i > begin_idx)
+    assert begin_idx < lock_idx < create_idx < commit_idx
+
+
+def test_backup_before_migrate_uses_staging_file_cleans_up_on_error_and_handles_concurrency(tmp_path, monkeypatch):
+    import threading
+
+    backups = tmp_path / "backups"
+    monkeypatch.setenv("COX_STORE_BACKUP_DIR", str(backups))
+    url = f"sqlite:///{tmp_path / 'x.db'}"
+    at_version_one(url)
+
+    # Error mid-backup cleans up staging file and creates no target backup.
+    def boom(_conn, staging):
+        staging.write_text("partial", encoding="utf-8")
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(store_migrate, "_sqlite_backup", boom)
+    c = connect(url)
+    try:
+        with pytest.raises(RuntimeError, match="disk full"):
+            store_migrate._backup_before_migrate(c, url, 1, 2, NOW)
+        assert list(backups.iterdir()) == []
+    finally:
+        c.close()
+
+    # Concurrent backups in the same second produce one valid backup file and zero leftover staging files.
+    monkeypatch.undo()
+    monkeypatch.setenv("COX_STORE_BACKUP_DIR", str(backups))
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def worker():
+        conn_w = connect(url)
+        try:
+            barrier.wait(timeout=5)
+            store_migrate._backup_before_migrate(conn_w, url, 1, 2, NOW)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            conn_w.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    assert errors == []
+    entries = list(backups.iterdir())
+    assert [e.name for e in entries] == ["store-v1-to-v2-20260924T000000Z.sqlite"]
+    check = sqlite3.connect(str(entries[0]))
+    try:
+        assert {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} == {
+            "schema_version", "t1",
+        }
+    finally:
+        check.close()

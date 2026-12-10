@@ -201,8 +201,23 @@ def test_a_done_item_queued_again_is_new_work_and_counts_from_now(conn):
     ("failed", "", "2026-11-17T12:00:00Z"),
     ("done", "2026-11-17T10:00:00Z", "2026-11-17T12:00:00Z"),
 ])
-def test_requeued_at_keeps_a_failed_items_first_queueing(state, queued_at, expected):
-    assert ls.requeued_at(state, queued_at, "2026-11-17T12:00:00Z") == expected
+def test_requeued_at_keeps_a_failed_items_first_queueing(conn, state, queued_at, expected):
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0)
+    ident = ls.item_id(ls.PHASE_MERGE, "i1", "p1")
+    p = conn.dialect.placeholder
+    conn.execute(f"UPDATE land_queue SET state = {p}, queued_at = {p} WHERE id = {p}", (state, queued_at, ident))
+    assert ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now="2026-11-17T12:00:00Z") is True
+    assert ls.get_item(conn, ident)["queued_at"] == expected
+
+
+def test_enqueue_with_retry_resets_attempts_and_last_error(conn):
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0)
+    ident = ls.item_id(ls.PHASE_MERGE, "i1", "p1")
+    ls.claim(conn, ident, "lander-a", now=T1, lease_until=T2)
+    assert ls.fail(conn, ident, "lander-a", now=T1, error="conflict") is True
+    assert ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T2, retry=True) is True
+    again = ls.get_item(conn, ident)
+    assert (again["state"], again["queued_at"], again["attempts"], again["last_error"]) == ("queued", T0, 0, "")
 
 
 def test_a_released_item_goes_back_to_queued_without_counting_an_attempt(conn):
@@ -224,3 +239,87 @@ def test_claimable_is_oldest_first_and_includes_lapsed_claims(conn):
     assert [i["id"] for i in ls.claimable(items, T9)] == ["phase_merge:i1:p1", "phase_merge:i3:p1", "phase_merge:i2:p1"]
     assert ls.oldest_waiting(items)["id"] == "phase_merge:i1:p1"
     assert ls.oldest_waiting([]) is None
+
+
+def test_enqueue_leaves_claimed_and_queued_items_untouched_and_requeues_removed(conn):
+    ident = ls.item_id(ls.PHASE_MERGE, "i1", "p1")
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0, reason="first")
+    assert ls.claim(conn, ident, "lander-a", now=T1, lease_until=T9) is True
+    assert ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p1", repo="r2", now=T2, reason="sweep") is False
+    claimed = ls.get_item(conn, ident)
+    assert (claimed["state"], claimed["claimed_by"], claimed["lease_until"], claimed["repo"]) == (
+        "claimed", "lander-a", T9, "r",
+    )
+
+    ident_removed = ls.item_id(ls.PHASE_MERGE, "i1", "p2")
+    ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p2", repo="r", now=T0)
+    assert ls.finish_removed(conn, ident_removed, now=T1, reason="dropped") is True
+    assert ls.enqueue(conn, ls.PHASE_MERGE, "i1", phase="p2", repo="r2", now=T2, reason="readded") is True
+    requeued = ls.get_item(conn, ident_removed)
+    assert (requeued["state"], requeued["queued_at"], requeued["repo"], requeued["reason"]) == (
+        "queued", T2, "r2", "readded",
+    )
+
+
+def test_enqueue_uses_single_atomic_upsert_and_handles_concurrent_claim_without_clobber(tmp_path):
+    from harness.store_dialect import POSTGRES, Connection, forbidden_constructs
+
+    url = f"sqlite:///{tmp_path / 'race.db'}"
+    c1 = connect(url)
+    c2 = connect(url)
+    try:
+        migrate(c1, T0, default_modules())
+        ident = ls.item_id(ls.PHASE_MERGE, "i1", "p1")
+        assert ls.enqueue(c1, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0) is True
+        assert ls.claim(c1, ident, "lander-a", now=T1, lease_until=T2) is True
+        assert ls.fail(c1, ident, "lander-a", now=T1, error="conflict") is True
+
+        # Simulate another session re-enqueueing and claiming before c2's enqueue statement executes.
+        real_exec = c2.execute
+        raced = False
+
+        def interleave(sql, params=()):
+            nonlocal raced
+            if not raced:
+                raced = True
+                assert ls.enqueue(c1, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T2, reason="c1") is True
+                assert ls.claim(c1, ident, "lander-b", now=T2, lease_until=T9) is True
+            return real_exec(sql, params)
+
+        c2.execute = interleave  # type: ignore[method-assign]
+        assert ls.enqueue(c2, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T2, reason="c2") is False
+        item = ls.get_item(c1, ident)
+        assert (item["state"], item["claimed_by"], item["lease_until"]) == ("claimed", "lander-b", T9)
+    finally:
+        c1.close()
+        c2.close()
+
+    sent: list[tuple[str, tuple[object, ...]]] = []
+
+    class _FakeCur:
+        rowcount = 1
+
+        def execute(self, sql, params=()):
+            sent.append((sql, tuple(params)))
+
+        def fetchall(self):
+            return []
+
+    class _FakeRaw:
+        def cursor(self):
+            return _FakeCur()
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    pg = Connection(_FakeRaw(), POSTGRES)
+    assert ls.enqueue(pg, ls.PHASE_MERGE, "i1", phase="p1", repo="r", now=T0, reason="built") is True
+    assert len(sent) == 1
+    sql, params = sent[0]
+    assert forbidden_constructs(sql) == ()
+    assert sql.count("%s") == len(params) and "?" not in sql
+    assert "ON CONFLICT (id) DO UPDATE SET" in sql
+    assert "WHERE land_queue.state NOT IN ('queued', 'claimed')" in sql
