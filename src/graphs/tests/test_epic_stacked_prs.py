@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from harness.epic_context import Ctx
+from harness.epic_phase import uses_pr_branch
 from harness.epic_stacked import (
     declared_graph,
     found_prs,
@@ -110,3 +111,19 @@ def test_phases_stack_only_on_initiative_landing_with_the_stacked_key(
     tmp_path: Path, phase_prs: str, land_at: str, stacks: bool
 ) -> None:
     assert stacks_phase_prs(_ctx(tmp_path, phase_prs, land_at)) is stacks
+
+
+@pytest.mark.parametrize(
+    ("initiative", "needs_pr", "initiative_branch", "stacked", "uses"),
+    [
+        (True, True, False, False, True),
+        (True, False, True, False, True),
+        (True, False, False, False, False),
+        (False, True, True, False, False),
+        (True, True, True, True, False),
+    ],
+)
+def test_a_stacked_phase_is_never_cut_from_a_leftover_pr_branch(
+    initiative: bool, needs_pr: bool, initiative_branch: bool, stacked: bool, uses: bool
+) -> None:
+    assert uses_pr_branch(initiative, needs_pr, initiative_branch, stacked) is uses

@@ -68,7 +68,8 @@ def recorded_prs(records: Iterable[Mapping[str, object]]) -> set[str]:
 
 
 def hold_reason(phase: str, graph: Mapping[str, Sequence[str]], opened: Collection[str]) -> str | None:
-    """Why `phase` may not open its PR yet: the first parent with no recorded PR. None when every parent has one."""
+    """Why `phase` may not open its PR yet: the first parent with no PR. None when every parent has one.
+    A guard for a resumed run, where a parent counted complete may have no PR; a fresh run never builds a child first."""
     missing = next((p for p in graph.get(phase) or [] if p not in opened), None)
     return None if missing is None else f"parent phase '{missing}' has no PR yet, so the PR of phase '{phase}' is held"
 
