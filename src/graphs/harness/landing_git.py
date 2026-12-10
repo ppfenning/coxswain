@@ -35,10 +35,17 @@ def timings_driver(python: str, script: Path) -> tuple[str, ...]:
     return ("-c", f'merge.timings.driver="{python}" "{script}" %O %A %B')
 
 
-_DRIVER_SCRIPT = Path(__file__).resolve().parents[3] / "devtools" / "merge_timings.py"
-# The driver of this checkout, by absolute path: a scratch worktree is not guaranteed to hold devtools/. Without the
-# script (an installed copy) the merge stays a plain text merge. `.gitattributes` names the driver; this sets it.
-TIMINGS_DRIVER = timings_driver(sys.executable, _DRIVER_SCRIPT) if _DRIVER_SCRIPT.is_file() else ()
+def checked_script(script: Path) -> Path:
+    """The driver script itself, or FileNotFoundError: without it every timings conflict would go silently unresolved."""
+    if not script.is_file():
+        raise FileNotFoundError(f"{script} is missing: the lane cannot union smoke/timings.json without it")
+    return script
+
+
+_DRIVER_SCRIPT = Path(__file__).with_name("merge_timings.py")
+# The driver ships inside the harness package, so an installed copy finds it too. It is named by absolute path because
+# a scratch worktree is not guaranteed to hold it. `.gitattributes` names the driver; this sets it.
+TIMINGS_DRIVER = timings_driver(sys.executable, checked_script(_DRIVER_SCRIPT))
 
 Checks = Callable[[Path], tuple[bool, str]]
 _MARKERS = ("<<<<<<< ", ">>>>>>> ", "<<<<<<<\n", ">>>>>>>\n")

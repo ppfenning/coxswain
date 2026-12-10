@@ -14,7 +14,8 @@ _ABSENT = object()
 def merge_timings(base: dict, ours: dict, theirs: dict) -> dict:
     """Merge per key; where both sides changed one key differently, theirs wins.
 
-    In `git merge X`, theirs is X: for the lane, the phase branch merged into the initiative branch."""
+    In `git merge X`, theirs is X, the branch being merged in: the phase branch in `merge_into`, the initiative
+    branch in `conflict_commit`."""
     def pick(key: str):
         b, o, t = base.get(key, _ABSENT), ours.get(key, _ABSENT), theirs.get(key, _ABSENT)
         if o == t:

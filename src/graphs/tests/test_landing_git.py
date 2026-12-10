@@ -178,9 +178,12 @@ def test_a_branch_holding_the_only_copy_of_a_recorded_commit_is_not_safe_to_dele
     assert lg.safe_to_delete(repo, "epic/i/p1", merged.tip, [p1_tip]) == []
 
 
-def test_the_timings_driver_option_quotes_both_paths_and_ends_with_gits_three_files():
-    assert lg.timings_driver("/py", Path("/s/merge_timings.py")) == (
-        "-c", 'merge.timings.driver="/py" "/s/merge_timings.py" %O %A %B')
+def test_a_missing_driver_script_fails_loudly_and_a_present_one_is_returned(tmp_path):
+    script = tmp_path / "merge_timings.py"
+    with pytest.raises(FileNotFoundError, match="merge_timings.py is missing"):
+        lg.checked_script(script)
+    script.write_text("")
+    assert lg.checked_script(script) == script
 
 
 def timings_phases(repo: Path) -> None:

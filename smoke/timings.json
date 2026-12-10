@@ -48,6 +48,7 @@
 "smoke/test_lane_env_check.py": 0.0,
 "smoke/test_lane_merge.py": 53.6,
 "smoke/test_lane_model_stamp.py": 6.6,
+"smoke/test_lane_timings_merge.py": 10.0,
 "smoke/test_local_image.py": 0.3,
 "smoke/test_lost_worker.py": 125.7,
 "smoke/test_operator_commands.py": 6.1,

@@ -2,9 +2,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from devtools.merge_timings import merge_timings
+from harness.merge_timings import merge_timings
 
-SCRIPT = Path(__file__).resolve().parents[1] / "devtools" / "merge_timings.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "harness" / "merge_timings.py"
 
 
 def run_driver(base: str, ours: str, theirs: str, tmp_path: Path):

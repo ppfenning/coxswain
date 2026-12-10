@@ -369,12 +369,13 @@ patch anything. When a test needs a fact from the code, such as an enum, it asks
 
 A new smoke file adds a key to `smoke/timings.json`, and two branches that each add one conflict at the same sorted
 spot. `.gitattributes` names a merge driver for that file, but the `merge=timings` line alone does nothing: git ignores
-the name until the clone configures the driver. The lane sets it on every merge it runs through `landing_git`. A local
-clone needs it once:
+the name until the clone configures the driver. The lane sets it on the two merges `landing_git` builds, `merge_into` and
+`conflict_commit`. The parent-refresh merges in `assembly.py`, `base_sync.py` and `stack_refresh.py` do not set it. A
+local clone needs it once:
 
 ```
 git config merge.timings.name "smoke timings union"
-git config merge.timings.driver "python devtools/merge_timings.py %O %A %B"
+git config merge.timings.driver "python src/graphs/harness/merge_timings.py %O %A %B"
 ```
 
 Where both sides changed one key differently, the driver keeps the value from the branch being merged in.
