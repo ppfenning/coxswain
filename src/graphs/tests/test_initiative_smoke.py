@@ -17,6 +17,23 @@ def test_a_pass_is_passed_and_a_run_of_skips_only_is_skipped():
     assert s.row_from_check(A, {"passed": False, "outcome": "skipped"}, "lane-run").status == "skipped"
 
 
+def test_a_failed_run_with_skips_and_no_passes_is_failed_with_its_ids_not_skipped():
+    result = {"passed": False, "counts": {"failed": 1, "skipped": 2}, "output_tail": f"FAILED {A}::t - x"}
+    assert s.row_from_check(A, result, "lane-run") == SmokeRow(A, "failed", (f"{A}::t",), "lane-run")
+
+
+def test_the_suite_row_at_the_tip_is_the_last_one_and_a_stale_or_malformed_row_gives_nothing():
+    checks, cmds = [{"passed": True}], [f"python -m pytest {A}"]
+    rows = [{"subject_sha": "old", "result_json": {"checks": [], "cmds": []}},
+            {"subject_sha": "tip", "result_json": {"checks": [{"passed": False}], "cmds": ["x"]}},
+            {"subject_sha": "tip", "result_json": {"checks": checks, "cmds": cmds}}]
+    assert s.suite_at_tip(rows, "tip") == (checks, cmds)
+    assert s.suite_at_tip(rows[:1], "tip") == ([], [])
+    assert s.suite_at_tip([{"subject_sha": "tip", "result_json": {"checks": checks, "cmds": []}}], "tip") == ([], [])
+    assert s.suite_at_tip([{"subject_sha": "tip", "result_json": {"checks": "x", "cmds": cmds}}], "tip") == ([], [])
+    assert s.suite_at_tip([{"subject_sha": "tip", "result_json": None}], "tip") == ([], [])
+
+
 def test_a_check_that_could_not_run_is_failed_without_ids():
     assert s.row_from_check(A, {"passed": False, "outcome": "timed_out"}, "lane-run") == SmokeRow(A, "failed", (), "lane-run")
 

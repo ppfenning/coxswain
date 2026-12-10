@@ -968,47 +968,43 @@ def review_diff(worktree: Path, base_sha: str, tip: str) -> tuple[bool, str]:
     return git_raw("-C", str(worktree), "diff", "--no-color", "--no-renames", f"{base_sha}...{tip}")
 
 
+def _run_smoke_files(lane: Lane, tip: str, todo: Sequence[str]) -> list[initiative_smoke.SmokeRow]:
+    """Edge. Each smoke file in `todo` run once in the review worktree at `tip`, as one row each; a file whose check
+    returned no result has none."""
+    c, ctx = lane.claim, lane.ctx
+    lane.log(f"lane: the initiative's smoke files run at {tip[:12]}: {' '.join(todo)}")
+    checks = [{"name": f"smoke-file:{f}", "cmd": smoke_proof.smoke_command([f]), "timeout": lane_smoke.NAMED_SMOKE_TIMEOUT_S}
+              for f in todo]
+    factor, _ = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
+    shared = lane.shared or ctx
+    env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH, gate=True)
+    link_venv(shared.repo, lane.phase_worktree)
+    try:
+        with repo_gate_lock(shared.repo):
+            results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
+                                      log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
+                                      log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
+    finally:
+        drop_lane(ctx, c.phase, SMOKE_SCRATCH)
+    by_name = {str(r.get("name")): r for r in results}
+    return [initiative_smoke.row_from_check(f, by_name[f"smoke-file:{f}"], "lane-run")
+            for f in todo if f"smoke-file:{f}" in by_name]
+
+
 def _initiative_smoke_rows(lane: Lane, tip: str) -> list[dict[str, object]]:
     """Edge. One row per smoke file the initiative adds or changes between `lane.base_sha` and `tip`, for the initiative
     review's input (`smoke_rows`): the suite's own row where a suite ran at exactly `tip` and selected the file, else
     the file run once here, at `tip`, in the review worktree. A file the worktree lacks, or that a stopping lane never
     started, is a `skipped` row. No phase's smoke row is read, so a revision phase's earlier run is never reused."""
-    c, ctx = lane.claim, lane.ctx
+    c = lane.claim
     ok, text = git_raw("-C", str(lane.phase_worktree), "diff", "--name-only", "--no-renames", "--diff-filter=d",
                        f"{lane.base_sha}...{tip}", "--", "smoke")
     changed = sorted(smoke_proof.smoke_files(*text.splitlines())) if ok else []
     with lane.store_lock:
         stored_rows = store_phases.suite_rows(lane.conn, c.initiative, lane.scope)
-    at_tip = [r for r in stored_rows if r.get("subject_sha") == tip]
-    stored = at_tip[-1].get("result_json") if at_tip else None
-    raw_checks = stored.get("checks") if isinstance(stored, Mapping) else None
-    raw_cmds = stored.get("cmds") if isinstance(stored, Mapping) else None
-    checks_at_tip = [x for x in raw_checks if isinstance(x, Mapping)] if isinstance(raw_checks, list) else []
-    cmds_at_tip = [str(x) for x in raw_cmds] if isinstance(raw_cmds, list) else []
-    if len(checks_at_tip) != len(cmds_at_tip):
-        lane.log(f"lane: the suite at {tip[:12]} stored {len(checks_at_tip)} checks for {len(cmds_at_tip)} commands; "
-                 "its rows are not read, and each changed smoke file runs here")
-    suite = initiative_smoke.suite_smoke_rows(checks_at_tip, cmds_at_tip)
+    suite = initiative_smoke.suite_smoke_rows(*initiative_smoke.suite_at_tip(stored_rows, tip))
     todo = [f for f in initiative_smoke.unrun_files(changed, suite) if (lane.phase_worktree / f).is_file()]
-    ran: list[initiative_smoke.SmokeRow] = []
-    if todo and not lane.stopping():
-        lane.log(f"lane: the initiative's smoke files run at {tip[:12]}: {' '.join(todo)}")
-        checks = [{"name": f"smoke-file:{f}", "cmd": smoke_proof.smoke_command([f]), "timeout": lane_smoke.NAMED_SMOKE_TIMEOUT_S}
-                  for f in todo]
-        factor, _ = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
-        shared = lane.shared or ctx
-        env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH, gate=True)
-        link_venv(shared.repo, lane.phase_worktree)
-        try:
-            with repo_gate_lock(shared.repo):
-                results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
-                                          log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
-                                          log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
-        finally:
-            drop_lane(ctx, c.phase, SMOKE_SCRATCH)
-        by_name = {str(r.get("name")): r for r in results}
-        ran = [initiative_smoke.row_from_check(f, by_name[f"smoke-file:{f}"], "lane-run")
-               for f in todo if f"smoke-file:{f}" in by_name]
+    ran = _run_smoke_files(lane, tip, todo) if todo and not lane.stopping() else []
     merged = initiative_smoke.merge_rows(changed, suite, ran)
     lane.log(f"lane: the initiative review's smoke rows at {tip[:12]}: "
              + ("; ".join(f"{r.path} {r.status} ({r.source})" for r in merged) or "none"))

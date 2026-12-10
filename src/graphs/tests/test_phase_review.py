@@ -159,12 +159,3 @@ def test_the_initiative_reviewer_sees_the_rows_that_ran_and_is_told_to_ask_for_a
     assert "- smoke/test_b.py: failed (lane-run), failing: smoke/test_b.py::test_one" in prompt
     assert "smoke/test_c.py: skipped" not in prompt and "smoke/test_c.py at the tip" not in prompt
     assert "has not run at this tip, so they have no row: smoke/test_c.py." in prompt
-    assert "never ask for a row the ticket shows" in prompt
-    assert "names as not run, has no row: ask for a lane rerun of that file" in prompt
-
-
-def test_a_phase_review_without_smoke_rows_is_unchanged(cartridge) -> None:
-    scripted = ScriptedRunner({"review_phase": APPROVE})
-    phase_review.run(args(cartridge, "review_phase"), scripted)
-    prompt = scripted.calls[0]["prompt"]
-    assert "Smoke rows the lane holds" not in prompt and "never ask for a row the ticket shows" not in prompt

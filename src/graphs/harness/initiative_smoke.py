@@ -12,8 +12,10 @@ from dataclasses import dataclass
 from typing import Literal
 
 from harness import smoke_proof
+from harness.lane_smoke import skips_only
 
-__all__ = ["SmokeRow", "as_input", "failing_ids", "merge_rows", "row_from_check", "suite_smoke_rows", "unrun_files"]
+__all__ = ["SmokeRow", "as_input", "failing_ids", "merge_rows", "row_from_check", "suite_at_tip", "suite_smoke_rows",
+           "unrun_files"]
 
 Status = Literal["passed", "failed", "skipped"]
 Source = Literal["suite", "lane-run", "not-run"]
@@ -40,21 +42,28 @@ def _text(value: object) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _counts(result: Mapping[str, object]) -> Mapping[str, object]:
-    counts = result.get("counts")
-    return counts if isinstance(counts, Mapping) else {}
-
-
 def row_from_check(path: str, result: Mapping[str, object], source: Source) -> SmokeRow:
     """The row for `path` from one check result that ran it. A pass is `passed`, pytest's "no tests ran" or a run of
     skips only is `skipped`, and any other outcome is `failed`, carrying the ids its tail names."""
-    counts = _counts(result)
-    skipped = result.get("outcome") == "skipped" or (bool(counts.get("skipped")) and not counts.get("passed"))
+    skipped = skips_only(result)
     if result.get("passed") is True:
         return SmokeRow(path, "skipped" if skipped else "passed", (), source)
-    if skipped:
+    if skipped and result.get("outcome") == "skipped":
         return SmokeRow(path, "skipped", (), source)
     return SmokeRow(path, "failed", failing_ids(path, _text(result.get("output_tail"))), source)
+
+
+def suite_at_tip(stored_rows: Sequence[Mapping[str, object]], tip: str) -> tuple[list[Mapping[str, object]], list[str]]:
+    """The checks and commands of the last stored suite row whose `subject_sha` is `tip`, paired by position. No row at
+    `tip`, a stored shape that is not a list of checks and a list of commands, or lists of different lengths give
+    `([], [])`: a stale or mismatched row is never read."""
+    at_tip = [r for r in stored_rows if r.get("subject_sha") == tip]
+    stored = at_tip[-1].get("result_json") if at_tip else None
+    raw_checks = stored.get("checks") if isinstance(stored, Mapping) else None
+    raw_cmds = stored.get("cmds") if isinstance(stored, Mapping) else None
+    checks = [x for x in raw_checks if isinstance(x, Mapping)] if isinstance(raw_checks, list) else []
+    cmds = [str(x) for x in raw_cmds] if isinstance(raw_cmds, list) else []
+    return (checks, cmds) if len(checks) == len(cmds) else ([], [])
 
 
 def suite_smoke_rows(checks: Sequence[Mapping[str, object]], cmds: Sequence[str]) -> list[SmokeRow]:
