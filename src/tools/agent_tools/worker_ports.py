@@ -37,7 +37,15 @@ from agent_tools import (
     worker,
 )
 from agent_tools.chair_read_run_id import next_run_id, taken_names
-from harness import courier_adapter, initiative_review, phase_pick, review_loop, store_phases, worker_identity
+from harness import (
+    check_gate,
+    courier_adapter,
+    initiative_review,
+    phase_pick,
+    review_loop,
+    store_phases,
+    worker_identity,
+)
 from harness.store_dialect import Connection, Json
 from harness.store_phases import Claim
 
@@ -237,6 +245,7 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
     launchers_lock = threading.Lock()  # the main loop polls a launch while the heartbeat thread may stop it
     aside: dict[str, machine_refusal.SetAside] = {}  # repositories this machine refused to launch: the main loop's
     forge: list[forge_probe.State] = [forge_probe.State()]  # the last forge probe, one entry; the main loop's alone
+    skipped: list[str] = []  # the tokens last left out of a claim for a busy smoke lock; the main loop's alone
 
     def caps() -> list[str]:
         if taken:
@@ -286,6 +295,29 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
             note = machine_refusal.chair_note(name, claim.initiative, claim.phase, aside[repo], counted)
             told = courier_adapter.send(f"coxswain://initiative/{claim.initiative}", "chair", note)
             log(f"worker: the chair {'was' if told else 'could not be'} told: {note}")
+
+    def claimable_caps(capabilities: Sequence[str]) -> list[str]:
+        """The capabilities to claim with: those less each queued repository whose smoke lock here is held with a
+        waiter, so a busy host leaves that repository's phases for a host whose lock is free. Logs when the set changes."""
+        queued = [str(r.get("repo") or "") for r in store.call(store_phases.list_rows) if r.get("state") != "finished"]
+        gates: dict[str, tuple[bool, int]] = {}
+        for repo in _checkouts(sorted(set(queued)), home):
+            try:
+                queue = check_gate.gate_queue(Path(repo_path.expand(repo, home)))
+            except (OSError, subprocess.SubprocessError):
+                continue  # a checkout whose lock cannot be read is not counted busy
+            for token in worker.repo_tokens([repo], [repo]):
+                gates[token] = queue
+        kept = worker.claim_tokens(capabilities, gates)
+        left = sorted(set(capabilities) - set(kept))
+        if left != skipped:
+            skipped[:] = left
+            if left:
+                log(f"worker: {name} does not claim {', '.join(left)}: its smoke lock is held with "
+                    + ", ".join(f"{gates[t][1]} waiting" for t in left))
+            else:
+                log(f"worker: {name} claims every repository again: no smoke lock here has a waiter")
+        return kept
 
     def lanes_here() -> int:
         from harness.store_hosts import host_list
@@ -507,7 +539,7 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
         capacity=capacity,
         old_runs=old_runs,
         claim=lambda capabilities, free: store.call(
-            lambda c: store_phases.claim_next(c, name, capabilities, free, timings.lease_s)
+            lambda c: store_phases.claim_next(c, name, claimable_caps(capabilities), free, timings.lease_s)
         ),
         set_run=lambda claim, run_id: store.call(lambda c: store_phases.set_run(c, claim, name, run_id)),
         finish=lambda claim, outcome, reason: store.call(lambda c: store_phases.finish(c, claim, name, outcome, reason)),

@@ -29,6 +29,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from agent_tools import forge_probe, lane_prereqs, machine_refusal
 from harness import initiative_review, network_fault, phase_pick, ref_lock_fault
+from harness.gate_marks import should_claim_here
 
 if TYPE_CHECKING:
     from harness.store_phases import Claim
@@ -73,6 +74,12 @@ def capabilities(detected: Iterable[str], declared: Iterable[str], doctor_rows: 
 def repo_tokens(repos: Iterable[str], present: Collection[str]) -> list[str]:
     """`repo:<name>` for each queued phase's repository that has a checkout on this machine (`present`), sorted."""
     return sorted({f"repo:{r.rstrip('/').rpartition('/')[2]}" for r in repos if r and r in present})
+
+
+def claim_tokens(caps: Sequence[str], gates: Mapping[str, tuple[bool, int]]) -> list[str]:
+    """`caps` less the `repo:` token of each repository whose gate lock is held with a waiter (`gates`: token to
+    (held, waiters)). Every phase ends at the smoke, which takes that lock, so such a phase is left for another host."""
+    return [c for c in caps if c not in gates or should_claim_here(*gates[c])]
 
 
 def old_model_runs(live_runs_here: Iterable[str], claimed_runs: Collection[str]) -> int:

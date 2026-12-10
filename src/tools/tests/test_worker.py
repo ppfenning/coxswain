@@ -38,6 +38,12 @@ def test_a_declared_key_replaces_the_detected_one():
     ]
 
 
+def test_claim_tokens_drop_only_the_repo_whose_smoke_lock_is_held_with_a_waiter():
+    caps = ["docker", "repo:app", "repo:lib", "repo:web"]
+    gates = {"repo:app": (True, 2), "repo:lib": (True, 0), "repo:web": (False, 3)}
+    assert worker.claim_tokens(caps, gates) == ["docker", "repo:lib", "repo:web"]
+
+
 def test_repo_tokens_name_only_the_queued_repos_checked_out_here():
     assert worker.repo_tokens(["~/src/app", "~/src/lib/", "", "~/src/gone"], {"~/src/app", "~/src/lib/"}) == ["repo:app", "repo:lib"]
 

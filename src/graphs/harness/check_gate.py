@@ -19,12 +19,13 @@ from __future__ import annotations
 import fcntl
 import threading
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import cast
 
 from harness import bounded_proc
 from harness.checks import for_level, repo_checks
+from harness.gate_marks import enter_wait, leave_wait, live_waiters, lock_is_held
 
 GATES: tuple[str, ...] = ("task", "level", "ticket")
 # The `.agent-checks` section each gate reads (`checks.LEVELS`).
@@ -94,12 +95,26 @@ def _thread_lock(common: Path) -> threading.Lock:
         return _thread_locks.setdefault(common, threading.Lock())
 
 
+def gate_queue(repo: Path) -> tuple[bool, int]:
+    """Edge. Whether the repository's gate lock is held, and how many live lanes wait for it."""
+    common = _common_dir(Path(repo))
+    return lock_is_held(common / _LOCK_NAME), live_waiters(common)
+
+
 @contextmanager
 def repo_gate_lock(repo: Path) -> Iterator[None]:
-    """Hold the repository's exclusive gate lock for the with block; level and ticket runs only."""
+    """Hold the repository's exclusive gate lock for the with block. Level and ticket runs take it, and so do the
+    phase smoke (`pytest smoke -m "not forge"`) and the phase suite in `phase_lane`: lanes waiting on the smoke are
+    the waiters `gate_queue` counts, and the holder it sees may be the smoke itself."""
     common = _common_dir(Path(repo))
-    with _thread_lock(common), open(common / _LOCK_NAME, "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    mark = enter_wait(common)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_thread_lock(common))
+            handle = stack.enter_context(open(common / _LOCK_NAME, "a"))
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        finally:
+            leave_wait(mark)
         try:
             yield
         finally:
