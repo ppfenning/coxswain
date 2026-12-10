@@ -367,6 +367,18 @@ code, the output, the files, the git refs and the store rows. It does not import
 patch anything. When a test needs a fact from the code, such as an enum, it asks the installed interpreter through
 `sandbox.python_json`, so the fact comes from the same install the commands run.
 
+A new smoke file adds a key to `smoke/timings.json`, and two branches that each add one conflict at the same sorted
+spot. `.gitattributes` names a merge driver for that file, but the `merge=timings` line alone does nothing: git ignores
+the name until the clone configures the driver. The lane sets it on every merge it runs through `landing_git`. A local
+clone needs it once:
+
+```
+git config merge.timings.name "smoke timings union"
+git config merge.timings.driver "python devtools/merge_timings.py %O %A %B"
+```
+
+Where both sides changed one key differently, the driver keeps the value from the branch being merged in.
+
 ## The sandbox forge, and what it leaves to GitHub
 
 `cox` has three forges, chosen per repository by its `origin` (`forge_auto`): `forge_github` shells out to `gh`,

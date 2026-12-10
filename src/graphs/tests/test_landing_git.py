@@ -176,3 +176,40 @@ def test_a_branch_holding_the_only_copy_of_a_recorded_commit_is_not_safe_to_dele
     assert lg.safe_to_delete(repo, "epic/i/p1", run(repo, "rev-parse", "init/i"), [p1_tip]) == [p1_tip]
     merged = lg.merge_into(repo, branch="init/i", source="epic/i/p1", message="merge p1")
     assert lg.safe_to_delete(repo, "epic/i/p1", merged.tip, [p1_tip]) == []
+
+
+def test_the_timings_driver_option_quotes_both_paths_and_ends_with_gits_three_files():
+    assert lg.timings_driver("/py", Path("/s/merge_timings.py")) == (
+        "-c", 'merge.timings.driver="/py" "/s/merge_timings.py" %O %A %B')
+
+
+def timings_phases(repo: Path) -> None:
+    """Two phases of `init/i` that each add one key at the same spot of smoke/timings.json. No driver is configured."""
+    (repo / "smoke").mkdir()
+    commit(repo, "main", ".gitattributes", "smoke/timings.json merge=timings\n")
+    commit(repo, "main", "smoke/timings.json", '{\n  "smoke/test_a.py": 1.0,\n  "smoke/test_z.py": 3.0\n}\n')
+    lg.ensure_branch(repo, "init/i", "main")
+    for phase in ("p1", "p2"):
+        cut(repo, f"epic/i/{phase}", "init/i")
+        commit(repo, f"epic/i/{phase}", "smoke/timings.json",
+               f'{{\n  "smoke/test_a.py": 1.0,\n  "smoke/test_{phase}.py": 2.0,\n  "smoke/test_z.py": 3.0\n}}\n')
+
+
+UNION = ('{\n  "smoke/test_a.py": 1.0,\n  "smoke/test_p1.py": 2.0,\n  "smoke/test_p2.py": 2.0,\n'
+         '  "smoke/test_z.py": 3.0\n}')
+
+
+def test_merge_into_unions_two_phases_that_each_add_a_timings_key(repo):
+    timings_phases(repo)
+    first = lg.merge_into(repo, branch="init/i", source="epic/i/p1", message="merge p1")
+    second = lg.merge_into(repo, branch="init/i", source="epic/i/p2", message="merge p2")
+    assert (first.status, second.status) == ("merged", "merged")
+    assert run(repo, "show", "init/i:smoke/timings.json") == UNION
+
+
+def test_conflict_commit_unions_the_timings_keys_instead_of_leaving_markers(repo):
+    timings_phases(repo)
+    lg.merge_into(repo, branch="init/i", source="epic/i/p1", message="merge p1")
+    base = lg.conflict_commit(repo, branch="epic/i/p2", source="init/i", message="merge init/i into p2")
+    assert (base.status, base.paths) == ("merged", ())
+    assert run(repo, "show", "epic/i/p2:smoke/timings.json") == UNION

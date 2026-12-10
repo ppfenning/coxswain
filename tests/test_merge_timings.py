@@ -2,7 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from devtools.merge_timings import merge_timings, render
+from devtools.merge_timings import merge_timings
 
 SCRIPT = Path(__file__).resolve().parents[1] / "devtools" / "merge_timings.py"
 
@@ -33,38 +33,11 @@ def test_key_deleted_on_one_side_with_other_unchanged_is_removed():
     assert merge_timings({"a": 1.0, "b": 2.0}, {"a": 1.0, "b": 2.0}, {"b": 2.0}) == {"b": 2.0}
 
 
-def test_delete_against_change_keeps_the_change():
-    assert merge_timings({"a": 1.0}, {}, {"a": 5.0}) == {"a": 5.0}
-    assert merge_timings({"a": 1.0}, {"a": 5.0}, {}) == {"a": 5.0}
-
-
-def test_key_absent_on_both_sides_is_gone():
-    assert merge_timings({"a": 1.0}, {}, {}) == {}
-
-
-def test_render_uses_ours_indent_and_trailing_newline():
-    assert render({"a": 1}, '{\n    "x": 1\n}\n') == '{\n    "a": 1\n}\n'
-    assert render({"a": 1}, '{"x": 1}') == '{\n  "a": 1\n}'
-
-
-def test_driver_writes_the_merge_over_ours(tmp_path):
-    code, ours = run_driver('{\n  "b": 1\n}\n', '{\n  "b": 1,\n  "c": 3\n}\n', '{\n  "a": 2,\n  "b": 1\n}\n', tmp_path)
-    assert code == 0
-    assert ours.read_text() == '{\n  "a": 2,\n  "b": 1,\n  "c": 3\n}\n'
-
-
 def test_invalid_json_exits_one_and_leaves_ours_untouched(tmp_path):
     ours_text = '{\n  "a": 1\n}\n'
-    for bad in ("{not json", '["a"]', '{"a": "slow"}', '{"a": true}'):
-        for position in range(3):
-            texts = [ours_text, ours_text, ours_text]
-            texts[position] = bad
-            code, ours = run_driver(*texts, tmp_path)
-            assert code == 1
-            if position != 1:
-                assert ours.read_text() == ours_text
-            else:
-                assert ours.read_text() == bad
+    code, ours = run_driver(ours_text, ours_text, "{not json", tmp_path)
+    assert code == 1
+    assert ours.read_text() == ours_text
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:

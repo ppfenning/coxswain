@@ -13,6 +13,7 @@ merged text. What it answers is committed there and meets the same guard and che
 
 from __future__ import annotations
 
+import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -27,6 +28,17 @@ IDENTITY = ("-c", "user.email=lander@invalid", "-c", "user.name=lander")
 # Never a recorded resolution: a conflict the merge agent settled once must not settle the same conflict silently on
 # another merge (an old-model phase that must go to a rectify task, a new-model one the agent must see).
 NO_RERERE = ("-c", "rerere.enabled=false")
+
+
+def timings_driver(python: str, script: Path) -> tuple[str, ...]:
+    """The `-c` option registering the smoke/timings.json merge driver; git runs it through a shell, so both paths are quoted."""
+    return ("-c", f'merge.timings.driver="{python}" "{script}" %O %A %B')
+
+
+_DRIVER_SCRIPT = Path(__file__).resolve().parents[3] / "devtools" / "merge_timings.py"
+# The driver of this checkout, by absolute path: a scratch worktree is not guaranteed to hold devtools/. Without the
+# script (an installed copy) the merge stays a plain text merge. `.gitattributes` names the driver; this sets it.
+TIMINGS_DRIVER = timings_driver(sys.executable, _DRIVER_SCRIPT) if _DRIVER_SCRIPT.is_file() else ()
 
 Checks = Callable[[Path], tuple[bool, str]]
 _MARKERS = ("<<<<<<< ", ">>>>>>> ", "<<<<<<<\n", ">>>>>>>\n")
@@ -255,7 +267,7 @@ def merge_into(repo: Path | str, *, branch: str, source: str, message: str, reco
     if scratch is None:
         return Merge("error", tip=old, merged=incoming, detail=why)
     try:
-        ok, out = git(scratch, *IDENTITY, *NO_RERERE, "merge", "--no-ff", "--no-edit", "-m", message, incoming)
+        ok, out = git(scratch, *IDENTITY, *NO_RERERE, *TIMINGS_DRIVER, "merge", "--no-ff", "--no-edit", "-m", message, incoming)
         resolved_by = ""
         if not ok:
             _, unmerged = git(scratch, "diff", "--name-only", "--diff-filter=U")
@@ -303,7 +315,7 @@ def conflict_commit(repo: Path | str, *, branch: str, source: str, message: str)
     if scratch is None:
         return Merge("error", tip=old, merged=incoming, detail=why)
     try:
-        ok, _ = git(scratch, *IDENTITY, *NO_RERERE, "merge", "--no-ff", "--no-edit", "-m", message, incoming)
+        ok, _ = git(scratch, *IDENTITY, *NO_RERERE, *TIMINGS_DRIVER, "merge", "--no-ff", "--no-edit", "-m", message, incoming)
         _, unmerged = git(scratch, "diff", "--name-only", "--diff-filter=U")
         paths = tuple(p for p in unmerged.splitlines() if p)
         if not ok:
