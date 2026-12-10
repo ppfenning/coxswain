@@ -918,11 +918,7 @@ def _land_reference(profile: dict, workspace: str, record: dict, item_id: str | 
 
 def _phase_land_reference(profile: dict, workspace: str, initiative: str | None, last_phase: bool,
                           repo: Path | None = None, *, tracker: str) -> str | None:
-    """Edge. The phase PR's issue line: `Part of #n` for the initiative's synced issue, `Closes #n` on its last phase.
-    Only the initiative's issue is resolved: the work store holds no phase-level item, so a phase has no issue of its own.
-    A phase has no issue of its own to fall back on, so `tracker_scope: all` still resolves the initiative's issue.
-    None with no tracker configured, with no issue on file, on a scope error or when the store is unreadable.
-    It never syncs."""
+    """Edge. `Part of #n` (`Closes #n` on the last phase) for the initiative's issue already on file; None when there is none. Never syncs."""
     if tracker == "none":
         return None
     scope, threshold, error = _tracker_scope(profile, repo)

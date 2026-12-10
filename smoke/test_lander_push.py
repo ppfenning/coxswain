@@ -184,9 +184,10 @@ fi
 """
 
 
-def _on_github(sandbox, tmp_path: Path, repo: Path, origin: Path, *, tracker: bool):
+def _on_github(sandbox, tmp_path: Path, repo: Path, origin: Path, *, tracker: bool, profile_file: Path | None = None):
     """`sandbox` with a fake `gh` first on PATH, the profile on the github forge (and the tracker, when `tracker`), and
-    the clone's origin url reading as a GitHub one while git still pushes to the bare origin. (sandbox, gh log, PR body file)."""
+    the clone's origin url reading as a GitHub one while git still pushes to the bare origin. (sandbox, gh log, PR body file).
+    With `profile_file` the changed profile is written there and the default-path profile is left as it was."""
     fakes, log, body = tmp_path / "fakebin", tmp_path / "gh.log", tmp_path / "gh.body"
     fakes.mkdir()
     fields = tmp_path / "gh.fields"
@@ -196,7 +197,7 @@ def _on_github(sandbox, tmp_path: Path, repo: Path, origin: Path, *, tracker: bo
     (fakes / "gh").chmod(0o755)
     profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
     keys = "forge: github\n" + ("tracker: github-projects\ntracker_project: org-a/7\n" if tracker else "")
-    profile.write_text(profile.read_text(encoding="utf-8") + keys, encoding="utf-8")
+    (profile_file or profile).write_text(profile.read_text(encoding="utf-8") + keys, encoding="utf-8")
     _git(sandbox, repo, "config", "remote.origin.url", "https://github.com/acme/app.git")
     _git(sandbox, repo, "config", f"url.{origin}.insteadOf", "https://github.com/acme/app.git")
     return replace(sandbox, env={**sandbox.env, "PATH": f"{fakes}:{sandbox.env['PATH']}"}), log, body
@@ -206,9 +207,10 @@ def test_the_opened_pull_request_names_the_issue_the_lander_synced_for_its_initi
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
     repo, origin = _repository(sandbox, tmp_path, "app", "exit 0\n")
     _in_flight(sandbox, repo, "app", "ship")
-    with_gh, log, body = _on_github(sandbox, tmp_path, repo, origin, tracker=True)
+    explicit = tmp_path / "lander-profile.yaml"  # the tracker lives only here; the default-path profile names none
+    with_gh, log, body = _on_github(sandbox, tmp_path, repo, origin, tracker=True, profile_file=explicit)
 
-    done = with_gh.cox("lander", "once")
+    done = with_gh.cox("lander", "once", "--profile", str(explicit))
 
     assert done.returncode == 0 and "opened the pull request for ship" in done.stdout, done.stdout + done.stderr
     calls = log.read_text(encoding="utf-8").splitlines()
@@ -219,7 +221,7 @@ def test_the_opened_pull_request_names_the_issue_the_lander_synced_for_its_initi
     assert "issue: 41" in (sandbox.workspace / "work" / "ship" / "initiative.md").read_text(encoding="utf-8")
     assert calls.count("pr create") == 1 and any(c.startswith("project item-add 7 --owner org-a ") for c in calls), calls
 
-    again = with_gh.cox("lander", "once")  # a re-entry with the pull request already open syncs nothing new
+    again = with_gh.cox("lander", "once", "--profile", str(explicit))  # a re-entry with the pull request already open syncs nothing new
 
     assert again.returncode == 0, again.stdout + again.stderr
     later = log.read_text(encoding="utf-8").splitlines()

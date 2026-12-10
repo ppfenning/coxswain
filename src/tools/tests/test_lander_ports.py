@@ -103,47 +103,23 @@ def test_the_sync_port_runs_nothing_when_no_tracker_is_configured(ws: Path, port
     assert sorted(p.name for p in ws.rglob("*") if p.is_file()) == before, "no file was written"
 
 
-FAKE_GH = """#!/bin/sh
-case "$1 $2" in
-  "auth status") exit 0 ;;
-  "issue list") {issue_list} ;;
-  "issue create") echo "https://github.com/acme/app/issues/51" ;;
-  "project view") echo '{{"id": "PVT_1"}}' ;;
-  "project field-list") echo '{{"fields": [{fields}]}}' ;;
-  "project item-list") echo '{{"items": []}}' ;;
-  "project item-add") echo '{{"id": "PVTI_1"}}' ;;
-esac
-exit 0
-"""
-FIELDS = ",".join(f'{{"id": "F_{name}", "name": "{name}"' + (', "options": [{"id": "O_READY", "name": "Ready"}]' if name == "State" else "") + "}"
-                  for name in ("State", "Phase", "Run", "Cost", "Gate", "PR"))
+def test_the_sync_namespace_names_the_one_item_and_the_profile_file_it_was_given(tmp_path: Path) -> None:
+    sync = lander_ports.sync_namespace("demo", tmp_path / "ws", str(tmp_path / "profile.yaml"))
+    assert (sync.item, sync.workspace, sync.profile) == ("initiative:demo", str(tmp_path / "ws"), str(tmp_path / "profile.yaml"))
 
 
-def test_the_sync_port_returns_the_issue_route_sync_wrote_and_logs_a_non_zero_exit(ws: Path, tmp_path: Path, monkeypatch) -> None:
-    from harness import store_queue
-
-    write(ws / "work" / "demo" / "initiative.md", {"id": "demo", "title": "Demo title", "repo": "acme/app"})
+def test_the_sync_port_syncs_from_the_profile_file_the_lander_was_started_with(ws: Path, tmp_path: Path, monkeypatch) -> None:
     profile = tmp_path / "profile.yaml"
-    profile.write_text("tracker: github-projects\ntracker_project: org-a/7\n", encoding="utf-8")
-    fakes = tmp_path / "fakebin"
-    fakes.mkdir()
-    monkeypatch.setenv("AGENT_TOOLS_PROFILE", str(profile))
-    monkeypatch.setenv("PATH", f"{fakes}:{os.environ['PATH']}")
-
-    def synced(issue_list: str) -> tuple[str | None, list[str]]:
-        (fakes / "gh").write_text(FAKE_GH.format(issue_list=issue_list, fields=FIELDS), encoding="utf-8")
-        (fakes / "gh").chmod(0o755)
-        lines: list[str] = []
-        made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
-                                  log=lines.append, forge_module=object())
-        try:
-            store_queue.upsert(made.conn, _row("initiative", "demo", initiative="demo", title="Demo title", extra={"id": "demo", "repo": "acme/app"}))
-            return made.sync_issue("demo"), lines
-        finally:
-            made.conn.close()
-
-    assert synced("echo boom >&2; exit 1") == (None, ["lander: route sync of demo exited 1: issue_create: boom"])
-    assert synced("echo '[]'") == ("51", [])
+    profile.write_text("tracker: bogus\n", encoding="utf-8")
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    lines: list[str] = []
+    made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
+                              log=lines.append, forge_module=object(), profile_path=str(profile))
+    try:
+        made.sync_issue("demo")
+    finally:
+        made.conn.close()
+    assert lines == ["lander: route sync of demo exited 2: route sync: no tracker named bogus (built in: none, github-projects)"]
 
 
 def test_the_landing_tables_exist_after_connecting(ports) -> None:
