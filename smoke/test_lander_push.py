@@ -245,9 +245,9 @@ def test_with_no_tracker_the_opened_pull_request_names_no_issue_and_gh_creates_n
 
 
 def _planned_phase_body(sandbox, tmp_path: Path, *, issue: str | None, later_phase: bool,
-                        scope: str = "initiatives", tracker: str = "github-projects") -> str:
+                        tracker: str = "github-projects", scope: str = "initiatives") -> str:
     """The `pr_create` body `cox runs land` plans for phase p1 of `ship`: the profile on `tracker` (with
-    `tracker_scope: <scope>` when set), the initiative on `issue` when given, and, when `later_phase`, a second phase p2 and `land_at: task` so p1 opens its own PR."""
+    `tracker_scope: <scope>`, unset when `scope` is empty), the initiative on `issue` when given, and, when `later_phase`, a second phase p2 and `land_at: task` so p1 opens its own PR."""
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
     repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
     profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
