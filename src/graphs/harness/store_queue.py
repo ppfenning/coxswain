@@ -23,7 +23,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
-from harness.store_dialect import Cell, Connection, JsonObject, connect, json_load, json_text
+from harness.store_dialect import POSTGRES, Cell, Connection, JsonObject, connect, insert_ignore, json_load, json_text
 from harness.store_dialect import upsert as upsert_sql
 from harness.store_types import Claim, QueueRow
 
@@ -93,7 +93,11 @@ def _params(values: Mapping[str, object]) -> list[object]:
 
 
 def _current(conn: Connection, initiative: str, task: str) -> QueueRow | None:
-    return next((r for r in read(conn, initiative) if r["task_id"] == task), None)
+    p = conn.dialect.placeholder
+    lock = " FOR UPDATE" if conn.dialect is POSTGRES else ""
+    sql = f"SELECT {', '.join(_QUEUE_COLS)} FROM work_items WHERE initiative = {p} AND task_id = {p}{lock}"
+    row = conn.query_one(sql, [initiative, task])
+    return None if row is None else _decode(_QUEUE_COLS, row)
 
 
 def _unchanged(current: QueueRow | None, row: Mapping[str, object]) -> bool:
@@ -129,20 +133,28 @@ def upsert(conn: Connection, row: Mapping[str, object]) -> bool:
     problem = _priority_problem(row) or _issue_number_problem(row)
     if problem is not None:
         raise ValueError(problem)
+    initiative = cast(str, row["initiative"])
+    task_id = cast(str, row["task_id"])
     with conn.transaction():
-        current = _current(conn, cast(str, row["initiative"]), cast(str, row["task_id"]))
-        stored = 0 if current is None else current["priority"]
-        kept: dict[str, object] = (
-            {} if current is None else {k: cast(Mapping[str, object], current)[k] for k in _CONTENT if k not in row}
-        )
-        resolved = {**kept, **row, "priority": row.get("priority", stored)}
-        values = _insert_row(resolved)
-        # store_dialect.upsert overwrites every listed column, updated_at included: this guard keeps
-        # updated_at stable when a repeat carries the same content.
-        if _unchanged(current, resolved):
-            return False
-        conn.execute(upsert_sql(conn.dialect, "work_items", list(values), _KEY_COLS), _params(values))
-    return True
+        for _ in range(2):
+            current = _current(conn, initiative, task_id)
+            stored = 0 if current is None else current["priority"]
+            kept: dict[str, object] = (
+                {} if current is None else {k: cast(Mapping[str, object], current)[k] for k in _CONTENT if k not in row}
+            )
+            resolved = {**kept, **row, "priority": row.get("priority", stored)}
+            values = _insert_row(resolved)
+            # store_dialect.upsert overwrites every listed column, updated_at included: this guard keeps
+            # updated_at stable when a repeat carries the same content.
+            if _unchanged(current, resolved):
+                return False
+            if current is None:
+                if conn.execute(insert_ignore(conn.dialect, "work_items", list(values), _KEY_COLS), _params(values)) == 1:
+                    return True
+                continue
+            conn.execute(upsert_sql(conn.dialect, "work_items", list(values), _KEY_COLS), _params(values))
+            return True
+    raise RuntimeError(f"work_items row {initiative}/{task_id} disappeared during upsert")
 
 
 def _until(now: str, ttl_s: int) -> str:

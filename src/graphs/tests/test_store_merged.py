@@ -83,3 +83,67 @@ def test_the_writers_touch_only_the_named_task(store_conn):
     record_handoff(store_conn, "i1", "t1", HANDOFF, T2, "builder")
     other = row(store_conn, "t2")
     assert (other["merged"], other["handoff"], other["updated_at"]) == (False, None, T1)
+
+
+def test_record_merge_locks_for_update_on_postgres_and_refuses_concurrent_unapproval(tmp_path):
+    from harness.store_dialect import POSTGRES, Connection, connect
+    from harness.store_migrate import default_modules, migrate
+
+    url = f"sqlite:///{tmp_path / 'race.db'}"
+    c1 = connect(url)
+    c2 = connect(url)
+    try:
+        migrate(c1, T1, default_modules())
+        seed(c1, "t1", state="approved")
+
+        # Simulate c1 moving state to 'ready' after c2's initial state read but before c2's UPDATE.
+        upsert_work_item(c1, "i1", "t1", "p1", "ready", ["t0"], T2, "lander")
+        real_query_one = c2.query_one
+        first = True
+
+        def stale_select(sql, params=()):
+            nonlocal first
+            if first and sql.startswith("SELECT state FROM work_items "):
+                first = False
+                return ("approved",)
+            return real_query_one(sql, params)
+
+        c2.query_one = stale_select  # type: ignore[method-assign]
+        with pytest.raises(ValueError, match="state is 'ready', not 'approved'"):
+            record_merge(c2, "i1", "t1", "abc123", T2, "merger")
+        after = row(c1, "t1")
+        assert (after["state"], after["merged"], after["merged_commit"]) == ("ready", False, None)
+    finally:
+        c1.close()
+        c2.close()
+
+    # Postgres SQL shape: FOR UPDATE on the SELECT and AND state = 'approved' on the UPDATE.
+    sent: list[str] = []
+
+    class _FakeCur:
+        rowcount = 1
+
+        def __init__(self):
+            self._rows = []
+
+        def execute(self, sql, params=()):
+            sent.append(sql)
+            self._rows = [("approved",)] if sql.startswith("SELECT ") else []
+
+        def fetchall(self):
+            return self._rows
+
+    class _FakeRaw:
+        def cursor(self):
+            return _FakeCur()
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    pg = Connection(_FakeRaw(), POSTGRES, begin="BEGIN")
+    assert record_merge(pg, "i1", "t1", "abc123", T2, "merger") == 1
+    assert any("SELECT state FROM work_items WHERE initiative = %s AND task_id = %s FOR UPDATE" in s for s in sent)
+    assert any("AND state = 'approved'" in s for s in sent)

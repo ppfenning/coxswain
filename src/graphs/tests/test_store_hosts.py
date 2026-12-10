@@ -124,3 +124,52 @@ def test_delete_keeps_a_host_that_is_not_draining(conn, state):
 def test_delete_of_an_unknown_host_is_none(conn):
     assert host_delete(conn, "ghost") is None
     assert [r["name"] for r in host_list(conn)] == ["alpha"]
+
+
+def test_host_upsert_keeps_existing_beat_at_and_versions_json_and_update_login_locks_for_update(conn):
+    from harness.store_dialect import POSTGRES, Connection, json_text
+
+    row = host_upsert(conn, "alpha", "ssh://alpha-new", 4, "draining", "ops", NOW2)
+    assert (row["ssh"], row["capacity"], row["state"], row["beat_at"], row["versions_json"]) == (
+        "ssh://alpha-new", 4, "draining", NOW1, {"cox": "1.2.3"},
+    )
+    assert host_list(conn)[0] == row
+
+    # Postgres SQL shape: host_upsert excludes beat_at/versions_json from DO UPDATE SET; update_host_login locks FOR UPDATE.
+    sent: list[str] = []
+
+    class _FakeCur:
+        rowcount = 1
+
+        def __init__(self):
+            self._rows = []
+
+        def execute(self, sql, params=()):
+            sent.append(sql)
+            if sql.startswith("SELECT "):
+                self._rows = [("alpha", "ssh://a", 2, "active", NOW1, json_text({"cox": "1.2.3"}), NOW1, "ops")]
+            else:
+                self._rows = []
+
+        def fetchall(self):
+            return self._rows
+
+    class _FakeRaw:
+        def cursor(self):
+            return _FakeCur()
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    pg = Connection(_FakeRaw(), POSTGRES, begin="BEGIN")
+    host_upsert(pg, "alpha", "ssh://a", 3, "active", "ops", NOW2)
+    upsert_sql = next(s for s in sent if "ON CONFLICT (name) DO UPDATE SET" in s)
+    update_clause = upsert_sql.split("DO UPDATE SET", 1)[1]
+    assert "beat_at" not in update_clause and "versions_json" not in update_clause
+
+    sent.clear()
+    assert update_host_login(pg, "alpha", {"login_ok": True}) is True
+    assert any("FROM hosts WHERE name = %s FOR UPDATE" in s for s in sent)

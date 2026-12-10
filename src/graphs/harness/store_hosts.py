@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import cast
 
-from harness.store_dialect import Cell, Connection, Json, JsonObject, json_load, json_text, upsert
+from harness.store_dialect import POSTGRES, Cell, Connection, Json, JsonObject, json_load, json_text
 from harness.store_types import HostRow
 
 __all__ = ["HOST_STATES", "host_beat", "host_delete", "host_list", "host_set_state", "host_upsert", "update_host_login"]
@@ -30,24 +30,28 @@ def _find(conn: Connection, name: str) -> HostRow | None:
     return _row(found[0]) if found else None
 
 
+def _find_for_update(conn: Connection, name: str) -> HostRow | None:
+    mark = conn.dialect.placeholder
+    lock = " FOR UPDATE" if conn.dialect is POSTGRES else ""
+    found = conn.query_all(f"SELECT {', '.join(HOST_COLUMNS)} FROM hosts WHERE name = {mark}{lock}", [name])
+    return _row(found[0]) if found else None
+
+
 def host_upsert(conn: Connection, name: str, ssh: str, capacity: int, state: str, by: str, now: str) -> HostRow:
     """Insert or overwrite the row. beat_at and versions_json stay as they were, "" and {} on insert."""
+    mark = conn.dialect.placeholder
+    sql = (
+        f"INSERT INTO hosts ({', '.join(HOST_COLUMNS)}) VALUES ({', '.join([mark] * len(HOST_COLUMNS))}) "
+        "ON CONFLICT (name) DO UPDATE SET "
+        "ssh = excluded.ssh, capacity = excluded.capacity, state = excluded.state, "
+        "updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+    )
     with conn.transaction():
+        conn.execute(sql, [name, ssh, capacity, state, "", json_text({}), now, by])
         found = _find(conn, name)
-        kept_beat, kept_versions = ("", {}) if found is None else (found["beat_at"], found["versions_json"])
-        row: HostRow = {
-            "name": name,
-            "ssh": ssh,
-            "capacity": capacity,
-            "state": state,
-            "beat_at": kept_beat,
-            "versions_json": kept_versions,
-            "updated_at": now,
-            "updated_by": by,
-        }
-        params = [json_text(v) if c == "versions_json" else v for c, v in row.items()]
-        conn.execute(upsert(conn.dialect, "hosts", HOST_COLUMNS, HOST_KEY), params)
-    return row
+    if found is None:
+        raise RuntimeError(f"hosts row {name!r} missing after upsert")
+    return found
 
 
 def _carry_back_at(incoming: Mapping[str, Json], stored: Mapping[str, Json]) -> JsonObject:
@@ -99,11 +103,11 @@ def _merge_login(versions: Mapping[str, Json], login: Mapping[str, Json]) -> Jso
 
 def update_host_login(conn: Connection, name: str, login: Mapping[str, Json]) -> bool:
     """Merge login into versions_json and write that column only. False when no host has the name."""
-    # Login does not survive a beat: host_beat replaces versions_json wholesale. The read takes no row lock,
-    # so two concurrent writers on Postgres can each merge into the same old value and the later one wins.
+    # Login does not survive a beat: host_beat replaces versions_json wholesale. On Postgres the read takes
+    # FOR UPDATE so concurrent login updates serialize rather than overwrite each other.
     mark = conn.dialect.placeholder
     with conn.transaction():
-        found = _find(conn, name)
+        found = _find_for_update(conn, name)
         if found is None:
             return False
         conn.execute(

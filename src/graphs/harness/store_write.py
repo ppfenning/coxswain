@@ -13,7 +13,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
-from harness.store_dialect import Connection, JsonObject, insert_ignore, json_load, json_text, upsert
+from harness.store_dialect import POSTGRES, Connection, JsonObject, insert_ignore, json_load, json_text, upsert
 from harness.store_types import TaskRecordWriteRow, WorkItemWriteRow
 
 log = logging.getLogger(__name__)
@@ -193,9 +193,11 @@ def record_merge(conn: Connection, initiative: str, task_id: str, commit: str, u
     Raises ValueError when the row's state is not approved. Updates the existing row only, never inserts.
     """
     mark = conn.dialect.placeholder
+    lock = " FOR UPDATE" if conn.dialect is POSTGRES else ""
     with conn.transaction():
         found = conn.query_one(
-            f"SELECT state FROM work_items WHERE initiative = {mark} AND task_id = {mark}", (initiative, task_id)
+            f"SELECT state FROM work_items WHERE initiative = {mark} AND task_id = {mark}{lock}",
+            (initiative, task_id),
         )
         if found is None:
             return 0
@@ -203,9 +205,20 @@ def record_merge(conn: Connection, initiative: str, task_id: str, commit: str, u
             raise ValueError(f"cannot record a merge for {initiative}/{task_id}: state is {found[0]!r}, not 'approved'")
         sql = (
             f"UPDATE work_items SET merged_commit = {mark}, updated_at = {mark}, updated_by = {mark} "
-            f"WHERE initiative = {mark} AND task_id = {mark} AND (merged_commit IS NULL OR merged_commit <> {mark})"
+            f"WHERE initiative = {mark} AND task_id = {mark} AND state = 'approved' "
+            f"AND (merged_commit IS NULL OR merged_commit <> {mark})"
         )
-        return conn.execute(sql, [commit, updated_at, updated_by, initiative, task_id, commit])
+        changed = conn.execute(sql, [commit, updated_at, updated_by, initiative, task_id, commit])
+        if changed == 0:
+            recheck = conn.query_one(
+                f"SELECT state FROM work_items WHERE initiative = {mark} AND task_id = {mark}",
+                (initiative, task_id),
+            )
+            if recheck is not None and recheck[0] != "approved":
+                raise ValueError(
+                    f"cannot record a merge for {initiative}/{task_id}: state is {recheck[0]!r}, not 'approved'"
+                )
+        return changed
 
 
 def record_handoff(
