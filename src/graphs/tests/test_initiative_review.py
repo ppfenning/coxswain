@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from graphs.delivery import phase_review
+from graphs.delivery.prior_rulings import OVERRULE_RULE
 from harness import initiative_review as ir
 from harness import landing_store, phase_lane, review_loop, store_api, store_phases
 from harness.check_gate import tree_gate_checks
@@ -188,7 +189,7 @@ def test_a_revise_whose_revision_phase_was_all_dropped_takes_its_next_round_thou
     claim = LaneClaim("ship", ir.QUEUE_PHASE, "w1", 1)
     ctx = Ctx(repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="r1", date="2026-11-21", max_parallel=1,
               ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs",
-              worktree_root=tmp_path / "wt", assume=None, fix_attempts=None, initiative_id="ship", default_ref="main")
+              worktree_root=tmp_path / "wt", assume=None, fix_attempts=None, initiative_id="ship", default_ref="main", environ={})
     lane = Lane(ctx=ctx, claim=claim, conn=conn, fence=Fence(lambda: conn, claim, print, lambda: None),
                 phase_worktree=tmp_path / "review", branch="init/ship", base_sha="", items={}, log=print,
                 open_conn=lambda: conn, rows_phase=ir.ROUNDS_PHASE,
@@ -260,3 +261,11 @@ def test_an_initiative_round_is_asked_of_the_whole_initiative_and_a_phase_round_
     assert "the reason the initiative is held" in text
     phase = phase_review._ticket({**args, "phase": "p1", "scope": None})
     assert phase.startswith("Phase p1 of initiative ship, review round 2.") and phase_review.QUESTIONS in phase
+
+
+def test_an_initiative_round_is_shown_what_an_earlier_round_ordered_and_the_rule_that_keeps_it():
+    args = {"phase": ir.QUEUE_PHASE, "initiative": "ship", "round": 2, "goal": "initiative 'ship': Ship",
+            "previous": [{"round": 1, "verdict": "revise", "reason": "dedupe", "ordered": ["lib/a.py: merge the copies"]}],
+            "scope": "initiative"}
+    text = phase_review._ticket(args)
+    assert "round 1 ordered: lib/a.py: merge the copies" in text and OVERRULE_RULE in text

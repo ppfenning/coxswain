@@ -32,6 +32,7 @@ __all__ = [
     "beat_worker",
     "claim_next",
     "finish",
+    "finish_removed",
     "forget_worker",
     "get_row",
     "heartbeat",
@@ -42,9 +43,14 @@ __all__ = [
     "list_rows",
     "list_workers",
     "live_claims",
+    "phase_rounds",
+    "plan_removal",
     "put_steps_fenced",
+    "recent_smoke_rows",
+    "record_cartridges",
     "register",
     "release",
+    "removal_plan",
     "reopen_phase",
     "review_rounds",
     "rollup_rows",
@@ -59,16 +65,17 @@ __all__ = [
 PHASE_COLUMNS: tuple[str, ...] = (
     "initiative", "phase", "kind", "repo", "base_ref", "branch", "requires_json", "state", "outcome", "reason", "band",
     "seq", "budget_usd", "queued_at", "ready_at", "claimed_by", "claim_epoch", "run_id", "claimed_at", "heartbeat_at",
-    "lease_until", "attempts", "updated_at", "updated_by",
+    "lease_until", "attempts", "updated_at", "updated_by", "cartridge_sha",
 )
 WORKER_COLUMNS: tuple[str, ...] = (
     "name", "capabilities_json", "lanes", "threads", "state", "version", "doctor_json", "doctor_at", "started_at", "beat_at",
-    "machine_id",
+    "machine_id", "cartridge_sha",
 )
 _JSON_COLUMNS = frozenset({"requires_json", "capabilities_json", "doctor_json"})
 _MAX_PAGES = 64  # pages of candidates one claim reads before it gives up: 1024 claimable rows ahead of the first it meets
 
 type Row = dict[str, object]
+type Key = tuple[str, str]  # (initiative, phase)
 
 
 @dataclass(frozen=True)
@@ -119,7 +126,7 @@ def _new_row(change: Mapping[str, object], by: str, now: str) -> tuple[object, .
         "outcome": "", "reason": change.get("reason") or "", "band": change.get("band", 1), "seq": change.get("seq", 0),
         "budget_usd": change.get("budget_usd", 0.0), "queued_at": now, "ready_at": now, "claimed_by": "",
         "claim_epoch": 0, "run_id": "", "claimed_at": "", "heartbeat_at": "", "lease_until": "", "attempts": 0,
-        "updated_at": now, "updated_by": by,
+        "updated_at": now, "updated_by": by, "cartridge_sha": change.get("cartridge_sha") or "",
     }
     return tuple(values[c] for c in PHASE_COLUMNS)
 
@@ -148,7 +155,12 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     touched. `tell_gave_up` marks told the lost-lane refund tag of a ready row whose episode spent its refunds
     (`phase_pick.gave_up_alarm`): only while the row's reason is still the one the chair saw (`seen`), so a worker's
     claim or release meanwhile is never touched.
-    Each is conditional on the state it moves from, so a repeat changes nothing."""
+    A `reopen` of the initiative review's row (`phase_pick.REVIEW_PHASE`) leaves it `waiting`, not ready, while a row of
+    its initiative holds it (`phase_pick.review_held`), a task with no queue row yet included; `release` makes a
+    `waiting` row ready once nothing does.
+    Each is conditional on the state it moves from, so a repeat changes nothing. `insert`, `reopen`, `review` and
+    `rereview` stamp the `cartridge_sha` the change carries, so a phase queued again builds with the snapshot
+    published for that queue; a change with none leaves the row's sha as it was."""
     p = conn.dialect.placeholder
     op, initiative, phase = change["op"], change["initiative"], change["phase"]
     requires = json_text(list(cast("Sequence[str]", change.get("requires") or [])))
@@ -162,13 +174,21 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
             f"updated_by = {p} WHERE initiative = {p} AND phase = {p} AND state IN ('waiting', 'ready')",
             (requires, change.get("band", 1), change.get("seq", 0), change.get("repo") or "", now, by, initiative, phase),
         ) == 1
+    sha = str(change.get("cartridge_sha") or "")  # a re-queue that carries one restamps the row; none keeps its own
+    pin_sql, pin_args = (f", cartridge_sha = {p}", (sha,)) if sha else ("", ())
     if op == "reopen":
+        held = phase_pick.review_held(
+            {"phase": phase, "initiative": initiative}, _siblings_of(conn, [str(initiative)]),
+            task_commits(conn, [str(initiative)]),
+        )
+        reopened = "waiting" if held else "ready"
+
         def reopen_from(state: str) -> bool:
             return conn.execute(
-                f"UPDATE phase_queue SET state = 'ready', outcome = '', reason = {p}, requires_json = {p}, band = {p}, "
-                f"seq = {p}, ready_at = {p}, attempts = 0, updated_at = {p}, updated_by = {p} "
+                f"UPDATE phase_queue SET state = {p}, outcome = '', reason = {p}, requires_json = {p}, band = {p}, "
+                f"seq = {p}, ready_at = {p}, attempts = 0, updated_at = {p}, updated_by = {p}{pin_sql} "
                 f"WHERE initiative = {p} AND phase = {p} AND state = {p} AND claim_epoch = {p}",
-                (reason, requires, change.get("band", 1), change.get("seq", 0), now, now, by,
+                (reopened, reason, requires, change.get("band", 1), change.get("seq", 0), now, now, by, *pin_args,
                  initiative, phase, state, change.get("epoch", 0)),
             ) == 1
 
@@ -180,17 +200,23 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
         placed = "band" in change and "seq" in change  # the chair's order pass placed it (C5); else it keeps its place
         return conn.execute(
             f"UPDATE phase_queue SET state = 'ready', reason = {p}, ready_at = {p}, attempts = attempts + 1, "
-            f"{f'band = {p}, seq = {p}, ' if placed else ''}updated_at = {p}, updated_by = {p} "
+            f"{f'band = {p}, seq = {p}, ' if placed else ''}updated_at = {p}, updated_by = {p}{pin_sql} "
             f"WHERE initiative = {p} AND phase = {p} AND state = 'built' AND claim_epoch = {p}",
-            (reason, now, *((change["band"], change["seq"]) if placed else ()), now, by, initiative, phase,
+            (reason, now, *((change["band"], change["seq"]) if placed else ()), now, by, *pin_args, initiative, phase,
              change.get("epoch", 0)),
         ) == 1
     if op == initiative_review.REREVIEW_OP:
         return conn.execute(
             f"UPDATE phase_queue SET state = 'ready', outcome = '', reason = {p}, ready_at = {p}, attempts = 0, "
-            f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} AND state = 'finished' "
+            f"updated_at = {p}, updated_by = {p}{pin_sql} WHERE initiative = {p} AND phase = {p} AND state = 'finished' "
             f"AND outcome = 'revised' AND claim_epoch = {p}",
-            (reason, now, now, by, initiative, phase, change.get("epoch", 0)),
+            (reason, now, now, by, *pin_args, initiative, phase, change.get("epoch", 0)),
+        ) == 1
+    if op == "release":
+        return conn.execute(
+            f"UPDATE phase_queue SET state = 'ready', reason = {p}, ready_at = {p}, updated_at = {p}, updated_by = {p} "
+            f"WHERE initiative = {p} AND phase = {p} AND state = 'waiting'",
+            (reason, now, now, by, initiative, phase),
         ) == 1
     if op == "withdraw":
         return conn.execute(
@@ -228,6 +254,19 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     raise ValueError(f"unknown phase queue change {op!r}")
 
 
+def _siblings_of(conn: Connection, initiatives: Sequence[str]) -> list[Row]:
+    """Edge. Every row of `initiatives` but its initiative review's, for `phase_pick.review_held`."""
+    if not initiatives:
+        return []
+    p = conn.dialect.placeholder
+    marks = ", ".join(p for _ in initiatives)
+    found = conn.query_all(
+        f"SELECT {', '.join(PHASE_COLUMNS)} FROM phase_queue WHERE initiative IN ({marks}) AND phase <> {p}",
+        (*initiatives, phase_pick.REVIEW_PHASE),
+    )
+    return [_decode(PHASE_COLUMNS, r) for r in found]
+
+
 def _close_episode(conn: Connection, initiative: str, phase: str, reason: str, by: str, now: str) -> None:
     """Edge. End the phase's review episode: a `reopened` row one round past its last (`review_loop.REOPENED`), so a
     lane of the reopened phase counts only the rounds after it (`review_loop.episode`). Nothing when the phase has no
@@ -245,6 +284,56 @@ def apply_changes(conn: Connection, changes: Sequence[Mapping[str, object]], by:
     with conn.transaction():
         now = store_now(conn)
         return sum(_apply(conn, change, by, now) for change in changes)
+
+
+# -- the operator's side ------------------------------------------------------------------------------------------
+
+def _key_of(row: Mapping[str, object]) -> Key:
+    return str(row["initiative"]), str(row["phase"])
+
+
+def removal_plan(rows: Sequence[Mapping[str, object]], initiative: str, now: str) -> tuple[list[Key], list[tuple[Key, str]]]:
+    """Pure. For one initiative's phase rows: the (initiative, phase) keys a removal finishes, and the live claims as (key, worker).
+
+    A row nobody holds is `waiting`, `ready`, `built` (an older worker's park, which the chair would queue again), or
+    `claimed` with a lapsed lease (the lane that held it is gone). A live claim has a worker on it now, so the removal
+    waits for it. Finished and withdrawn rows are left alone."""
+    mine = [r for r in rows if r["initiative"] == initiative]
+    live = [r for r in mine if r["state"] == "claimed" and str(r["lease_until"]) >= now]
+    free = [r for r in mine if r["state"] in ("waiting", "ready", "built") or (r["state"] == "claimed" and str(r["lease_until"]) < now)]
+    return [_key_of(r) for r in free], [(_key_of(r), str(r["claimed_by"])) for r in live]
+
+
+def plan_removal(conn: Connection, initiative: str) -> tuple[list[Key], list[tuple[Key, str]]]:
+    """Edge. The `removal_plan` of one initiative's rows at the store's time."""
+    return removal_plan(list_rows(conn), initiative, store_now(conn))
+
+
+def _finish_unheld_row(conn: Connection, initiative: str, phase: str, by: str, reason: str, now: str) -> int:
+    """Edge. Finish one phase row nobody holds with outcome `removed`; the rows finished (0 or 1). The UPDATE names the
+    states it moves from, so a row a worker holds with a live lease is left alone. The caller owns the transaction."""
+    p = conn.dialect.placeholder
+    return conn.execute(
+        f"UPDATE phase_queue SET state = 'finished', outcome = 'removed', reason = {p}, lease_until = '', "
+        f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} "
+        f"AND (state IN ('waiting', 'ready', 'built') OR (state = 'claimed' AND lease_until < {p}))",
+        (reason, now, by, initiative, phase, now),
+    )
+
+
+def finish_unheld_phase(conn: Connection, initiative: str, phase: str, by: str, reason: str) -> int:
+    """Edge. Finish one phase's unheld row with outcome `removed` and `reason`; the rows finished (0 or 1)."""
+    with conn.transaction():
+        return _finish_unheld_row(conn, initiative, phase, by, reason, store_now(conn))
+
+
+def finish_removed(conn: Connection, initiative: str, by: str, reason: str) -> int:
+    """Edge. Finish the initiative's unheld rows with outcome `removed` and the operator's reason, in one transaction; the rows
+    finished. Each UPDATE names the state it moves from, so a row a worker claimed meanwhile is left alone."""
+    with conn.transaction():
+        now = store_now(conn)
+        free, _live = removal_plan(list_rows(conn), initiative, now)
+        return sum(_finish_unheld_row(conn, i, ph, by, reason, now) for i, ph in free)
 
 
 # -- the worker's side --------------------------------------------------------------------------------------------
@@ -276,7 +365,10 @@ def claim_next(conn: Connection, worker: str, capabilities: Sequence[str], free:
                 f"ORDER BY band, seq, initiative, phase LIMIT {phase_pick.CANDIDATES} OFFSET {offset}",
                 page_args,
             )
-            for chosen in phase_pick.choices([_decode(PHASE_COLUMNS, r) for r in page], capabilities, free, now):
+            rows = [_decode(PHASE_COLUMNS, r) for r in page]
+            reviews = sorted({str(r["initiative"]) for r in rows if r["phase"] == phase_pick.REVIEW_PHASE})
+            held_by = (_siblings_of(conn, reviews), task_commits(conn, reviews))
+            for chosen in phase_pick.choices(rows, capabilities, free, now, *held_by):
                 initiative, phase = str(chosen["initiative"]), str(chosen["phase"])
                 locked = conn.query_one(
                     f"SELECT initiative FROM phase_queue WHERE initiative = {p} AND phase = {p} AND {claimable_sql}"
@@ -446,6 +538,29 @@ def review_rounds(conn: Connection, initiative: str, phase: str) -> list[Row]:
     return [{**dict(zip(columns, r, strict=True)), "revision_json": json_load(r[4])} for r in rows]
 
 
+def phase_rounds(conn: Connection, initiative: str) -> list[Row]:
+    """Edge. Every review round of every phase of the initiative (not its own review's, under phase ''), as
+    {phase, round, verdict, reason}: what `initiative_review.fat_left` reads."""
+    p = conn.dialect.placeholder
+    columns = ("phase", "round", "verdict", "reason")
+    rows = conn.query_all(
+        f"SELECT {', '.join(columns)} FROM review_rounds WHERE initiative = {p} AND phase <> {p} ORDER BY phase, round",
+        (initiative, ""),
+    )
+    return [dict(zip(columns, r, strict=True)) for r in rows]
+
+
+def intake_titles(conn: Connection, titles: Sequence[str]) -> set[str]:
+    """Edge. Which of `titles` a filed intake row (`work_items.kind = 'intake'`) already carries."""
+    if not titles:
+        return set()
+    p = conn.dialect.placeholder
+    rows = conn.query_all(
+        f"SELECT title FROM work_items WHERE kind = 'intake' AND title IN ({', '.join(p for _ in titles)})", tuple(titles)
+    )
+    return {str(r[0]) for r in rows}
+
+
 def task_commits(conn: Connection, initiatives: Sequence[str]) -> list[Row]:
     """Edge. The task rows of the named initiatives as the chair's approvals read them: {initiative, task_id, phase,
     state, merged_commit ('' for none)}."""
@@ -496,6 +611,19 @@ def smoke_rows(conn: Connection, initiative: str, phase: str, run_id: str = "") 
     return _kind_rows(conn, "smoke", initiative, phase, run_id)
 
 
+def recent_smoke_rows(conn: Connection, limit: int, worker: str) -> list[Row]:
+    """Edge. The latest passed `smoke` step rows `worker` wrote, of every phase and run, newest first, at most `limit`,
+    in the shape `smoke_rows` gives: the history a phase's first smoke reads its host's usual time from. Other hosts'
+    smokes never crowd the host's own out of the window."""
+    p = conn.dialect.placeholder
+    rows = conn.query_all(
+        f"SELECT {', '.join(_KIND_COLUMNS)} FROM step_results WHERE kind = {p} AND ok = {p} AND worker = {p} "
+        f"ORDER BY finished_at DESC, run_id DESC, step DESC LIMIT {p}",
+        ("smoke", 1, worker, limit),
+    )
+    return _kind_decoded(rows)
+
+
 def task_attempt_rows(conn: Connection, initiative: str, phase: str, task: str) -> list[Row]:
     """Edge. The task's `handoff` and `checks` step rows of the phase's current episode, passed or failed, of every
     run: those written after the last `reopened` round (`review_loop.REOPENED`; every one when the phase was never
@@ -528,14 +656,20 @@ def task_run_rows(conn: Connection, initiative: str, phase: str, task: str, run_
 
 def _kind_rows(conn: Connection, kind: str, initiative: str, phase: str, run_id: str) -> list[Row]:
     p = conn.dialect.placeholder
-    columns = ("run_id", "round", "ok", "verdict", "subject_sha", "result_json", "finished_at", "worker")
     own = f" AND run_id = {p}" if run_id else ""
     rows = conn.query_all(
-        f"SELECT {', '.join(columns)} FROM step_results WHERE kind = {p} AND initiative = {p} AND phase = {p}{own} "
+        f"SELECT {', '.join(_KIND_COLUMNS)} FROM step_results WHERE kind = {p} AND initiative = {p} AND phase = {p}{own} "
         f"ORDER BY finished_at, run_id, step",
         (kind, initiative, phase, *((run_id,) if run_id else ())),
     )
-    return [{**dict(zip(columns, r, strict=True)), "result_json": json_load(r[5])} for r in rows]
+    return _kind_decoded(rows)
+
+
+_KIND_COLUMNS = ("run_id", "round", "ok", "verdict", "subject_sha", "result_json", "finished_at", "worker")
+
+
+def _kind_decoded(rows: Sequence[Sequence[Cell]]) -> list[Row]:
+    return [{**dict(zip(_KIND_COLUMNS, r, strict=True)), "result_json": json_load(r[5])} for r in rows]
 
 
 # -- the registry -------------------------------------------------------------------------------------------------
@@ -580,7 +714,7 @@ def register(conn: Connection, name: str, capabilities: Sequence[str], lanes: in
                 "name": name, "capabilities_json": sorted(set(capabilities)), "lanes": lanes, "threads": 0,
                 "state": state, "version": version, "doctor_json": doctor, "doctor_at": now,
                 "started_at": str(prior["started_at"]) if kept and prior is not None else now, "beat_at": now,
-                "machine_id": machine_id,
+                "machine_id": machine_id, "cartridge_sha": str(prior["cartridge_sha"]) if prior is not None else "",
             }
             values = [json_text(row[c]) if c in _JSON_COLUMNS else row[c] for c in WORKER_COLUMNS]
             if prior is None:
@@ -626,11 +760,13 @@ class Reopened:
     after: Row | None
 
 
-def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: str, *, dry_run: bool = False) -> Reopened:
+def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: str, *, dry_run: bool = False,
+                 cartridge_sha: str | None = None) -> Reopened:
     """Edge. `cox worker reopen`: put a phase that finished failed back to ready with its attempts at
     0, through the chair's own `reopen` write (`_apply`), which ends its last review episode; `by` and `why` become
     the row's `updated_by` and reason (`phase_reopen.reason`). Decided on the row as read, locked until the write
-    commits (`phase_reopen.verdict`): nothing is written for any other verdict, nor with `dry_run`."""
+    commits (`phase_reopen.verdict`): nothing is written for any other verdict, nor with `dry_run`. A `cartridge_sha`
+    is stamped on the row, so the reopened phase builds with that snapshot; None keeps the row's own."""
     p = conn.dialect.placeholder
     lock = " FOR UPDATE" if conn.dialect.name == "postgres" else ""
     with conn.transaction():
@@ -641,7 +777,7 @@ def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: st
         verdict = phase_reopen.verdict(prior)
         if verdict != "reopen" or prior is None or dry_run:
             return Reopened(verdict, prior, prior)
-        if not _apply(conn, phase_reopen.change(prior, by, why), by, now):
+        if not _apply(conn, {**phase_reopen.change(prior, by, why), "cartridge_sha": cartridge_sha}, by, now):
             raise RuntimeError(f"the reopen of {initiative}/{phase} matched no row under its own lock")
         return Reopened(verdict, prior, get_row(conn, initiative, phase))
 
@@ -655,6 +791,14 @@ def beat_worker(conn: Connection, name: str, machine_id: str) -> bool:
         now = store_now(conn)
         return conn.execute(f"UPDATE workers SET beat_at = {p} WHERE name = {p} AND machine_id = {p}",
                             (now, name, machine_id)) == 1
+
+
+def record_cartridges(conn: Connection, name: str, sha: str) -> bool:
+    """Edge. The snapshot worker `name`'s launch builds with, on its own row, for `cox worker status`. False when no
+    worker of that name is registered."""
+    p = conn.dialect.placeholder
+    with conn.transaction():
+        return conn.execute(f"UPDATE workers SET cartridge_sha = {p} WHERE name = {p}", (sha, name)) == 1
 
 
 def list_workers(conn: Connection) -> list[Row]:

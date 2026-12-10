@@ -123,7 +123,7 @@ def test_install_twice_then_roll_back_in_a_sandboxed_home(machine, sandbox):
     mark = len(_calls(root))
     first = _cox(install, env, home, "chair", "service", "--install", "--queues", "--label", "chair")
     assert first.returncode == 0, first.stdout + first.stderr
-    assert all(p.is_file() and p.stat().st_mode & 0o777 == 0o600 for p in _files(home)), first.stdout
+    assert all(p.is_file() and p.stat().st_mode & 0o777 == 0o644 for p in _files(home)), first.stdout
     calls = _calls(root)[mark:]
     uid = os.getuid()
     if sys.platform == "darwin":

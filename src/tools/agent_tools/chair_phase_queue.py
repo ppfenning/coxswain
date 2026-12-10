@@ -318,6 +318,20 @@ def settles(stored: Sequence[Row], tasks: Sequence[Row]) -> list[dict[str, objec
             and not (row.get("state") == "finished" and row.get("outcome") == "approved")]
 
 
+PINNED_OPS = frozenset({"insert", "reopen", "review", initiative_review.REREVIEW_OP})  # the writes that make a row ready to build
+
+
+def pins(changes: Sequence[dict[str, object]]) -> bool:
+    """Whether any of `changes` queues a phase to build (`PINNED_OPS`): only then is a snapshot published for them."""
+    return any(c.get("op") in PINNED_OPS for c in changes)
+
+
+def pin_changes(changes: Sequence[dict[str, object]], sha: str | None) -> list[dict[str, object]]:
+    """New changes: each write that queues a phase again carries `sha`, the snapshot published for this queue. All
+    unchanged when `sha` is None (nothing was published)."""
+    return [{**c, "cartridge_sha": sha} if sha is not None and c.get("op") in PINNED_OPS else c for c in changes]
+
+
 def lost_runs(stored: Sequence[Row], now: str) -> list[Action]:
     """The lost runs as of `now`, the tick's own clock: each claimed row whose lease lapsed (`phase_pick.lapsed`), whose
     claims have not run out (that one is exhausted instead), and whose reason is not the mark yet. For each, a
@@ -364,6 +378,15 @@ def gave_up_alarms(stored: Sequence[Row]) -> list[Action]:
 
 
 _DONE = frozenset({"done", "dropped"})
+
+
+def dropped_phases(tasks: Sequence[Row]) -> frozenset[Key]:
+    """The phases with at least one task row and every task row dropped: nothing there is left to build, so the chair
+    does not want the phase and withdraws a ready row it already has (it counts as held in `plan`)."""
+    states: dict[Key, set[object]] = {}
+    for t in tasks:
+        states.setdefault((str(t.get("initiative")), str(t.get("phase"))), set()).add(t.get("state"))
+    return frozenset(k for k, v in states.items() if v == {"dropped"})
 
 
 def approvals(stored: Sequence[Row], tasks: Sequence[Row], rollups: Sequence[Row]) -> list[dict[str, str]]:
@@ -420,7 +443,8 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     if queue is None or not queue["readable"]:
         return []
     held = frozenset(holds) | frozenset(facts.get("held_initiatives") or []) | frozenset(facts.get("no_progress") or {})
-    held_phases = frozenset((t["initiative"], t["phase"]) for t in facts.get("held_tasks") or [])
+    held_phases = frozenset((t["initiative"], t["phase"]) for t in facts.get("held_tasks") or []) | dropped_phases(
+        queue.get("tasks") or [])
     closed, stopped = frozenset(queue["closed"]), bool(facts["limits"]["hard_stop"])
     approve = approvals(queue["rows"], queue.get("tasks") or [], queue.get("rollups") or [])
     quarantine = quarantines(queue["rows"], queue.get("tasks") or [])

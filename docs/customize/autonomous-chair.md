@@ -387,21 +387,70 @@ machine that was behind never puts the row back. A store that cannot be
 reached leaves the files as they are and the command still runs.
 
 **Cartridges stay yours.** They are written and versioned where you keep
-them; the store never becomes the place they are authored. With git off and
-a shared store, a launch to a lane host publishes the exact files of the
-chair's `cartridges/` directory to the store under the digest of those
-files, and the lane host writes that snapshot itself before the run. Nothing
-is copied from machine to machine, and a host that cannot produce the same
-digest stops the launch. A publish that fails falls back to the copy.
+them; the store never becomes the place they are authored. The chair
+publishes the files of its `cartridges/` directory to the store under the
+digest of those files at two moments. The first is queue time. When the
+chair queues ready phases, it publishes the cartridges it holds at that
+moment, and a worker's claim of the phase then fetches that snapshot. The
+second is a remote launch to a lane host, which publishes the same way and
+hands the digest to the host.
+
+Both publishes need a shared store and a `cartridges/` directory in the
+chair's workspace. They work with git on or off. Without either, nothing is
+published. A phase worker then keeps whatever its own workspace holds, which
+may be stale. A remote launch that published hands the lane host the pinned
+digest. The host writes that snapshot to `runs/cartridge-snapshots/<sha12>`
+in its workspace and the run builds from there; its workspace `cartridges/`
+directory is left untouched. A host that cannot produce the same digest
+stops the launch. A remote launch without a publish, or whose publish fails,
+copies the chair's `cartridges/` directory over the host's workspace
+`cartridges/` instead, deleting files the chair does not have, and stops
+when the copy does not match.
+
+The launch pins the snapshot the chair published when it queued the phase. The
+phase worker fetches that digest, writes it to
+`runs/cartridge-snapshots/<sha12>` in its workspace and builds the epic graph
+from that directory, whatever was published since. A phase queued without a
+sha, an older row or one queued with nothing published, falls back to the
+latest published snapshot and says so. Its workspace `cartridges/` directory is neither read nor
+written, so a stale copy is not used and an uncommitted edit there, on the
+chair's own machine or any other, is kept and never built with. A phase
+worker only launches epic graphs. When nothing
+is published, the worker builds with the workspace copy. When the fetch
+fails, the launch is refused with the reason and the phase waits.
 
 ```sh
 cox route cartridges publish             # prints the sha
 cox route cartridges fetch --sha <sha>   # writes it into cartridges_dir
 ```
 
-A fetch refuses to write over cartridges a person put there or edited. Only
-a directory that is empty, or still exactly what the last fetch left, is
-replaced without `--replace`.
+A fetch you run by hand refuses to write over cartridges a person put there
+or edited. Only a directory that is empty, or still exactly what the last
+fetch left, is replaced without `--replace`. The worker's own fetch before an
+epic launch always passes `--replace`, but it writes only
+`runs/cartridge-snapshots/<sha12>`: an edit there is replaced, and the
+workspace `cartridges/` directory is never touched.
+
+A builder reads the published snapshot, not the cartridges in a worker's own
+workspace checkout. It is easy to believe an edit committed to that checkout
+reaches the builder, and it does not. `cox worker status` shows the snapshot
+each worker last used. Once a worker's own launch has fetched a snapshot, its
+line ends with `cartridges` and the first 12 characters of that sha, whatever
+the worker is named and however many workers share its machine; `--json`
+carries the full sha as `cartridge_sha`. A worker that has not built with a
+snapshot shows none. A local edit to the worker's cartridges does not change
+that value. `cox host list` shows something else. It ends each host
+line with `cartridges` and the first 12 characters of the sha of the
+cartridges the host built with. The `lane host
+cartridges` row of `cox setup doctor` compares two shas with the latest
+published sha: the one the host built with, and the one of the host's own
+workspace `cartridges`. It warns and names the host when either differs. A
+worker whose local copy is stale therefore warns in the doctor even when
+`cox worker status` shows that it built with the latest snapshot. A host
+that has not built with a snapshot yet is noted, not warned about. The chair
+publishes its copy only when it queues a phase, so a copy that matches the
+chair host's own is an edit waiting for the next queue, not a stale one: the
+row notes it and does not warn.
 
 With a shared store the courier bus is the store's `courier_log` table, one
 bus for every machine, with git on or off. The first write loads what

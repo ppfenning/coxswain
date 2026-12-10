@@ -44,15 +44,12 @@ def test_reading_a_directory_skips_version_control_and_caches(tmp_path: Path) ->
 
 
 @pytest.fixture
-def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    from harness.store_dialect import connect
-    from harness.store_migrate import default_modules, migrate
-
-    conn = connect(f"sqlite:///{tmp_path / 'store.db'}")
-    migrate(conn, "2026-11-12T00:00:00Z", default_modules())
-    monkeypatch.setattr(cs, "_conn", lambda runs_dir: conn)
-    yield tmp_path / "ws" / "runs"
-    conn.close()
+def store(tmp_path: Path) -> Path:
+    """A workspace's runs directory. With no provider profile its store is the sqlite `cox.db` there, which the real
+    `_conn` opens and migrates on first use."""
+    runs = tmp_path / "ws" / "runs"
+    runs.mkdir(parents=True)
+    return runs
 
 
 def test_a_lane_ends_with_exactly_the_published_files(tmp_path: Path, store: Path) -> None:
@@ -60,6 +57,7 @@ def test_a_lane_ends_with_exactly_the_published_files(tmp_path: Path, store: Pat
     (source / "team/hooks/check.sh").chmod(0o755)
     sha = cs.publish(store, source, by="chair-host")
     assert cs.publish(store, source, by="chair-host") == sha, "the same files are the same snapshot"
+    assert cs.latest_sha(store) == sha, "a worker's launch fetches the snapshot published last"
     lane = tree(tmp_path / "lane", **{"team/cartridge.yaml": b"k: old\n", "team/stale/left.md": b"stale\n"})
     with pytest.raises(PermissionError, match="no fetch put there"):
         cs.fetch(store, sha, lane)
@@ -112,25 +110,3 @@ def test_a_link_is_kept_as_a_link(tmp_path: Path, store: Path) -> None:
     lane = tmp_path / "lane"
     cs.fetch(store, sha, lane)
     assert (lane / "base").is_symlink() and str((lane / "base").readlink()) == "../shared/base"
-
-
-def _profile(tmp_path: Path, git: bool) -> dict:
-    return {"workspace_dir": str(tmp_path / "ws"), "chair": {"workspace_git": git}}
-
-
-def test_the_chair_publishes_only_when_lanes_read_the_store(tmp_path: Path, store: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
-    from agent_tools import cli, courier_bus
-
-    runs_dir = tmp_path / "ws" / "runs"
-    tree(tmp_path / "ws" / "cartridges", **{"team/cartridge.yaml": b"k: v\n"})
-    runs_dir.mkdir(parents=True)
-    monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)
-    sha = cli._published_cartridges(runs_dir, _profile(tmp_path, git=False))
-    assert sha == cs.sha_of(cs.read_tree(tmp_path / "ws" / "cartridges"))
-    assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=True)) is None, "a workspace in git keeps the copy"
-    monkeypatch.setattr(courier_bus, "uses_store", lambda path: False)
-    assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=False)) is None, "a store only this machine has cannot serve a lane"
-    monkeypatch.setattr(courier_bus, "uses_store", lambda path: True)
-    monkeypatch.setattr(cs, "publish", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("store down")))
-    assert cli._published_cartridges(runs_dir, _profile(tmp_path, git=False)) is None
-    assert "copying them instead" in capsys.readouterr().out
