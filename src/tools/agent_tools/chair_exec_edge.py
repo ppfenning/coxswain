@@ -268,6 +268,7 @@ class _GitEdge:
     def close(self) -> None:
         if self.tmp:
             run_argv(["git", "-C", self.local_repo, "worktree", "remove", "--force", self.tmp])
+            self.tmp = ""
 
 
 def carry_commands(text: str) -> list[str]:
@@ -303,7 +304,8 @@ class _ForgeEdge:
         return [] if ok else [detail]
 
     def merge(self, pr: str) -> None:
-        ok, detail = forge_auto.merge(self.git.tmp, {"branch": self.branch, "default_branch": self.git.landing_branch()})
+        self.git.close()
+        ok, detail = forge_auto.merge(self.git.local_repo, {"branch": self.branch, "default_branch": self.git.landing_branch()})
         if not ok:
             raise RuntimeError(f"merge of {self.branch}: {detail}")
 

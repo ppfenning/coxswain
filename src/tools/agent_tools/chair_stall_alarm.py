@@ -683,7 +683,7 @@ def is_busy(facts: Facts) -> bool:
     return (
         _count(dispatch.get("live_runs")) > 0
         or any(_count(h.get("live_runs")) > 0 for h in hosts)
-        or bool(facts.get("running"))
+        or any(r.get("state") == "running" or r.get("live", "state" not in r) for r in (facts.get("running") or ()))
         or bool(facts.get("landing"))
     )
 

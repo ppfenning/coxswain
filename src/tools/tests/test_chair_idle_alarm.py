@@ -336,3 +336,16 @@ def test_end_to_end_held_work_on_an_idle_chair_writes_one_courier_entry_naming_e
         "cox route edit t1 --initiative alpha --state ready", "cox route edit t2 --initiative beta --state ready"]
     assert _tick(ws) == [] and _tick(ws) == []  # told once: the recorded row marks the spell told
     assert len(_courier(ws)) == 1
+
+
+def test_awaiting_land_running_entry_does_not_suppress_idle_alarms():
+    from agent_tools.chair_stall_alarm import is_busy
+
+    awaiting = [{"id": "alpha", "repo": "r", "surfaces": [], "live": False, "state": "awaiting_land"}]
+    assert is_busy(_facts(running=awaiting)) is False
+    alarms = plan_stall_alarm(_facts(running=awaiting), [], _NOW)
+    assert len(alarms) == 1 and alarms[0]["stall"].startswith("idle_held:")
+
+    live_entry = [{"id": "alpha", "repo": "r", "surfaces": [], "live": True, "state": "running"}]
+    assert is_busy(_facts(running=live_entry)) is True
+    assert plan_stall_alarm(_facts(running=live_entry), [], _NOW) == []

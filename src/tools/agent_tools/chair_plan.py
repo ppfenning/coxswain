@@ -533,12 +533,28 @@ def _withhold_lost_runs(actions: list[Action], lost: frozenset[str]) -> list[Act
     ]
 
 
+def _live_running_ids(facts: Facts) -> frozenset[str]:
+    """Initiatives (and `initiative.phase` keys) whose entries in `facts['running']` represent a live runner."""
+    ids: set[str] = set()
+    for r in facts.get("running", []):
+        if not (r.get("live", True) and r.get("state", "running") == "running"):
+            continue
+        phase = r.get("phase")
+        ids.add(f"{r['id']}.{phase}" if phase else r["id"])
+    return frozenset(ids)
+
+
+def _holder_is_live(holder_run: str, live_ids: frozenset[str]) -> bool:
+    """True when `holder_run` (e.g. `x-1`, `x.p1-1`, or a bare test id) names a live entry in `live_ids`."""
+    return holder_run in live_ids or re.sub(r"-\d+$", "", holder_run) in live_ids
+
+
 def _lease_held_ids(facts: Facts) -> frozenset[str]:
     """Initiatives whose launch was refused on a lease whose holder is still running. A gone holder waits for nothing.
 
     A live holder past the TTL since the last refusal is also past it since the first, so that case is the stuck one and stays held."""
-    running = frozenset(r["id"] for r in facts.get("running", []))
-    return frozenset(i for i, s in facts.get("lease_refusals", {}).items() if s["holder_run"] in running)
+    running = _live_running_ids(facts)
+    return frozenset(i for i, s in facts.get("lease_refusals", {}).items() if _holder_is_live(s["holder_run"], running))
 
 
 def _lease_stuck_actions(facts: Facts, now: datetime | None) -> list[Action]:
@@ -546,13 +562,13 @@ def _lease_stuck_actions(facts: Facts, now: datetime | None) -> list[Action]:
 
     The key `lease_stuck|<initiative>|<holder_run>` shares the relaunch_loop_reported set."""
     reported = set(facts.get("relaunch_loop_reported", []))
-    running = frozenset(r["id"] for r in facts.get("running", []))
+    running = _live_running_ids(facts)
     due = [
         (initiative, streak)
         for initiative, streak in facts.get("lease_refusals", {}).items()
         if (first := _parse_utc(streak["first_at"])) is not None
         and now is not None
-        and chair_lease_refusal.stuck_due(first, now, streak["holder_run"] in running)
+        and chair_lease_refusal.stuck_due(first, now, _holder_is_live(streak["holder_run"], running))
         and f"lease_stuck|{initiative}|{streak['holder_run']}" not in reported
     ]
     return [

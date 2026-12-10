@@ -214,3 +214,26 @@ def test_a_quarantine_lease_taken_mid_perform_skips_the_triage_and_the_relaunch_
         ("launch_epic", "i", "skipped"),
     ], statuses
     assert ("clear_branches", "j", "done") in statuses  # another initiative's pair is untouched
+
+
+def test_watch_queue_held_land_phase_and_partial_land_do_not_escalate_as_stranded(tmp_path: Path):
+    runs = _runs(tmp_path)
+    conn = open_store(run_store.store_url_for(runs), "2026-11-20T00:00:00Z")
+    try:
+        assert kl.acquire(conn, "chair:watch", "worker-w", 60) == 1
+    finally:
+        conn.close()
+
+    reader = chair_read_queues.QueueLeasesReader(runs, lambda: 0.0)
+    recorded: list = []
+    deps = _deps(recorded, queue_held=reader.held)
+    actions = [
+        {"kind": "land_phase", "initiative": "i", "phase": "p1", "repo": "r", "run": "i-1", "epoch": 0, "queue_kind": "watch"},
+        {"kind": "partial_land", "initiative": "i", "phase": "p2", "repo": "r", "run": "i-2", "task_ids": ["t1"], "epoch": 0, "queue_kind": "watch"},
+    ]
+    results = perform(actions, deps, lambda: 0, False)  # type: ignore[arg-type]
+    assert [(r["action"]["kind"], r["status"]) for r in results] == [
+        ("land_phase", "skipped"),
+        ("partial_land", "skipped"),
+    ]
+    assert [a["kind"] for a in recorded] == ["land_phase", "partial_land"]
