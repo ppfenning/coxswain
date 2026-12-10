@@ -135,7 +135,7 @@ from harness.epic_build import (
 )
 from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_fat_followup import file_phase_fat_follow_up
-from harness.epic_types import as_list
+from harness.epic_types import as_list, as_mapping
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
 from harness.rulings import is_revision_phase, review_rulings
@@ -143,6 +143,7 @@ from harness.store_dialect import Connection, JsonObject, StoreDeadline, open_wi
 from harness.store_steps import phase_review_rows, round_row, step_key, step_row, steps_of_result, with_checks
 from harness.store_types import StepRow
 from harness.worktree import clone_worktree, link_venv, remove_worktree
+from runner.claude_scratch import files_touched_from_patch
 from runner.protocol import LimitStop, RunnerError
 
 __all__ = [
@@ -557,6 +558,32 @@ def _rows_of(lane: Lane, result: Mapping[str, object], task: str, started: str, 
                                 "started_at": started}) for r in rows)
 
 
+# Lines a git patch carries for a change that has no `---`/`+++` header: a rename or copy, a mode change, a binary diff.
+_HEADERLESS_CHANGES = ("rename from ", "rename to ", "copy from ", "copy to ", "old mode ", "new mode ", "new file mode ",
+                       "deleted file mode ", "Binary files ", "GIT binary patch")
+
+
+def empty_build_failure(task: str, build: Mapping[str, object]) -> str | None:
+    """Pure. One `patch_empty` line for `task` when its build names no file in `files_touched` and its patch changes
+    none: no `---`/`+++` header (`files_touched_from_patch`) and no rename, copy, mode or binary line. Else None."""
+    patch = str(build.get("patch") or "")
+    if as_list(build.get("files_touched")) or files_touched_from_patch(patch):
+        return None
+    if any(line.startswith(_HEADERLESS_CHANGES) for line in patch.splitlines()):
+        return None
+    return f"{task}: patch_empty: the build passed with no files touched"
+
+
+def with_build_error(rows: Sequence[StepRow], line: str) -> tuple[StepRow, ...]:
+    """Pure. `rows` with the `build` row failed and its result carrying `line` as its error, so a passing build that
+    changed nothing leaves the task's own failure line in the store. Every other row is kept as it is."""
+    return tuple(
+        cast(StepRow, {**r, "ok": 0, "verdict": "failed", "result_json": {**r["result_json"], "error": line[:500]}})
+        if r["kind"] == "build" else r
+        for r in rows
+    )
+
+
 def _build(lane: Lane, task: str, base: str, ident: str = "") -> tuple[Mapping[str, object] | None, str, str, TaskCtx]:
     """Edge. The task's build-only lifecycle run, with its plan and build rows written: (result, why not, start). A
     rebuild after a collision passes `ident` (`<task>-rebuild`), which keys its graph run and its rows. The builder
@@ -635,8 +662,11 @@ def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
         lane.put([lane.row(task, "build", False, "failed", {"error": str(exc)[:500]}, started, ident=ident)])
         return None, f"the build failed: {exc}", started, tctx
     rows = _rows_of(lane, result, task, started, ident)
-    lane.put(rows, result)
     stopped = result.get("build_stopped")
+    empty = None if stopped else empty_build_failure(task, as_mapping(result.get("build")))
+    lane.put(with_build_error(rows, empty) if empty else rows, result)
+    if empty:
+        return None, empty, started, tctx
     return (None if stopped else result), str(stopped or ""), started, tctx
 
 
