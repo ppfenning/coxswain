@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from agent_tools import cli_worker, run_store, store_cli, worker_ports, worker_restart
+from harness import worker_identity
 
 LANE = run_store.Lane
 HOST = socket.gethostname()  # `cox worker restart` always drains this machine's own host
@@ -26,7 +27,7 @@ def _read(lanes=(), phases=(), now: str = NOW) -> worker_restart.Reading:
 
 
 def _held(name: str, local: str, reading: worker_restart.Reading | None) -> int | None:
-    runs = worker_restart.claim_runs(name, local, reading)
+    runs = worker_restart.claim_runs(name, local, reading, name)  # a worker on its own host row, as a remote worker is
     return None if runs is None else len(runs)
 
 
@@ -65,19 +66,26 @@ def test_a_phase_lease_is_judged_by_the_reading_s_store_time_not_another_clock()
     assert _held("host-a", "host-c", _read(phases=[held], now=LATER_T)) == 0
 
 
-def test_a_phase_claimed_under_a_custom_worker_name_is_a_claim_only_when_that_name_is_an_owner() -> None:
+def test_a_worker_with_its_own_hosts_row_holds_the_phases_claimed_under_its_name_and_the_lanes_of_the_local_host() -> None:
+    hosts = [{"name": "custom"}, {"name": "host-c"}]
     held = {"state": "claimed", "claimed_by": "custom", "lease_until": LATER_T, "run_id": ""}
-    reading = _read(phases=[held])
-    assert worker_restart.claim_runs("host-a", "host-a", reading, ["custom"]) == [""]
-    assert worker_restart.claim_runs("host-a", "host-a", reading) == []
+    other = {**held, "claimed_by": "host-c"}
+    lanes = [LANE("r1", None, "t", "t"), LANE("r2", "host-c", "t", "t"), LANE("r3", "host-a", "t", "t")]
+    reading = worker_restart.Reading(hosts, lanes, [held, other], NOW)
+    assert worker_restart.claim_runs("custom", "host-c", reading) == ["r1", "r2", ""]
+    assert worker_restart.claim_runs("host-c", "host-c", reading) == ["r1", "r2", ""]
+    assert worker_restart.claim_runs("custom", "host-c", worker_restart.Reading(hosts[1:], [], [held], NOW)) is None
 
 
-def test_machine_workers_names_only_the_workers_of_that_machine() -> None:
+def test_a_restart_names_this_machine_s_host_or_a_worker_registered_by_this_machine() -> None:
     workers = [{"name": "custom", "machine_id": "m-1"}, {"name": "host-b", "machine_id": "m-2"}, {"name": "old"}]
     reading = worker_restart.Reading(HOSTS, [], [], NOW, workers)
-    assert worker_restart.machine_workers(reading, "m-1") == ["custom"]
-    assert worker_restart.machine_workers(reading, "") == []
-    assert worker_restart.machine_workers(None, "m-1") == []
+    assert worker_restart.restart_target(None, "host-c", reading, "m-1") == "host-c"
+    assert worker_restart.restart_target("host-c", "host-c", None, "m-1") == "host-c"
+    assert worker_restart.restart_target("custom", "host-c", reading, "m-1") == "custom"
+    assert worker_restart.restart_target("host-b", "host-c", reading, "m-1") is None
+    assert worker_restart.restart_target("old", "host-c", reading, "") is None
+    assert worker_restart.restart_target("custom", "host-c", None, "m-1") is None
 
 
 def test_an_unreadable_store_or_a_missing_host_row_is_unknown_not_zero() -> None:
@@ -119,7 +127,7 @@ class Machine:
 
     def __init__(self, runs: Path, ends: dict[int, list[str]]) -> None:
         self.runs, self.ends = runs, ends
-        self.now, self.sleeps, self.ran, self.states = 0.0, 0, [], []
+        self.now, self.sleeps, self.ran, self.states, self.row = 0.0, 0, [], [], HOST
 
     def clock(self) -> float:
         return self.now
@@ -127,7 +135,7 @@ class Machine:
     def sleep(self, seconds: float) -> None:
         self.now += seconds
         self.sleeps += 1
-        self.states.append(_state(self.runs))
+        self.states.append(_state(self.runs, self.row))
         if self.drop_leases:
             _sql(self.runs, "ALTER TABLE leases RENAME TO leases_gone")
             self.drop_leases = False
@@ -149,8 +157,8 @@ def _sql(runs: Path, statement: str, *args: str) -> None:
     conn.close()
 
 
-def _state(runs: Path) -> str:
-    return str(next(r["state"] for r in run_store.hosts(runs) if r["name"] == HOST))
+def _state(runs: Path, name: str = HOST) -> str:
+    return str(next(r["state"] for r in run_store.hosts(runs) if r["name"] == name))
 
 
 def _store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lanes: tuple[str, ...]) -> tuple[argparse.Namespace, Path]:
@@ -266,6 +274,39 @@ def test_a_host_name_that_is_not_this_machine_is_refused_before_anything_is_drai
     assert machine.ran == []
     assert next(r["updated_by"] for r in run_store.hosts(runs)) == "setup"
     assert _state(runs) == "active"
+
+
+def _register(runs: Path, name: str, with_host_row: bool) -> None:
+    """A worker of this machine in the store, and optionally the hosts row of its own name."""
+    machine = worker_identity.machine_id(runs.parent)
+    columns = "name, capabilities_json, lanes, threads, state, version, doctor_json, doctor_at, started_at, beat_at, machine_id"
+    _sql(runs, f"INSERT INTO workers ({columns}) VALUES (?, '[]', '1', '0', 'up', '1.0', '{{}}', 't', 't', 't', ?)", name, machine)
+    if with_host_row:
+        code, out = store_cli.runner(runs)(["host", "upsert", name, "--ssh", name, "--capacity", "2", "--by", "setup"])
+        assert code == 0, out
+
+
+def test_a_worker_named_unlike_its_host_is_drained_waited_for_and_activated_by_its_own_hosts_row(tmp_path, monkeypatch, capsys):
+    args, runs = _store(tmp_path, monkeypatch, ("ship",))
+    _register(runs, "custom", with_host_row=True)
+    machine = Machine(runs, {2: ["runs:ship"]})
+    machine.row = "custom"
+    assert _drive(argparse.Namespace(**{**vars(args), "name": "custom"}), machine) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("drain custom") and lines[-1] == "activate custom: active again"
+    assert machine.states == ["draining"] * 2  # the row `custom` the worker reads for capacity, not only the host row
+    assert next(r["updated_by"] for r in run_store.hosts(runs) if r["name"] == HOST) == "setup"
+    assert _state(runs, "custom") == "active"
+
+
+def test_a_registered_worker_with_no_hosts_row_of_its_own_is_refused_with_nothing_written(tmp_path, monkeypatch, capsys):
+    args, runs = _store(tmp_path, monkeypatch, ())
+    _register(runs, "custom", with_host_row=False)
+    machine = Machine(runs, {})
+    assert _drive(argparse.Namespace(**{**vars(args), "name": "custom"}), machine) == 1
+    assert capsys.readouterr().out == worker_restart.no_host_row_line("custom") + "\n"
+    assert machine.ran == []
+    assert next(r["updated_by"] for r in run_store.hosts(runs)) == "setup"
 
 
 def test_the_claims_reading_carries_the_store_s_time_and_counts_a_lease_live_by_it(tmp_path, monkeypatch):

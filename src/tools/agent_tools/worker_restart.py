@@ -32,31 +32,33 @@ class Reading:
     workers: Sequence[Mapping[str, object]] = ()
 
 
-def claim_runs(name: str, local: str, reading: Reading | None, owners: Sequence[str] = ()) -> list[str] | None:
-    """The run names of the claims on host `name` as of the reading's store time, or None when that cannot be known: the store was unreadable or the host row is gone.
+def claim_runs(worker: str, local: str, reading: Reading | None, host: str | None = None) -> list[str] | None:
+    """The run names of the claims of `worker` as of the reading's store time, or None when that cannot be known: the store was unreadable or the worker's own hosts row (the one its capacity is read from) is gone.
 
-    A claim is a live lane (a lane with no host belongs to `local`, as in `cox host remove`; a lease with no run row
-    yet is such a lane) or a phase held with an unexpired lease and no live lane of its run, so a phase claimed and not
-    yet launched counts. A phase is held under its worker's own name, which `--name` can make differ from the host
-    name, so `owners` lists the worker names that run on `name`. A claim with no run name yet is listed as an empty string."""
-    if reading is None or not any(h.get("name") == name for h in reading.hosts):
+    A claim is a live lane on `host` (default `local`; a lane with no host belongs to `local`, as in `cox host remove`;
+    a lease with no run row yet is such a lane) or a phase claimed by `worker` with an unexpired lease and no live lane
+    of its run, so a phase claimed and not yet launched counts. A claim with no run name yet is listed as an empty string."""
+    if reading is None or not any(h.get("name") == worker for h in reading.hosts):
         return None
-    lanes = [lane.run for lane in reading.lanes if (local if lane.host in (None, local) else lane.host) == name]
+    where = host or local
+    lanes = [lane.run for lane in reading.lanes if (local if lane.host in (None, local) else lane.host) == where]
     running = {lane.run for lane in reading.lanes}
-    held_by = {name, *owners}
     unlaunched = [
         str(p.get("run_id") or "") for p in reading.phases
-        if p.get("state") == "claimed" and p.get("claimed_by") in held_by and str(p.get("lease_until") or "") > reading.now
+        if p.get("state") == "claimed" and p.get("claimed_by") == worker and str(p.get("lease_until") or "") > reading.now
         and str(p.get("run_id") or "") not in running
     ]
     return lanes + unlaunched
 
 
-def machine_workers(reading: Reading | None, machine: str) -> list[str]:
-    """The names of the registered workers started on the machine `machine`; none when there is no reading or no machine id."""
+def restart_target(name: str | None, local: str, reading: Reading | None, machine: str) -> str | None:
+    """The worker whose hosts row a restart drains: `local` for no NAME or NAME `local`, else NAME when it is a registered worker
+    started on the machine `machine`. None for any other name, or when the store could not be read."""
+    if not name or name == local:
+        return local
     if reading is None or not machine:
-        return []
-    return [str(w.get("name")) for w in reading.workers if w.get("machine_id") == machine]
+        return None
+    return name if any(w.get("name") == name and w.get("machine_id") == machine for w in reading.workers) else None
 
 
 def wait_decision(remaining: int | None, elapsed_s: float, timeout_s: float) -> Decision:
@@ -103,8 +105,12 @@ def timeout_line(host: str, remaining: int | None, timeout_s: float) -> str:
 
 
 def mismatch_line(name: str, local: str) -> str:
-    return (f"refused: {name} is not this machine ({local}); the restart runs this machine's own service unit, "
-            f"so only {local} can be drained and restarted from here")
+    return (f"refused: {name} is neither this machine ({local}) nor a worker registered by it; the restart runs this "
+            f"machine's own service unit, so only {local} or one of its workers can be drained and restarted from here")
+
+
+def no_host_row_line(name: str) -> str:
+    return f"refused: {name} has no hosts row, so its capacity cannot be drained; add it with `cox host add {name}`"
 
 
 def unsupported_line(platform: str) -> str:
