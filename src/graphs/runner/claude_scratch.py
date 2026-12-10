@@ -31,13 +31,39 @@ _DIFF_CMD = "git add -A && git diff --cached --binary --full-index"
 SCRATCH_GIT_TIMEOUT_S = GIT_SLOW_TIMEOUT_SECONDS
 
 
+PROXY_URL_ENV = "COX_PROXY_URL"
+PROXY_TOKEN_ENV = "COX_PROXY_TOKEN"
+_BASE_URL_ENV = "ANTHROPIC_BASE_URL"
+_AUTH_TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN"
+_API_KEY_ENV = "ANTHROPIC_API_KEY"
+# On a proxy host the child gets no login of its own and no endpoint other than the proxy's.
+_PROXY_DROPPED = frozenset({_API_KEY_ENV, TOKEN_ENV, _BASE_URL_ENV, _AUTH_TOKEN_ENV, PROXY_URL_ENV, PROXY_TOKEN_ENV})
+
+
+def proxy_login(environ: Mapping[str, str]) -> dict[str, str] | None:
+    """None when no proxy is configured; {} when it is half-configured; else the endpoint and bearer token."""
+    url = environ.get(PROXY_URL_ENV, "")
+    host_token = environ.get(PROXY_TOKEN_ENV, "")
+    if not url and not host_token:
+        return None
+    if url and host_token:
+        return {_BASE_URL_ENV: url.rstrip("/") + "/claude", _AUTH_TOKEN_ENV: host_token}
+    return {}
+
+
 def child_env(environ: Mapping[str, str], bash: str | None, token: str | None = None) -> dict[str, str]:
     """Claude Code's Bash tool runs in $SHELL, and zsh fails an unquoted glob such as `--include=*.py`.
 
-    A given `token` replaces whatever `environ` holds under TOKEN_ENV.
+    With no proxy variable, a given `token` replaces whatever `environ` holds under TOKEN_ENV. With both proxy
+    variables the child gets the proxy endpoint and host token and no local login; with one it gets neither. The beat
+    records that host as held (`cli_host._proxy_record`), so no run is claimed onto it. `token` is ignored whenever
+    either proxy variable is set.
     """
     with_shell = {**environ, "SHELL": bash} if bash is not None else dict(environ)
-    return {**with_shell, TOKEN_ENV: token} if token is not None else with_shell
+    login = proxy_login(environ)
+    if login is None:
+        return {**with_shell, TOKEN_ENV: token} if token is not None else with_shell
+    return {**{k: v for k, v in with_shell.items() if k not in _PROXY_DROPPED}, **login}
 
 
 def _capture_diff(scratch: Path) -> str:

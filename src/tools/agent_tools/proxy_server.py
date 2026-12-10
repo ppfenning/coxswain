@@ -4,9 +4,10 @@ The first path segment names the provider and is stripped before forwarding: a l
 proxy's URL plus `/claude`. The host token is checked on every request against the tokens file as it is on disk, so a
 revoke takes effect on a running server. The token's host must also be a row of the store's hosts table, read at most
 every 30 seconds; a host the store no longer lists gets a 403. A request body is read by its Content-Length; a chunked
-request is refused with a 411 and a bad Content-Length with a 400. Only GET and POST are served, which is all the model
-CLIs send. Once the upstream's status line is sent, an upstream failure ends the stream there: the lane sees a truncated body, never a
-second response written inside it.
+request is refused with a 411 and a bad Content-Length with a 400. `GET /health` answers each account's id and login
+validity to a listed host's token, with the 401 and 403 a forwarded request gets. Only GET and POST are served, which
+is all the model CLIs send. Once the upstream's status line is sent, an upstream failure ends the stream there: the
+lane sees a truncated body, never a second response written inside it.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from agent_tools import proxy_hosts, proxy_tokens
 from agent_tools.proxy_accounts import Account, AccountBook, accounts_for, credential_for_request
 from agent_tools.proxy_inject import inject
 from agent_tools.proxy_inject_gemini import CODE_ASSIST_PATH_PREFIX, accounts_for_path
+from agent_tools.proxy_probe import HEALTH_PATH
 
 _HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding",
@@ -72,6 +74,28 @@ def request_body_length(headers: Mapping[str, str]) -> int | Refusal:
         return Refusal(411, "chunked request bodies are not supported; send a Content-Length")
     raw = lowered.get("content-length", "0").strip()
     return int(raw) if raw.isascii() and raw.isdigit() else Refusal(400, f"bad Content-Length {raw!r}")
+
+
+def health_reply(
+    headers: Mapping[str, str],
+    entries: tuple[proxy_tokens.TokenEntry, ...],
+    accounts: tuple[Account, ...],
+    rows: Sequence[Mapping[str, object]],
+    invalid_reason: Callable[[str], str | None],
+) -> dict[str, object] | Refusal:
+    """Each account's id, whether its login is valid and the reason when not, for a listed host's token.
+
+    The 401 and 403 are `route_request`'s, so a probe can tell a token the proxy refuses from a proxy that is down.
+    """
+    token = bearer_of(headers)
+    host = None if token is None else proxy_tokens.verify(entries, token)
+    if host is None:
+        return Refusal(401, "unknown or revoked host token")
+    if not proxy_hosts.is_listed_host(host, rows):
+        return Refusal(403, f"host {host} is not a listed lane host")
+    return {"accounts": [
+        {"id": a.id, "login_valid": invalid_reason(a.id) is None, "reason": invalid_reason(a.id)} for a in accounts
+    ]}
 
 
 def route_request(
@@ -149,9 +173,25 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _health(self, entries: tuple[proxy_tokens.TokenEntry, ...], headers: dict[str, str]) -> None:
+        book = self.server.book
+        reply = health_reply(headers, entries, book.accounts(), self.server.host_rows(), book.invalid_reason)
+        if isinstance(reply, Refusal):
+            self._refuse(reply)
+            return
+        body = json.dumps(reply).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def _handle(self) -> None:
         entries = proxy_tokens.load_tokens(self.server.tokens_path) or ()
         headers = dict(self.headers.items())
+        if self.command == "GET" and self.path.partition("?")[0] == HEALTH_PATH:
+            self._health(entries, headers)
+            return
         book = self.server.book
         decision = route_request(
             self.path, headers, entries, book.accounts(), self.server.upstream_override, self.server.host_rows(),

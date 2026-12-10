@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import socket
 import subprocess
 from collections.abc import Mapping
@@ -187,15 +188,27 @@ def _package_version() -> str | None:
     return package_version()
 
 
-def _beat_argv(profile: Mapping, name: str, runs_dir: Path) -> list[str]:
-    """Edge. The store_cli argv that records a beat for `name` with this machine's versions and paths."""
+def _proxy_record(env: Mapping[str, str]) -> dict[str, object] | None:
+    """Edge. The proxy's record when `env` holds COX_PROXY_URL and COX_PROXY_TOKEN; None and no request when it holds
+    neither; the half-configured record, which holds the host's claims, when it holds only one."""
+    url, token = env.get("COX_PROXY_URL"), env.get("COX_PROXY_TOKEN")
+    from agent_tools import proxy_probe
+
+    if url and token:
+        return proxy_probe.probe_proxy(url, token)
+    return proxy_probe.half_configured_record() if url or token else None
+
+
+def _beat_argv(profile: Mapping, name: str, runs_dir: Path, env: Mapping[str, str] | None = None) -> list[str]:
+    """Edge. The store_cli argv that records a beat for `name` with this machine's versions and paths, and the proxy's
+    state when `env` names a proxy."""
     harness = str(Path(profile["harness_dir"]).expanduser()) if profile.get("harness_dir") else None
     workspace = str(Path(profile["workspace_dir"]).expanduser()) if profile.get("workspace_dir") else None
     versions = host_cmd.beat_versions(
         _run_local, _package_version(), harness, _cartridges_checkout(profile) or None, workspace, _host_repos(profile),
         runs_dir,
     )
-    return host_cmd.beat_argv(name, versions)
+    return host_cmd.beat_argv(name, host_cmd.with_proxy(versions, _proxy_record(env or {})))
 
 
 def _host_beat(a: argparse.Namespace) -> int:
@@ -206,7 +219,7 @@ def _host_beat(a: argparse.Namespace) -> int:
     profile, runs_dir, rc = _leader_runs_dir_or_refuse(a)
     if rc is not None:
         return rc
-    return _host_store_write(a, _beat_argv(profile, a.name or socket.gethostname(), runs_dir))
+    return _host_store_write(a, _beat_argv(profile, a.name or socket.gethostname(), runs_dir, os.environ))
 
 
 def _host_login_argv(name: str, login_ok: bool | None, reason: str | None, failures: int) -> list[str]:
