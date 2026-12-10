@@ -79,7 +79,7 @@ def repo_tokens(repos: Iterable[str], present: Collection[str]) -> list[str]:
 def claim_tokens(caps: Sequence[str], gates: Mapping[str, tuple[bool, int]]) -> list[str]:
     """`caps` less the `repo:` token of each repository whose gate lock is held with a waiter (`gates`: token to
     (held, waiters)). Every phase ends at the smoke, which takes that lock, so such a phase is left for another host."""
-    return [c for c in caps if c not in gates or should_claim_here(*gates[c], needs_smoke_lock=True)]
+    return [c for c in caps if c not in gates or should_claim_here(*gates[c])]
 
 
 def old_model_runs(live_runs_here: Iterable[str], claimed_runs: Collection[str]) -> int:

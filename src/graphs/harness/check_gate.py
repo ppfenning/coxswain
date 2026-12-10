@@ -103,7 +103,9 @@ def gate_queue(repo: Path) -> tuple[bool, int]:
 
 @contextmanager
 def repo_gate_lock(repo: Path) -> Iterator[None]:
-    """Hold the repository's exclusive gate lock for the with block; level and ticket runs only."""
+    """Hold the repository's exclusive gate lock for the with block. Level and ticket runs take it, and so do the
+    phase smoke (`pytest smoke -m "not forge"`) and the phase suite in `phase_lane`: lanes waiting on the smoke are
+    the waiters `gate_queue` counts, and the holder it sees may be the smoke itself."""
     common = _common_dir(Path(repo))
     mark = enter_wait(common)
     with ExitStack() as stack:

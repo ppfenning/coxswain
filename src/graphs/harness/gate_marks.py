@@ -43,9 +43,10 @@ def leave_wait(mark: Path) -> None:
         mark.unlink(missing_ok=True)
 
 
-def should_claim_here(holder_present: bool, waiters: int, needs_smoke_lock: bool) -> bool:
-    """False when the next step needs the smoke lock and it has a holder with a waiter: leave the phase for a free host."""
-    return not (needs_smoke_lock and holder_present and waiters >= 1)
+def should_claim_here(holder_present: bool, waiters: int) -> bool:
+    """False when the lock has a holder and a waiter. Every phase ends at the smoke, which takes the lock, so such a
+    phase is left for a host whose lock is free."""
+    return not (holder_present and waiters >= 1)
 
 
 def _alive(pid: int) -> bool:

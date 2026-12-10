@@ -45,14 +45,13 @@ def test_parse_mark_refuses_a_name_that_does_not_fit(name):
     assert parse_mark(name) is None
 
 
-@pytest.mark.parametrize("holder,waiters,needs,expected", [
-    (True, 2, True, False),
-    (True, 0, True, True),
-    (False, 2, True, True),
-    (True, 2, False, True),
+@pytest.mark.parametrize("holder,waiters,expected", [
+    (True, 2, False),
+    (True, 0, True),
+    (False, 2, True),
 ])
-def test_should_claim_here_declines_only_a_busy_lock_with_waiters_the_phase_needs(holder, waiters, needs, expected):
-    assert should_claim_here(holder, waiters, needs) is expected
+def test_should_claim_here_declines_only_a_busy_lock_with_waiters(holder, waiters, expected):
+    assert should_claim_here(holder, waiters) is expected
 
 
 def test_enter_wait_creates_one_empty_mark(tmp_path):
