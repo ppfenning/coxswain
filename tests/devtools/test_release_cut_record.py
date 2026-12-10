@@ -57,10 +57,10 @@ def _runs(umbrella, run_id=7):
     return [{"databaseId": run_id, "displayTitle": title, "conclusion": "success", "createdAt": "2026-10-01T10:00:00Z"}]
 
 
-def _record(umbrella, run_id=7, sha=None):
-    title = release_rehearsal_gate.run_title(sha or _sha_of(umbrella), "pinned", "v0.47.0", [])
+def _record(umbrella, run_id=7, sha=None, dash=""):
+    title = release_rehearsal_gate.run_title(sha or _sha_of(umbrella), dash or "pinned", "v0.47.0", [])
     return release_rehearsal_gate.record_text(
-        release_rehearsal_gate.new_record(V0, sha or _sha_of(umbrella), "", run_id, title))
+        release_rehearsal_gate.new_record(V0, sha or _sha_of(umbrella), dash, run_id, title))
 
 
 @pytest.fixture
@@ -181,3 +181,29 @@ def test_the_release_branch_is_cut_from_the_recorded_commit_when_origin_has_move
     assert rc == 0
     assert release.release_branch_push_argv(str(umbrella), _TAGGED_SHA, f"release/{V0}") in edge.calls
     assert not any(_MOVED in part for argv in edge.calls for part in argv)
+
+
+def test_rehearsed_shas_does_not_fall_back_from_empty_dash_record_and_resume_refuses(cut, tmp_path, capsys):
+    umbrella = tmp_path / "coxswain"
+    plan = release.release_plan(
+        {"coxswain": {"version": V0}, "components": {"dash": {"repo": "org/dash", "tag": "v0.42.0"}}},
+        V0, {"coxswain": [], "dash": []}, pinned_commits={"dash": 2},
+    )
+    record = release_rehearsal_gate.parse_record(_record(umbrella, sha=_TAGGED_SHA, dash=""))
+    edge = Edge(record=_record(umbrella, sha=_TAGGED_SHA, dash=""), origin=_MOVED)
+    assert cli._rehearsed_shas(plan, (), V0, str(tmp_path), {}, str(umbrella), edge, None, record) == {
+        "coxswain": _TAGGED_SHA, "dash": "",
+    }
+
+    class DashMoved(Edge):
+        def __call__(self, argv, cwd):
+            if argv[3:4] == ["rev-list"] and "--count" in argv and "--left-right" not in argv:
+                return 0, "2\n"
+            return super().__call__(argv, cwd)
+
+    moved_edge = DashMoved(record=_record(umbrella, sha=_TAGGED_SHA, dash=""), origin=_MOVED)
+    rc, _ = cut(moved_edge)
+    out = capsys.readouterr().out
+    assert rc == 2
+    assert "refuse rehearsal:" in out and "dash=pinned" in out
+    assert not any(argv[3:4] == ["push"] for argv in moved_edge.calls)

@@ -90,7 +90,8 @@ def _scope(action: Action) -> str:
 
 
 def _target(action: Action) -> str:
-    return action.get("task_id") or _scope(action)
+    """The task, else the label an explicit-mode pull names, else the initiative's scope."""
+    return action.get("task_id") or action.get("pull_label") or _scope(action)
 
 
 def partial_land_text(action: Action) -> str:

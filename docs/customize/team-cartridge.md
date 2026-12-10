@@ -121,6 +121,35 @@ landing_areas:
 An epic definition or an initiative can override it. See
 [Landing](../methodology/landing.md#target-branch).
 
+## Issue intake
+
+A team on a work install often adds `sources` so the lander knows which
+repositories it lands into, and still does not want the chair to build
+everyone's open issues. `intake.pull` is the setting for that case. It
+decides whether the chair plans a pull of issues on its own, and
+`intake.pull_label` names the label an issue must carry when the pull is
+restricted.
+
+`intake.pull` takes three values. `on` is the default and today's behaviour,
+so a cartridge that sets nothing keeps pulling as before. `off` stops the
+chair planning any pull. `explicit` pulls only the issues that carry
+`intake.pull_label` and files them as drafts, which a person readies before
+anything is built. Quote the value in YAML, because a bare `on` or `off` is
+read as a boolean and the validator refuses it.
+
+A few edges follow from that. A pull you run by hand without `--label` is not
+affected by the mode, since the mode only governs what the chair plans.
+`repo_map` alone never enables pulling, and only `sources` does. A cartridge
+that cannot be resolved counts as `off`, and so does `explicit` without a
+label, so a broken cartridge never imports issues unattended. The validator
+also refuses an `explicit` cartridge whose `pull_label` is missing or blank.
+
+```yaml
+intake:
+  pull: explicit
+  pull_label: coxswain
+```
+
 ## The project layer
 
 A repository can also carry `.agent/cartridge.yaml`. The harness reads it
