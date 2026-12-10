@@ -232,6 +232,21 @@ def _touched_paths(patch: str) -> list[str]:
 TEST_ADJACENT = frozenset({"smoke/timings.json"})
 
 
+def _support_files_inside(touched: Sequence[str], surfaces: Sequence[str]) -> list[str]:
+    """The `conftest.py` paths in `touched` whose directory is a surface's directory or an ancestor of it; a surface ending in `/` is a directory itself."""
+    named = [re.sub(r"\s*\([^)]*\)\s*$", "", str(s_)) for s_ in surfaces]
+    surface_dirs = [s_.rstrip("/") if s_.endswith("/") else s_.rpartition("/")[0] for s_ in named]
+    return [
+        path
+        for path in touched
+        if path.rpartition("/")[2] == "conftest.py"
+        and path not in named
+        and any(
+            (home := path.rpartition("/")[0]) == "" or d == home or d.startswith(home + "/") for d in surface_dirs
+        )
+    ]
+
+
 def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> list[str]:
     """`touched` paths not named in `surfaces`; empty whenever `surfaces` is empty.
 
@@ -239,7 +254,8 @@ def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> 
     decompose's note that the file does not exist yet, not part of it. A
     surface ending in `/` covers everything under it. Tests go with any
     change, so a test path is never outside, except a `conftest.py`, which
-    shared fixtures make a change of its own; review still judges it. An insta
+    shared fixtures make a change of its own; review still judges it, unless it
+    sits beside a surface or above one, where it counts as inside. An insta
     `.snap` is inside when its module is a surface; a pending `.snap.new` is
     never a touched file of its own.
     """
@@ -247,10 +263,12 @@ def _files_outside_surfaces(touched: Sequence[str], surfaces: Sequence[str]) -> 
         return []
     declared = {re.sub(r"\s*\([^)]*\)\s*$", "", str(s_)) for s_ in surfaces}
     dirs = tuple(d for d in declared if d.endswith("/"))
+    support = set(_support_files_inside(touched, surfaces))
     return [
         path
         for path in drop_pending_snapshots(touched)
         if path not in declared
+        and path not in support
         and not path.startswith(dirs)
         and not (is_test_path(path) and path.rsplit("/", 1)[-1] != "conftest.py")
         and path not in TEST_ADJACENT

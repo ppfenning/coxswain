@@ -22,7 +22,13 @@ from graphs.delivery.checkpoint import (
     checkpoint_decision,
     checkpoint_ledger_line,
 )
-from graphs.delivery.lifecycle_patch import _drop_scratch, _files_outside_surfaces, _scratch_ignored, _touched_paths
+from graphs.delivery.lifecycle_patch import (
+    _drop_scratch,
+    _files_outside_surfaces,
+    _scratch_ignored,
+    _support_files_inside,
+    _touched_paths,
+)
 from graphs.delivery.lifecycle_schemas import BUILD_SCHEMA
 from runner.decision_log import RouterDecision
 from runner.decision_source import DecisionSource, ask
@@ -228,6 +234,7 @@ def _checkpoint_call(
         checks_pass=_checkpoint_checks_pass(checked_patch, ctx.checks, ctx.repo_dir),
         files_outside_surfaces=tuple(f for f in outside if f not in scratch),
         scratch_ignored=tuple(scratch),
+        support_inside=tuple(_support_files_inside(touched, surfaces)),
     )
     decision = checkpoint_decision(signals, CHECKPOINT_FRACTIONS)
     _append_checkpoint_ledger(ctx, signals, decision)
