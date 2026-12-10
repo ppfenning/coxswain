@@ -16,7 +16,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 RUN_HEADER = "x-cox-run"
@@ -185,11 +185,3 @@ def build_row(
         "input_tokens": seen.input_tokens, "output_tokens": seen.output_tokens, "status": status,
         "spend_usd": price_tokens(named, seen.input_tokens, seen.output_tokens), "used_at": used_at,
     }
-
-
-def _sum_spend(rows: Sequence[Mapping[str, object]], account_id: str, since: str, until: str) -> float:
-    """USD an account spent in `[since, until)`; times are `...Z` UTC seconds, which order as text."""
-    return round(sum(
-        float(str(r["spend_usd"])) for r in rows
-        if r["account_id"] == account_id and since <= str(r["used_at"]) < until
-    ), 6)

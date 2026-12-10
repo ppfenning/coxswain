@@ -77,16 +77,6 @@ def test_a_row_carries_the_account_host_lane_run_tokens_and_priced_spend():
     assert (bare["lane"], bare["run_id"], bare["input_tokens"], bare["spend_usd"]) == ("unknown", "unknown", 0, 0.0)
 
 
-def test_spend_sums_one_account_over_a_half_open_window():
-    rows = [
-        {"account_id": "a", "spend_usd": 1.5, "used_at": "2026-12-10T00:00:00Z"},
-        {"account_id": "a", "spend_usd": 2.25, "used_at": "2026-12-10T00:59:59Z"},
-        {"account_id": "a", "spend_usd": 4.0, "used_at": "2026-12-10T01:00:00Z"},
-        {"account_id": "b", "spend_usd": 8.0, "used_at": "2026-12-10T00:30:00Z"},
-    ]
-    assert proxy_meter._sum_spend(rows, "a", "2026-12-10T00:00:00Z", "2026-12-10T01:00:00Z") == 3.75
-
-
 def test_the_tee_keeps_a_small_body_whole_and_a_large_one_by_its_two_ends():
     tee = proxy_meter.BodyTee()
     tee.add(b"abc")

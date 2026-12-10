@@ -158,7 +158,7 @@ from runner.claude_token import TOKEN_ENV
 
 os.environ.update({{"COX_PROXY_URL": {url!r}, "COX_PROXY_TOKEN": {token!r}, "ANTHROPIC_API_KEY": "fake-stale-key",
                     TOKEN_ENV: "fake-stale-oauth", "ANTHROPIC_BASE_URL": "http://stale.invalid"}})
-env = ClaudeCodeRunner._agent_env(None)
+env = ClaudeCodeRunner({{"tiers": {{"standard": "sonnet"}}}})._agent_env(None)
 print(json.dumps({{k: v for k, v in env.items() if k.startswith(("ANTHROPIC", "CLAUDE", "COX_PROXY"))}}))
 """
 
