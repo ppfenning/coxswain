@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from smoke import plan
-from smoke.conftest import TEAM
+from smoke.conftest import TEAM, decompose_ready
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -111,20 +111,7 @@ def test_the_queue_reads_the_hotfix_first_then_a_releases_work_together_and_a_wo
 
 # -- the last lane ---------------------------------------------------------------------------------------------------
 
-DECOMPOSE_SKILLS = {**plan.SMOKE_SKILLS, "decompose": "smoke-skills:decompose", "review_adversary": "smoke-skills:review-adversary"}
-
-
-def _decompose_ready(launchable) -> None:
-    """The team cartridge with one lane and the decompose graph's roles bound, and the scripted runner's answers."""
-    path = launchable.cartridges / TEAM / "cartridge.yaml"
-    cartridge = json.loads(path.read_text(encoding="utf-8"))
-    arms = {"write_kinds": {"item_create": {"apply_arm": "workstore"}}}
-    policy = {"dispatch": {"max_in_flight": 1}}
-    path.write_text(json.dumps({**cartridge, **arms, "policy": policy, "skills": DECOMPOSE_SKILLS}, indent=2) + "\n", encoding="utf-8")
-    for relative, body in plan.skill_plugin_files(DECOMPOSE_SKILLS).items():
-        (launchable.skills / relative).parent.mkdir(parents=True, exist_ok=True)
-        (launchable.skills / relative).write_text(body, encoding="utf-8")
-    launchable.scripted(json.loads((ROOT / "src" / "graphs" / "fixtures" / "decompose-run.json").read_text(encoding="utf-8")))
+_decompose_ready = decompose_ready  # the name the other decompose smoke files import
 
 
 def _launches(url: str) -> list[tuple]:

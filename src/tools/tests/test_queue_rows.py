@@ -153,10 +153,9 @@ def test_plan_to_rows_puts_epic_and_target_branch_on_initiative_row() -> None:
     assert rows[1:] == plan_to_rows(PLAN, "idea")[1:]
 
 
-def test_plan_to_rows_without_epic_and_target_branch_is_unchanged() -> None:
-    expected = plan_to_rows(PLAN, "idea")[0]["extra"]
-    assert "epic" not in expected and "target_branch" not in expected
-    assert plan_to_rows({**PLAN, "epic": "", "target_branch": ""}, "idea")[0]["extra"] == expected
+def test_plan_to_rows_with_an_invalid_target_branch_reads_as_none() -> None:
+    rows = plan_to_rows({**PLAN, "target_branch": "bad branch"}, "idea")
+    assert target_branch_of_row(rows[0]) is None
 
 
 def test_plan_to_rows_without_repo_has_no_repo_key() -> None:
