@@ -23,6 +23,7 @@ from pathlib import Path
 from agent_tools import proxy_hosts, proxy_tokens
 from agent_tools.proxy_accounts import Account, accounts_for
 from agent_tools.proxy_inject import inject
+from agent_tools.proxy_inject_gemini import CODE_ASSIST_PATH_PREFIX, accounts_for_path
 
 _HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding",
@@ -92,6 +93,11 @@ def route_request(
     candidates = accounts_for(accounts, provider)
     if not candidates:
         return Refusal(404, f"no account for provider {provider!r}")
+    if provider == "gemini":
+        candidates = accounts_for_path(candidates, rest)
+        if not candidates:
+            style = "code-assist (/v1internal), which needs an oauth" if rest.startswith(CODE_ASSIST_PATH_PREFIX) else "API, which needs an api_key"
+            return Refusal(400, f"gemini path is {style} account; this proxy holds none")
     injected = inject(provider, candidates[0], headers)
     if injected is None:
         return Refusal(404, f"unknown provider {provider!r}")

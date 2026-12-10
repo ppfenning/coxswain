@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 
 from agent_tools.proxy_accounts import Account
+from agent_tools.proxy_inject_gemini import inject_gemini
 
 CLAUDE_UPSTREAM = "https://api.anthropic.com"
 
@@ -46,7 +47,7 @@ def _claude(account: Account, headers: Mapping[str, str]) -> tuple[str, dict[str
     return CLAUDE_UPSTREAM, {**_with_oauth_beta(kept), "Authorization": f"Bearer {account.secret}"}
 
 
-INJECTORS: Mapping[str, Injector] = MappingProxyType({"claude": _claude})
+INJECTORS: Mapping[str, Injector] = MappingProxyType({"claude": _claude, "gemini": inject_gemini})
 
 
 def inject(provider: str, account: Account, headers: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
