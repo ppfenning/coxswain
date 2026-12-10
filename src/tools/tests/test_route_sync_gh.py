@@ -893,3 +893,103 @@ def test_cli_dry_run_prints_the_run_id_for_an_item_with_a_refused_attempt(tmp_pa
     assert cli.main(["route", "sync", "--dry-run", "--project", "acme/7", "--workspace", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "Run=tA-1" in out and "Run={" not in out
+
+
+def test_multi_repo_existing_plan_and_execute_keep_identical_issue_numbers_separate(tmp_path):
+    def list_run(argv, **kw):
+        if argv[:3] == ["gh", "issue", "list"]:
+            repo = argv[argv.index("--repo") + 1]
+            if repo == "org/repo-a":
+                return _Result(stdout=json.dumps([{"number": 5, "title": "Old A", "body": "BA", "state": "OPEN"}]))
+            return _Result(stdout=json.dumps([{"number": 5, "title": "Title B", "body": "BB", "state": "OPEN"}]))
+        return _Result(stdout=json.dumps({"items": [
+            {"id": "PVTI_A5", "content": {"number": 5, "repository": "https://github.com/org/repo-a"},
+             "state": "Ready", "phase": "p1", "run": "", "cost": "$0.00", "gate": ""},
+            {"id": "PVTI_B5", "content": {"number": 5, "repository": "https://github.com/org/repo-b"},
+             "state": "Ready", "phase": "p1", "run": "", "cost": "$0.00", "gate": ""},
+        ]}))
+
+    ok, (issues, project_items, item_node_ids) = route_sync_gh.existing(
+        list_run, ["org/repo-a", "org/repo-b"], "org/7"
+    )
+    assert ok is True
+    assert set(issues) == {"org/repo-a#5", "org/repo-b#5"}
+    assert set(project_items) == {"org/repo-a#5", "org/repo-b#5"}
+    assert item_node_ids == {"org/repo-a#5": "PVTI_A5", "org/repo-b#5": "PVTI_B5"}
+
+    item_a = route_sync.Item("a", "New A", "BA", "org/repo-a", "ready", "p1", "", 0.0, "", "5")
+    item_b = route_sync.Item("b", "Title B", "BB", "org/repo-b", "done", "p1", "", 0.0, "", "5")
+    steps = route_sync.plan([item_a, item_b], issues, project_items, "github-projects")
+
+    calls = []
+
+    def exec_run(argv, **kw):
+        calls.append(argv)
+        if argv[:3] == ["gh", "project", "view"]:
+            return _Result(stdout=json.dumps({"id": "PVT_1"}))
+        if argv[:3] == ["gh", "project", "field-list"]:
+            return _Result(stdout=json.dumps({"fields": [
+                {"name": "State", "id": "PVTSSF_1", "options": [
+                    {"id": "OPT_ready", "name": "Ready"},
+                    {"id": "OPT_landed", "name": "Landed"},
+                ]},
+            ]}))
+        return _Result(stdout="{}")
+
+    log = route_sync_gh.execute(steps, exec_run, "org/7", tmp_path, [item_a, item_b], item_node_ids)
+    assert all(step_ok for _, step_ok, _ in log), log
+    edit_call = next(c for c in calls if c[:3] == ["gh", "issue", "edit"])
+    assert edit_call[:6] == ["gh", "issue", "edit", "5", "--repo", "org/repo-a"]
+    close_call = next(c for c in calls if c[:3] == ["gh", "issue", "close"])
+    assert close_call == ["gh", "issue", "close", "5", "--repo", "org/repo-b"]
+    graphql_call = next(c for c in calls if c[:3] == ["gh", "api", "graphql"])
+    assert "item=PVTI_B5" in graphql_call
+
+
+def test_single_repo_existing_ignores_same_number_cards_from_other_repos():
+    def run(argv, **kw):
+        if argv[:3] == ["gh", "issue", "list"]:
+            return _Result(stdout=json.dumps([{"number": 5, "title": "A", "body": "", "state": "OPEN"}]))
+        return _Result(stdout=json.dumps({"items": [
+            {"id": "PVTI_A5", "content": {"number": 5, "repository": "https://github.com/org/repo-a"}, "state": "Ready"},
+            {"id": "PVTI_B5", "content": {"number": 5, "repository": "https://github.com/org/repo-b"}, "state": "Landed"},
+        ]}))
+
+    ok, (_, project_items, item_node_ids) = route_sync_gh.existing(run, ["org/repo-a"], "org/7")
+    assert ok is True
+    assert project_items == {"5": {"State": "Ready"}}
+    assert item_node_ids == {"5": "PVTI_A5"}
+
+
+def test_multi_repo_project_add_targets_each_repos_own_url_and_card_id(tmp_path):
+    item_a = route_sync.Item("a", "A", "BA", "org/repo-a", "ready", "p1", "", 0.0, "", "5")
+    item_b = route_sync.Item("b", "B", "BB", "org/repo-b", "ready", "p1", "", 0.0, "", "5")
+    issues = {
+        "org/repo-a#5": {"title": "A", "body": "BA", "state": "OPEN"},
+        "org/repo-b#5": {"title": "B", "body": "BB", "state": "OPEN"},
+    }
+    steps = route_sync.plan([item_a, item_b], issues, {}, "github-projects")
+    calls = []
+
+    def exec_run(argv, **kw):
+        calls.append(argv)
+        if argv[:3] == ["gh", "project", "view"]:
+            return _Result(stdout=json.dumps({"id": "PVT_1"}))
+        if argv[:3] == ["gh", "project", "field-list"]:
+            return _Result(stdout=json.dumps({"fields": [
+                {"name": "State", "id": "PVTSSF_1", "options": [{"id": "OPT_ready", "name": "Ready"}]},
+                {"name": "Phase", "id": "PVTF_2"},
+                {"name": "Cost", "id": "PVTF_3"},
+            ]}))
+        if argv[:3] == ["gh", "project", "item-add"]:
+            url = argv[argv.index("--url") + 1]
+            node = "PVTI_A5" if "repo-a" in url else "PVTI_B5"
+            return _Result(stdout=json.dumps({"id": node}))
+        return _Result(stdout="{}")
+
+    log = route_sync_gh.execute(steps, exec_run, "org/7", tmp_path, [item_a, item_b], {})
+    assert all(step_ok for _, step_ok, _ in log), log
+    added_urls = [c[c.index("--url") + 1] for c in calls if c[:3] == ["gh", "project", "item-add"]]
+    assert added_urls == ["https://github.com/org/repo-a/issues/5", "https://github.com/org/repo-b/issues/5"]
+    gql_items = [next(a for a in c if a.startswith("item=")) for c in calls if c[:3] == ["gh", "api", "graphql"]]
+    assert gql_items == ["item=PVTI_A5", "item=PVTI_B5"]

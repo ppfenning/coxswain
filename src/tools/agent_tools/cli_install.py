@@ -614,13 +614,24 @@ def _edge_restart(units: list[str]) -> str | None:
     return None if code == 0 else f"systemctl --user try-restart {' '.join(units)} exited {code}: {out.strip()}"
 
 
+_SYSTEMCTL_ACTIVE_CODES = frozenset({0, 3, 4})
+_SYSTEMCTL_UNIT_STATES = frozenset({
+    "active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "refreshing", "unknown",
+})
+
+
 def _edge_unit_states(units: list[str]) -> dict[str, str]:
-    """Edge. What `systemctl --user is-active` prints for each unit, in order; a unit it printed nothing for is absent.
-    is-active exits nonzero when any unit is not active, so its code is not read."""
+    """Edge. What `systemctl --user is-active` prints for each unit, in order; empty when systemctl fails, times out,
+    or its output does not contain exactly one valid unit state per requested unit (e.g., merged stderr warnings)."""
     if not units:
         return {}
-    _code, out = _edge_run(["systemctl", "--user", "is-active", *units])
-    return dict(zip(units, (line.strip() for line in out.splitlines() if line.strip()), strict=False))
+    code, out = _edge_run(["systemctl", "--user", "is-active", *units])
+    if code not in _SYSTEMCTL_ACTIVE_CODES:
+        return {}
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    if len(lines) != len(units) or any(line not in _SYSTEMCTL_UNIT_STATES for line in lines):
+        return {}
+    return dict(zip(units, lines, strict=True))
 
 
 def _edge_venv_check(checkout: Path) -> int:

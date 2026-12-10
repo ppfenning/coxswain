@@ -27,7 +27,21 @@ from agent_tools.forgejo_api import (
 )
 from agent_tools.forgejo_env import BASE_URL_ENV, DEFAULT_TOKEN_ENV
 
-__all__ = ["find_open_prs", "green_commits", "merge", "merge_state", "open_pr", "poll_checks", "push", "update_branch", "wait_checks"]
+__all__ = [
+    "find_branch_prs",
+    "find_open_prs",
+    "green_commits",
+    "merge",
+    "merge_state",
+    "open_pr",
+    "poll_checks",
+    "pr_state",
+    "pr_url",
+    "push",
+    "retarget",
+    "update_branch",
+    "wait_checks",
+]
 
 # The scp-like ssh form, `git@host:owner/name.git`; a `scheme://` URL never matches because `:` ends the host.
 _SCP_REMOTE = re.compile(r"^(?P<user>[^@/:\s]+)@(?P<host>[^:/\s]+):(?P<path>.+)$")
@@ -105,6 +119,54 @@ def parse_open_prs(status: int, body: object, branch: str) -> list[int] | str:
         return [int(p["number"]) for p in body if isinstance(p, dict) and (p.get("head") or {}).get("ref") == branch]
     except (KeyError, TypeError, ValueError):
         return f"could not read the open pull requests for {branch}"
+
+
+def _parse_branch_prs(status: int, body: object, branch: str) -> list[dict[str, object]] | str:
+    """`{"number", "state"}` per PR of any state whose head is `branch`, or the reason it could not be read."""
+    if status != 200 or not isinstance(body, list):
+        return f"could not list pull requests for {branch}: {_message(status, body)}"
+    try:
+        return [
+            {
+                "number": int(p["number"]),
+                "state": "merged" if p.get("merged") is True else str(p.get("state") or "open").lower(),
+            }
+            for p in body
+            if isinstance(p, dict) and (p.get("head") or {}).get("ref") == branch
+        ]
+    except (KeyError, TypeError, ValueError):
+        return f"could not read the pull requests for {branch}"
+
+
+def _parse_pr_url(url: str) -> tuple[str, str, str, int] | None:
+    """`(base_url, owner, name, number)` of a Forgejo PR web URL (`<base>/<owner>/<repo>/pulls/<number>`), else None."""
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    segments = [s for s in parts.path.split("/") if s]
+    if parts.scheme not in ("http", "https") or not parts.hostname or len(segments) < 4:
+        return None
+    if segments[-2] != "pulls" or not segments[-1].isdigit():
+        return None
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    prefix, owner, name, number = segments[:-4], segments[-4], segments[-3], int(segments[-1])
+    base = f"{parts.scheme}://{host}{f':{port}' if port else ''}" + "".join(f"/{s}" for s in prefix)
+    return base, owner, name, number
+
+
+def _parse_pr_state(body: object) -> dict[str, object]:
+    """Forgejo pull request JSON as `{"state", "merged_at"}`."""
+    if not isinstance(body, dict):
+        return dict(forge_github.UNKNOWN_PR_STATE)
+    if body.get("merged") is True:
+        merged_at = body.get("merged_at")
+        return {"state": "merged", "merged_at": merged_at if isinstance(merged_at, str) and merged_at else None}
+    raw = body.get("state")
+    if isinstance(raw, str) and raw.lower() in ("open", "closed"):
+        return {"state": raw.lower(), "merged_at": None}
+    return dict(forge_github.UNKNOWN_PR_STATE)
 
 
 def parse_open_pr(status: int, body: object) -> tuple[bool, str]:
@@ -190,6 +252,19 @@ def list_open_prs(target: Target, env: Mapping[str, str], branch: str, page: int
     if isinstance(found, str) or len(body) < PAGE_SIZE or page >= MAX_PAGES:
         return found
     rest = list_open_prs(target, env, branch, page + 1)
+    return rest if isinstance(rest, str) else [*found, *rest]
+
+
+def _list_branch_prs(target: Target, env: Mapping[str, str], branch: str, page: int = 1) -> list[dict[str, object]] | str:
+    """Every page of pulls of any state, until one comes back short."""
+    try:
+        status, body = _call(target, env, "GET", f"/pulls?state=all&limit={PAGE_SIZE}&page={page}")
+    except ForgeError as exc:
+        return f"could not list pull requests for {branch}: {exc}"
+    found = _parse_branch_prs(status, body, branch)
+    if isinstance(found, str) or not isinstance(body, list) or len(body) < PAGE_SIZE or page >= MAX_PAGES:
+        return found
+    rest = _list_branch_prs(target, env, branch, page + 1)
     return rest if isinstance(rest, str) else [*found, *rest]
 
 
@@ -311,6 +386,39 @@ def find_open_prs(repo: Path, branch: str) -> list[int] | str:
         return f"could not list open pull requests for {branch}: {exc}"
 
 
+def find_branch_prs(repo: Path, branch: str) -> list[dict[str, object]] | str:
+    """`{"number", "state"}` per PR of any state whose head is `branch`, `state` being `open`, `merged` or `closed`,
+    or the reason they could not be listed."""
+    try:
+        return _list_branch_prs(_target(repo, os.environ), os.environ, branch)
+    except ForgeError as exc:
+        return f"could not list pull requests for {branch}: {exc}"
+
+
+def pr_state(url: str) -> dict[str, object]:
+    """`{"state": "open" | "merged" | "closed" | "unknown", "merged_at": ISO or None}` for a Forgejo PR URL. Never raises."""
+    parsed = _parse_pr_url(url)
+    if parsed is None:
+        return dict(forge_github.UNKNOWN_PR_STATE)
+    base, owner, name, number = parsed
+    try:
+        target = Target(read_settings({URL_KEY: base, TOKEN_ENV_KEY: DEFAULT_TOKEN_ENV}), owner, name)
+        status, body = _call(target, os.environ, "GET", f"/pulls/{number}")
+    except (ForgeError, ForgejoError, ValueError, OSError):
+        return dict(forge_github.UNKNOWN_PR_STATE)
+    return _parse_pr_state(body) if status == 200 else dict(forge_github.UNKNOWN_PR_STATE)
+
+
+def pr_url(repo: Path, number: int) -> str | None:
+    """Canonical web URL (`html_url`) of PR `number` in `repo`, or None when unreadable."""
+    try:
+        status, body = _call(_target(repo, os.environ), os.environ, "GET", f"/pulls/{number}")
+    except (ForgeError, ForgejoError, ValueError, OSError):
+        return None
+    url = body.get("html_url") if status == 200 and isinstance(body, dict) else None
+    return url if isinstance(url, str) and url else None
+
+
 def open_pr(repo: Path, title: str, body: str, *, head: str | None = None, base: str | None = None, draft: bool = False) -> tuple[bool, str]:
     """`base` None is the branch `origin/HEAD` names, so it is unset for a repo that was not cloned. Forgejo has no draft flag on create: a draft is a title that starts with `DRAFT_PREFIX`."""
     try:
@@ -380,6 +488,15 @@ def mark_draft(repo: Path, *, head: str) -> tuple[bool, str]:
         if is_draft_title(current):
             return True, f"pull request {number} is already a draft"
         return _patch_pull(target, number, {"title": f"{DRAFT_PREFIX}{current}"})
+    except ForgeError as exc:
+        return False, str(exc)
+
+
+def retarget(repo: Path, branch: str, base: str) -> tuple[bool, str]:
+    """Point the open PR from `branch` at a new base."""
+    try:
+        target, number, _ = _open_pull(repo, branch)
+        return _patch_pull(target, number, {"base": base})
     except ForgeError as exc:
         return False, str(exc)
 

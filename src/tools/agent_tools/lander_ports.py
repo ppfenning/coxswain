@@ -229,7 +229,14 @@ class Forge:
         return self._forge().merge(repo, step)
 
     def pr_state(self, url: str) -> Mapping[str, object]:
-        return self._forge().pr_state(url)
+        return forge.pr_state(self._module, url)
+
+    def pr_url(self, repo: Path, number: int) -> str | None:
+        fn = getattr(self._module, "pr_url", None)
+        if not callable(fn):
+            return None
+        url = fn(repo, number)
+        return url if isinstance(url, str) and url else None
 
     def pr_merged(self, repo: Path, branch: str) -> tuple[bool, str]:
         # Through the registry's dispatcher: the local forge has no pull requests to list, and says so.
@@ -275,10 +282,13 @@ class Forge:
 
     def retarget(self, repo: Path, branch: str, base: str) -> tuple[bool, str]:
         """Point the open pull request from `branch` at a new base: how a stack's layer moves down when the one below lands."""
+        fn = self._optional("retarget")
+        if fn is not None:
+            return fn(repo, branch, base)
         edit = getattr(self._module, "_gh_on_open_pr", None)
-        if edit is None:
-            return False, "this forge cannot retarget a pull request"
-        return edit(repo, branch, ["edit", "--base", base])
+        if edit is not None:
+            return edit(repo, branch, ["edit", "--base", base])
+        return False, "this forge cannot retarget a pull request"
 
 
 def fetch_branch(repo: Path, branch: str) -> str | None:

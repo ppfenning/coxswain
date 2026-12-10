@@ -306,3 +306,41 @@ def test_first_green_is_the_first_passing_commit_and_reads_no_further():
 def test_parse_branch_tip_reads_the_commit_the_server_shows(status, body, expected):
     # Forgejo shows a pushed branch only once its push queue has run; `push` waits until this says the pushed commit.
     assert ff.parse_branch_tip(status, body) == expected
+
+
+def test_find_branch_prs_maps_merged_closed_and_open_states(fake, repo):
+    fake.add_pull(1, "feat", "main", "a" * 40, state="closed", merged=False)
+    fake.add_pull(2, "feat", "main", "b" * 40, state="closed", merged=True, merged_at="2026-12-01T10:00:00Z")
+    fake.add_pull(3, "feat", "main", "c" * 40, state="open", merged=False)
+    fake.add_pull(4, "other", "main", "d" * 40, state="open", merged=False)
+    assert ff.find_branch_prs(repo, "feat") == [
+        {"number": 1, "state": "closed"},
+        {"number": 2, "state": "merged"},
+        {"number": 3, "state": "open"},
+    ]
+
+
+def test_pr_state_reads_open_closed_and_merged_urls(fake):
+    fake.add_pull(1, "feat", "main", "a" * 40, state="open")
+    fake.add_pull(2, "feat", "main", "b" * 40, state="closed", merged=True, merged_at="2026-12-01T10:00:00Z")
+    fake.add_pull(3, "feat", "main", "c" * 40, state="closed", merged=False)
+    assert ff.pr_state(f"{fake.base_url}/o/r/pulls/1") == {"state": "open", "merged_at": None}
+    assert ff.pr_state(f"{fake.base_url}/o/r/pulls/2") == {"state": "merged", "merged_at": "2026-12-01T10:00:00Z"}
+    assert ff.pr_state(f"{fake.base_url}/o/r/pulls/3") == {"state": "closed", "merged_at": None}
+    assert ff.pr_state(f"{fake.base_url}/o/r/pulls/999") == {"state": "unknown", "merged_at": None}
+    assert ff.pr_state("not-a-url") == {"state": "unknown", "merged_at": None}
+
+
+def test_pr_url_reads_html_url_for_pull_number(fake, repo):
+    fake.add_pull(7, "feat", "main", "a" * 40)
+    assert ff.pr_url(repo, 7) == f"{fake.base_url}/o/r/pulls/7"
+    assert ff.pr_url(repo, 999) is None
+
+
+def test_retarget_patches_open_pull_base(fake, repo):
+    fake.add_pull(5, "init/b", "init/a", "a" * 40)
+    ok, detail = ff.retarget(repo, "init/b", "epic-x")
+    assert ok and detail == f"{fake.base_url}/o/r/pulls/5"
+    assert fake.requests[-1]["method"] == "PATCH"
+    assert fake.requests[-1]["path"] == "/api/v1/repos/o/r/pulls/5"
+    assert fake.requests[-1]["body"] == {"base": "epic-x"}

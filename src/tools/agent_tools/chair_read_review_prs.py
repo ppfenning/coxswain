@@ -73,7 +73,10 @@ def store_run_hosts(runs_dir: Path, runs: Sequence[str]) -> dict[str, str]:
 
     Empty with no store or an unreadable one, so every row then lacks a host and the executor sends it to the chair.
     """
-    opened = run_store.open_store(runs_dir)
+    try:
+        opened = run_store.open_store(runs_dir)
+    except (*run_store.db_error_types(), RuntimeError):
+        return {}
     if opened is None:
         return {}
     conn, token = opened

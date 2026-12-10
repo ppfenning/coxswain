@@ -139,7 +139,10 @@ def _pairs(conn: Any, token: str, template: str, params: Sequence[str]) -> Pairs
 
 def _store_read(runs_dir: Path, read: Callable[[Any, str], Pairs]) -> Pairs | None:
     """Edge. `read(conn, token)` on a read-only store connection; None with no store or an unreadable one."""
-    opened = run_store.open_store(runs_dir)
+    try:
+        opened = run_store.open_store(runs_dir)
+    except (*run_store.db_error_types(), RuntimeError):
+        return None
     if opened is None:
         return None
     conn, token = opened

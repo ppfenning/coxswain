@@ -239,3 +239,12 @@ def test_a_window_before_the_rows_read_is_refused_rather_than_undercounted(runs)
 def test_no_store_gives_none_so_the_caller_falls_back_to_usage_files(tmp_path):
     read = analytics_costs.cost_reader(tmp_path, T0 - timedelta(days=32))
     assert read(*WINDOWS[0]) is None
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("missing psycopg"), sqlite3.OperationalError("connection refused")])
+def test_unreachable_store_in_store_read_returns_none(tmp_path, monkeypatch, exc):
+    def boom(_runs_dir):
+        raise exc
+
+    monkeypatch.setattr(analytics_costs.run_store, "open_store", boom)
+    assert analytics_costs._store_read(tmp_path, lambda conn, token: []) is None

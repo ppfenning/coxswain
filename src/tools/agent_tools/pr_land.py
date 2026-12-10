@@ -26,7 +26,7 @@ class LandDeps:
     read_pr: Callable[[Path, int], Mapping | None]
     required_for_pr: Callable[[Path, int], tuple[str, ...] | None]
     check_rows: Callable[[Path, str], Sequence[Mapping[str, str]] | None]
-    merge: Callable[[Path, int], tuple[bool, str]]
+    merge: Callable[[Path, int, str], tuple[bool, str]]
     mark_done: Callable[[str, str], tuple[bool, str]]
     sleep: Callable[[float], None]
     now: Callable[[], float]
@@ -105,10 +105,11 @@ def land_pr(repo: Path, number: int, deps: LandDeps) -> LandResult:
     required = deps.required_for_pr(repo, number)
     if not required:
         return _failed(f"pull request {number}: the required checks could not be read, or none are required")
-    ready, reason = _wait_ready(deps, repo, required, str(pr["headRefOid"]))
+    head_sha = str(pr["headRefOid"])
+    ready, reason = _wait_ready(deps, repo, required, head_sha)
     if not ready:
         return _failed(reason)
-    merged, why = deps.merge(repo, number)
+    merged, why = deps.merge(repo, number, head_sha)
     return _mark(deps, pr) if merged else _failed(why)
 
 

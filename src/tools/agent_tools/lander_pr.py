@@ -139,6 +139,33 @@ def mark_open_pr(ports: Ports, initiative: str, gate: lander_review.Decision, he
                                  ports.notify)
 
 
+def _existing_pr_url(ports: Ports, repo: Path, first: object) -> tuple[str | None, str]:
+    """Resolve the first entry of `find_open_prs` to a canonical PR web URL, or `(None, reason)` when an integer PR
+    number could not be resolved through the forge."""
+    number: int | None = None
+    if is_mapping(first):
+        if first.get("url"):
+            return str(first["url"]), ""
+        raw_num = first.get("number")
+        if isinstance(raw_num, int) and not isinstance(raw_num, bool):
+            number = raw_num
+        elif isinstance(raw_num, str) and raw_num.isdigit():
+            number = int(raw_num)
+        else:
+            return None, f"open pull request entry lacks a url or number: {first!r}"
+    elif isinstance(first, int) and not isinstance(first, bool):
+        number = first
+    elif isinstance(first, str) and first.isdigit():
+        number = int(first)
+    else:
+        return str(first), ""
+    resolver = getattr(ports.forge, "pr_url", None)
+    resolved = resolver(repo, number) if callable(resolver) else None
+    if isinstance(resolved, str) and resolved:
+        return resolved, ""
+    return None, f"could not resolve URL for open pull request #{number}"
+
+
 def push_and_open(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], meta: LandMeta, repo: Path,
                    refs: tuple[str, str], note: str, passed: str = "") -> tuple[lr.LandingRecord, list[str]] | Outcome:
     """Push the initiative branch (refused when it lacks a recorded sha) and open its pull request, or find it open.
@@ -159,8 +186,9 @@ def push_and_open(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], 
     if isinstance(existing, str):
         return Outcome("waiting", ident, f"could not ask the forge about {branch}: {existing}")
     if existing:
-        first = existing[0]
-        url = str(first.get("url") or first.get("number")) if is_mapping(first) else str(first)
+        url, why = _existing_pr_url(ports, repo, existing[0])
+        if url is None:
+            return Outcome("waiting", ident, f"{why} on {branch}")
         events = [f"found the open pull request for {branch}: {url}"]
         created = False
     else:
