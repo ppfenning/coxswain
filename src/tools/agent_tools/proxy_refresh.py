@@ -78,7 +78,7 @@ def merge_refresh(entry: Mapping[str, object], response: Mapping[str, object], n
 
 @dataclass(frozen=True)
 class RefreshFailure:
-    """Why a refresh failed. `permanent` is True only for a definitive rejection (an HTTP 4xx such as invalid_grant)."""
+    """Why a refresh failed. `permanent` is True only for a definitive rejection (HTTP 400 or 401, such as invalid_grant)."""
 
     reason: str
     permanent: bool
@@ -87,14 +87,15 @@ class RefreshFailure:
 def post_refresh(url: str, body: bytes, content_type: str, timeout: float) -> dict[str, object] | RefreshFailure:
     """Edge. The token endpoint's JSON answer, or the failure. A reason never carries a token.
 
-    Only an HTTP 4xx answer is permanent. A timeout, a DNS or connection error, a malformed body and an HTTP 5xx are not.
+    Only an HTTP 400 or 401 answer is permanent. Any other status (429, 408, another 4xx, a 5xx), a timeout, a DNS or
+    connection error and a malformed body are transient.
     """
     request = urllib.request.Request(url, data=body, method="POST", headers={"Content-Type": content_type, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        return RefreshFailure(f"the token endpoint answered HTTP {exc.code}", 400 <= exc.code < 500)
+        return RefreshFailure(f"the token endpoint answered HTTP {exc.code}", exc.code in (400, 401))
     except (OSError, ValueError) as exc:
         return RefreshFailure(f"the token endpoint could not be read: {type(exc).__name__}", False)
     if isinstance(payload, dict):

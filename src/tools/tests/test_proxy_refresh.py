@@ -154,7 +154,21 @@ def test_a_transient_failure_returns_its_reason_without_marking_the_login_and_po
     assert book.invalid_reason(account.id) is None
 
 
-def test_a_login_the_file_cannot_take_is_kept_in_the_book_and_written_on_the_next_request(tmp_path):
+def test_a_429_from_the_token_endpoint_is_transient_and_posts_again(tmp_path):
+    endpoint = _TokenEndpoint(429, {"error": "rate_limited"})
+    try:
+        book, account = _book(tmp_path)
+        first = credential_for_request(book, account, endpoint.url, 1000.0)
+        second = credential_for_request(book, account, endpoint.url, 1000.0)
+    finally:
+        endpoint.close()
+    assert isinstance(first, str) and "HTTP 429" in first
+    assert isinstance(second, str) and "HTTP 429" in second
+    assert len(endpoint.posts) == 2
+    assert book.invalid_reason(account.id) is None
+
+
+def test_a_login_the_file_cannot_take_is_kept_in_the_book_and_written_on_the_next_request(tmp_path, capsys):
     if os.geteuid() == 0:
         pytest.skip("root writes into a read-only directory")
     endpoint = _TokenEndpoint(200, {"access_token": "fake-new-access", "refresh_token": "fake-new-refresh", "expires_in": 3600})
@@ -166,6 +180,9 @@ def test_a_login_the_file_cannot_take_is_kept_in_the_book_and_written_on_the_nex
         finally:
             os.chmod(tmp_path, 0o700)
         assert isinstance(first, Account) and first.secret == "fake-new-access"
+        reported = capsys.readouterr().err
+        assert "cannot save the refreshed login" in reported
+        assert "fake-new-access" not in reported and "fake-new-refresh" not in reported
         assert book.invalid_reason(account.id) is None
         assert book.current(account.id).secret == "fake-new-access"
         assert json.loads(book.path.read_text(encoding="utf-8"))["accounts"][0]["refresh_token"] == "fake-old-refresh"

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -277,5 +278,6 @@ def credential_for_request(
         if outcome.save_error is None:
             book.clear_unsaved(account.id)
         else:
+            print(outcome.save_error, file=sys.stderr, flush=True)
             book.keep_unsaved(account.id, outcome.entry)
         return outcome.account
