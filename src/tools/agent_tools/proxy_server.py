@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from agent_tools import proxy_hosts, proxy_tokens
-from agent_tools.proxy_accounts import Account, accounts_for
+from agent_tools.proxy_accounts import Account, AccountBook, accounts_for, credential_for_request
 from agent_tools.proxy_inject import inject
 from agent_tools.proxy_inject_gemini import CODE_ASSIST_PATH_PREFIX, accounts_for_path
 
@@ -81,8 +81,13 @@ def route_request(
     accounts: tuple[Account, ...],
     upstream_override: str | None,
     rows: Sequence[Mapping[str, object]],
+    resolve: Callable[[Account], Account | str] = lambda account: account,
 ) -> Forward | Refusal:
-    """Authenticate the host token, require its host among the store's hosts `rows`, and say where the request goes."""
+    """Authenticate the host token, require its host among the store's hosts `rows`, and say where the request goes.
+
+    `resolve` turns the chosen account into the credential to send: a refreshed login, or the reason it is invalid,
+    which is a 503 and never a fall back to another account.
+    """
     token = bearer_of(headers)
     host = None if token is None else proxy_tokens.verify(entries, token)
     if host is None:
@@ -98,7 +103,10 @@ def route_request(
         if not candidates:
             style = "code-assist (/v1internal), which needs an oauth" if rest.startswith(CODE_ASSIST_PATH_PREFIX) else "API, which needs an api_key"
             return Refusal(400, f"gemini path is {style} account; this proxy holds none")
-    injected = inject(provider, candidates[0], headers)
+    chosen = resolve(candidates[0])
+    if isinstance(chosen, str):
+        return Refusal(503, chosen)
+    injected = inject(provider, chosen, headers)
     if injected is None:
         return Refusal(404, f"unknown provider {provider!r}")
     base, outgoing = injected
@@ -109,11 +117,12 @@ class ProxyServer(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(
-        self, address: tuple[str, int], accounts: tuple[Account, ...], tokens_path: Path, upstream_override: str | None,
-        rows_source: Callable[[], list[dict[str, object]]],
+        self, address: tuple[str, int], book: AccountBook, tokens_path: Path, upstream_override: str | None,
+        rows_source: Callable[[], list[dict[str, object]]], token_url_flag: str | None = None,
     ) -> None:
         super().__init__(address, _Handler)
-        self.accounts = accounts
+        self.book = book
+        self.token_url_flag = token_url_flag
         self.tokens_path = tokens_path
         self.upstream_override = upstream_override
         self._rows_source = rows_source
@@ -143,8 +152,10 @@ class _Handler(BaseHTTPRequestHandler):
     def _handle(self) -> None:
         entries = proxy_tokens.load_tokens(self.server.tokens_path) or ()
         headers = dict(self.headers.items())
+        book = self.server.book
         decision = route_request(
-            self.path, headers, entries, self.server.accounts, self.server.upstream_override, self.server.host_rows(),
+            self.path, headers, entries, book.accounts(), self.server.upstream_override, self.server.host_rows(),
+            lambda account: credential_for_request(book, account, self.server.token_url_flag),
         )
         length = request_body_length(headers)
         if isinstance(length, Refusal):

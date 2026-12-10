@@ -196,7 +196,7 @@ cox host beat [NAME]   record this machine's versions and claude login in the ta
 cox host login NAME {true,false,none} [--reason REASON] [--failures FAILURES]   store a host's login state without touching its beat time
 cox host doctor NAME   the table's line for a host, then its doctor over ssh
 cox host sync NAME   bring a host's checkouts to the commits this machine runs (fetch, then fast-forward or check out)
-cox proxy serve [--accounts ACCOUNTS] [--tokens TOKENS] [--host HOST] [--port PORT] [--upstream UPSTREAM] [--profile PROFILE]   forward a lane's provider requests with the account's credential; the first path segment names the provider
+cox proxy serve [--accounts ACCOUNTS] [--tokens TOKENS] [--host HOST] [--port PORT] [--upstream UPSTREAM] [--token-url TOKEN_URL] [--profile PROFILE]   forward a lane's provider requests with the account's credential; the first path segment names the provider
 cox proxy enroll NAME [--tokens TOKENS] [--profile PROFILE] [--host-store HOST_STORE]   issue a listed lane host a token and print it once
 cox proxy revoke NAME [--tokens TOKENS]   remove a host's token; its requests are refused from the next one
 cox router select --role ROLE [--db DB] [--profile PROFILE] [--json]   the effective tier for a role under the profile's router: off|shadow|on flag

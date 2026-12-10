@@ -41,7 +41,8 @@ def _proxy_serve(a: argparse.Namespace) -> int:
     if isinstance(runs_dir, int):
         return runs_dir
     server = proxy_server.ProxyServer(
-        (a.host, a.port), accounts, tokens_path, a.upstream, lambda: run_store.hosts(runs_dir),
+        (a.host, a.port), proxy_accounts.AccountBook(Path(a.accounts).expanduser(), accounts), tokens_path, a.upstream,
+        lambda: run_store.hosts(runs_dir), a.token_url,
     )
     print(f"proxy: listening on http://{a.host}:{server.server_address[1]}", flush=True)
     try:
