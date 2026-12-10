@@ -51,7 +51,7 @@ from runner.tier_resolution import CLASSES, TIERS, Hints, resolve, to_class, to_
 if TYPE_CHECKING:
     from harness.store_write import Store
 
-__all__ = ["AntigravityRunner"]
+__all__ = ["AntigravityRunner", "agy_prompt", "prompt_fits"]
 
 PROVIDER = "antigravity"
 
@@ -99,6 +99,16 @@ def agy_argv(
         FLAG_EFFORT, effort,
         FLAG_MODE, READ_ONLY_MODE,
     ]
+
+
+def agy_prompt(system: str, prompt: str) -> str:
+    """Pure. The one prompt string agy is sent: the skill body and context packs, a blank line, then the prompt."""
+    return f"{system}\n\n{prompt}" if system else prompt
+
+
+def prompt_fits(text: str, limit: int) -> bool:
+    """Pure. Whether `text`, UTF-8 encoded as the argv string carries it, is at most `limit` bytes."""
+    return len(text.encode("utf-8")) <= limit
 
 
 def agy_env(environ: Mapping[str, str]) -> dict[str, str]:
@@ -195,6 +205,9 @@ def trace_result_event(result: Mapping[str, Any]) -> dict[str, Any]:
 class AntigravityRunner:
     """Runs read-only nodes as headless `agy -p` sessions on the host's own login."""
 
+    provider = PROVIDER
+    max_prompt_bytes = MAX_PROMPT_BYTES
+
     def __init__(
         self,
         profile: Mapping[str, Any],
@@ -242,6 +255,11 @@ class AntigravityRunner:
         if not model:
             raise RunnerError(f"provider profile has no model for tier '{tier}'; it declares: {', '.join(sorted(self.tiers))}")
         return str(model[0]) if isinstance(model, list) else str(model)
+
+    def full_prompt(self, role: str, prompt: str, context: Sequence[str] = ()) -> str:
+        """The prompt `run` would send for `role`: its skill body and context packs, read here, then `prompt`."""
+        body = self.role_skills.get(role)
+        return agy_prompt(AnthropicRunner._read_context([body, *context] if body else list(context)), prompt)
 
     def _trace_path(self, role: str) -> Path:
         assert self.trace_dir is not None
@@ -295,10 +313,8 @@ class AntigravityRunner:
         resolution = _as_caller(resolve(role, hints, self.tier_overrides, self.profile_defaults, requested_tier, self.floor))
         model = self._model_for(resolution.tier, resolution.chosen_class)
         effort = self.effort.get(resolution.chosen_class or "") or self.effort.get(to_tier(resolution.tier), "high")
-        body = self.role_skills.get(role)
-        system = AnthropicRunner._read_context([body, *context] if body else list(context))
-        full_prompt = f"{system}\n\n{prompt}" if system else prompt
-        if len(full_prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
+        full_prompt = self.full_prompt(role, prompt, context)
+        if not prompt_fits(full_prompt, MAX_PROMPT_BYTES):
             raise RunnerError(f"node '{role}': prompt is over {MAX_PROMPT_BYTES} bytes, more than one argv string holds")
         workdir = self.repo_dir or self.cwd
         argv = agy_argv(self.command, full_prompt, model=model, effort=effort, schema=schema)
