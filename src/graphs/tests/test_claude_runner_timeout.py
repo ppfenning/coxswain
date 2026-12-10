@@ -92,9 +92,8 @@ def _reap_tool(pidfile: Path) -> None:
 
 
 @linux_only
-@pytest.mark.parametrize("delay", [0, 1], ids=["pid-written-at-once", "pid-written-late"])
-def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path, delay: float) -> None:
-    script, pidfile = _stand_in(tmp_path, "sleep 600", delay=delay)
+def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> None:
+    script, pidfile = _stand_in(tmp_path, "sleep 600")
     runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=2)
 
     start = time.monotonic()
@@ -138,8 +137,11 @@ def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, mo
 
 
 @linux_only
-def test_any_other_error_kills_the_group_closes_the_pipes_and_reraises(tmp_path: Path, monkeypatch) -> None:
-    script, pidfile = _stand_in(tmp_path, "sleep 600")
+@pytest.mark.parametrize("delay", [0, 1], ids=["pid-written-at-once", "pid-written-late"])
+def test_any_other_error_kills_the_group_closes_the_pipes_and_reraises(
+    tmp_path: Path, delay: float, monkeypatch
+) -> None:
+    script, pidfile = _stand_in(tmp_path, "sleep 600", delay=delay)
     runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=60)
     real = subprocess.Popen
     started: list[subprocess.Popen[str]] = []
