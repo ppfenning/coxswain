@@ -937,3 +937,79 @@ def test_the_cos_arm_wires_runs_dir_and_the_cartridge_into_the_docket_call() -> 
     assert kwargs["cartridge"] is cart
     assert kwargs["intake_root"] == "/tmp/intake"
     assert kwargs["ledger_path"] == args.ledger
+
+
+def test_run_cos_dispatches_sweep_and_consumes_intake_on_success(tmp_path, cart) -> None:
+    sweep_spec, sweep_calls = _stub_spec("sweep", "sweep")
+    specs = {"sweep": sweep_spec}
+    intake_root = tmp_path / "intake"
+    intake_root.mkdir()
+    (intake_root / "001-rename.md").write_text("rename old_api to new_api", encoding="utf-8")
+    target_repo = tmp_path / "target-repo"
+
+    result = cos.run_cos(
+        docket=DOCKET,
+        specs=specs,
+        runner=None,
+        cartridge=cart,
+        run_id="parent",
+        date="2026-09-15",
+        max_parallel=1,
+        intake_root=intake_root,
+        repo=target_repo,
+        cos_result={"selections": [{"graph": "sweep", "why": "mechanical rename"}], "idle": False, "reasoning": "r"},
+    )
+
+    assert len(sweep_calls) == 1
+    assert sweep_calls[0]["idea"] == "rename old_api to new_api"
+    assert sweep_calls[0]["repo"] == str(target_repo)
+    assert sweep_calls[0]["run_id"] == "parent:sweep-0"
+    assert result["consumed"] == ["001-rename"]
+    assert not (intake_root / "001-rename.md").exists()
+    assert (intake_root / "consumed" / "001-rename.md").exists()
+
+
+def test_run_cos_sweep_reads_repo_from_frontmatter_and_leaves_failed_item_unconsumed(tmp_path, cart) -> None:
+    sweep_spec, sweep_calls = _stub_spec("sweep", "sweep", fail=True)
+    intake_root = tmp_path / "intake"
+    intake_root.mkdir()
+    repo_dir = tmp_path / "from-frontmatter"
+    (intake_root / "001-rename.md").write_text(f"---\nrepo: {repo_dir}\n---\nfix imports\n", encoding="utf-8")
+
+    result = cos.run_cos(
+        docket=DOCKET,
+        specs={"sweep": sweep_spec},
+        runner=None,
+        cartridge=cart,
+        run_id="parent",
+        date="2026-09-15",
+        max_parallel=1,
+        intake_root=intake_root,
+        cos_result={"selections": [{"graph": "sweep", "why": "one rule"}], "idle": False, "reasoning": "r"},
+    )
+
+    assert sweep_calls[0]["repo"] == str(repo_dir)
+    assert sweep_calls[0]["idea"] == "fix imports"
+    assert result["consumed"] == []
+    assert len(result["failures"]) == 1
+    assert (intake_root / "001-rename.md").exists()
+
+
+def test_run_cos_sweep_without_repo_or_intake_raises_cos_error(tmp_path, cart) -> None:
+    sweep_spec, _ = _stub_spec("sweep", "sweep")
+    intake_root = tmp_path / "intake"
+    intake_root.mkdir()
+    cos_result = {"selections": [{"graph": "sweep", "why": "one rule"}], "idle": False, "reasoning": "r"}
+
+    with pytest.raises(cos.CosError, match="no \\(more\\) items"):
+        cos.run_cos(
+            docket=DOCKET, specs={"sweep": sweep_spec}, runner=None, cartridge=cart,
+            run_id="parent", date="2026-09-15", max_parallel=1, intake_root=intake_root, cos_result=cos_result,
+        )
+
+    (intake_root / "001-rename.md").write_text("rename", encoding="utf-8")
+    with pytest.raises(cos.CosError, match="no target repository"):
+        cos.run_cos(
+            docket=DOCKET, specs={"sweep": sweep_spec}, runner=None, cartridge=cart,
+            run_id="parent", date="2026-09-15", max_parallel=1, intake_root=intake_root, cos_result=cos_result,
+        )

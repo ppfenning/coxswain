@@ -39,3 +39,30 @@ def test_flag_is_set_before_sigterm_is_ignored_and_children_are_stopped(calls):
     with pytest.raises(SystemExit):
         cli._exit_on_sigterm(signal.SIGTERM, None)
     assert calls == [("ignore", True), ("children", True)]
+
+
+def test_terminate_children_signals_process_groups_for_session_leaders_only(monkeypatch):
+    from harness import cli_launch
+
+    own_pgid = 100
+    events: list[tuple[str, int, int]] = []
+    monkeypatch.setattr(cli_launch, "_child_pids", lambda pgrep=None: [201, 202, 203])
+    monkeypatch.setattr(cli_launch.os, "getpgrp", lambda: own_pgid)
+    pgids = {201: 201, 202: own_pgid, 203: 303}
+    monkeypatch.setattr(cli_launch.os, "getpgid", lambda pid: pgids[pid])
+
+    def fake_killpg(pgid: int, sig: int) -> None:
+        events.append(("killpg", pgid, sig))
+        if pgid == 303:
+            raise PermissionError("denied")
+
+    monkeypatch.setattr(cli_launch.os, "killpg", fake_killpg)
+    monkeypatch.setattr(cli_launch.os, "kill", lambda pid, sig: events.append(("kill", pid, sig)))
+
+    cli_launch._terminate_children()
+    assert events == [
+        ("killpg", 201, signal.SIGTERM),
+        ("kill", 202, signal.SIGTERM),
+        ("killpg", 303, signal.SIGTERM),
+        ("kill", 203, signal.SIGTERM),
+    ]

@@ -144,6 +144,7 @@ ROLE_KINDS: Mapping[str, str] = {
     "plan_arbitrate": "plan",
     "build": "build",
     "review_charter": "review",
+    "review_phase": "review",
     "review_adversary": "adversary",
     "arbitrate": "arbitration",
 }
@@ -292,7 +293,7 @@ def _of_row(
         patch = str(_mapping(result.get("build")).get("patch") or "")
         if patch.strip():
             yield Source(step, "patch.diff", "text/x-diff", text=patch)
-    if kind in ("checks", "smoke"):
+    if kind in ("checks", "smoke", "suite"):
         for number, check in enumerate(_ran_checks(result), 1):
             log = check.get("log")
             if isinstance(log, str) and log:
@@ -486,6 +487,37 @@ def _task_calls(conn: Connection, run_id: str, phase: str, task: str) -> list[tu
     return found
 
 
+def _call_task_for(row: StepRow, phase: str, task: str) -> str:
+    """The `node_calls.task_id` holding transcripts for `row`: explicit `task`, or `<phase>-review-<round>` for
+    phase-level review rows whose `step_results.task_id` is empty."""
+    if task:
+        return task
+    if phase and row["step"].startswith("phase/") and row["round"] > 0 and row["kind"] in ROLE_KINDS.values():
+        return f"{phase}-review-{row['round']}"
+    return ""
+
+
+def _sources_for_fresh(
+    conn: Connection,
+    fresh: Sequence[StepRow],
+    result: Mapping[str, object],
+    *,
+    run_dir: Path,
+    run_id: str,
+    phase: str,
+    task: str,
+) -> tuple[Source, ...]:
+    """Collect sources for `fresh`, resolving phase-review `node_calls` per round when `task` is empty."""
+    calls_by_task: dict[str, list[tuple[str, Path]]] = {}
+    found: list[Source] = []
+    for row in fresh:
+        call_task = _call_task_for(row, phase, task)
+        if call_task not in calls_by_task:
+            calls_by_task[call_task] = _task_calls(conn, run_id, phase, call_task) if call_task else []
+        found.extend(sources((row,), result, run_dir=run_dir, calls=calls_by_task[call_task]))
+    return tuple(found)
+
+
 def step_artifacts(
     root: ArtifactsRoot | None,
     conn: Connection,
@@ -510,7 +542,7 @@ def step_artifacts(
         p = conn.dialect.placeholder
         stored = {str(r[0]) for r in conn.query_all(f"SELECT step FROM step_results WHERE run_id = {p}", (run_id,))}
         fresh = [row for row in rows if row["step"] not in stored]
-        found = sources(fresh, result, run_dir=runs_dir / run_id, calls=_task_calls(conn, run_id, phase, task))
+        found = _sources_for_fresh(conn, fresh, result, run_dir=runs_dir / run_id, run_id=run_id, phase=phase, task=task)
         done, error = upload(root, run_id, fresh, found)
     except Exception as exc:
         error = _shown(exc, root)

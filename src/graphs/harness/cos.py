@@ -49,6 +49,7 @@ from typing import Any
 from core.intake import consume as consume_intake_item
 from core.intake import read_queue
 from core.ledger import read as read_ledger
+from core.workstore import WorkStoreError, split_frontmatter
 from graphs._spec import GraphSpec
 from harness.invoke import Invocation, invoke_graphs
 
@@ -297,6 +298,51 @@ def assemble_docket(
     }
 
 
+def _intake_repo(item: Mapping[str, Any]) -> str | None:
+    """Target repository named on an intake item or in its frontmatter, if any."""
+    direct = item.get("repo")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    raw_path = item.get("path")
+    if not raw_path:
+        return None
+    path = Path(str(raw_path))
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    try:
+        meta, _ = split_frontmatter(text, path)
+    except WorkStoreError:
+        return None
+    repo = meta.get("repo")
+    return str(repo).strip() if repo and str(repo).strip() else None
+
+
+def _sweep_repo(
+    repo: Path | str | None,
+    item: Mapping[str, Any],
+    runner: Any,
+    cartridge: Mapping[str, Any],
+) -> str | None:
+    """Resolve the repository path for a CoS-dispatched `sweep` invocation."""
+    candidate = (
+        repo
+        or _intake_repo(item)
+        or getattr(runner, "repo_dir", None)
+        or (cartridge.get("landing_areas") or {}).get("repo")
+        or cartridge.get("repo")
+    )
+    if not candidate or not str(candidate).strip():
+        return None
+    return str(Path(str(candidate).strip()).expanduser())
+
+
 def run_cos(
     *,
     docket: Mapping[str, Any],
@@ -310,6 +356,7 @@ def run_cos(
     ledger_path: Path | str | None = None,
     alerts: Sequence[Mapping[str, Any]] | None = None,
     cos_result: Mapping[str, Any] | None = None,
+    repo: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run (or accept) the dispatch decision, then invoke whatever it selected.
 
@@ -383,11 +430,11 @@ def run_cos(
     deferred = [{"graph": str(selection.get("graph")), "reason": deferral_reason} for selection in held_back]
 
     invocations: list[Invocation] = []
-    decompose_queue = list(intake_items)
-    # Only decompose invocations consume anything, so only they need their
-    # queue item remembered alongside the invocation id that will tell us
-    # whether it actually ran.
-    decompose_by_invocation: list[tuple[str, Mapping[str, Any]]] = []
+    intake_queue = list(intake_items)
+    # Only intake-backed invocations (`decompose` and `sweep`) consume queue
+    # items, so only they need their item remembered alongside the invocation id
+    # that will tell us whether it actually ran.
+    intake_by_invocation: list[tuple[str, Mapping[str, Any]]] = []
 
     for index, selection in enumerate(allowed):
         graph = str(selection.get("graph"))
@@ -396,14 +443,31 @@ def run_cos(
         if graph == "retro":
             args: dict[str, Any] = {"ledger_rows": list(ledger_rows), "cartridge": cartridge, "date": date}
         elif graph == "decompose":
-            if not decompose_queue:
+            if not intake_queue:
                 raise CosError(
                     f"selection {index} dispatches 'decompose' but the intake queue has no "
                     "(more) items to construct an idea from"
                 )
-            item = decompose_queue.pop(0)
+            item = intake_queue.pop(0)
             args = {"idea": item["body"], "cartridge": cartridge, "date": date}
-            decompose_by_invocation.append((invocation_id, item))
+            intake_by_invocation.append((invocation_id, item))
+        elif graph == "sweep":
+            if not intake_queue:
+                raise CosError(
+                    f"selection {index} dispatches 'sweep' but the intake queue has no "
+                    "(more) items to construct an idea from"
+                )
+            item = intake_queue.pop(0)
+            target_repo = _sweep_repo(repo, item, runner, cartridge)
+            if target_repo is None:
+                raise CosError(
+                    f"selection {index} dispatches 'sweep' but no target repository is configured "
+                    "(pass --repo or set repo on the intake item)"
+                )
+            args = {"idea": item["body"], "repo": target_repo, "cartridge": cartridge, "date": date}
+            if selection.get("ref"):
+                args["ref"] = str(selection["ref"])
+            intake_by_invocation.append((invocation_id, item))
         elif graph == "triage":
             args = {"alerts": list(alerts or []), "cartridge": cartridge, "date": date}
         else:
@@ -420,13 +484,13 @@ def run_cos(
 
     failed_ids = {failure.split(":", 1)[0] for failure in failures}
     failure_reasons = {failure.split(":", 1)[0]: failure.split(":", 1)[1].strip() for failure in failures}
-    decompose_paths = {invocation_id: item["path"] for invocation_id, item in decompose_by_invocation}
+    intake_paths = {invocation_id: item["path"] for invocation_id, item in intake_by_invocation}
 
     invoked = []
     for index, selection in enumerate(allowed):
         graph = str(selection.get("graph"))
         invocation_id = f"{graph}-{index}"
-        item = decompose_paths.get(invocation_id, selection.get("item", graph))
+        item = intake_paths.get(invocation_id, selection.get("item", graph))
         reason = failure_reasons.get(invocation_id)
         entry = {**selection, "graph": graph, "item": item}
         if invocation_id in failed_ids:
@@ -435,7 +499,7 @@ def run_cos(
         invoked.append(entry)
 
     consumed: list[str] = []
-    for invocation_id, item in decompose_by_invocation:
+    for invocation_id, item in intake_by_invocation:
         if invocation_id in failed_ids:
             continue
         # Consumption means "processed", not "approved" — approval is the

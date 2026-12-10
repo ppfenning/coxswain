@@ -86,3 +86,52 @@ def test_a_starting_lane_removes_dead_runs_clones_of_any_phase_and_never_a_live_
     finally:
         os.close(live)
     assert phase_lane._sweep_dead_clones(ctx) == ["live-p2-1"]  # its lane gone, its lock free: swept
+
+
+def test_review_files_fat_follow_up_with_persistent_shared_repo_not_ephemeral_clone(shared, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness import review_loop
+
+    recorded_repos: list[Path] = []
+
+    def _fake_file(follow_ctx, phase, deferred_fat):
+        recorded_repos.append(follow_ctx.repo)
+        return "intake/cleanup.md"
+
+    shared_ctx = _ctx(shared, tmp_path)
+    clone_ctx = phase_lane._own_clone(shared_ctx, lambda _: None)
+    assert clone_ctx.repo != shared_ctx.repo
+
+    monkeypatch.setattr(phase_lane, "review_diff", lambda *args: (True, "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"))
+    monkeypatch.setattr(phase_lane, "_smoke_at", lambda *args: {"verdict": "pass", "checks": []})
+    monkeypatch.setattr(phase_lane, "builder_runner", lambda runner, tree: runner)
+    monkeypatch.setattr(phase_lane, "_cost", lambda lane, tasks: 0.0)
+    monkeypatch.setattr(phase_lane, "file_phase_fat_follow_up", _fake_file)
+    monkeypatch.setattr(
+        review_loop, "recorded",
+        lambda *args, **kwargs: ("approve", "FAT_LEFT: unused helper", [{"kind": "fat", "file": "a.py", "detail": "unused"}]),
+    )
+
+    spec = SimpleNamespace(run=lambda args, runner: {"verdict": "approve", "reason": "ok", "review": {"verdict": "approve", "findings": []}})
+    clone_ctx = phase_lane.replace(clone_ctx, specs={phase_lane.PHASE_REVIEW: spec})
+    lane = SimpleNamespace(
+        claim=SimpleNamespace(initiative="ship", phase="p1", worker="w1", epoch=1),
+        ctx=clone_ctx,
+        shared=shared_ctx,
+        phase_worktree=clone_ctx.repo,
+        base_sha="0" * 40,
+        items={},
+        goal="goal",
+        budget=0.0,
+        scope="p1",
+        rows_phase=None,
+        store_lock=phase_lane.threading.Lock(),
+        conn=None,
+        now=lambda: "2026-11-20T00:00:00Z",
+        put=lambda rows, result=None, rounds=(): True,
+        log=lambda line: None,
+    )
+
+    assert phase_lane._review(lane, (), 1, "1" * 40, review_loop.Progress(), 0.0) is True
+    assert recorded_repos == [shared_ctx.repo]
