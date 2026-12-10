@@ -503,6 +503,24 @@ def _initiative_identity(directory: Path) -> tuple[str, str]:
     return str(meta.get("id") or directory.name), str(meta.get("title") or directory.name)
 
 
+_BRANCH_META_KEYS = ("branch", "issue", "epic_issue", "branch_kind")
+
+
+def _initiative_branch_meta(directory: Path) -> tuple[str, dict[str, Any]]:
+    """`(id, fields)` from the directory's `initiative.md`; `fields` holds only the branch-naming keys that are set."""
+    overview = directory / "initiative.md"
+    if not overview.is_file():
+        return directory.name, {}
+    try:
+        meta, _ = workstore.split_frontmatter(overview.read_text(encoding="utf-8"), overview)
+    except (OSError, UnicodeDecodeError, workstore.WorkStoreError) as exc:
+        logger.warning("skipping unreadable work item %s: %s", overview, exc)
+        return directory.name, {}
+    return str(meta.get("id") or directory.name), {
+        key: meta[key] for key in _BRANCH_META_KEYS if meta.get(key) not in (None, "")
+    }
+
+
 def _work_store_initiatives(store_root: Path) -> list[tuple[str, str, list[Any]]]:
     """Edge: every initiative directory under the work store as `(id, title, items)`, unreadable files skipped."""
     return [
@@ -527,16 +545,31 @@ def _decompose_open_initiatives(cartridge: Mapping[str, Any], workspace: Path) -
     return _open_initiative_rows(_work_store_initiatives(workspace / landing))
 
 
+def _decompose_initiative_meta(cartridge: Mapping[str, Any], workspace: Path) -> dict[str, dict[str, Any]]:
+    """Edge: initiative id to the branch-naming fields in its `initiative.md`; empty when the cartridge routes no landing."""
+    try:
+        landing = landing_for(cartridge, "planned")
+    except ContractViolation:
+        return {}
+    return dict(
+        _initiative_branch_meta(directory)
+        for directory in sorted(p for p in (workspace / landing).glob("*") if p.is_dir())
+    )
+
+
 def _decompose_branch_added(
-    cartridge: Mapping[str, Any], open_initiatives: Sequence[Mapping[str, Any]], repo: Path
+    cartridge: Mapping[str, Any],
+    open_initiatives: Sequence[Mapping[str, Any]],
+    repo: Path,
+    meta: Mapping[str, Mapping[str, Any]],
 ) -> dict[str, list[str]]:
     """Edge: for each open initiative id, the sorted paths and top-level names its branch adds relative to the default ref.
 
-    The branch name is built from the initiative's own row, as the lander does. An initiative whose branch name cannot
-    be rendered, or whose branch cannot be read, maps to an empty list and a line on stderr."""
+    The branch name is built from the row merged over the initiative's `meta` (branch, issue, epic_issue, branch_kind),
+    as the lander does. An id missing from the result could not be named or read, with a line on stderr; an empty list
+    means the branch adds nothing."""
     from harness.epic_branches import resolve_default_ref
 
-    idents = [str(row.get("id") or "") for row in open_initiatives]
     try:
         base: str | None = resolve_default_ref(repo, None)
     except RuntimeError as exc:
@@ -544,16 +577,18 @@ def _decompose_branch_added(
         base = None
     target = base.removeprefix("origin/") if base else None
     branches: dict[str, str] = {}
-    for row, ident in zip(open_initiatives, idents, strict=True):
+    for row in open_initiatives:
+        ident = str(row.get("id") or "")
+        merged = {**meta.get(ident, {}), **row}
         try:
-            branches[ident] = initiative_branch_name(cartridge, row, target, row.get("epic_issue"))
+            branches[ident] = initiative_branch_name(cartridge, merged, target, merged.get("epic_issue"))
         except ValueError as exc:
             print(f"decompose: branch of {ident} could not be named: {exc}", file=sys.stderr)
     added = added_names_by_initiative(repo, branches, base) if base else {}
     for ident, branch in branches.items():
         if base and added.get(ident) is None:
             print(f"decompose: branch {branch} of {ident} could not be read", file=sys.stderr)
-    return {ident: sorted(added.get(ident) or ()) for ident in idents}
+    return {ident: sorted(names) for ident, names in added.items() if names is not None}
 
 
 def _file_decompose_follow_ups(
@@ -1193,6 +1228,7 @@ def _run_graph(
                     cartridge,
                     graph_args["open_initiatives"],
                     Path(graph_args.get("checkout") or getattr(runner, "cwd", None) or Path.cwd()),
+                    _decompose_initiative_meta(cartridge, Path(getattr(runner, "cwd", None) or Path.cwd())),
                 )
         try:
             result = spec.run(graph_args, runner)

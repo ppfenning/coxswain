@@ -6,7 +6,6 @@ graph args it is handed; the work store is a real directory tree under `tmp_path
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,7 +17,7 @@ import harness.cli as cli
 from agent_tools.harness_ports import decompose_ports
 from graphs._spec import Need
 from graphs.delivery.initiative_decompose import GRAPH_NAME
-from harness.cli_run_graph import _open_initiative_rows
+from harness.cli_run_graph import _initiative_branch_meta, _open_initiative_rows
 from runner.scripted import ScriptedRunner
 
 INSTALLER = "deploy/installer.sh"
@@ -63,12 +62,12 @@ def launch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     runner_cwd: Path | None = None,
-    open_rows: list[dict[str, Any]] | None = None,
+    landing_areas: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the decompose arm of `_run_graph` for initiative `beta`; return the graph args the graph was handed.
 
     The process directory is `tmp_path`; `runner_cwd`, when given, is the directory the runner reports as its own.
-    `open_rows`, when given, is written to a file and passed as `--open-initiatives`, so the work store is not read."""
+    `landing_areas`, when given, is the cartridge's `landing_areas` block."""
     monkeypatch.chdir(tmp_path)
     runner = ScriptedRunner({})
     if runner_cwd is not None:
@@ -84,14 +83,11 @@ def launch(
         graph_name=GRAPH_NAME,
         needs=(
             Need("initiative_id", flag="--initiative-id", required=False),
-            Need("open_initiatives", flag="--open-initiatives", kind="json_file", required=False),
         ),
         run=run,
     )
     profile = tmp_path / "profile.yaml"
     profile.write_text("provider: test\n", encoding="utf-8")
-    rows_file = tmp_path / "open.json"
-    rows_file.write_text(json.dumps(open_rows), encoding="utf-8")
     args = SimpleNamespace(
         graph="decompose",
         date="2026-12-03",
@@ -102,19 +98,21 @@ def launch(
         assume="a",
         result_out=None,
         initiative_id="beta",
-        open_initiatives=str(rows_file) if open_rows is not None else None,
     )
+    cartridge: dict[str, Any] = {
+        "cartridge_sha": "sha-1",
+        "team": "acme",
+        "overlay_sha": None,
+        "work_routing": {"states": {"planned": "work"}},
+        "write_kinds": {},
+    }
+    if landing_areas is not None:
+        cartridge["landing_areas"] = landing_areas
     code = cli._run_graph(
         specs={"decompose": spec},
         parser=Parser(),
         args=args,
-        cartridge={
-            "cartridge_sha": "sha-1",
-            "team": "acme",
-            "overlay_sha": None,
-            "work_routing": {"states": {"planned": "work"}},
-            "write_kinds": {},
-        },
+        cartridge=cartridge,
         runner=runner,
         run_id="r1",
         ports=decompose_ports(),
@@ -191,6 +189,7 @@ def test_a_launch_passes_the_names_an_in_flight_branch_adds_under_the_initiative
     git(tmp_path, "add", kept)
     git(tmp_path, "commit", "-q", "-m", "work")
     git(tmp_path, "checkout", "-q", "main")
+    git(tmp_path, "branch", "init/beta")
 
     added = launch(tmp_path, monkeypatch)["branch_added"]
 
@@ -198,24 +197,52 @@ def test_a_launch_passes_the_names_an_in_flight_branch_adds_under_the_initiative
     assert added["beta"] == []
 
 
-def test_a_launch_names_the_branch_from_the_initiatives_own_branch_field_and_reports_an_unreadable_one(
+def test_branch_meta_keeps_only_the_naming_fields_that_are_set(tmp_path: Path) -> None:
+    text = "---\nid: alpha\ntitle: A\nbranch: feature/x\nissue: 7\nepic_issue: ''\nbranch_kind: fix\n---\nbody\n"
+    write(tmp_path, "alpha/initiative.md", text)
+    (tmp_path / "bare").mkdir()
+
+    assert _initiative_branch_meta(tmp_path / "alpha") == (
+        "alpha",
+        {"branch": "feature/x", "issue": 7, "branch_kind": "fix"},
+    )
+    assert _initiative_branch_meta(tmp_path / "bare") == ("bare", {})
+
+
+KEPT = "src/tools/agent_tools/chair_kept_causes.py"
+
+
+def branch_adding_kept_causes(repo: Path, branch: str) -> None:
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    git(repo, "checkout", "-q", "-b", branch)
+    write(repo, KEPT, "KEPT_CAUSES = frozenset()\n")
+    git(repo, "add", KEPT)
+    git(repo, "commit", "-q", "-m", "work")
+    git(repo, "checkout", "-q", "main")
+
+
+def test_a_launch_names_the_branch_from_initiative_md_and_omits_an_unreadable_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    kept = "src/tools/agent_tools/chair_kept_causes.py"
-    git(tmp_path, "init", "-q", "-b", "main")
-    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
-    git(tmp_path, "checkout", "-q", "-b", "feature/own-name")
-    write(tmp_path, kept, "KEPT_CAUSES = frozenset()\n")
-    git(tmp_path, "add", kept)
-    git(tmp_path, "commit", "-q", "-m", "work")
-    git(tmp_path, "checkout", "-q", "main")
-    rows = [
-        {"id": "alpha", "title": "Alpha", "branch": "feature/own-name", "tasks": []},
-        {"id": "ghost", "title": "Ghost", "tasks": []},
-    ]
+    branch_adding_kept_causes(tmp_path, "feature/own-name")
+    write(tmp_path / "work", "alpha/initiative.md", "---\ntitle: Alpha\nbranch: feature/own-name\n---\nAlpha.\n")
+    write(tmp_path / "work", "ghost/initiative.md", "---\ntitle: Ghost\n---\nGhost.\n")
 
-    added = launch(tmp_path, monkeypatch, open_rows=rows)["branch_added"]
+    added = launch(tmp_path, monkeypatch)["branch_added"]
 
-    assert {kept, "KEPT_CAUSES"} <= set(added["alpha"])
-    assert added["ghost"] == []
+    assert {KEPT, "KEPT_CAUSES"} <= set(added["alpha"])
+    assert "ghost" not in added
     assert "decompose: branch init/ghost of ghost could not be read" in capsys.readouterr().err
+
+
+def test_a_launch_renders_an_issue_template_from_the_initiatives_issue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    branch_adding_kept_causes(tmp_path, "work/42")
+    write(tmp_path / "work", "alpha/initiative.md", "---\ntitle: Alpha\nissue: 42\n---\nAlpha.\n")
+
+    areas = {"initiative_pr": {"branch": "work/{issue}"}}
+    added = launch(tmp_path, monkeypatch, landing_areas=areas)["branch_added"]
+
+    assert {KEPT, "KEPT_CAUSES"} <= set(added["alpha"])
