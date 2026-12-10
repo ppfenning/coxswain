@@ -28,12 +28,28 @@ is judged and the strictest verdict wins: stop, hold, go_degraded, go.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from datetime import datetime
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from typing import Literal
 
 from agent_tools.budget import MonthBudget
 
-__all__ = ["Assessment", "Policy", "WeeklyPace", "Window", "assess", "weekly_pace", "window_elapsed_fraction"]
+__all__ = [
+    "ACCOUNT_UNITS",
+    "AccountFigure",
+    "AccountStop",
+    "AccountVerdict",
+    "Assessment",
+    "Policy",
+    "WeeklyPace",
+    "Window",
+    "assess",
+    "judge_account",
+    "stop_for",
+    "weekly_pace",
+    "window_elapsed_fraction",
+]
 
 WEEKLY_MIN_ELAPSED = 0.05
 # A burn-rate projection is held on only once this share of the window has elapsed.
@@ -71,6 +87,38 @@ class Policy:
     weekly_target_fraction: float = 0.90
     # (ratio bound, lane fraction) rungs, read in order by `weekly_pace`.
     weekly_pace_lanes: tuple[tuple[float, float], ...] = ((0.8, 1.0), (1.0, 1.0), (1.15, 0.5), (1.3, 0.25))
+    # Account key to its own stop. An account with no entry is judged by `weekly_hard_stop_fraction` (`stop_for`).
+    accounts: Mapping[str, AccountStop] = field(default_factory=dict, hash=False)
+
+
+AccountUnit = Literal["weekly_percent", "requests_per_window", "tokens_per_window"]
+ACCOUNT_UNITS: tuple[str, ...] = ("weekly_percent", "requests_per_window", "tokens_per_window")
+ACCOUNT_FIGURE_MAX_AGE = timedelta(minutes=15)
+
+
+@dataclass(frozen=True)
+class AccountStop:
+    """`stop` is a percent of the weekly limit for `weekly_percent`, else a count per `window_hours`-hour window."""
+
+    unit: AccountUnit
+    stop: float
+    window_hours: float | None = None
+
+
+@dataclass(frozen=True)
+class AccountFigure:
+    key: str
+    unit: AccountUnit
+    used: float
+    observed_at: datetime
+
+
+@dataclass(frozen=True)
+class AccountVerdict:
+    stopped: bool
+    figure: AccountFigure | None
+    stop: AccountStop
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -157,6 +205,29 @@ def _unmeasured(window: Window, policy: Policy, elapsed_fraction: float, now: da
         hold_until=None,
         reason="window is unmeasured: no usable ceiling_usd; reporting pace only",
     )
+
+
+def stop_for(policy: Policy, key: str) -> AccountStop:
+    """`key`'s own stop, else the fleet's `weekly_hard_stop_fraction` as a weekly percent."""
+    own = policy.accounts.get(key)
+    if own is not None:
+        return own
+    return AccountStop("weekly_percent", round(policy.weekly_hard_stop_fraction * 100, 6))
+
+
+def judge_account(
+    figure: AccountFigure, stop: AccountStop, now: datetime, max_age: timedelta = ACCOUNT_FIGURE_MAX_AGE,
+) -> AccountVerdict:
+    """Stopped when `figure.used` has reached `stop.stop` in the same unit. A figure in another unit, or one not
+    observed within `max_age` of `now`, is not stopped and the reason says it was not judged."""
+    if figure.unit != stop.unit:
+        return AccountVerdict(False, figure, stop, f"{figure.key}: figure is {figure.unit} but stop is {stop.unit}; not judged")
+    if figure.observed_at.tzinfo is None or now - figure.observed_at > max_age:
+        return AccountVerdict(False, figure, stop, f"{figure.key}: {figure.unit} figure is stale or undated; not judged")
+    held = f"{figure.key}: {figure.unit} {figure.used:g} of stop {stop.stop:g}"
+    if figure.used >= stop.stop:
+        return AccountVerdict(True, figure, stop, f"{held}; stopped")
+    return AccountVerdict(False, figure, stop, f"{held}; under the stop")
 
 
 def _weekly_fraction(weekly: Window | None) -> float | None:

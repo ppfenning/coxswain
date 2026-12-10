@@ -53,3 +53,16 @@ def test_malformed_target_gives_the_default(tmp_path: Path, target: object) -> N
 def test_one_bad_pair_discards_the_whole_ladder(tmp_path: Path) -> None:
     _write(tmp_path, {"weekly_pace_lanes": [[0.9, 1.0], [1.2, "x"]]})
     assert cli._resolved_pacing_policy(tmp_path).weekly_pace_lanes == DEFAULT.weekly_pace_lanes
+
+
+def test_no_accounts_key_gives_an_empty_map_and_leaves_the_weekly_keys(tmp_path: Path) -> None:
+    _write(tmp_path, {"weekly_target_fraction": 0.8})
+    policy = cli._resolved_pacing_policy(tmp_path)
+    assert policy.accounts == {} and DEFAULT.accounts == {}
+    assert policy.weekly_target_fraction == 0.8
+
+
+@pytest.mark.parametrize("accounts", ["claude:a", ["claude:a"], 3, None])
+def test_an_accounts_key_that_is_not_a_mapping_gives_an_empty_map(tmp_path: Path, accounts: object) -> None:
+    _write(tmp_path, {"accounts": accounts})
+    assert cli._resolved_pacing_policy(tmp_path).accounts == {}

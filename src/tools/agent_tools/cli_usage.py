@@ -49,6 +49,28 @@ def _weekly_pace_lanes(
     return tuple((float(a), float(b)) for a, b in raw) if ok else default
 
 
+def _account_stop(raw: object) -> pacing.AccountStop | None:
+    """A stop from `{unit, stop, window_hours}`; None for anything else. A quota unit needs a positive window."""
+    if not isinstance(raw, dict):
+        return None
+    unit, stop, hours = raw.get("unit"), raw.get("stop"), raw.get("window_hours")
+    if unit not in pacing.ACCOUNT_UNITS or not _is_number(stop) or stop <= 0:
+        return None
+    if unit == "weekly_percent":
+        return pacing.AccountStop("weekly_percent", float(stop))
+    if not _is_number(hours) or hours <= 0:
+        return None
+    return pacing.AccountStop(unit, float(stop), float(hours))
+
+
+def _account_stops(raw: object) -> dict[str, pacing.AccountStop]:
+    """`raw` as account key to stop; a key that is not `provider:label` or an entry that is malformed is skipped."""
+    if not isinstance(raw, dict):
+        return {}
+    keyed = ((parse_account_key(key), _account_stop(entry)) for key, entry in raw.items())
+    return {key: stop for key, stop in keyed if isinstance(key, str) and stop is not None}
+
+
 def _resolved_pacing_policy(runs_dir: Path) -> pacing.Policy:
     """The cartridge's resolved `policy.pacing`, read from
     `<runs_dir>/policy.pacing.json` when a landing step has dropped one there;
@@ -78,6 +100,7 @@ def _resolved_pacing_policy(runs_dir: Path) -> pacing.Policy:
         weekly_hard_stop_fraction=float(raw.get("weekly_hard_stop_fraction", default.weekly_hard_stop_fraction)),
         weekly_target_fraction=_number_or(raw.get("weekly_target_fraction"), default.weekly_target_fraction),
         weekly_pace_lanes=_weekly_pace_lanes(raw.get("weekly_pace_lanes"), default.weekly_pace_lanes),
+        accounts=_account_stops(raw.get("accounts")),
     )
 
 
@@ -253,9 +276,18 @@ def _usage_assess(a: argparse.Namespace) -> int:
         a.runs_dir, profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
         profile.get("monthly_budget_usd"), profile.get("budget_timezone"), account, local_account,
     )
+    # Only a named account is judged on its own stop; the whole-fleet path (no --account) is unchanged.
+    verdict = None
+    if a.account is not None:
+        from agent_tools import account_standing
+
+        now = datetime.datetime.now(datetime.UTC)
+        verdict = account_standing.standing(Path(a.runs_dir), account, _resolved_pacing_policy(Path(a.runs_dir)), now)
     if a.json:
         d = dataclasses.asdict(result)
         d["hold_until"] = result.hold_until.isoformat() if result.hold_until else None
+        if verdict is not None:
+            d["account_stop"] = {"stopped": verdict.stopped, "reason": verdict.reason}
         print(json.dumps(d, indent=2))
     else:
         month_line = (
@@ -264,4 +296,8 @@ def _usage_assess(a: argparse.Namespace) -> int:
             if result.month_verdict is not None else ""
         )
         print(f"{result.verdict}: {result.reason}{month_line}")
+        if verdict is not None:
+            print(verdict.reason)
+    if verdict is not None and verdict.stopped:
+        return _USAGE_ASSESS_EXIT["stop"]
     return _USAGE_ASSESS_EXIT[result.verdict]
