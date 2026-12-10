@@ -7,13 +7,12 @@ import contextlib
 import io
 import os
 import stat
-import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
 
-from agent_tools import cox_settings
+from agent_tools import cox_settings, file_modes
 from agent_tools.setup_store import SharedConnection, build_shared_profile, redacted_summary, validate_shared
 
 # `read_provider_profile` takes any path; the routing profile reaches it through `provider_profile`. So the default is
@@ -56,16 +55,7 @@ def _read_or_empty(path: Path) -> str:
 def _replace_owner_only(path: Path, text: str) -> None:
     """Write `text` to a fresh 0600 temp file beside `path`, then rename it over `path`. The password is never in a
     file wider than 0600, a failed write leaves the old profile whole, and a symlink is replaced, not followed."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(temp_name, path)
-    except BaseException:
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(temp_name)
-        raise
+    file_modes.write_owner_only(path, text)
 
 
 def write_shared_profile(path: Path, profile: dict, exclude_file: Path | None = None) -> Path:

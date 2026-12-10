@@ -10,6 +10,7 @@ import math
 import os
 import socket
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -502,7 +503,15 @@ def _read_lease(runs_dir: Path, holder: str) -> _LeaseSidecar | None:
 def _write_lease(runs_dir: Path, holder: str, epoch: int) -> None:
     path = _lease_path(runs_dir)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"holder": holder, "epoch": epoch}), encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"holder": holder, "epoch": epoch}))
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def acquire_lease(runs_dir: Path, session: str, pid: int, host: str, ttl: int = DEFAULT_LEASE_TTL_SECONDS, steal: bool = False) -> str:
@@ -554,12 +563,25 @@ def release_lease(runs_dir: Path, session: str, pid: int, host: str) -> None:
 
 def pid_alive(pid: int) -> bool:
     # Chair lock only: a reused pid reads alive here, and the heartbeat in `liveness` is what catches it. Run pidfiles use `epic.run_live`.
+    if pid <= 0:
+        return False
+    with contextlib.suppress(OSError):
+        reaped, _ = os.waitpid(pid, os.WNOHANG)
+        if reaped == pid:
+            return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        state = stat.rpartition(")")[2].split()
+        if state and state[0] == "Z":
+            return False
+    except OSError:
+        pass
     return True
 
 
@@ -572,6 +594,8 @@ def clear(runs_dir: Path, force: bool = False) -> tuple[Path, _Record] | None:
         decoded: object = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        decoded = {}  # a corrupt lock file names no live pid
     record: _Record = decoded if is_dict(decoded) else {}  # a record that is not an object names no live pid
     pid = record.get("pid")
     if isinstance(pid, int) and pid_alive(pid) and not force:
