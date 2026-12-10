@@ -101,6 +101,11 @@ def test_status_shows_a_worker_started_with_a_name_as_draining_only_when_its_own
         "worker custom: draining, 1 claim(s) left: not launched yet,")
 
 
+def test_a_draining_worker_with_no_claims_left_reads_drained():
+    workers = [{"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": [], "beat_at": NOW}]
+    assert worker_cli.status_lines([], workers, NOW, {"host-a": []})[-1].startswith("worker host-a: drained, [], beat")
+
+
 def test_status_shows_the_cartridge_snapshot_each_worker_s_own_last_launch_built_with():
     workers = [
         {"name": "w1", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "cartridge_sha": "abc123" * 8},

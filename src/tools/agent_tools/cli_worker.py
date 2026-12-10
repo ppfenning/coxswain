@@ -85,13 +85,14 @@ def _worker_restart(
     if first is not None and worker_restart.claim_runs(name, local, first) is None:
         print(worker_restart.no_host_row_line(name))
         return 1
-    code = _set_state(a, name, "draining")
-    if code != 0:
-        return code
-    print(worker_restart.step_line("drain", name, "draining, no new claims"))
-    restore_signals = sigterm_as_interrupt((signal.SIGTERM, signal.SIGHUP))
+    restore_signals = sigterm_as_interrupt((signal.SIGTERM, signal.SIGHUP))  # before the drain write: no gap to strand the host in
     activated = False
     try:
+        code = _set_state(a, name, "draining")
+        if code != 0:
+            activated = True  # the drain was refused, so there is nothing to undo
+            return code
+        print(worker_restart.step_line("drain", name, "draining, no new claims"))
         started = clock()
         while True:
             reading = worker_ports.read_claims(runs_dir)
@@ -110,8 +111,8 @@ def _worker_restart(
             restart_exit = run(argv)
             if restart_exit != 0:
                 print(worker_restart.step_line("restart", name, f"failed with exit {restart_exit}"))
-        activated = True
         again = _activate_again(a, name)
+        activated = True  # only once the call has returned: an interrupt inside it still reaches the retry below
     finally:
         if not activated:  # Ctrl-C, SIGTERM or SIGHUP between drain and activate must not strand the host
             print(worker_restart.step_line("interrupted", name, "activating again"))
