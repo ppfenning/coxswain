@@ -42,7 +42,7 @@ def test_to_row_returns_a_plain_dict_of_every_field():
     row = to_row(FULL)
     assert type(row) is dict
     assert row["router_tier"] == "deep"
-    assert len(row) == 29
+    assert len(row) == 33
 
 
 def test_router_tier_defaults_to_none():
@@ -154,3 +154,23 @@ def test_from_wire_returns_none_on_a_bad_shape(wire):
 
 def test_router_reason_is_the_reasons_joined_by_a_semicolon():
     assert joined_reasons(from_wire(WIRE)) == "hard task; long context" == FULL.router_reason
+
+
+POOL = {
+    "pool_decider": "backend-a",
+    "pool_pick": "model-b",
+    "pool_agreed": False,
+    "pool_fallback": "timeout",
+}
+
+
+def test_the_four_pool_fields_round_trip_to_an_equal_record():
+    record = CallDecision(**REQUIRED, **POOL)
+    row = to_row(record)
+    assert {name: row[name] for name in POOL} == POOL
+    assert from_row(row) == record
+
+
+def test_a_row_without_pool_fields_loads_with_all_four_none():
+    decision = from_row(REQUIRED)
+    assert [getattr(decision, name) for name in POOL] == [None] * 4

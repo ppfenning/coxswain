@@ -80,7 +80,8 @@ def test_an_old_shaped_row_loads_with_every_shadow_field_none():
 
 
 def test_the_fields_before_the_shadow_fields_are_the_pre_change_shape():
-    existing = [f.name for f in fields(CallDecision) if not f.name.startswith("shadow_")]
+    later = ("shadow_", "pool_")
+    existing = [f.name for f in fields(CallDecision) if not f.name.startswith(later)]
     assert existing == PRE_CHANGE_FIELDS
 
 

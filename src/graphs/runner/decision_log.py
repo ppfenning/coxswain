@@ -100,6 +100,8 @@ class CallDecision:
     its chosen_class and `router_reason` is `joined_reasons` of it.
     The `shadow_*` fields describe the extra shadow-trial call only; the acting
     call's own verdict and cost stay on its call row.
+    The `pool_*` fields describe the decider's shadow consult only, and `model_id`
+    stays the model the run used.
     """
 
     role: str
@@ -131,6 +133,10 @@ class CallDecision:
     shadow_agreed: bool | None = None
     shadow_costly: bool | None = None
     shadow_cost_usd: float | None = None
+    pool_decider: str | None = None
+    pool_pick: str | None = None
+    pool_agreed: bool | None = None
+    pool_fallback: str | None = None
 
 
 def to_row(decision: CallDecision) -> dict[str, Any]:
@@ -177,4 +183,8 @@ def from_row(row: Mapping[str, Any]) -> CallDecision:
         shadow_agreed=row.get("shadow_agreed"),
         shadow_costly=row.get("shadow_costly"),
         shadow_cost_usd=row.get("shadow_cost_usd"),
+        pool_decider=row.get("pool_decider"),
+        pool_pick=row.get("pool_pick"),
+        pool_agreed=row.get("pool_agreed"),
+        pool_fallback=row.get("pool_fallback"),
     )
