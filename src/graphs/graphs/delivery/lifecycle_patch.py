@@ -240,6 +240,7 @@ def _support_files_inside(touched: Sequence[str], surfaces: Sequence[str]) -> li
         path
         for path in touched
         if path.rpartition("/")[2] == "conftest.py"
+        and path not in named
         and any(
             (home := path.rpartition("/")[0]) == "" or d == home or d.startswith(home + "/") for d in surface_dirs
         )

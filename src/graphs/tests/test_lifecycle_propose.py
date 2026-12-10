@@ -10,6 +10,7 @@ import pytest
 
 from graphs._contract import ContractViolation
 from graphs.delivery import (
+    checkpoint,
     lifecycle_checkpoints,
     lifecycle_patch,
     lifecycle_propose,
@@ -1287,6 +1288,24 @@ def test_a_tracked_file_named_like_scratch_still_flags_because_it_is_tracked(tmp
     )
     line = _last_ledger_line(tmp_path, "run-3")
     assert (line["files_outside_surfaces"], line["scratch_ignored"]) == (["debug.py"], [])
+
+
+def test_a_checkpoint_over_a_conftest_beside_a_listed_test_file_resumes_and_records_it(tmp_path) -> None:
+    """checkpoint-counts-a-listed-test-file-s-conftest: the conftest is inside, and the ledger names it."""
+    repo = _git_repo_with_tracked_debug_py(tmp_path)
+    patch = (
+        "--- a/src/graphs/tests/test_x.py\n+++ b/src/graphs/tests/test_x.py\n+x\n"
+        "--- a/src/graphs/tests/conftest.py\n+++ b/src/graphs/tests/conftest.py\n+y\n"
+    )
+    decision = lifecycle_checkpoints._checkpoint_call(
+        _checkpoint_stop(patch), surfaces=["src/graphs/tests/test_x.py"], ctx=_checkpoint_ctx(tmp_path, repo, "run-4"),
+        guide_usd=1.0, previous_patch=None,
+    )
+    line = _last_ledger_line(tmp_path, "run-4")
+    assert (line["files_outside_surfaces"], line["support_inside"]) == ([], ["src/graphs/tests/conftest.py"])
+    assert isinstance(decision, checkpoint.Resume)
+    named = ["src/graphs/tests/test_x.py", "src/graphs/tests/conftest.py"]
+    assert lifecycle_patch._support_files_inside(["src/graphs/tests/conftest.py"], named) == []
 
 
 def test_touched_paths_names_a_deleted_file_by_its_old_path_not_dev_null():
