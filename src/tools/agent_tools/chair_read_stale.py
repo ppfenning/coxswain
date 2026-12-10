@@ -83,15 +83,10 @@ def _index_actions_by_target(actions: Sequence[Row]) -> dict[str, list[Row]]:
 
 
 def _last_chair_action_indexed(by_target: Mapping[str, Sequence[Row]], key: Key) -> str | None:
-    initiative, phase, task = key
-    on_task = [
-        _iso(a["ts"])
-        for a in by_target.get(task, ())
-        if _fills_or_matches(a, "initiative", initiative) and _fills_or_matches(a, "phase", phase)
-    ]
-    if on_task:
-        return max(on_task)
-    return max((_iso(a["ts"]) for a in by_target.get(initiative, ())), default=None)
+    """`last_chair_action_at` over only the rows `_index_actions_by_target` grouped under the task and its
+    initiative, so each candidate reads its own two buckets instead of every action."""
+    initiative, _, task = key
+    return last_chair_action_at([*by_target.get(task, ()), *by_target.get(initiative, ())], key)
 
 
 def actions_cutoff(now: datetime, window_days: int = ACTIONS_WINDOW_DAYS) -> str:
