@@ -54,7 +54,8 @@ def _worker_restart(
 ) -> int:
     """Without `--when-idle` nothing is written. Otherwise this machine's worker (NAME may be `local` or a worker registered
     by this machine, else refused with nothing written; its own hosts row must exist): drain that row, poll until the
-    worker holds no lane and no unlaunched phase claim by the store's clock, restart `--unit`, activate. An unreadable
+    worker holds no lane and no unlaunched phase claim by the store's clock, restart `--unit` (default: the unit
+    `cox worker service` writes), activate. An unreadable
     store never reads as idle. A timeout or a failed restart activates it again and exits 1, or 2 when that fails too
     and the host stays draining; a timeout restarts nothing. Once drained, SIGTERM and
     SIGHUP raise KeyboardInterrupt like Ctrl-C, so any of them during the wait or the restart activates it again before
@@ -66,7 +67,9 @@ def _worker_restart(
     if a.timeout < 0:
         print("refused: --timeout must be 0 or more seconds")
         return 1
-    argv = worker_restart.restart_argv(platform, a.unit, os.getuid())
+    from agent_tools import worker_service  # heavy: kept off every other command's import path
+
+    argv = worker_restart.restart_argv(platform, a.unit or worker_service.default_unit(platform), os.getuid())
     if not argv:
         print(worker_restart.unsupported_line(platform))
         return 1

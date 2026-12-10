@@ -46,6 +46,8 @@ def test_worker_status_shows_a_draining_worker_with_its_claim_and_then_drained(s
         "INSERT INTO leases (name, holder, epoch, heartbeat_at, expires_at) VALUES ('runs:ship', 'lane', 1, '2026-12-01T00:00:00Z', %s)",
         LATER,
     )
+    assert _line(sandbox).startswith(f"worker {HOST}: up, 2 lane(s)")
+    assert _draining(sandbox) == {}
     _ok(sandbox.cox("host", "drain", HOST))
     assert _line(sandbox).startswith(f"worker {HOST}: draining, 1 claim(s) left: ship-1, ")
     assert _draining(sandbox) == {HOST: ["ship-1"]}

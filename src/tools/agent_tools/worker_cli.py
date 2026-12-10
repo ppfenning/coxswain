@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import cast
 
 from agent_tools import cartridge_snapshot, worker, worker_ports, worker_restart
-from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
+from harness import phase_pick, phase_reopen, repo_cache, store_hosts, store_phases, worker_identity, worktree
 from harness.worker_identity import worker_view
 
 
@@ -64,6 +64,12 @@ def draining_claims(
     names = [str(w.get("name")) for w in workers]
     mine = {str(w.get("name")) for w in workers if machine and w.get("machine_id") == machine}
     return {n: worker_restart.claim_runs(n, local, reading, None if n in mine else n) for n in names if states.get(n) == "draining"}
+
+
+def any_draining(workers: Sequence[Mapping[str, object]], hosts: Sequence[Mapping[str, object]]) -> bool:
+    """Pure. Whether any worker's own hosts row is `draining`: only then does `status` need the claims reading."""
+    names = {str(w.get("name")) for w in workers}
+    return any(h.get("state") == "draining" and str(h.get("name")) in names for h in hosts)
 
 
 def status_lines(
@@ -181,11 +187,13 @@ def cmd_status(a: argparse.Namespace) -> int:
         return 2
     store = worker_ports.Store(ws / "runs")
     try:
-        phases, workers, now = store.call(worker_ports.status)
+        (phases, workers, now), hosts = store.call(lambda c: (worker_ports.status(c), store_hosts.host_list(c)))
     finally:
         store.close()
-    reading = worker_ports.read_claims(ws / "runs")
-    draining = draining_claims(workers, reading, socket.gethostname(), worker_identity.machine_id(ws))
+    draining: dict[str, list[str] | None] = {}
+    if any_draining(workers, hosts):  # the second connection and the lease join are paid only for a draining worker
+        reading = worker_ports.read_claims(ws / "runs")
+        draining = draining_claims(workers, reading, socket.gethostname(), worker_identity.machine_id(ws))
     if a.json:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
         workers_shown = [worker_view(w, now) for w in workers]

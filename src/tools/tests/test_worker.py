@@ -90,6 +90,14 @@ def test_status_shows_a_draining_worker_with_the_live_lanes_left_on_its_host():
     ]
 
 
+def test_status_reads_the_claims_only_when_a_worker_s_own_hosts_row_is_draining():
+    workers = [{"name": "host-a"}, {"name": "host-b"}]
+    assert worker_cli.any_draining(workers, [{"name": "host-a", "state": "active"}, {"name": "host-b", "state": "active"}]) is False
+    assert worker_cli.any_draining(workers, [{"name": "host-a", "state": "active"}, {"name": "host-b", "state": "draining"}]) is True
+    assert worker_cli.any_draining(workers, [{"name": "pi", "state": "draining"}]) is False  # a drained host with no worker
+    assert worker_cli.any_draining([], []) is False
+
+
 def test_status_shows_a_worker_started_with_a_name_as_draining_only_when_its_own_hosts_row_drains():
     workers = [{"name": "custom", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "machine_id": "m-local"}]
     phases = [{"state": "claimed", "claimed_by": "custom", "lease_until": "2026-12-06T01:00:00Z", "run_id": ""}]

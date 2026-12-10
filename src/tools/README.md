@@ -182,7 +182,7 @@ cox worker once [--name NAME] [--capability TOKEN] [--lanes LANES] [--lease-s SE
 cox worker status [--json] [--profile PROFILE]   every queued phase with its claim and every registered worker, a draining one with the claims it still holds
 cox worker service [--install] [--status] [--environment-file ENVIRONMENT_FILE] [--lanes LANES] [--name NAME] [--capability TOKEN] [--profile PROFILE]   write or show the systemd user unit or launchd agent; never runs the service manager
 cox worker checkout URL DEST [--branch BRANCH] [--base BASE] [--json]   clone a repository here, borrowing objects from this machine's git mirror
-cox worker restart [NAME] --unit UNIT [--when-idle] [--timeout SECONDS] [--profile PROFILE]   drain this host, wait for its lanes to end, restart the worker, then activate the host
+cox worker restart [NAME] [--unit UNIT] [--when-idle] [--timeout SECONDS] [--profile PROFILE]   drain this host, wait for its lanes to end, restart the worker, then activate the host
 cox worker forget NAME [--force] [--profile PROFILE]   mark a dead worker's row stopping, so the next start of its name takes it over
 cox worker reopen INITIATIVE/PHASE --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   put a new-model phase that finished failed back to ready, for another try
 cox host add NAME --ssh SSH --capacity CAPACITY [--weight WEIGHT] [--capabilities CAPABILITIES]   add or update a host in the table
