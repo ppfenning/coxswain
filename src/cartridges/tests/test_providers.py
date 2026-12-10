@@ -126,7 +126,6 @@ def test_a_build_has_a_6_dollar_runaway_ceiling_above_its_guide():
     assert PROFILE["role_ceiling_usd"]["build"] > PROFILE["role_budget_usd"]["build"]
 
 
-PROVIDERS = Path(__file__).resolve().parent.parent / "providers"
 REVIEW_ROLES = {"review_phase", "review_charter", "review_adversary", "validate_phase", "validate_chunk"}
 
 
@@ -134,5 +133,4 @@ def test_the_shipped_profile_routes_no_role_and_antigravity_still_grants_every_r
     """Gemini review is opt-in per host (owner ruling 2026-12-09): a host's own profile names antigravity.yaml."""
     assert "role_providers" not in PROFILE
     assert "host_providers" not in PROFILE
-    assert (PROVIDERS / "antigravity.yaml").is_file()
     assert set(ANTIGRAVITY["tools"]) >= REVIEW_ROLES

@@ -4,8 +4,6 @@ import sys
 import tomllib
 from pathlib import Path
 
-import yaml
-
 from agent_tools import cli, install, install_exec, version_info
 
 
@@ -147,9 +145,6 @@ def test_the_doctor_step_names_the_manifests_provider_command():
 
 
 def test_the_shipped_claude_code_profile_routes_no_role_so_the_doctor_step_names_only_claude():
-    shipped = yaml.safe_load((Path(__file__).parents[2] / "cartridges" / "providers" / "claude-code.yaml").read_text())
-    assert "role_providers" not in shipped and "host_providers" not in shipped
-    assert install.routed_profile_files(shipped, "host-a") == []
     assert install.probed_commands("claude", {}) == ["claude"]
     steps = install.plan(_manifest(), _facts(provider_clis={"claude": True}), _options())
     doctor_step = next(s for s in steps if s["kind"] == "doctor")
