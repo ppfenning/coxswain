@@ -194,3 +194,25 @@ def test_a_login_the_file_cannot_take_is_kept_in_the_book_and_written_on_the_nex
     saved = json.loads(book.path.read_text(encoding="utf-8"))["accounts"][0]
     assert saved["access_token"] == "fake-new-access" and saved["refresh_token"] == "fake-new-refresh"
     assert book.unsaved(account.id) is None
+
+
+def test_a_retry_that_still_cannot_save_the_login_reports_it_again(tmp_path, capsys):
+    if os.geteuid() == 0:
+        pytest.skip("root writes into a read-only directory")
+    endpoint = _TokenEndpoint(200, {"access_token": "fake-new-access", "refresh_token": "fake-new-refresh", "expires_in": 3600})
+    try:
+        book, account = _book(tmp_path)
+        os.chmod(tmp_path, 0o500)
+        try:
+            credential_for_request(book, account, endpoint.url, 1000.0)
+            capsys.readouterr()
+            second = credential_for_request(book, account, endpoint.url, 1000.0)
+        finally:
+            os.chmod(tmp_path, 0o700)
+    finally:
+        endpoint.close()
+    assert isinstance(second, Account) and second.secret == "fake-new-access"
+    reported = capsys.readouterr().err
+    assert "cannot save the refreshed login" in reported
+    assert "fake-new-access" not in reported and "fake-new-refresh" not in reported
+    assert book.unsaved(account.id) is not None

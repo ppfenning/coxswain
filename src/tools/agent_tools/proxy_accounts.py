@@ -188,17 +188,20 @@ def _save_entry(path: Path, document: Mapping[str, object], entry: Mapping[str, 
     return None
 
 
-def _retry_unsaved(book: AccountBook, account_id: str) -> None:
-    """Edge. Try again to write an entry a refresh could not save; clear it from the book once the file holds it."""
+def _retry_unsaved(book: AccountBook, account_id: str) -> str | None:
+    """Edge. Try again to write an entry a refresh could not save; clear it from the book once the file holds it.
+    The reason it is still unsaved, else None."""
     entry = book.unsaved(account_id)
     if entry is None:
-        return
+        return None
     try:
         document = json.loads(book.path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    if _save_entry(book.path, document, entry) is None:
+    except (OSError, ValueError) as exc:
+        return f"cannot save the refreshed login to {book.path}: cannot read it back ({type(exc).__name__})"
+    reason = _save_entry(book.path, document, entry)
+    if reason is None:
         book.clear_unsaved(account_id)
+    return reason
 
 
 def _refresh_and_save(
@@ -265,7 +268,9 @@ def credential_for_request(
         current = book.current(account.id) or account
         if failed:
             return failed
-        _retry_unsaved(book, account.id)
+        retry_error = _retry_unsaved(book, account.id)
+        if retry_error is not None:
+            print(retry_error, file=sys.stderr, flush=True)
         if not proxy_refresh.refresh_due(current.expires_at, moment):
             return current
         outcome = _refresh_and_save(book.path, current, moment, token_url_flag, book.unsaved(account.id))
