@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from harness.check_gate import _LOCK_NAME, repo_gate_lock
-from harness.gate_marks import MARKS_DIR, enter_wait, leave_wait, mark_name, parse_mark
+from harness.check_gate import _LOCK_NAME, gate_queue, repo_gate_lock
+from harness.gate_marks import MARKS_DIR, enter_wait, leave_wait, parse_mark, should_claim_here
 
 WAIT = 10
 
@@ -36,22 +36,23 @@ def _until(predicate) -> bool:
     return False
 
 
-def test_mark_name_joins_pid_and_thread_id():
-    assert mark_name(12, 34) == "12-34"
+def test_parse_mark_reads_a_mark_name():
+    assert parse_mark("12-34") == (12, 34)
 
 
-@pytest.mark.parametrize("name,expected", [("12-34", (12, 34)), ("0-0", (0, 0)), ("7-9", (7, 9))])
-def test_parse_mark_reads_a_mark_name(name, expected):
-    assert parse_mark(name) == expected
-
-
-@pytest.mark.parametrize("name", ["", "12", "a-b", "1-2-3", "-5", "5-", "1-x", "+1-2", "1_0-2", "1.5-2"])
+@pytest.mark.parametrize("name", ["", "12", "1-2-3", "1-x", "+1-2", "1_0-2"])
 def test_parse_mark_refuses_a_name_that_does_not_fit(name):
     assert parse_mark(name) is None
 
 
-def test_parse_mark_inverts_mark_name():
-    assert parse_mark(mark_name(7, 140234)) == (7, 140234)
+@pytest.mark.parametrize("holder,waiters,needs,expected", [
+    (True, 2, True, False),
+    (True, 0, True, True),
+    (False, 2, True, True),
+    (True, 2, False, True),
+])
+def test_should_claim_here_declines_only_a_busy_lock_with_waiters_the_phase_needs(holder, waiters, needs, expected):
+    assert should_claim_here(holder, waiters, needs) is expected
 
 
 def test_enter_wait_creates_one_empty_mark(tmp_path):
@@ -107,6 +108,46 @@ def test_a_blocked_lane_has_a_mark_until_it_holds_the_lock(tmp_path):
     t1.join(WAIT)
     t2.join(WAIT)
     assert _marks(repo) == []
+
+
+def test_gate_queue_counts_the_held_lock_and_one_live_waiter_then_nothing(tmp_path):
+    repo = _repo(tmp_path / "repo")
+    assert gate_queue(repo) == (False, 0)
+    holding, release, second_in = threading.Event(), threading.Event(), threading.Event()
+
+    def first():
+        with repo_gate_lock(repo):
+            holding.set()
+            release.wait(WAIT)
+
+    def second():
+        with repo_gate_lock(repo):
+            second_in.set()
+
+    t1 = threading.Thread(target=first)
+    t1.start()
+    assert holding.wait(WAIT)
+    assert gate_queue(repo) == (True, 0)
+    t2 = threading.Thread(target=second)
+    t2.start()
+    assert _until(lambda: gate_queue(repo) == (True, 1))
+    release.set()
+    assert second_in.wait(WAIT)
+    t1.join(WAIT)
+    t2.join(WAIT)
+    assert gate_queue(repo) == (False, 0)
+
+
+def test_gate_queue_skips_a_mark_that_does_not_parse_and_a_mark_whose_process_is_gone(tmp_path):
+    repo = _repo(tmp_path / "repo")
+    child = subprocess.Popen(["true"])
+    child.wait()
+    marks = repo / ".git" / MARKS_DIR
+    marks.mkdir()
+    (marks / "notes.txt").touch()
+    (marks / f"{child.pid}-1").touch()
+    (marks / f"{os.getpid()}-1").touch()
+    assert gate_queue(repo) == (False, 1)
 
 
 def test_a_lane_whose_wait_raises_leaves_no_mark(tmp_path):

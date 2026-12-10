@@ -25,7 +25,7 @@ from typing import cast
 
 from harness import bounded_proc
 from harness.checks import for_level, repo_checks
-from harness.gate_marks import enter_wait, leave_wait
+from harness.gate_marks import enter_wait, leave_wait, live_waiters, lock_is_held
 
 GATES: tuple[str, ...] = ("task", "level", "ticket")
 # The `.agent-checks` section each gate reads (`checks.LEVELS`).
@@ -93,6 +93,12 @@ def _common_dir(repo: Path) -> Path:
 def _thread_lock(common: Path) -> threading.Lock:
     with _registry_lock:
         return _thread_locks.setdefault(common, threading.Lock())
+
+
+def gate_queue(repo: Path) -> tuple[bool, int]:
+    """Edge. Whether the repository's gate lock is held, and how many live lanes wait for it."""
+    common = _common_dir(Path(repo))
+    return lock_is_held(common / _LOCK_NAME), live_waiters(common)
 
 
 @contextmanager
