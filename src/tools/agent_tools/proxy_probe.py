@@ -27,6 +27,14 @@ def proxy_record(status: int | None, body: Mapping[str, object] | None, error: s
     return {"reachable": True, "enrolled": status not in NOT_ENROLLED_STATUSES, "accounts": accounts, "error": None}
 
 
+def half_configured_record() -> dict[str, object]:
+    """The record for a host that sets one of COX_PROXY_URL and COX_PROXY_TOKEN: it names a proxy it cannot use."""
+    return {
+        "reachable": False, "enrolled": False, "accounts": [], "configured": False,
+        "error": "half-configured: set both COX_PROXY_URL and COX_PROXY_TOKEN",
+    }
+
+
 def probe_proxy(url: str, token: str, timeout: float = 3.0) -> dict[str, object]:
     """Edge. One authenticated `GET /health` with a short timeout, turned into a record by `proxy_record`."""
     request = urllib.request.Request(f"{url.rstrip('/')}{HEALTH_PATH}", headers={"Authorization": f"Bearer {token}"})

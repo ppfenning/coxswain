@@ -5,6 +5,7 @@ from lane_probe_replies import PASSING, PASSING_VERSIONS, is_lane_probe
 from agent_tools import chair_login_check, host_cmd, lane_prereqs
 from agent_tools.chair_exec import ArgvResult
 from agent_tools.chair_login_check import check_login_on_host
+from agent_tools.proxy_probe import half_configured_record
 from agent_tools.remote_argv import ssh_argv, token_status_argv
 
 NOW = "2026-09-28T00:00:00+00:00"
@@ -91,6 +92,17 @@ def test_a_missing_token_file_blocks_the_host_on_the_first_check_with_the_reply_
     assert versions["login_failures"] == 1
     assert versions["reason"] == f"claude token: no token file at {TOKEN_PATH}"
     assert len(calls) == 2  # the token verb, then the lane probe
+
+
+def test_a_stored_half_configured_proxy_record_blocks_the_host_and_never_runs_the_token_verb() -> None:
+    run, calls = _fake([_reply(0, LOGGED_IN)])  # a local token that would pass, were the verb asked
+    captured: list = []
+    half = {"proxy": half_configured_record(), "login_ok": False, "reason": "proxy half-configured"}
+
+    check_login_on_host("shed", "user@shed", half, NOW, run, _recording_cli(captured))
+
+    assert (captured[0]["login_ok"], captured[0]["check"], captured[0]["reason"]) == (False, "proxy", "proxy half-configured")
+    assert calls == [ssh_argv("user@shed", LANE)]
 
 
 def test_a_rejected_token_counts_a_failure_and_blocks_on_the_second() -> None:

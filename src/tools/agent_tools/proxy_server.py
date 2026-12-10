@@ -25,6 +25,7 @@ from agent_tools import proxy_hosts, proxy_tokens
 from agent_tools.proxy_accounts import Account, AccountBook, accounts_for, credential_for_request
 from agent_tools.proxy_inject import inject
 from agent_tools.proxy_inject_gemini import CODE_ASSIST_PATH_PREFIX, accounts_for_path
+from agent_tools.proxy_probe import HEALTH_PATH
 
 _HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding",
@@ -73,9 +74,6 @@ def request_body_length(headers: Mapping[str, str]) -> int | Refusal:
         return Refusal(411, "chunked request bodies are not supported; send a Content-Length")
     raw = lowered.get("content-length", "0").strip()
     return int(raw) if raw.isascii() and raw.isdigit() else Refusal(400, f"bad Content-Length {raw!r}")
-
-
-HEALTH_PATH = "/health"
 
 
 def health_reply(

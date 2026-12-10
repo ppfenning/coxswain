@@ -151,6 +151,32 @@ def test_a_enrolled_host_reaches_the_upstream_with_the_account_credential_and_a_
         assert len(upstream.requests) == 1
 
 
+# The runner's own environment for a lane's Claude Code, built the way `ClaudeCodeRunner` builds it, with stale logins set.
+RUNNER_ENV = """import json, os
+from runner.claude_code_runner import ClaudeCodeRunner
+from runner.claude_token import TOKEN_ENV
+
+os.environ.update({{"COX_PROXY_URL": {url!r}, "COX_PROXY_TOKEN": {token!r}, "ANTHROPIC_API_KEY": "fake-stale-key",
+                    TOKEN_ENV: "fake-stale-oauth", "ANTHROPIC_BASE_URL": "http://stale.invalid"}})
+env = ClaudeCodeRunner._agent_env(None)
+print(json.dumps({{k: v for k, v in env.items() if k.startswith(("ANTHROPIC", "CLAUDE", "COX_PROXY"))}}))
+"""
+
+
+def test_a_lane_host_with_no_login_reaches_the_upstream_through_the_environment_the_runner_builds(sandbox, tmp_path):
+    install, env, tokens = sandbox.install, listed_env(sandbox), tmp_path / "tokens.json"
+    token = _enroll(sandbox, env, tokens)
+    with _fake_upstream() as upstream, _serving(install, env, _accounts_file(tmp_path, 0o600), tokens, upstream.url) as port:
+        upstream.release.set()
+        child = sandbox.python_json(RUNNER_ENV.format(url=f"http://127.0.0.1:{port}", token=token))
+        assert child == {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}/claude", "ANTHROPIC_AUTH_TOKEN": token}
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        conn.request("POST", "/claude/v1/messages", BODY, {"Authorization": f"Bearer {child['ANTHROPIC_AUTH_TOKEN']}"})
+        response = conn.getresponse()
+        assert response.status == 200 and response.read() == b"".join(CHUNKS)
+        assert upstream.requests[0]["headers"]["x-api-key"] == SECRET
+
+
 def _raw(port: int, request: bytes) -> bytes:
     """Everything the proxy sends back for `request`, read until it closes the connection."""
     received = b""

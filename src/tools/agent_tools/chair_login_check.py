@@ -117,7 +117,8 @@ def _stored_proxy(versions: Mapping[str, object]) -> Mapping[str, object] | None
 
 def _proxy_check(record: Mapping[str, object]) -> _Check:
     """A passing check when the stored proxy record is reachable and enrolled; otherwise a failure that blocks at
-    once with the record's reason (`proxy unreachable`, `proxy not enrolled`). Nothing is run on the host."""
+    once with the record's reason (`proxy unreachable`, `proxy not enrolled`, `proxy half-configured`). Nothing is run
+    on the host and nothing probes the proxy: a proxy that died since the last beat reads as up until the next one."""
     ok, reason = host_cmd.proxy_login_status(record)
     return _Check(ok, not ok, reason or None, "")
 

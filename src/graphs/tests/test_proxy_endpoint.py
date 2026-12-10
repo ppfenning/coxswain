@@ -29,7 +29,7 @@ def test_a_trailing_slash_on_the_proxy_url_gives_no_double_slash() -> None:
     assert child_env(environ, None)["ANTHROPIC_BASE_URL"] == "https://proxy.example.test/claude"
 
 
-def test_one_proxy_variable_without_the_other_leaves_no_login_and_no_endpoint() -> None:
+def test_one_proxy_variable_without_the_other_leaves_no_login_and_no_endpoint_for_a_host_the_beat_holds() -> None:
     assert child_env({**BASE, **LOGINS, "COX_PROXY_URL": URL}, None, "fake-given-token") == BASE
     assert child_env({**BASE, **LOGINS, "COX_PROXY_TOKEN": HOST_TOKEN}, None, "fake-given-token") == BASE
 
@@ -42,4 +42,3 @@ def test_neither_proxy_variable_gives_the_old_result() -> None:
         "SHELL": "/bin/bash",
         TOKEN_ENV: "fake-given-token",
     }
-

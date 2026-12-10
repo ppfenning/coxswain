@@ -275,7 +275,10 @@ def beat_argv(name: str, versions: Mapping[str, object]) -> list[str]:
 
 
 def proxy_login_status(record: Mapping[str, object]) -> tuple[bool, str]:
-    """(login ok, reason) for a proxy record: not ok when the proxy did not answer or refused this host's token."""
+    """(login ok, reason) for a proxy record: not ok when the host names only half a proxy, the proxy did not answer,
+    or it refused this host's token."""
+    if record.get("configured") is False:
+        return False, "proxy half-configured"
     if not record.get("reachable"):
         return False, "proxy unreachable"
     if not record.get("enrolled"):
@@ -285,11 +288,15 @@ def proxy_login_status(record: Mapping[str, object]) -> tuple[bool, str]:
 
 def with_proxy(versions: Mapping[str, object], record: Mapping[str, object] | None) -> dict[str, object]:
     """The beat's versions with the proxy record under `proxy`. A proxy that is down or refuses this host also sets
-    `login_ok` False and its `reason`, the keys that hold a host's claims. No record leaves the versions as they were."""
+    `login_ok` False and its `reason`, the keys that hold a host's claims. No record leaves the versions as they were.
+
+    The chair's login pass reads this record and probes nothing, so a proxy that dies between beats leaves the host
+    claimable until the next beat: the window is one beat interval."""
     if record is None:
         return dict(versions)
+    stored = {**versions, "proxy": dict(record)}
     ok, reason = proxy_login_status(record)
-    return {**versions, "proxy": dict(record)} if ok else {**versions, "proxy": dict(record), "login_ok": False, "reason": reason}
+    return stored if ok else {**stored, "login_ok": False, "reason": reason}
 
 
 def beat_name_refusal(name: str | None, hostname: str) -> str | None:

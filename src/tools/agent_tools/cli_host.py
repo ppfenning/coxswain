@@ -189,13 +189,14 @@ def _package_version() -> str | None:
 
 
 def _proxy_record(env: Mapping[str, str]) -> dict[str, object] | None:
-    """Edge. The proxy's record when `env` holds COX_PROXY_URL and COX_PROXY_TOKEN, else None and no request."""
+    """Edge. The proxy's record when `env` holds COX_PROXY_URL and COX_PROXY_TOKEN; None and no request when it holds
+    neither; the half-configured record, which holds the host's claims, when it holds only one."""
     url, token = env.get("COX_PROXY_URL"), env.get("COX_PROXY_TOKEN")
-    if not url or not token:
-        return None
     from agent_tools import proxy_probe
 
-    return proxy_probe.probe_proxy(url, token)
+    if url and token:
+        return proxy_probe.probe_proxy(url, token)
+    return proxy_probe.half_configured_record() if url or token else None
 
 
 def _beat_argv(profile: Mapping, name: str, runs_dir: Path, env: Mapping[str, str] | None = None) -> list[str]:

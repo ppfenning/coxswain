@@ -55,8 +55,9 @@ def child_env(environ: Mapping[str, str], bash: str | None, token: str | None = 
     """Claude Code's Bash tool runs in $SHELL, and zsh fails an unquoted glob such as `--include=*.py`.
 
     With no proxy variable, a given `token` replaces whatever `environ` holds under TOKEN_ENV. With both proxy
-    variables the child gets the proxy endpoint and host token and no local login; with one it gets neither, so the
-    run stops on authentication. `token` is ignored whenever either proxy variable is set.
+    variables the child gets the proxy endpoint and host token and no local login; with one it gets neither. The beat
+    records that host as held (`cli_host._proxy_record`), so no run is claimed onto it. `token` is ignored whenever
+    either proxy variable is set.
     """
     with_shell = {**environ, "SHELL": bash} if bash is not None else dict(environ)
     login = proxy_login(environ)

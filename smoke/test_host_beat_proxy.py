@@ -4,7 +4,8 @@ With the proxy up and the host's token enrolled, the beat records the proxy as r
 account's validity. With the proxy stopped, the same beat records the host's login as not ok with the reason
 `proxy unreachable`, which is the record that holds the host's claims. A beat with no proxy variables records no proxy.
 The chair's login pass, run after each beat through the edge `cox chair` wires, keeps what the beat's proxy record says
-on a host with no login of its own: claimable while the proxy answers, held once it is stopped.
+on a host with no login of its own: claimable while the proxy answers, held once it is stopped. A host that sets only
+one of the two variables is held by the beat and the chair even when a local token file would pass the old check.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ import socket
 import subprocess
 from contextlib import contextmanager
 from pathlib import Path
+
+import pytest
 
 READY_TIMEOUT_S = 60
 LISTENING = "proxy: listening on http://127.0.0.1:"
@@ -134,6 +137,25 @@ def test_the_chair_login_pass_on_a_host_with_no_login_keeps_the_proxy_records_ve
     assert (checked["versions"]["login_ok"], checked["versions"]["reason"]) == (False, "proxy unreachable"), checked
     assert checked["blocked"] == [this_host], checked
     assert _row(sandbox, this_host)["versions_json"]["login_ok"] is False
+
+
+@pytest.mark.parametrize("half", [{"COX_PROXY_URL": "http://127.0.0.1:9"}, {"COX_PROXY_TOKEN": "fake-host-token"}])
+def test_a_half_configured_host_with_a_local_login_is_held_by_the_beat_and_the_chair(sandbox, half):
+    this_host = socket.gethostname()
+    _upsert(sandbox, this_host)
+    token_file = sandbox.home / ".config" / "agent-tools" / "claude-token"
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    token_file.write_text("fake-local-token\n", encoding="utf-8")
+
+    beat = _run(sandbox, {**_env(sandbox), **half}, "host", "beat")
+    assert beat.returncode == 0, beat.stdout + beat.stderr
+    versions = _row(sandbox, this_host)["versions_json"]
+    assert (versions["login_ok"], versions["reason"]) == (False, "proxy half-configured")
+    assert versions["proxy"]["configured"] is False
+
+    checked = _chair_login_pass(sandbox, this_host)
+    assert (checked["versions"]["login_ok"], checked["versions"]["check"]) == (False, "proxy"), checked
+    assert checked["blocked"] == [this_host], checked
 
 
 def test_a_beat_with_no_proxy_variables_records_no_proxy_and_leaves_the_login_alone(sandbox):
