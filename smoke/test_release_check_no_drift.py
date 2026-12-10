@@ -24,6 +24,8 @@ def test_release_check_on_this_repository_reports_no_drift_outside_notes_citatio
         [sys.executable, "-m", "devtools", "release-check", "--json", "--manifest", str(REPO / "manifest.toml")],
         cwd=REPO, capture_output=True, text=True, timeout=300, env=env,
     )
+    # A run that prints no JSON fails here with its exit code and stderr, not as a bare JSONDecodeError.
+    assert done.stdout.strip(), f"release-check printed no JSON (exit {done.returncode}):\n{done.stderr}"
     out = json.loads(done.stdout)
     assert out["checks_run"] == len(release_check.CHECKS), done.stdout + done.stderr
     drifts = [d for d in out["drifts"] if d["check"] != "notes_citation"]

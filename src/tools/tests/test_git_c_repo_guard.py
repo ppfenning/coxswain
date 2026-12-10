@@ -43,6 +43,10 @@ BASE_CALLERS = (
     "reached only through base_ref, whose callers pass an expanded path: chair_exec home_repo, cli expanduser and"
     " repo_path.expand; origin_head is listed apart because base_name has other callers"
 )
+FETCH_LOCK_REPO = (
+    "repo reaches git_fetch_lock only through base_branch.base_ref (fetch_origin), whose callers pass an expanded path"
+    " (BASE_CALLERS); git_fetch_lock gives it to `-C` unchanged"
+)
 LAND_EXPANDED = "merged_on_origin rebinds repo through repo_path.expand before the fetch and _contained"
 FETCH_EXPANDED = "repos come from chair_repo_path, expanded under the home cli passes to fetch_run"
 
@@ -51,7 +55,6 @@ FETCH_EXPANDED = "repos come from chair_repo_path, expanded under the home cli p
 SITES: Sequence[tuple[str, str, int, str]] = [
     ("base_branch.py", 'code, out = run(["git", "-C", repo, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD"])', 1, ORIGIN_HEAD),
     ("base_branch.py", 'code, out = run(["git", "-C", repo, "remote"])', 1, BASE_CALLERS),
-    ("base_branch.py", 'code, out = run(["git", "-C", repo, "fetch", "origin"])', 1, BASE_CALLERS),
     ("base_branch.py", 'if run(["git", "-C", repo, "rev-parse", "--verify", "-q", f"refs/remotes/{ref}"])[0] != 0:', 1, BASE_CALLERS),
     ("chair_exec_land.py", 'code, listing = deps.run(["git", "-C", repo, "for-each-ref", "--format=%(refname:short)", f"refs/heads/{pattern}"])', 1, PRUNED),
     ("chair_exec_land.py", 'outcomes = [(name, deps.run(["git", "-C", repo, "branch", "-D", name])) for name in names]', 1, PRUNED),
@@ -74,6 +77,8 @@ SITES: Sequence[tuple[str, str, int, str]] = [
     ("chair_revert_ports.py", '_checked(self._run, ["git", "-C", repo, "update-ref", ref, tip])', 1, FACTS),
     ("chair_revert_ports.py", 'git = ["git", "-C", repo]', 2, FACTS),
     ("chair_revert_ports.py", '_checked(self._run, ["git", "-C", repo, "push", "origin", branch])', 1, FACTS),
+    ("git_fetch_lock.py", 'code, out = run(["git", "-C", repo, "rev-parse", "--absolute-git-dir"])', 1, FETCH_LOCK_REPO),
+    ("git_fetch_lock.py", 'argv = ["git", "-C", repo, "fetch", "origin"]', 1, FETCH_LOCK_REPO),
     ("host_cmd.py", 'branch = _out(run, ["git", "-C", repo, "rev-parse", "--abbrev-ref", "HEAD"]) or ""', 1, HOST_REPOS),
     ("host_cmd.py", 'behind_raw = _out(run, ["git", "-C", repo, "rev-list", "--count", "HEAD..origin/main"])', 1, HOST_REPOS),
     ("host_cmd.py", 'lock_hash = _out(run, ["git", "-C", repo, "hash-object", LOCKFILE_NAME])', 1, HOST_REPOS),

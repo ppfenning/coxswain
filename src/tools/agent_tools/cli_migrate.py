@@ -18,6 +18,7 @@ from pathlib import Path
 
 import yaml
 
+from agent_tools import file_modes
 from agent_tools.cli_chair_service import _chair_unit_text, _ChairUnitRefusal
 from agent_tools.cli_common import STORE_DOUBLE_ENV, _now_iso, _read_text_or_none
 from agent_tools.cli_doctor import (
@@ -366,7 +367,7 @@ def _migrate_chair_unit_dropin(step: dict) -> str | None:
     if text is None:
         print(f"chair unit: drop-in {path} is unreadable; left as is")
         return None
-    path.write_text(setup_migrate.rewrite_dropin_path(text, tuple((o, n) for o, n in step["pairs"])), encoding="utf-8")
+    file_modes.write_unit_text(path, setup_migrate.rewrite_dropin_path(text, tuple((o, n) for o, n in step["pairs"])))
     print(f"chair unit drop-in -> {path}")
     reloaded = _migrate_systemctl("daemon-reload")
     if isinstance(reloaded, str):
@@ -400,7 +401,7 @@ def _migrate_chair_unit(locs) -> str | None:
     if isinstance(text, _ChairUnitRefusal):
         print(f"chair unit: {text.message}; {path} left as is")
         return None
-    path.write_text(text, encoding="utf-8")
+    file_modes.write_unit_text(path, text)
     print(f"chair unit -> {path}")
     reloaded = _migrate_systemctl("daemon-reload")
     if isinstance(reloaded, str):

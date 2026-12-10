@@ -20,7 +20,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
-from agent_tools import worker, worker_ports
+from agent_tools import cartridge_snapshot, worker, worker_ports
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
 from harness.worker_identity import worker_view
 
@@ -55,7 +55,8 @@ def _held(row: Mapping[str, object], now: str) -> str:
 
 
 def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
-    """Pure. One line per queued phase, then one per worker, as of the store's `now`."""
+    """Pure. One line per queued phase, then one per worker, as of the store's `now`. A worker line ends with the
+    cartridge snapshot that worker's own last launch built with (its row's `cartridge_sha`), once it built with one."""
     lines: list[str] = []
     for row in phases:
         state = str(row.get("state"))
@@ -80,7 +81,8 @@ def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mappi
         lines.append(f"worker {view.get('name')}: {view['state']}, {view.get('lanes')} lane(s), "
                      f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {view.get('beat_at')}"
                      + (f" ({worker_identity.beat_age_text(age)} ago)" if isinstance(age, int) else "")
-                     + (f", machine {view.get('machine_id')}" if view.get("machine_id") else ""))
+                     + (f", machine {view.get('machine_id')}" if view.get("machine_id") else "")
+                     + (f", cartridges {str(view.get('cartridge_sha'))[:12]}" if view.get("cartridge_sha") else ""))
     if not workers:
         lines.append("no worker has registered")
     return lines
@@ -196,9 +198,12 @@ def cmd_reopen(a: argparse.Namespace) -> int:
     if ws is None:
         return 2
     by = str(a.by or _os_user())
+    # The latest snapshot the chair published, read and never published from here: this machine's copy may be stale.
+    sha = cartridge_snapshot.latest_sha(ws / "runs")
     store = worker_ports.Store(ws / "runs")
     try:
-        done = store.call(lambda c: store_phases.reopen_phase(c, *key, by, str(a.reason), dry_run=bool(a.dry_run)))
+        done = store.call(
+            lambda c: store_phases.reopen_phase(c, *key, by, str(a.reason), dry_run=bool(a.dry_run), cartridge_sha=sha))
     finally:
         store.close()
     if a.dry_run and done.verdict == "reopen":
