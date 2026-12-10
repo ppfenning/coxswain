@@ -19,12 +19,13 @@ from __future__ import annotations
 import fcntl
 import threading
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import cast
 
 from harness import bounded_proc
 from harness.checks import for_level, repo_checks
+from harness.gate_marks import enter_wait, leave_wait
 
 GATES: tuple[str, ...] = ("task", "level", "ticket")
 # The `.agent-checks` section each gate reads (`checks.LEVELS`).
@@ -98,8 +99,14 @@ def _thread_lock(common: Path) -> threading.Lock:
 def repo_gate_lock(repo: Path) -> Iterator[None]:
     """Hold the repository's exclusive gate lock for the with block; level and ticket runs only."""
     common = _common_dir(Path(repo))
-    with _thread_lock(common), open(common / _LOCK_NAME, "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    mark = enter_wait(common)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(_thread_lock(common))
+            handle = stack.enter_context(open(common / _LOCK_NAME, "a"))
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        finally:
+            leave_wait(mark)
         try:
             yield
         finally:
