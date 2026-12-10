@@ -40,6 +40,7 @@
 "smoke/test_forge_land.py": 0.0,
 "smoke/test_h10_gate.py": 6.0,
 "smoke/test_harness_launch.py": 10.3,
+"smoke/test_host_beat_proxy.py": 5.0,
 "smoke/test_inbox.py": 1.3,
 "smoke/test_initiative_review.py": 38.6,
 "smoke/test_integrate_row_builds.py": 21.7,

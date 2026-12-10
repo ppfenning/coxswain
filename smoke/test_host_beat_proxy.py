@@ -1,0 +1,103 @@
+"""`cox host beat` on a host that names a proxy, run as the installed command against a real `cox proxy serve`.
+
+With the proxy up and the host's token enrolled, the beat records the proxy as reachable and enrolled with each
+account's validity. With the proxy stopped, the same beat records the host's login as not ok with the reason
+`proxy unreachable`, which is the record that holds the host's claims. A beat with no proxy variables records no proxy.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import select
+import socket
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+
+READY_TIMEOUT_S = 60
+LISTENING = "proxy: listening on http://127.0.0.1:"
+
+
+def _env(sandbox) -> dict[str, str]:
+    """The sandbox's environment with no provider login and no proxy variables."""
+    drop = ("ANTHROPIC", "CLAUDE", "COX_PROXY")
+    return {k: v for k, v in sandbox.env.items() if not k.startswith(drop)}
+
+
+def _run(sandbox, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(sandbox.install.cox), *args], env=env, cwd=sandbox.home, capture_output=True,
+                          text=True, timeout=120, check=False)
+
+
+def _upsert(sandbox, name: str) -> None:
+    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "upsert", name,
+                           "--ssh", name, "--capacity", "1", "--by", "smoke")
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def _row(sandbox, name: str) -> dict:
+    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "list")
+    assert done.returncode == 0, done.stderr
+    return next(row for row in json.loads(done.stdout) if row["name"] == name)
+
+
+def _accounts_file(tmp_path: Path) -> Path:
+    path = tmp_path / "accounts.json"
+    account = {"id": "claude-a", "provider": "claude", "kind": "api_key", "api_key": "sk-fake-account-key-a"}
+    path.write_text(json.dumps({"accounts": [account]}), encoding="utf-8")
+    os.chmod(path, 0o600)
+    return path
+
+
+@contextmanager
+def _serving(sandbox, env: dict[str, str], accounts: Path, tokens: Path):
+    """`cox proxy serve` on a free loopback port; yields its URL once the command says it is listening."""
+    proc = subprocess.Popen(
+        [str(sandbox.install.cox), "proxy", "serve", "--accounts", str(accounts), "--tokens", str(tokens),
+         "--port", "0"],
+        env=env, cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        ready, _, _ = select.select([proc.stdout], [], [], READY_TIMEOUT_S)
+        line = proc.stdout.readline() if ready else ""
+        assert line.startswith(LISTENING), f"no listening line: {line!r} {proc.poll()}"
+        yield f"http://127.0.0.1:{int(line.rsplit(':', 1)[1])}"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+
+
+def test_a_beat_records_the_proxy_live_and_then_the_host_login_lost_once_it_is_stopped(sandbox, tmp_path):
+    env, tokens = _env(sandbox), tmp_path / "tokens.json"
+    this_host = socket.gethostname()
+    _upsert(sandbox, this_host)
+    _upsert(sandbox, "host-a")
+    enrolled = _run(sandbox, env, "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store", sandbox.store_url)
+    assert enrolled.returncode == 0, enrolled.stderr
+    beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
+
+    with _serving(sandbox, env, _accounts_file(tmp_path), tokens) as url:
+        live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+        assert live.returncode == 0, live.stdout + live.stderr
+        versions = _row(sandbox, this_host)["versions_json"]
+        assert versions["proxy"] == {
+            "reachable": True, "enrolled": True, "error": None,
+            "accounts": [{"id": "claude-a", "login_valid": True, "reason": None}],
+        }
+        assert versions.get("login_ok") is not False
+
+    down = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+    assert down.returncode == 0, down.stdout + down.stderr
+    versions = _row(sandbox, this_host)["versions_json"]
+    assert (versions["login_ok"], versions["reason"]) == (False, "proxy unreachable")
+    assert versions["proxy"]["reachable"] is False
+
+
+def test_a_beat_with_no_proxy_variables_records_no_proxy_and_leaves_the_login_alone(sandbox):
+    this_host = socket.gethostname()
+    _upsert(sandbox, this_host)
+    beat = _run(sandbox, _env(sandbox), "host", "beat")
+    assert beat.returncode == 0, beat.stdout + beat.stderr
+    versions = _row(sandbox, this_host)["versions_json"]
+    assert "proxy" not in versions and versions.get("login_ok") is not False
