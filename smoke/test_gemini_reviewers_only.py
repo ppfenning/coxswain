@@ -54,7 +54,7 @@ def _mixed(launchable, tmp_path, extra: str = "", routes: dict | None = None):
     block = yaml.safe_dump(chosen) if chosen else ""
     provider = config / "provider.yaml"
     provider.write_text(provider.read_text(encoding="utf-8") + block + extra, encoding="utf-8")
-    return fake, config
+    return fake
 
 
 def _launch(launchable, run: str, reviews_on_default: bool = False) -> str:
@@ -69,7 +69,7 @@ def _launch(launchable, run: str, reviews_on_default: bool = False) -> str:
 
 
 def test_an_opted_in_profile_puts_review_on_agy_and_the_build_on_the_default_runner(launchable, repo, tmp_path):
-    fake, _ = _mixed(launchable, tmp_path)
+    fake = _mixed(launchable, tmp_path)
     _launch(launchable, "ship-1")
 
     sandbox = launchable.sandbox
@@ -91,7 +91,7 @@ def test_a_host_override_moves_one_role_on_that_host_only(launchable, repo, tmp_
     (config / "standin.yaml").write_text(f"runner: scripted\nscripted: {standin}\ntiers: {{}}\n", encoding="utf-8")
     hosts = {"host_providers": {socket.gethostname(): {"review_charter": "standin.yaml"},
                                 "host-b": {"review_charter": "absent.yaml"}}}
-    fake, _ = _mixed(launchable, tmp_path, yaml.safe_dump(hosts))
+    fake = _mixed(launchable, tmp_path, yaml.safe_dump(hosts))
     _launch(launchable, "ship-1")
 
     assert _argvs(fake), "validate_chunk and validate_phase still run on agy"
@@ -104,7 +104,7 @@ def test_the_shipped_profile_sends_no_role_to_agy(launchable, repo, tmp_path):
     shipped = yaml.safe_load((PROVIDERS / "claude-code.yaml").read_text(encoding="utf-8"))
     routes = {key: shipped[key] for key in ("role_providers", "host_providers") if key in shipped}
     assert routes == {}
-    fake, _ = _mixed(launchable, tmp_path, routes=routes)
+    fake = _mixed(launchable, tmp_path, routes=routes)
     _launch(launchable, "ship-1", reviews_on_default=True)
 
     assert launchable.sandbox.git(repo.path, "show", f"epic/{INITIATIVE}/p1:{NOTE}") == "ok"
