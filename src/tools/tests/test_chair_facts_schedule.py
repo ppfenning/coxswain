@@ -232,3 +232,26 @@ def test_a_live_phase_on_an_unknown_host_is_dropped_and_no_mapping_means_local()
     assert _running(live_phases=[("a", "p")], newest_run_host={"a": "ghost"}) == []
     assert _running(live_phases=[("a", "p")], newest_run_host=None)[0]["host"] == "chair"
     assert _running() == []
+
+
+def test_task_level_and_extra_priorities_feed_schedule_inputs():
+    items = [*TWO_WAVES, _t("b1", "p1", "ready", initiative="init-b")]
+    work = [
+        {"kind": "initiative", "initiative": "init-a", "priority": 0},
+        {"kind": "task", "initiative": "init-a", "state": "ready", "priority": 10},
+        {"kind": "task", "initiative": "init-a", "state": "done", "priority": 99},
+        {"kind": "initiative", "initiative": "init-b", "priority": 0, "extra": {"priority": 5}},
+    ]
+    by_id = {i["id"]: i["priority"] for i in _inputs(items, work=work)["initiatives"]}
+    assert by_id == {"init-a": 10, "init-b": 5}
+
+    bottom_work = [
+        {"kind": "initiative", "initiative": "init-a", "priority": 0},
+        {"kind": "task", "initiative": "init-a", "state": "ready", "priority": -1},
+    ]
+    assert _inputs(TWO_WAVES, work=bottom_work)["initiatives"][0]["priority"] == -1
+
+    # Files mode passes work=[] and YAML BaseLoader gives string priorities on items.
+    items_with_str = [{**row, "priority": "7"} if row["initiative"] == "init-a" else row for row in TWO_WAVES]
+    by_id_files = {i["id"]: i["priority"] for i in _inputs(items_with_str, work=[])["initiatives"]}
+    assert by_id_files == {"init-a": 7}

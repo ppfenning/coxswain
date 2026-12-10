@@ -134,3 +134,60 @@ def test_a_task_approved_in_no_run_has_no_run():
 def test_a_newer_run_still_out_keeps_the_superseded_approval_from_landing():
     # i-2 is live or remote and unfetched: it may hold the approval a now reads, so a waits for it.
     assert _task_runs([_record("i-1", "a", cause="code")], frozenset({"i-2"})) == {"a": ""}
+
+
+def test_land_freeze_suppresses_partial_land_but_keeps_fetch_and_shares_fetched_with_whole_lands():
+    from datetime import UTC, datetime, timedelta
+
+    from agent_tools.chair_land_freeze import LandFreeze
+    from agent_tools.chair_plan import plan_tick_held
+
+    now = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
+    freeze = LandFreeze(reason="cut", expires_at=now + timedelta(minutes=30))
+    facts = {
+        **_facts(
+            [("a", "approved"), ("q", "quarantined")],
+            [{**_approved("a", False), "run": "i-1", "needs_fetch": True}],
+        ),
+        "lease": {"holder": "h", "host": "h", "epoch": 1, "mine": True, "released": False, "stale": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
+        "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
+        "quarantines": [],
+        "intake": [],
+        "work_store_ready": True,
+        "sources_configured": True,
+        "remote_unfetched": {},
+        "run_exited": {"i": True},
+        "schema_deaths": {},
+        "lost_runs": {},
+        "last_housekeeping_at": now.isoformat(),
+        "housekeeping_hours": 24.0,
+        "stale_days": 7,
+        "stale_candidates": [],
+        "stall_candidates": [],
+        "home": {},
+        "land_freeze": freeze,
+        "initiatives": [
+            {"id": "i", "started": False, "repo": "r", "ready_tasks": [{"id": "i-ready", "needs": []}], "landed": set()},
+        ],
+    }
+    assert [(a["kind"], a["run"], a["repo"], a["initiative"]) for a in plan_lands(facts, now)] == [
+        ("fetch", "i-1", "r", "i")
+    ]
+    tick = plan_tick_held(facts, now)
+    assert [a["kind"] for a in tick.actions] == ["fetch", "launch_epic"]
+
+    # When both a whole phase and a partial phase share the same unfetched run, fetch is planned once.
+    shared = {
+        **facts,
+        "approved": [
+            {**_approved("a", False), "run": "i-1", "needs_fetch": True},
+            {**_approved("w", True), "phase": "p0", "run": "i-1", "needs_fetch": True},
+        ],
+        "phase_tasks": [
+            {"initiative": "i", "phase": "p", "tasks": [("a", "approved"), ("q", "quarantined")]},
+        ],
+    }
+    assert [(a["kind"], a["run"], a["repo"], a["initiative"]) for a in plan_lands(shared, now)] == [
+        ("fetch", "i-1", "r", "i")
+    ]

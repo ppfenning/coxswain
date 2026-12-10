@@ -1012,9 +1012,18 @@ def fetch_divergences(output: str) -> list[str]:
     return [line.strip() for line in output.splitlines() if "fetch: diverged:" in line]
 
 
+def courier_errors() -> tuple[type[BaseException], ...]:
+    """Exception types raised by courier file or shared-store operations; evaluated lazily so psycopg stays deferred."""
+    return (OSError, TimeoutError, RuntimeError, ValueError, *run_store.db_error_types())
+
+
 def perform_widen_ticket(action: Action, deps: Deps) -> Result:
-    """In-process, with no argv; a widened ticket's `ready` is mirrored to the store so file and store stay one record."""
-    ok, reason = chair_apply_widen.apply_widen(deps.work_dir, action, deps.now()[:10])
+    """In-process, with no argv; a widened ticket's surfaces, body and `ready` are mirrored to the store when one exists."""
+    url = run_store.store_url_for(deps.runs_dir)
+    has_store = run_store.is_postgres(url) or run_store.sqlite_path(url).exists()
+    ok, reason = chair_apply_widen.apply_widen(
+        deps.work_dir, action, deps.now()[:10], runs_dir=deps.runs_dir if has_store else None
+    )
     if not ok:
         return make_result(action, "failed", reason)
     warning = store_cli.mirror_state(deps.runs_dir, action.get("initiative", ""), action.get("task_id", ""), "ready", "chair")
@@ -1035,14 +1044,14 @@ def _ack_run_exited(run: str, deps: Deps) -> list[str]:
     path = deps.work_dir / "courier.jsonl"
     try:
         entries = courier.entries(courier.read_text(path))
-    except (OSError, ValueError):
+    except courier_errors():
         return []
     acked: list[str] = []
     for message_id in run_exited_ids(entries, run):
         try:
             if courier.ack_file(path, message_id):
                 acked.append(message_id)
-        except OSError:
+        except courier_errors():
             continue
     return acked
 

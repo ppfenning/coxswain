@@ -3,9 +3,11 @@
 `approved_rows` is pure. `read_approved` is the edge: it loads items through the existing work-store readers
 (`route.parse_frontmatter`, `route.work_item`, `route.with_store_states`, `run_store.work_items`) and hands them over.
 """
+from __future__ import annotations
+
 import json
 import os
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -80,9 +82,37 @@ def phase_task_rows(items: Sequence[Item]) -> list[PhaseTasks]:
     ]
 
 
-def mark_landed(items: Sequence[Item], landed: Collection[str]) -> list[Item]:
-    """Each approved item whose id is in `landed` reads `done`, so a phase plan leaves it out; other items are unchanged."""
-    return [{**i, "state": "done"} if i["state"] == "approved" and i["id"] in landed else i for i in items]
+class LandedTaskIds(frozenset[str]):
+    """`frozenset[str]` of task ids for legacy equality/callers, carrying exact `(initiative, task_id)` pairs."""
+
+    pairs: frozenset[tuple[str, str]]
+
+    def __new__(cls, pairs: Iterable[tuple[str, str]]) -> LandedTaskIds:
+        pair_set = frozenset(pairs)
+        obj = super().__new__(cls, (task_id for _, task_id in pair_set))
+        obj.pairs = pair_set
+        return obj
+
+
+def _run_base_initiative(path: Path) -> str:
+    """Base initiative of `<runs_dir>/<run>/tasks/<phase>/<task>.json`, stripping `-<N>` and a `.phase` suffix."""
+    series = run_initiative(path.parents[2].name)
+    phase = path.parent.name
+    if phase and series.endswith(f".{phase}"):
+        return series[: -len(phase) - 1]
+    return series
+
+
+def mark_landed(items: Sequence[Item], landed: Collection[str | tuple[str, str]]) -> list[Item]:
+    """Each approved item whose `(initiative, id)` (or bare `id` when `landed` holds plain ids) is in `landed` reads
+    `done`, so a phase plan leaves it out; other items are unchanged."""
+    pairs = landed.pairs if isinstance(landed, LandedTaskIds) else landed
+    return [
+        {**i, "state": "done"}
+        if i["state"] == "approved" and ((str(i["initiative"]), str(i["id"])) in pairs or str(i["id"]) in pairs)
+        else i
+        for i in items
+    ]
 
 
 def _run_order(run: str) -> tuple[int, str]:
@@ -242,7 +272,7 @@ def _load_items(ws: Path, files: WorkFiles | None = None) -> list[dict[str, obje
 
 def read_approved(
     ws: Path, mode: str = "files", files: WorkFiles | None = None, store_rows: Sequence[Mapping[str, object]] | None = None,
-    landed: frozenset[str] | None = None,
+    landed: Collection[str | tuple[str, str]] | None = None,
 ) -> list[ApprovedTask]:
     """Edge. Approved rows for the work store under `ws`; under mode "store" each state comes from the run store.
 
@@ -271,22 +301,24 @@ def _is_landed(path: Path) -> bool:
     return is_dict(record) and record.get("landed") is True
 
 
-def read_landed_task_ids(runs_dir: Path, cache: StampCache | None = None) -> frozenset[str]:
-    """Edge. Ids of tasks whose record under `runs_dir/<run>/tasks/*/<task>.json` says landed, the fact `runs clean` reads.
+def read_landed_task_ids(runs_dir: Path, cache: StampCache | None = None) -> LandedTaskIds:
+    """Edge. Landed `(initiative, task_id)` records under `runs_dir/<run>/tasks/*/<task>.json`, the fact `runs clean` reads.
 
     With a cache, each record's verdict is kept by its file stamp, so an unchanged record is not read again; a record
     gone from the glob leaves the cache."""
     paths = list(runs_dir.glob("*/tasks/*/*.json"))
     if cache is None:
-        return frozenset(p.stem for p in paths if _is_landed(p))
-    landed = frozenset(p.stem for p in paths if cache.get(p, file_stamp(p), partial(_is_landed, p)))
+        return LandedTaskIds((_run_base_initiative(p), p.stem) for p in paths if _is_landed(p))
+    landed = LandedTaskIds(
+        (_run_base_initiative(p), p.stem) for p in paths if cache.get(p, file_stamp(p), partial(_is_landed, p))
+    )
     cache.keep(paths)
     return landed
 
 
 def read_phase_tasks(
     ws: Path, mode: str = "files", files: WorkFiles | None = None, store_rows: Sequence[Mapping[str, object]] | None = None,
-    landed: frozenset[str] | None = None,
+    landed: Collection[str | tuple[str, str]] | None = None,
 ) -> list[PhaseTasks]:
     """Edge. The task states of every phase with approved work, from the same reads as `read_approved`.
 

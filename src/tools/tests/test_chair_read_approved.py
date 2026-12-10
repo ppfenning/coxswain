@@ -154,3 +154,33 @@ def test_a_task_approved_in_file_and_store_is_still_returned(tmp_path: Path) -> 
     assert read_approved(tmp_path, mode="store", store_rows=[_store_row("approved")]) == [
         {"id": "a", "initiative": "init", "repo": "/r/x", "phase": "build", "phase_done": True, "needs": [], "run": "", "needs_fetch": False, "merged": False, "land_manual": False}
     ]
+
+
+def test_landed_task_id_in_one_initiative_does_not_mark_same_id_in_another_initiative_done(tmp_path: Path) -> None:
+    from agent_tools.chair_read_approved import read_landed_task_ids, read_phase_tasks
+    from agent_tools.chair_read_cache import StampCache
+
+    for init in ("alpha", "beta", "v1.2"):
+        phase_dir = tmp_path / "work" / init / "p1"
+        phase_dir.mkdir(parents=True)
+        (tmp_path / "work" / init / "initiative.md").write_text("---\nrepo: /r/x\n---\n", encoding="utf-8")
+        (phase_dir / "revise-1.md").write_text("---\nid: revise-1\nstate: approved\n---\n", encoding="utf-8")
+        (phase_dir / "fix-1.md").write_text("---\nid: fix-1\nstate: approved\n---\n", encoding="utf-8")
+
+    # alpha lands revise-1 via initiative run and fix-1 via phase run alpha.p1-2; v1.2 lands revise-1 via v1.2.p1-1.
+    for run, task in [("alpha-1", "revise-1"), ("alpha.p1-2", "fix-1"), ("v1.2.p1-1", "revise-1")]:
+        rec = tmp_path / "runs" / run / "tasks" / "p1"
+        rec.mkdir(parents=True)
+        (rec / f"{task}.json").write_text('{"landed": true}', encoding="utf-8")
+
+    landed = read_landed_task_ids(tmp_path / "runs", StampCache(16))
+    assert {(r["initiative"], r["id"]) for r in read_approved(tmp_path, landed=landed)} == {
+        ("beta", "revise-1"),
+        ("beta", "fix-1"),
+        ("v1.2", "fix-1"),
+    }
+    phase_tasks = {p["initiative"]: dict(p["tasks"]) for p in read_phase_tasks(tmp_path, landed=landed)}
+    assert phase_tasks == {
+        "beta": {"revise-1": "approved", "fix-1": "approved"},
+        "v1.2": {"revise-1": "done", "fix-1": "approved"},
+    }

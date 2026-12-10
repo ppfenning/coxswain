@@ -94,9 +94,13 @@ class Schedule:
     cycle: tuple[Key, ...] = ()
 
 
+def _utc(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
+
+
 def remaining_seconds(finish: datetime | None, now: datetime) -> float:
     """Seconds a running node still holds its lane; an overdue or unrecorded one holds it for the minimum."""
-    left = (finish - now).total_seconds() if finish is not None else 0.0
+    left = (_utc(finish) - _utc(now)).total_seconds() if finish is not None else 0.0
     return left if left > 0 else MIN_REMAINING_SECONDS
 
 
@@ -145,7 +149,7 @@ def _misses(release: datetime | None, target: datetime | None, partial: bool) ->
     """None without a target. True once the placed work alone passes it. None when unplaced work leaves it unknown."""
     if target is None or release is None:
         return None
-    if release > target:
+    if _utc(release) > _utc(target):
         return True
     return None if partial else False
 
@@ -173,6 +177,8 @@ def plan_schedule(
     and so is every node that waits on it. `release_finish` then covers placed work only, a lower bound, and
     `misses_target` is True when that bound passes the target and None, not False, when it does not.
     """
+    now = _utc(now)
+    target = _utc(target) if target is not None else None
     held = running or {}
     seconds = {k: _seconds(n, durations, held, now) for k, n in nodes.items()}
     path = critical_paths(seconds, dependents)
@@ -310,8 +316,7 @@ def _initiatives(
 
 
 def _iso(moment: datetime) -> str:
-    utc = moment.replace(tzinfo=UTC) if moment.tzinfo is None else moment.astimezone(UTC)
-    return utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _utc(moment).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _iso_or_none(moment: datetime | None) -> str | None:
@@ -328,7 +333,7 @@ def _advice(schedule: Schedule, at: datetime) -> list[dict[str, str]]:
         return []
     last = schedule.critical_path[-1:] if schedule.critical_path else ()
     through = "".join(f"; the critical path runs through {i} {p}" for i, p in last)
-    text = f"Release projected {_span(schedule.release_finish - schedule.target)} after target{through}."
+    text = f"Release projected {_span(_utc(schedule.release_finish) - _utc(schedule.target))} after target{through}."
     return [{"kind": "miss", "text": text, "at": _iso(at)}]
 
 

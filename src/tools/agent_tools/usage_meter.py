@@ -67,19 +67,24 @@ def _entry(doc: dict) -> MeterEntry:
 
 def parse(doc: dict[str, Any]) -> Meter | None:
     """A null or absent `five_hour` parses to `five_hour=None`: the plan has no five-hour limit.
-    A malformed non-null `five_hour`, a bad `seven_day` or a bad `observed_at` returns None."""
+    A malformed non-null `five_hour`, a bad `seven_day` or a bad or naive `observed_at` returns None."""
     five_hour_doc = doc.get("five_hour")
     try:
+        observed_at = datetime.fromisoformat(doc["observed_at"])
+        if observed_at.tzinfo is None:
+            return None
         return Meter(
             five_hour=None if five_hour_doc is None else _entry(five_hour_doc),
             seven_day=_entry(doc["seven_day"]),
-            observed_at=datetime.fromisoformat(doc["observed_at"]),
+            observed_at=observed_at,
         )
     except (KeyError, TypeError, ValueError, OverflowError, OSError):
         return None
 
 
 def fresh(meter: Meter, now: datetime, max_age: timedelta = timedelta(minutes=15)) -> bool:
+    if (now.tzinfo is None) != (meter.observed_at.tzinfo is None):
+        return False
     return now - meter.observed_at <= max_age
 
 
@@ -172,10 +177,12 @@ def implied_ceiling(
         entry = doc[kind]
         ceiling_usd = float(entry["ceiling_usd"])
         observed_at = datetime.fromisoformat(entry["observed_at"])
+        if observed_at.tzinfo is None or (now.tzinfo is None) != (observed_at.tzinfo is None):
+            return None
+        if now - observed_at <= max_age:
+            return ceiling_usd
     except (KeyError, TypeError, ValueError):
         return None
-    if now - observed_at <= max_age:
-        return ceiling_usd
     return None
 
 
@@ -192,11 +199,15 @@ class LastMeter:
 def _last_meter_from_doc(doc: dict) -> LastMeter | None:
     try:
         record = doc["last_meter"]
+        weekly_resets_at = datetime.fromisoformat(record["weekly_resets_at"])
+        observed_at = datetime.fromisoformat(record["observed_at"])
+        if weekly_resets_at.tzinfo is None or observed_at.tzinfo is None:
+            return None
         return LastMeter(
             has_five_hour=bool(record["has_five_hour"]),
             weekly_used=float(record["weekly_used"]),
-            weekly_resets_at=datetime.fromisoformat(record["weekly_resets_at"]),
-            observed_at=datetime.fromisoformat(record["observed_at"]),
+            weekly_resets_at=weekly_resets_at,
+            observed_at=observed_at,
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -233,7 +244,10 @@ def kinds_to_drop(
         return frozenset()
     shape = frozenset({"five_hour"}) if previous.has_five_hour != (meter.five_hour is not None) else frozenset()
     fall = previous.weekly_used - meter.seven_day.used_percentage
-    ordinary_reset = previous.weekly_resets_at <= meter.observed_at
+    if (previous.weekly_resets_at.tzinfo is None) != (meter.observed_at.tzinfo is None):
+        ordinary_reset = False
+    else:
+        ordinary_reset = previous.weekly_resets_at <= meter.observed_at
     explained = spend_usd / weekly_ceiling_usd * 100 if spend_usd is not None and weekly_ceiling_usd else 0.0
     plan_change = not ordinary_reset and fall > explained + _DROP_TOLERANCE_PCT
     return shape | frozenset({"five_hour", "weekly"}) if plan_change else shape
@@ -267,6 +281,8 @@ def usable_percentage(
     """A second path alongside `fresh`: a reading within 15 minutes reads at face value, one past its
     `resets_at` is never usable, and one in between is carried forward by the dollars spent since
     `observed_at` over the implied (or caller-supplied) ceiling, same as `fresh` used to drop outright."""
+    if (now.tzinfo is None) != (observed_at.tzinfo is None) or (now.tzinfo is None) != (entry.resets_at.tzinfo is None):
+        return None
     if now - observed_at <= _FRESH_AGE:
         return entry.used_percentage
     if now >= entry.resets_at:

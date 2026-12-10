@@ -56,3 +56,26 @@ def test_the_output_of_a_real_apply_walk_over_the_planned_note_is_deferred(tmp_p
     printed = "forge: github\n" + capsys.readouterr().out
     assert (code, reached) == (0, [])
     assert _status(code, printed) == "deferred"
+
+
+def test_perform_does_not_escalate_deferred_land_phase_sync_or_collected() -> None:
+    from dataclasses import replace
+
+    from agent_tools.chair_exec import perform
+
+    recorded: list = []
+    action = {**ACTION, "run": "alpha-1"}
+    deps = replace(_deps(), run=lambda argv: (0, NOTE + "\n"), record=recorded.append)
+    sync_results = perform([action], deps, lambda: 1, False)
+    assert [(r["action"]["kind"], r["status"]) for r in sync_results] == [("land_phase", "deferred")]
+    assert [a["kind"] for a in recorded] == ["land_phase"]
+
+    class FakeLands:
+        def collect(self):
+            return [{"action": action, "status": "deferred", "reason": NOTE}]
+
+    collected_recorded: list = []
+    deps_async = replace(_deps(), lands=FakeLands(), record=collected_recorded.append)
+    async_results = perform([], deps_async, lambda: 1, False)
+    assert [(r["action"]["kind"], r["status"]) for r in async_results] == [("land_phase", "deferred")]
+    assert [a["kind"] for a in collected_recorded] == ["land_phase"]
