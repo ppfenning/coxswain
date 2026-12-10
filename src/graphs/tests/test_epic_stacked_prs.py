@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from harness.epic_context import Ctx
 from harness.epic_stacked import (
     declared_graph,
     found_prs,
@@ -12,6 +15,7 @@ from harness.epic_stacked import (
     pr_record,
     recorded_prs,
     stacked_base,
+    stacks_phase_prs,
 )
 from tests import test_epic_driver
 
@@ -89,3 +93,20 @@ def test_a_run_without_the_key_opens_no_pr_and_merges_into_the_initiative_branch
     result, _ = test_epic_driver.drive(repo, cart, tmp_path)
     assert [p["initiative_merge"]["status"] for p in result["phases"]] == ["merged", "merged"]
     assert not any("phase_pr" in p for p in result["phases"])
+
+
+def _ctx(tmp_path: Path, phase_prs: str, land_at: str) -> Ctx:
+    return Ctx(repo=tmp_path, cartridge={"landing_areas": {"phase_prs": phase_prs}}, runner=None, specs={},
+               run_id="r1", date="2026-12-10", max_parallel=1, ledger_path=tmp_path / "ledger",
+               provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt", assume=None,
+               fix_attempts=None, initiative_id="i", default_ref="main", land_at=land_at)
+
+
+@pytest.mark.parametrize(
+    ("phase_prs", "land_at", "stacks"),
+    [("stacked", "initiative", True), ("merge", "initiative", False), ("stacked", "task", False)],
+)
+def test_phases_stack_only_on_initiative_landing_with_the_stacked_key(
+    tmp_path: Path, phase_prs: str, land_at: str, stacks: bool
+) -> None:
+    assert stacks_phase_prs(_ctx(tmp_path, phase_prs, land_at)) is stacks

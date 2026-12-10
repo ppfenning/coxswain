@@ -8,9 +8,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
+from core.landing import is_initiative, resolve_phase_prs
 from harness.epic_branches import existing_pr, open_review_pr
 from harness.epic_context import Ctx
 from harness.epic_phase_branch import publish_branch
+
+
+def stacks_phase_prs(ctx: Ctx) -> bool:
+    """Stacking runs only on initiative landing with `landing_areas.phase_prs: stacked`; any other `land_at` merges."""
+    return is_initiative(ctx.land_at) and resolve_phase_prs(ctx.cartridge) == "stacked"
 
 
 def declared_graph(order: Sequence[str], parents: Mapping[str, Collection[str]]) -> dict[str, list[str]]:

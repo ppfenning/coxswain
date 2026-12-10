@@ -52,7 +52,6 @@
 "smoke/test_operator_commands.py": 6.1,
 "smoke/test_phase_check_no_forge.py": 0.0,
 "smoke/test_phase_lane.py": 214.8,
-"smoke/test_phase_prs_overlay.py": 5.0,
 "smoke/test_phase_reopen.py": 22.6,
 "smoke/test_phase_review.py": 37.6,
 "smoke/test_rectify_markers.py": 20.0,
