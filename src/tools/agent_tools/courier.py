@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import re
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
@@ -27,6 +29,7 @@ EVENTS = (
 )
 EXCEPTION_EVENTS = ("needs_attention", "merge_failed", "stuck", "gate_failed")
 _PATTERN = re.compile(r"^coxswain://([a-z]+)/(.+)$")
+_FILE_LOCK = threading.Lock()
 
 
 class Reference(NamedTuple):
@@ -239,7 +242,8 @@ def read_text(path: Path) -> str:
     if courier_bus.uses_store(Path(path)):
         return courier_bus.read_text(Path(path))
     try:
-        return Path(path).read_text(encoding="utf-8", errors="replace")
+        with _FILE_LOCK:
+            return Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
 
@@ -266,13 +270,19 @@ def append_file(path: Path, entry: dict[str, object]) -> None:
     if courier_bus.uses_store(Path(path)):
         courier_bus.append_line(Path(path), json.dumps(entry))
         return
-    with open(path, "ab+") as f:
-        size = f.seek(0, 2)
-        if size > 0:
-            f.seek(size - 1)
-        last = f.read(1) if size > 0 else b"\n"
-        torn = last != b"\n"
-        f.write((b"\n" if torn else b"") + json.dumps(entry).encode("utf-8") + b"\n")
+    payload = json.dumps(entry).encode("utf-8") + b"\n"
+    with _FILE_LOCK, open(path, "ab+") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            size = f.seek(0, 2)
+            if size > 0:
+                f.seek(size - 1)
+            last = f.read(1) if size > 0 else b"\n"
+            torn = last != b"\n"
+            f.write((b"\n" if torn else b"") + payload)
+            f.flush()
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def ack_file(path: Path, message_id: str, consumer: str | None = None) -> bool:

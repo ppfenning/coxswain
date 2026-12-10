@@ -16,6 +16,7 @@ to None; `status_text` adapts a `ForgeStatus` for a caller that has one.
 
 import re
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -192,13 +193,17 @@ def cached_checks(
 
     `store` is the caller's edge state, so the cache outlives one round; a pure read never owns it."""
 
+    lock = threading.Lock()
+
     def read(pr: str, timeout_s: float) -> CheckRead:
-        held = store.get(pr)
+        with lock:
+            held = store.get(pr)
         if held is not None and clock() - held[0] < ttl_s:
             return held[1]
         got = read_checks(pr, timeout_s)
         if not isinstance(got, str):
-            store[pr] = (clock(), got)
+            with lock:
+                store[pr] = (clock(), got)
         return got
 
     return read

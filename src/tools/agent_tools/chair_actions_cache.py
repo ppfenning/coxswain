@@ -18,6 +18,7 @@ The decisions are pure functions; `ActionsCache` is the caller-owned state.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -126,11 +127,13 @@ class ActionsCache:
         self.kept: Kept | None = None
         self.full_reads = 0
         self.tail_reads = 0
+        self._lock = threading.RLock()
 
     def read(self, runs_dir: Path, now: datetime, window_days: int) -> list[FrozenRow]:
         """Edge. The window's rows as `read_chair_actions(runs_dir, now, window_days)` returns them, each a `FrozenRow`."""
         cutoff = actions_cutoff(now, window_days)
-        kept = self.kept
+        with self._lock:
+            kept = self.kept
         since = tail_bound(kept.newest) if kept is not None and kept.cutoff == cutoff else None
         if kept is not None and since is not None:
             found = self._tail(runs_dir, cutoff, since)
@@ -138,16 +141,23 @@ class ActionsCache:
                 count, tail = found
                 topped = topped_up(kept, tail)
                 if len(topped.rows) == count:
-                    self.tail_reads += 1
-                    self.kept = topped
+                    with self._lock:
+                        self.tail_reads += 1
+                        if self.kept is kept:
+                            self.kept = topped
                     return list(topped.rows)
-        self.kept = None
+        with self._lock:
+            if self.kept is kept:
+                self.kept = None
         rows = self._full(runs_dir, now, window_days)  # raises as the reader does: a table with no `target` column
-        self.full_reads += 1
-        self.kept = kept_from(cutoff, rows)  # an empty window too: the next tick tails it from the start
-        return list(self.kept.rows)
+        fresh = kept_from(cutoff, rows)  # an empty window too: the next tick tails it from the start
+        with self._lock:
+            self.full_reads += 1
+            self.kept = fresh
+        return list(fresh.rows)
 
     def tick_counts(self) -> tuple[dict[str, int], dict[str, int]]:
         """(full reads, tail reads) under the reader name `chair_actions`, in the shape of
         `chair_tick_cache.ReaderCache.tick_counts`: a tail read reuses the kept window."""
-        return {"chair_actions": self.full_reads}, {"chair_actions": self.tail_reads}
+        with self._lock:
+            return {"chair_actions": self.full_reads}, {"chair_actions": self.tail_reads}

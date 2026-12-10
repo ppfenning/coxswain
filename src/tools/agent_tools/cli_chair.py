@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, Sequence
 from pathlib import Path
@@ -206,27 +207,19 @@ def _epic_definitions(ws: Path) -> dict[str, dict]:
     return definitions
 
 
-def _store_nap(runs_dir: Path) -> Callable[[float], bool] | None:
+def _store_nap(runs_dir: Path) -> tuple[Callable[[float], bool], Callable[[], None]] | tuple[None, None]:
     """Edge. The chair's wait step on the store's notifications (`harness.store_notify`, migration 0021): blocks up to
-    the step, True once a table in `chair_wake.STORE_WAKE_TABLES` was written. None where the store cannot notify
-    (sqlite) or cannot be reached now, and a listener that fails later sleeps the step out: polling stays the fallback."""
-    from harness import store_notify
+    the step, True once a table in `chair_wake.STORE_WAKE_TABLES` was written, plus a closer for tick/shutdown teardown.
+    Lazily opens the listener inside `store_waiter` and closes/reconnects on error; falls back to sleep when sqlite or
+    unreachable."""
+    from agent_tools import chair_queue
 
     try:
-        listener = store_notify.listen(run_store.store_url_for(runs_dir))
+        url = run_store.store_url_for(runs_dir)
     except Exception:
-        return None
-    if listener is None:
-        return None
-
-    def nap(seconds: float) -> bool:
-        try:
-            return bool(listener.wait(seconds) & chair_wake.STORE_WAKE_TABLES)
-        except Exception:
-            time.sleep(seconds)
-            return False
-
-    return nap
+        return None, None
+    wait_tables, close = chair_queue.store_waiter(url, time.sleep)
+    return (lambda seconds: bool(wait_tables(seconds) & chair_wake.STORE_WAKE_TABLES)), close
 
 
 def _chair_gather(ws: Path) -> chair_run.Gather:
@@ -412,15 +405,20 @@ def _main_ci_reader(runner: Callable[[list[str]], tuple[int, str]]) -> Callable[
     """`read(repo, commit)` is `main_ci` that never raises: a gh failure reads as pending with the error text.
     Results cache per (repo, commit) in `read.cache`, which the caller clears each tick."""
     cache: dict[tuple[str, str], tuple[str, str]] = {}
+    lock = threading.Lock()
 
     def read(repo: str, commit: str) -> tuple[str, str]:
         key = (repo, commit)
-        if key not in cache:
-            try:
-                cache[key] = chair_revert_ports.main_ci(runner, _gh_repo(repo), commit)
-            except Exception as exc:  # any gh or parse failure must not escape gather_facts
-                cache[key] = ("pending", f"{type(exc).__name__}: {exc}")
-        return cache[key]
+        with lock:
+            if key in cache:
+                return cache[key]
+        try:
+            got = chair_revert_ports.main_ci(runner, _gh_repo(repo), commit)
+        except Exception as exc:  # any gh or parse failure must not escape gather_facts
+            got = ("pending", f"{type(exc).__name__}: {exc}")
+        with lock:
+            cache[key] = got
+            return got
 
     read.cache = cache  # type: ignore[attr-defined]
     return read
@@ -431,17 +429,21 @@ def _green_since_reader(runner: Callable[[list[str]], tuple[int, str]]) -> Calla
     which the caller clears each tick; the git ancestry answers behind them are kept for the process."""
     cache: dict[tuple[str, str], bool] = {}
     ancestry: dict[tuple[str, str, str], bool] = {}  # process-lifetime, unlike `cache`: an ancestry answer never changes
+    lock = threading.Lock()
 
     def read(repo: str, commit: str) -> bool:
         key = (repo, commit)
-        if key not in cache:
+        with lock:
+            if key in cache:
+                return cache[key]
             try:
-                cache[key] = chair_revert_green.main_green_since(
+                got = chair_revert_green.main_green_since(
                     runner, repo, _gh_repo(repo), commit, ancestry, CHAIR_ANCESTRY_CACHE_MAX
                 )
             except Exception:  # any gh or git failure must not escape gather_facts
-                cache[key] = False
-        return cache[key]
+                got = False
+            cache[key] = got
+            return got
 
     read.cache = cache  # type: ignore[attr-defined]
     return read
@@ -611,12 +613,27 @@ class _CheckoutReports:
 
     def __init__(self) -> None:
         self._seen: set[tuple[str, str]] = set()
+        self._lock = threading.Lock()
 
     def first(self, repo: str, kind: str) -> bool:
         """True the first time (repo, kind) is asked, False every time after."""
-        fresh = (repo, kind) not in self._seen
-        self._seen.add((repo, kind))
-        return fresh
+        with self._lock:
+            fresh = (repo, kind) not in self._seen
+            self._seen.add((repo, kind))
+            return fresh
+
+
+@dataclasses.dataclass
+class _TickState:
+    """Per-tick shared caches isolated per generation so an overrun gather thread cannot corrupt a later tick."""
+
+    lock: threading.RLock = dataclasses.field(default_factory=threading.RLock)
+    snapshot: list[dict] = dataclasses.field(default_factory=list)
+    tick_reads: dict[str, object] = dataclasses.field(default_factory=dict)
+    meter_snapshot: list[tuple[usage_meter.Meter | None, str]] = dataclasses.field(default_factory=list)
+    fallback_noticed: list[bool] = dataclasses.field(default_factory=list)
+    last_missing_repos: list[str] = dataclasses.field(default_factory=list)
+    cancelled: bool = False
 
 
 def _checkout_note(repo: Path, run: Callable[[Path, Sequence[str]], tuple[int, str]]) -> tuple[str, str | None]:
@@ -688,6 +705,7 @@ def _chair_run_deps(
     runs_dir: Path, profile: dict, session: str, pid: int, host: str, dry_run: bool, echo: Callable[[str], None],
     profile_path: Path, mode: str, worker_epoch: Callable[[], int] | None = None,
     record_store: Callable[[list[str]], tuple[int, str]] | None = None, worker_lands: bool = False,
+    listen: bool = True,
 ) -> chair_run.RunDeps:
     """Every source has an edge reader; `_ChairUnwired` stays for a source that loses one. A dry run never beats the lease.
 
@@ -708,7 +726,17 @@ def _chair_run_deps(
     def now_text() -> str:
         return now().strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    snapshot: list[dict] = []  # edge state: `beat` empties it, so one tick's three docket readers share one read
+    tick_lock = threading.RLock()
+    active_tick: list[_TickState] = [_TickState()]  # edge state: `beat` replaces it each tick so overrun threads keep their own
+    local_tick = threading.local()
+
+    def _tick() -> _TickState:
+        bound = getattr(local_tick, "state", None)
+        if bound is not None:
+            return bound
+        with tick_lock:
+            return active_tick[0]
+
     warned_hosts: list[frozenset[str]] = [frozenset()]  # edge state: the hosts `beat` has already warned are overloaded
 
     def warn_overloaded_hosts() -> None:
@@ -725,20 +753,12 @@ def _chair_run_deps(
     # edge state for the whole process: each open land PR's check bodies, kept a few minutes so a round's `gh` reads are mostly hits
     lands_checks = chair_read_idle_lands.cached_checks(chair_read_idle_lands.gh_checks, {})
 
-    # edge state: `beat` empties it, so one tick's window, weekly and source readers share one meter read and verdict
-    meter_snapshot: list[tuple[usage_meter.Meter | None, str]] = []
-
-    # edge state: `beat` empties it, so the orchestration fallback notice prints once per tick
-    fallback_noticed: list[bool] = []
-
-    # edge state: `beat` empties it, so one tick reads each work file, the store's work rows, the attempts and the
-    # stranded inputs once and every reader that needs one shares it
-    tick_reads: dict[str, object] = {}
-
     def once(key: str, read: Callable[[], object]) -> object:
-        if key not in tick_reads:
-            tick_reads[key] = read()
-        return tick_reads[key]
+        state = _tick()
+        with state.lock:
+            if key not in state.tick_reads:
+                state.tick_reads[key] = read()
+            return state.tick_reads[key]
 
     # Process-lifetime, unlike `tick_reads`: each store reader's rows, reused while the store's change counters for the
     # tables it reads stand, so a quiet tick sends one counters query instead of a read per reader (H6).
@@ -773,24 +793,28 @@ def _chair_run_deps(
 
     # `read_decompose_runs` drops every entry its call did not touch, so each intake gets its own cache.
     decompose_caches: collections.OrderedDict[str, object] = collections.OrderedDict()
+    decompose_lock = threading.RLock()
 
     def decompose_cache_for(intake_id: str):
-        if intake_id not in decompose_caches:
-            cache = chair_read_cache.StampCache(CHAIR_DECOMPOSE_CACHE_MAX)
-            if not dry_run:
-                chair_read_cache.load_cache(cache, decompose_path)  # the first call for this intake prunes what it does not use
-            decompose_caches[intake_id] = cache
-            while len(decompose_caches) > CHAIR_DECOMPOSE_INTAKES_MAX:
-                decompose_caches.popitem(last=False)
-        decompose_caches.move_to_end(intake_id)
-        return decompose_caches[intake_id]
+        with decompose_lock:
+            if intake_id not in decompose_caches:
+                cache = chair_read_cache.StampCache(CHAIR_DECOMPOSE_CACHE_MAX)
+                if not dry_run:
+                    chair_read_cache.load_cache(cache, decompose_path)  # the first call for this intake prunes what it does not use
+                decompose_caches[intake_id] = cache
+                while len(decompose_caches) > CHAIR_DECOMPOSE_INTAKES_MAX:
+                    decompose_caches.popitem(last=False)
+            decompose_caches.move_to_end(intake_id)
+            return decompose_caches[intake_id]
 
     def save_caches() -> None:
         chair_read_cache.save_cache(files_cache, files_path)
         chair_read_cache.save_cache(store_cache, store_path)
-        if decompose_caches:  # none read this run: leave the saved file for the next chair
-            merged = chair_read_cache.StampCache(CHAIR_DECOMPOSE_CACHE_MAX * len(decompose_caches))
-            for cache in decompose_caches.values():
+        with decompose_lock:
+            caches = list(decompose_caches.values())
+        if caches:  # none read this run: leave the saved file for the next chair
+            merged = chair_read_cache.StampCache(CHAIR_DECOMPOSE_CACHE_MAX * len(caches))
+            for cache in caches:
                 chair_read_cache.load_entries(merged, chair_read_cache.dump_entries(cache))  # type: ignore[arg-type]
             chair_read_cache.save_cache(merged, decompose_path)
 
@@ -881,20 +905,21 @@ def _chair_run_deps(
         )
 
     def docket() -> dict:
-        if not snapshot:
-            busy = chair_read_docket.busy_lane_count(ws / "runs", now_text())
-            snapshot.append(
-                chair_facts.docket_by_land_at(ticket_items(), busy, _local_max_in_flight(runs_dir, profile, host), land_at_map())
-            )
-        return snapshot[0]
+        state = _tick()
+        with state.lock:
+            if not state.snapshot:
+                busy = chair_read_docket.busy_lane_count(ws / "runs", now_text())
+                state.snapshot.append(
+                    chair_facts.docket_by_land_at(ticket_items(), busy, _local_max_in_flight(runs_dir, profile, host), land_at_map())
+                )
+            return state.snapshot[0]
 
     def beat() -> object:
-        snapshot.clear()
-        tick_reads.clear()
+        with tick_lock:
+            active_tick[0].cancelled = True
+            active_tick[0] = _TickState()
         main_ci.cache.clear()
         green_since.cache.clear()
-        meter_snapshot.clear()
-        fallback_noticed.clear()
         if worker_epoch is not None:  # a queue worker beats its own kind lease, in its own loop
             warn_overloaded_hosts()
             return ""
@@ -929,19 +954,25 @@ def _chair_run_deps(
             chair_read_approved.read_approved(ws, mode, work_files(), store_rows(), landed_ids()), stranded, facts,
         )
 
-    last_missing_repos: list[str] = []  # edge state: the current tick's `missing_repos()` result, read back by `reported_repos()`
-
     def missing_repos() -> list[str]:
-        last_missing_repos[:] = chair_read_stranded.read_missing_repos(*stranded_inputs())
-        return last_missing_repos
+        state = _tick()
+        found = chair_read_stranded.read_missing_repos(*stranded_inputs())
+        with state.lock:
+            state.last_missing_repos[:] = found
+        return found
 
     def reported_repos() -> set[str]:
         """Returns the set reported as of the *previous* tick, then persists this tick's `missing_repos()`
         as the new reported set, so a still-missing repo is not reported again and one that reappears
         as present is dropped. A dry run never persists, matching `beat`'s own rule."""
+        state = _tick()
         previous = _read_reported_repos(runs_dir)
-        if not dry_run:
-            _write_reported_repos(runs_dir, last_missing_repos)
+        with tick_lock:
+            cancelled = state.cancelled
+        if not dry_run and not cancelled:
+            with state.lock:
+                repos = list(state.last_missing_repos)
+            _write_reported_repos(runs_dir, repos)
         return previous
 
     def epoch() -> int:
@@ -994,8 +1025,12 @@ def _chair_run_deps(
         configured = chair_capacity.chair_local_lanes(profile)
         lane_gate = chair_capacity.chair_lane_prereqs(profile)
         effective = chair_orchestrate.effective_local_lanes(configured, host_names)  # no usable host: build locally this tick
-        if configured == "decompose" and effective == "any" and not fallback_noticed:
-            fallback_noticed.append(True)
+        state = _tick()
+        with state.lock:
+            noticed = configured == "decompose" and effective == "any" and not state.fallback_noticed
+            if noticed:
+                state.fallback_noticed.append(True)
+        if noticed:
             echo(f"chair run: {chair_orchestrate.FALLBACK_NOTICE}")
         return chair_facts.dispatch_facts(
             row, host_names, _dispatch_counts(lanes, host, host_names, pidfile_live), host_cmd.row_capacities(host_rows),
@@ -1008,11 +1043,13 @@ def _chair_run_deps(
     def meter_fresh_now() -> tuple[usage_meter.Meter | None, str]:
         """One meter read and one source verdict per tick, shared by `window`, `weekly` and both source
         labels, so a label always names the side its figure was built from."""
-        if not meter_snapshot:
-            chosen = _chair_meter(usage_meter.read(), now(), runs_dir)
-            _reconcile_ceilings(*chosen, runs_dir)  # once per tick, before `window` or `weekly` reads a ceiling
-            meter_snapshot.append(chosen)
-        return meter_snapshot[0]
+        state = _tick()
+        with state.lock:
+            if not state.meter_snapshot:
+                chosen = _chair_meter(usage_meter.read(), now(), runs_dir)
+                _reconcile_ceilings(*chosen, runs_dir)  # once per tick, before `window` or `weekly` reads a ceiling
+                state.meter_snapshot.append(chosen)
+            return state.meter_snapshot[0]
 
     def window() -> pacing.Window:
         meter, source = meter_fresh_now()
@@ -1320,17 +1357,32 @@ def _chair_run_deps(
         return courier.entries(courier.read_text(ws / "courier.jsonl"))  # a missing file is an empty bus
 
     # A dry run and a missing workspace keep the plain sleep, so polling is unchanged there.
-    nap = _store_nap(runs_dir) if mode == "store" and not dry_run else None
+    if mode == "store" and not dry_run and listen and ws.is_dir():
+        nap, close_wait = _store_nap(runs_dir)
+    else:
+        nap, close_wait = None, None
     wake = None if dry_run or not ws.is_dir() else chair_wake.wait_for_run_exit(
         read_bus, time.sleep, time.monotonic, CHAIR_WAKE_POLL_SECONDS, nap)
 
     chat = None if dry_run or not ws.is_dir() else _chat_deps(ws)
 
+    base_gather = _chair_gather(ws)
+
+    def gather(facts_bundle: chair_facts.FactsDeps, gather_now: datetime.datetime) -> chair_facts.Facts:
+        with tick_lock:
+            state = active_tick[0]
+        local_tick.state = state
+        try:
+            return base_gather(facts_bundle, gather_now)
+        finally:
+            local_tick.state = None
+
     return chair_run.RunDeps(
         chat=chat,
         wait=wake,
+        close_wait=close_wait,
         checkout_state=checkout_state, started_checkout=started_checkout, lands_in_flight=lands_in_flight,
-        stop_lands=stop_lands, facts_deps=facts_deps, gather=_chair_gather(ws), exec_deps=exec_deps, report_deps=chair_report.Deps(echo=echo),
+        stop_lands=stop_lands, facts_deps=facts_deps, gather=gather, exec_deps=exec_deps, report_deps=chair_report.Deps(echo=echo),
         beat=beat, current_epoch=epoch,
         lease_beat=lambda: chair.renew_lease(runs_dir, session, pid, host),
         holds=lambda: chair._read_lease(runs_dir, holder) is not None,

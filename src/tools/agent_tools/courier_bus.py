@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import sys
+import threading
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from typing import Any, Literal
 _CONNECTIONS: dict[str, Any] = {}  # migrated, for writes
 _READERS: dict[str, Any] = {}  # read-only and never migrated, for reads
 _IMPORTED: set[str] = set()
+_LOCK = threading.RLock()
 
 Purpose = Literal["read", "write"]
 
@@ -99,11 +101,15 @@ def _is_dead(conn: Any) -> bool:
 
 def _evict(url: str, purpose: Purpose, conn: Any) -> None:
     """Edge. Drop a broken cached connection and close it quietly so the next call opens a fresh socket."""
-    cache = _CONNECTIONS if purpose == "write" else _READERS
-    if cache.get(url) is conn:
-        cache.pop(url, None)
-    with contextlib.suppress(Exception):
-        conn.close()
+    with _LOCK:
+        cache = _CONNECTIONS if purpose == "write" else _READERS
+        if cache.get(url) is conn:
+            cache.pop(url, None)
+        prefix = f"{id(conn)}:"
+        for key in [k for k in _IMPORTED if k.startswith(prefix)]:
+            _IMPORTED.discard(key)
+        with contextlib.suppress(Exception):
+            conn.close()
 
 
 def _open(path: Path, purpose: Purpose) -> Any:
@@ -111,40 +117,42 @@ def _open(path: Path, purpose: Purpose) -> Any:
     from harness.store_migrate import default_modules, migrate
 
     how = opening(purpose)
-    cache = _CONNECTIONS if purpose == "write" else _READERS
-    url = store_url(path)
-    existing = cache.get(url)
-    if existing is not None and _is_dead(existing):
-        _evict(url, purpose, existing)
-    if url not in cache:
-        conn = connect(url)
-        try:
-            if how.read_only:
-                conn.execute(_READ_ONLY[conn.dialect.name])
-            if how.migrate:
-                migrate(conn, _stamp(), default_modules())
-        except BaseException:
-            conn.close()
-            raise
-        cache[url] = conn
-    return cache[url]
+    with _LOCK:
+        cache = _CONNECTIONS if purpose == "write" else _READERS
+        url = store_url(path)
+        existing = cache.get(url)
+        if existing is not None and _is_dead(existing):
+            _evict(url, purpose, existing)
+        if url not in cache:
+            conn = connect(url)
+            try:
+                if how.read_only:
+                    conn.execute(_READ_ONLY[conn.dialect.name])
+                if how.migrate:
+                    migrate(conn, _stamp(), default_modules())
+            except BaseException:
+                conn.close()
+                raise
+            cache[url] = conn
+        return cache[url]
 
 
 def _call[T](path: Path, purpose: Purpose, fn: Callable[[Any], T]) -> T:
     """Edge. Run `fn` on the cached connection for `(path, purpose)`. If a reused connection fails (for example after a
     Postgres restart drops the socket), evict it and retry once on a fresh connection."""
-    url = store_url(path)
-    cache = _CONNECTIONS if purpose == "write" else _READERS
-    existing = cache.get(url)
-    reused = existing is not None and not _is_dead(existing)
-    conn = _open(path, purpose)
-    try:
-        return fn(conn)
-    except Exception:
-        _evict(url, purpose, conn)
-        if not reused:
-            raise
-        return fn(_open(path, purpose))
+    with _LOCK:
+        url = store_url(path)
+        cache = _CONNECTIONS if purpose == "write" else _READERS
+        existing = cache.get(url)
+        reused = existing is not None and not _is_dead(existing)
+        conn = _open(path, purpose)
+        try:
+            return fn(conn)
+        except Exception:
+            _evict(url, purpose, conn)
+            if not reused:
+                raise
+            return fn(_open(path, purpose))
 
 
 def _stamp() -> str:
@@ -166,14 +174,16 @@ def _import_file(conn: Any, path: Path) -> int:
     key = f"{id(conn)}:{path}"
     if key in _IMPORTED:
         return 0
-    _IMPORTED.add(key)
     if store_courier.count(conn) > 0 or not Path(path).is_file():
+        _IMPORTED.add(key)
         return 0
     rows = [
         (f"file:{n:09d}:{hashlib.sha256(line.encode('utf-8')).hexdigest()[:16]}", f"0000-file-{n:09d}", line)
         for n, line in enumerate(_file_lines(path))
     ]
-    return store_courier.append_many(conn, rows)
+    written = store_courier.append_many(conn, rows)
+    _IMPORTED.add(key)
+    return written
 
 
 def read_text(path: Path) -> str:
