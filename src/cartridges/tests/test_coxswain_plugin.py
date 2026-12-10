@@ -227,6 +227,29 @@ def test_summarize_excludes_rather_than_guesses_at_an_unparsable_timestamp():
     assert summary.unparsed == ("not-a-timestamp",)
 
 
+def test_summarize_unwraps_route_status_dict_payload_and_reads_started_key(capsys):
+    now = calendar.timegm(time.strptime("2026-12-10T16:00:00", "%Y-%m-%dT%H:%M:%S"))
+    payload = {
+        "runs": [
+            {"state": "alive", "usage": "usage : 5 calls, $1.25", "started": "2026-12-10T14:00:00+00:00"},
+            {"state": "done", "usage": "usage : 2 calls, $0.75", "started": "2026-12-10T15:30:00+00:00"},
+            {"state": "done", "usage": "usage : 1 call, $9.00", "started": "2026-12-10T08:00:00+00:00"},
+            "ignored-non-mapping",
+        ],
+        "intake": {"queued": []},
+        "problems": [],
+    }
+    summary = SUMMARIZE.summarize(payload, slots=3, now=now)
+    assert summary.running == 1
+    assert summary.slots == 3
+    assert summary.spend == pytest.approx(2.0)
+
+    # main() handles dict payloads directly without crashing.
+    SUMMARIZE.main(["summarize.py", json.dumps(payload), "3"])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:2] == ["1", "3"]
+
+
 @pytest.mark.parametrize("name", COMMAND_NAMES)
 def test_each_command_file_exists_with_frontmatter_and_a_body(name):
     front, body = _command_frontmatter_and_body(name)

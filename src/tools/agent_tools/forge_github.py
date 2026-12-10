@@ -144,6 +144,13 @@ def pr_state(url: str) -> dict:
     return parse_pr_state(r.stdout) if r.returncode == 0 else dict(UNKNOWN_PR_STATE)
 
 
+def pr_url(repo: Path, number: int) -> str | None:
+    """Canonical web URL of PR `number` in `repo`, or None when gh fails or returns none."""
+    data = _loads(_gh_text(["gh", "pr", "view", str(number), "--json", "url"], repo, timeout=READ_TIMEOUT_S) or "")
+    url = data.get("url") if isinstance(data, dict) else None
+    return url if isinstance(url, str) and url else None
+
+
 def push_argv(repo: Path, branch: str, expected_tip: str | None = None) -> list[str]:
     """The push argv; with `expected_tip` it leases the branch, so only that remote tip may be replaced."""
     lease = [f"--force-with-lease={branch}:{expected_tip}"] if expected_tip else []
@@ -194,6 +201,11 @@ def mark_ready(repo: Path, *, head: str) -> tuple[bool, str]:
 def mark_draft(repo: Path, *, head: str) -> tuple[bool, str]:
     """Turn the open PR from `head` back into a draft, which GitHub refuses to merge until it is marked ready."""
     return _gh_on_open_pr(repo, head, ["ready", "--undo"])
+
+
+def retarget(repo: Path, branch: str, base: str) -> tuple[bool, str]:
+    """Point the open PR from `branch` at a new base."""
+    return _gh_on_open_pr(repo, branch, ["edit", "--base", base])
 
 
 def _update_local_default(repo: Path, default: str) -> str:
@@ -602,15 +614,17 @@ def pr_check_rows(repo: Path, sha: str) -> tuple[dict, ...] | None:
     return parse_check_rows(*bodies)
 
 
-def squash_merge_argv(number: int) -> list[str]:
-    return ["gh", "pr", "merge", str(number), "--squash", "--delete-branch"]
+def squash_merge_argv(number: int, head_sha: str | None = None) -> list[str]:
+    pin = ["--match-head-commit", head_sha] if head_sha else []
+    return ["gh", "pr", "merge", str(number), "--squash", "--delete-branch", *pin]
 
 
-def merge_pr(repo: Path, number: int) -> tuple[bool, str]:
-    """Squash-merge PR `number`. A non-zero exit is judged by the PR's server state (`merge_verdict`), since gh's
+def merge_pr(repo: Path, number: int, head_sha: str | None = None) -> tuple[bool, str]:
+    """Squash-merge PR `number`. When `head_sha` is set, pins the merge to that head commit (`--match-head-commit`).
+    A non-zero exit is judged by the PR's server state (`merge_verdict`), since gh's
     `--delete-branch` cleanup can fail after the merge landed; any other refusal is `(False, <the forge's own reason>)`."""
     try:
-        r = _run(squash_merge_argv(number), timeout=WRITE_TIMEOUT_S, cwd=repo)
+        r = _run(squash_merge_argv(number, head_sha), timeout=WRITE_TIMEOUT_S, cwd=repo)
         code, text = r.returncode, (r.stdout or "").strip() or (r.stderr or "").strip()
     except (OSError, ForgeError) as exc:
         code, text = 1, str(exc)

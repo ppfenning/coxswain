@@ -526,7 +526,7 @@ def apply_overlay(
     if overlay is None:
         return dict(resolved)
     merged = dict(resolved)
-    if "context" in overlay:
+    if overlay.get("context") is not None:
         entries: list[object] = (
             [str((Path(overlay_dir) / str(entry)).resolve()) for entry in cast("Iterable[object]", overlay["context"])]
             if overlay_dir is not None
@@ -548,7 +548,7 @@ def apply_overlay(
             "target_branch",
             "test_database",
         )
-        if key in landing_areas
+        if landing_areas.get(key) is not None
     }
     if overlay_landing:
         merged["landing_areas"] = {**_as_mapping(resolved.get("landing_areas")), **overlay_landing}
@@ -636,11 +636,11 @@ def _fold_fragments(
         label, frag = fragment
         frag_kinds = frag.get("write_kinds")
         authority_kinds = current_authority.get("write_kinds")
-        frag_gate = _as_mapping(frag.get("policy")).get("gate")
+        frag_policy = _as_mapping(frag.get("policy"))
         authority_gate = _as_mapping(current_authority.get("policy")).get("gate")
         gate_problem = (
-            gate_loosening(cast("str", authority_gate), cast("str", frag_gate), label)
-            if frag_gate is not None and authority_gate is not None
+            gate_loosening(cast("str", authority_gate), cast("str", frag_policy["gate"]), label)
+            if "gate" in frag_policy and authority_gate is not None
             else None
         )
         found = [
@@ -695,10 +695,10 @@ def _walk(
         parent_kinds = merged.get("write_kinds")
         if is_mapping(child_kinds) and is_mapping(parent_kinds):
             problems.extend(_loosenings(parent_kinds, child_kinds, name))
-        child_gate = _as_mapping(level.get("policy")).get("gate")
+        child_policy = _as_mapping(level.get("policy"))
         parent_gate = _as_mapping(merged.get("policy")).get("gate")
-        if child_gate is not None and parent_gate is not None:
-            gate_problem = gate_loosening(cast("str", parent_gate), cast("str", child_gate), name)
+        if "gate" in child_policy and parent_gate is not None:
+            gate_problem = gate_loosening(cast("str", parent_gate), cast("str", child_policy["gate"]), name)
             if gate_problem:
                 problems.append(gate_problem)
         layer_authority = _merge(merged, level)
@@ -798,9 +798,9 @@ def _validate(merged: Mapping[str, object], skill_index: Mapping[str, Sequence[o
         if not Path(entry).is_file():
             problems.append(f"context pack does not exist: {entry}")
 
-    gate = _as_mapping(merged.get("policy")).get("gate")
-    if gate is not None and gate not in GATE_ORDER:
-        problems.append(f"policy.gate is set to unknown value '{gate}'; must be one of {', '.join(GATE_ORDER)}")
+    policy = _as_mapping(merged.get("policy"))
+    if "gate" in policy and policy["gate"] not in GATE_ORDER:
+        problems.append(f"policy.gate is set to unknown value '{policy['gate']}'; must be one of {', '.join(GATE_ORDER)}")
 
     cost = _as_mapping(merged.get("policy")).get("cost")
     if cost is not None:

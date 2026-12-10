@@ -916,3 +916,50 @@ def test_a_team_extending_a_shipped_cartridge_loads_with_no_symlink_in_the_works
     chain = _chain("team", workspace)
     assert [name for name, _, _ in chain][-2:] == ["local", "team"]
     assert {name: directory for name, directory, _ in chain}["local"] == SHIPPED_DIR / "local"
+
+
+def test_apply_overlay_ignores_none_context_and_none_landing_areas_subkeys(cartridges: Path, skill_index) -> None:
+    base_checks = [{"name": "lint", "cmd": "ruff check ."}]
+    resolved = {
+        "context": ["/base/pack.md"],
+        "landing_areas": {"checks": base_checks, "target_branch": "main", "land_at": "ticket"},
+    }
+    overlay = {"context": None, "landing_areas": {"checks": None, "target_branch": None, "land_at": None}}
+    assert overlay_errors(overlay) == []
+    merged = apply_overlay(resolved, overlay, overlay_dir=cartridges)
+    assert merged["context"] == ["/base/pack.md"]
+    assert merged["landing_areas"] == {"checks": base_checks, "target_branch": "main", "land_at": "ticket"}
+
+    # Full load() with context: null and landing_areas.checks: null succeeds without TypeError and preserves checks.
+    loaded = load("acme", cartridges, skill_index=skill_index, overlay=overlay, overlay_dir=cartridges)
+    assert isinstance(loaded["context"], list)
+
+
+def test_team_cartridge_setting_policy_gate_null_is_refused(cartridges: Path, skill_index) -> None:
+    base = yaml.safe_load((cartridges / "base" / "cartridge.yaml").read_text())
+    base["policy"] = {"gate": "ticket"}
+    (cartridges / "base" / "cartridge.yaml").write_text(yaml.safe_dump(base), encoding="utf-8")
+    config = yaml.safe_load((cartridges / "acme" / "cartridge.yaml").read_text())
+    config["policy"] = {"gate": None}
+    (cartridges / "acme" / "cartridge.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(CartridgeError, match="policy.gate") as exc:
+        load("acme", cartridges, skill_index=skill_index)
+    assert "'acme'" in str(exc.value)
+
+
+def test_fragment_setting_policy_gate_null_is_refused(cartridges: Path, skill_index) -> None:
+    base = yaml.safe_load((cartridges / "base" / "cartridge.yaml").read_text())
+    base["policy"] = {"gate": "ticket"}
+    (cartridges / "base" / "cartridge.yaml").write_text(yaml.safe_dump(base), encoding="utf-8")
+    frag = _write_fragment(cartridges / "acme", "10-null-gate.yaml", {"policy": {"gate": None}})
+    with pytest.raises(CartridgeError, match="policy.gate") as exc:
+        load("acme", cartridges, skill_index=skill_index)
+    assert frag.name in str(exc.value)
+
+
+def test_standalone_policy_gate_null_without_parent_gate_is_refused(cartridges: Path, skill_index) -> None:
+    config = yaml.safe_load((cartridges / "acme" / "cartridge.yaml").read_text())
+    config["policy"] = {"gate": None}
+    (cartridges / "acme" / "cartridge.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(CartridgeError, match="policy.gate"):
+        load("acme", cartridges, skill_index=skill_index)
