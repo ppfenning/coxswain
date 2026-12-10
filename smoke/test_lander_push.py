@@ -25,8 +25,8 @@ from pathlib import Path
 import pytest
 
 from smoke import plan
+from smoke.plan import FAKE_GH, FIELDS
 from smoke.test_lander_lanes import _git, _in_flight, _origin_git, _profile_with_cartridge, _record, _repository
-from smoke.test_route_sync_project import FAKE_GH, FIELDS
 
 
 def _origin_tip(sandbox, origin: Path, branch: str) -> str:
@@ -221,6 +221,13 @@ def test_the_opened_pull_request_names_the_issue_the_lander_synced_for_its_initi
     assert "issue: 41" in (sandbox.workspace / "work" / "ship" / "initiative.md").read_text(encoding="utf-8")
     assert calls.count("pr create") == 1 and any(c.startswith("project item-add 7 --owner org-a ") for c in calls), calls
 
+    again = with_gh.cox("lander", "once")  # a re-entry with the pull request already open syncs nothing new
+
+    assert again.returncode == 0, again.stdout + again.stderr
+    later = log.read_text(encoding="utf-8").splitlines()
+    assert len([c for c in later if c.startswith("issue create ")]) == 1, later
+    assert len([c for c in later if c.startswith("project item-add ")]) == 1, later
+
 
 def test_with_no_tracker_the_opened_pull_request_names_no_issue_and_gh_creates_none(sandbox, tmp_path):
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
@@ -237,13 +244,14 @@ def test_with_no_tracker_the_opened_pull_request_names_no_issue_and_gh_creates_n
     assert not [c for c in calls if c.startswith(("issue ", "project "))], calls
 
 
-def _planned_phase_body(sandbox, tmp_path: Path, *, scope: str, issue: str | None, later_phase: bool) -> str:
-    """The `pr_create` body `cox runs land` plans for phase p1 of `ship`: the profile on `github-projects` (with
+def _planned_phase_body(sandbox, tmp_path: Path, *, issue: str | None, later_phase: bool,
+                        scope: str = "initiatives", tracker: str = "github-projects") -> str:
+    """The `pr_create` body `cox runs land` plans for phase p1 of `ship`: the profile on `tracker` (with
     `tracker_scope: <scope>` when set), the initiative on `issue` when given, and, when `later_phase`, a second phase p2 and `land_at: task` so p1 opens its own PR."""
     _profile_with_cartridge(sandbox, tmp_path, gate="ticket")
     repo, _ = _repository(sandbox, tmp_path, "app", "exit 0\n")
     profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
-    keys = "tracker: github-projects\n" + (f"tracker_scope: {scope}\n" if scope else "")
+    keys = f"tracker: {tracker}\n" + (f"tracker_scope: {scope}\n" if scope else "")
     profile.write_text(profile.read_text(encoding="utf-8") + keys, encoding="utf-8")
     sandbox.write("work/ship/initiative.md", plan.work_item_text(
         {"title": "Ship", "repo": "acme/app", **({"land_at": "task"} if later_phase else {}),
@@ -265,21 +273,26 @@ def _planned_phase_body(sandbox, tmp_path: Path, *, scope: str, issue: str | Non
     return next(s for s in steps if s["kind"] == "pr_create")["body"]
 
 
-@pytest.mark.parametrize("scope", ["initiatives", ""])
-def test_a_last_phase_pull_request_closes_the_initiatives_synced_issue(sandbox, tmp_path, scope):
-    body = _planned_phase_body(sandbox, tmp_path, scope=scope, issue="41", later_phase=False)
+def test_a_last_phase_pull_request_closes_the_initiatives_synced_issue(sandbox, tmp_path):
+    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=False)
 
     assert re.search(r"^Closes #41$", body, re.M), body
 
 
-@pytest.mark.parametrize("scope", ["initiatives", ""])
-def test_an_earlier_phase_pull_request_is_part_of_the_initiatives_synced_issue(sandbox, tmp_path, scope):
-    body = _planned_phase_body(sandbox, tmp_path, scope=scope, issue="41", later_phase=True)
+def test_an_earlier_phase_pull_request_is_part_of_the_initiatives_synced_issue(sandbox, tmp_path):
+    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=True)
 
     assert re.search(r"^Part of #41$", body, re.M) and "Closes #" not in body, body
 
 
 def test_a_phase_pull_request_names_no_issue_when_the_initiative_has_none(sandbox, tmp_path):
-    body = _planned_phase_body(sandbox, tmp_path, scope="", issue=None, later_phase=False)
+    body = _planned_phase_body(sandbox, tmp_path, issue=None, later_phase=False)
+
+    assert "Closes #" not in body and "Part of #" not in body, body
+
+
+@pytest.mark.parametrize(("tracker", "scope"), [("none", "initiatives"), ("github-projects", "")])
+def test_a_phase_pull_request_names_no_issue_with_no_tracker_or_under_scope_all(sandbox, tmp_path, tracker, scope):
+    body = _planned_phase_body(sandbox, tmp_path, issue="41", later_phase=False, tracker=tracker, scope=scope)
 
     assert "Closes #" not in body and "Part of #" not in body, body
