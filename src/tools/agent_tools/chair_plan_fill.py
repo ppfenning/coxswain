@@ -365,11 +365,10 @@ def pull_action(policy: PullPolicy) -> Action:
     return {"kind": ActionKind.PULL, "pull_label": policy.label} if policy.mode == "explicit" else {"kind": ActionKind.PULL}
 
 
-def _wants_pull(facts: Facts, lanes_left: int) -> bool:
+def _wants_pull(facts: Facts, lanes_left: int, policy: PullPolicy) -> bool:
     """Whether this tick plans a pull: never under the cartridge's `intake.pull: off`, and otherwise only with `sources`
-    configured (`repo_map` alone never configures them) and nothing else to do. An absent pull policy reads as on."""
+    configured (`repo_map` alone never configures them) and nothing else to do."""
     has_ready = any(i["ready_tasks"] for i in facts["initiatives"])
-    policy = facts.get("pull_policy", ON)
     return (
         policy.mode != "off"
         and lanes_left > 0
@@ -482,5 +481,6 @@ def plan_fill(
     epics = epics_on(_after_placing(host_free, decomposes), epic_budget)
     local_decomposes = [a for a in decomposes if "host" not in a]
     lanes_left = local_lanes - len(local_epics) - len(local_decomposes)
-    pulls = [pull_action(facts.get("pull_policy", ON))] if _wants_pull(facts, lanes_left) else []
+    pull_policy = facts.get("pull_policy", ON)  # absent reads as on
+    pulls = [pull_action(pull_policy)] if _wants_pull(facts, lanes_left, pull_policy) else []
     return [*epics, *decomposes, *pulls]
