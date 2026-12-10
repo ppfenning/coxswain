@@ -1383,3 +1383,134 @@ def test_build_output_valid_accepts_the_runner_captured_patch_of_an_empty_file(t
     patch = _capture_diff(tmp_path)
     build = {"patch": patch, "files_touched": ["empty.py", "full.py"], "commands_run": []}
     assert lifecycle_patch._build_output_valid(build, "") is None
+
+
+def test_retry_handoff_failures_keep_attempts_strictly_int_and_preserve_half_cost_budget(
+    cartridge, plan_response, build_response, review_response
+) -> None:
+    """BUG-087: non-blocking retry handoffs cost half an attempt against the loop cap without leaking floats."""
+    from harness.store_steps import _round_of
+
+    def _attempt(n: int) -> dict:
+        return {
+            **build_response,
+            "patch": f"--- a/src/a.py\n+++ b/src/a.py\n-old line\n+attempt {n} line\n+extra {n}\n",
+            "summary": f"attempt {n}",
+        }
+
+    # Attempt 1 (handoff fail) -> attempt 2 (handoff fail, half cost) -> attempt 3 (approved).
+    scripted = runner(
+        plan_response,
+        [build_response, _attempt(2), _attempt(3)],
+        review_response,
+        handoff=[HANDOFF_INCOMPLETE, HANDOFF_INCOMPLETE, HANDOFF_COMPLETE],
+    )
+    result = lifecycle_propose.run(args(handoff_bound(cartridge), fix_attempts=2), scripted)
+    assert type(result["fix_loop"]["attempts"]) is int
+    assert result["fix_loop"]["attempts"] == 3
+    assert [r["attempt"] for r in result["fix_loop"]["rounds"]] == [1, 2, 3]
+    assert all(type(r["attempt"]) is int for r in result["fix_loop"]["rounds"])
+    prop = result["proposals"][0]
+    assert type(prop["attempts"]) is int and prop["attempts"] == 3
+    assert {"check": "fix loop", "output": "approved on attempt 3 of 3"} in prop["evidence"]
+    assert _round_of(result) == 3
+
+    # Two retry handoff failures plus a real review round still fit inside fix_attempts=2.
+    scripted_two = runner(
+        plan_response,
+        [build_response, _attempt(2), _attempt(3), _attempt(4)],
+        review_response,
+        handoff=[HANDOFF_INCOMPLETE, HANDOFF_INCOMPLETE, HANDOFF_INCOMPLETE, HANDOFF_COMPLETE],
+    )
+    result_two = lifecycle_propose.run(args(handoff_bound(cartridge), fix_attempts=2), scripted_two)
+    assert type(result_two["fix_loop"]["attempts"]) is int
+    assert result_two["fix_loop"]["attempts"] == 4
+    assert [r["attempt"] for r in result_two["fix_loop"]["rounds"]] == [1, 2, 3, 4]
+    assert type(result_two["proposals"][0]["attempts"]) is int
+    assert result_two["proposals"][0]["attempts"] == 4
+
+    # Exhausting right after a retry handoff failure still emits an int attempt count, never 1.5.
+    scripted_exhausted = runner(
+        plan_response,
+        [build_response, _attempt(2)],
+        review_response,
+        handoff=[HANDOFF_INCOMPLETE, HANDOFF_INCOMPLETE],
+    )
+    result_exhausted = lifecycle_propose.run(args(handoff_bound(cartridge), fix_attempts=1), scripted_exhausted)
+    assert result_exhausted["fix_loop"]["stopped"] == "attempts_exhausted"
+    assert type(result_exhausted["fix_loop"]["attempts"]) is int
+    assert result_exhausted["fix_loop"]["attempts"] == 2
+    assert _round_of(result_exhausted) == 2
+
+
+def test_fix_loop_retry_reprompts_truncated_patch_and_stops_before_gate_or_review(
+    monkeypatch, cartridge, plan_response, build_response, review_response
+) -> None:
+    """BUG-088: a truncated retry patch is reprompted once and stops with patch_truncated before gate/handoff/review."""
+    gate_seen: list[str] = []
+    monkeypatch.setattr(lifecycle_propose, "clean_gate_outcome", lambda patch, checks, repo: (gate_seen.append(patch) or None, "none"))
+
+    truncated = {**build_response, "patch": CUT_MID_HUNK_PATCH}
+    scripted = runner(
+        plan_response,
+        [build_response, truncated, truncated],
+        [REVISE, review_response],
+        handoff=[HANDOFF_COMPLETE, HANDOFF_COMPLETE],
+    )
+    result = lifecycle_propose.run(args(handoff_bound(cartridge)), scripted)
+    builds = roles(scripted, "build")
+    assert len(builds) == 3, "initial build + retry build + one truncation reprompt"
+    assert "src/a.py hunk 2" in builds[2]["prompt"]
+    assert result["fix_loop"]["stopped"] == "patch_truncated"
+    assert result["fix_loop"]["attempts"] == 2
+    assert result["change_facts"]["patch_ok"] is False
+    assert result["review"]["rationale"] == "patch_truncated"
+    assert result["proposals"] == []
+    assert len(gate_seen) == 1, "clean gate never ran on the truncated retry"
+    assert len(roles(scripted, "handoff")) == 1, "handoff never ran on the truncated retry"
+    assert len(roles(scripted, "review_charter")) == 1, "review never ran on the truncated retry"
+
+
+def test_fix_loop_retry_recovers_when_truncation_reprompt_succeeds(
+    cartridge, plan_response, build_response, review_response
+) -> None:
+    """BUG-088: a truncated retry patch that succeeds on its one reprompt proceeds to review and approves."""
+    truncated = {**build_response, "patch": CUT_MID_HUNK_PATCH}
+    fixed = rebuilt(build_response, PATCH_ANSWERED)
+    scripted = runner(plan_response, [build_response, truncated, fixed], [REVISE, review_response])
+    result = lifecycle_propose.run(args(cartridge), scripted)
+    assert len(roles(scripted, "build")) == 3
+    assert result["fix_loop"]["stopped"] is None
+    assert result["fix_loop"]["attempts"] == 2
+    assert [p["kind"] for p in result["proposals"]] == ["draft_pr_create"]
+
+
+def test_fix_loop_retry_reprompts_invalid_build_output_and_stops_before_gate_or_review(
+    monkeypatch, cartridge, plan_response, build_response, review_response
+) -> None:
+    """BUG-088: a retry build with mismatched files_touched or missing contract commands is reprompted once then stopped."""
+    gate_seen: list[str] = []
+    monkeypatch.setattr(lifecycle_propose, "clean_gate_outcome", lambda patch, checks, repo: (gate_seen.append(patch) or None, "none"))
+
+    invalid_retry = {
+        **build_response,
+        "patch": PATCH_ANSWERED,
+        "files_touched": ["wrong.py"],
+    }
+    scripted = runner(
+        plan_response,
+        [build_response, invalid_retry, invalid_retry],
+        [REVISE, review_response],
+        handoff=[HANDOFF_COMPLETE, HANDOFF_COMPLETE],
+    )
+    result = lifecycle_propose.run(args(handoff_bound(cartridge)), scripted)
+    builds = roles(scripted, "build")
+    assert len(builds) == 3
+    assert "does not match the patch's files" in builds[2]["prompt"]
+    assert result["fix_loop"]["stopped"] == "build_output_invalid"
+    assert result["fix_loop"]["attempts"] == 2
+    assert result["review"]["rationale"] == "build_output_invalid"
+    assert result["proposals"] == []
+    assert len(gate_seen) == 1
+    assert len(roles(scripted, "handoff")) == 1
+    assert len(roles(scripted, "review_charter")) == 1

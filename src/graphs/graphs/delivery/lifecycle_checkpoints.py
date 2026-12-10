@@ -114,8 +114,7 @@ class _CheckpointContext(NamedTuple):
 def _checkpoint_context(cartridge: Mapping[str, Any], raw_runner: Any, run_id: str, ticket: Any) -> _CheckpointContext:
     """The ticket's named checks and the runner facts a checkpoint reads.
 
-    Read off the raw runner, not the `_Elevated` wrapper, which forwards no
-    attributes: a `getattr` through it finds nothing. `runs_dir` is the same
+    Read off the raw runner directly. `runs_dir` is the same
     attribute `ClaudeCodeRunner` kept for the old per-call `calls.jsonl`
     ledger; nothing reads that ledger any more, so this is its only reader now.
     """
@@ -264,6 +263,9 @@ class _Elevated:
     def __init__(self, inner: NodeRunner, ticket_tiers: Mapping[str, str]) -> None:
         self._inner = inner
         self._ticket_tiers = dict(ticket_tiers)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
     def run(
         self,
