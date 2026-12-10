@@ -6,7 +6,6 @@ reads only this repository.
 """
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,15 +13,12 @@ from pathlib import Path
 from devtools import release_check
 
 REPO = Path(__file__).resolve().parents[1]
-# `devtools` imports agent_tools; a python that never installed the project finds it only through these folders.
-SOURCE_DIRS = [str(REPO / "src" / part) for part in ("tools", "graphs", "cartridges")]
 
 
 def test_release_check_on_this_repository_reports_no_drift_outside_notes_citation():
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([*SOURCE_DIRS, os.environ.get("PYTHONPATH", "")])}
     done = subprocess.run(
         [sys.executable, "-m", "devtools", "release-check", "--json", "--manifest", str(REPO / "manifest.toml")],
-        cwd=REPO, capture_output=True, text=True, timeout=300, env=env,
+        cwd=REPO, capture_output=True, text=True, timeout=300,
     )
     # A run that prints no JSON fails here with its exit code and stderr, not as a bare JSONDecodeError.
     assert done.stdout.strip(), f"release-check printed no JSON (exit {done.returncode}):\n{done.stderr}"

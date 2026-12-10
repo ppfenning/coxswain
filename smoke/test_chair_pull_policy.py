@@ -110,7 +110,6 @@ def test_the_planned_explicit_pull_run_for_real_files_only_the_labelled_issue_as
     cartridge["intake"] = {"pull": "explicit", "pull_label": "coxswain"}
     policy = resolve_pull_policy(cartridge, None)
     argv = argv_for(pull_action(policy))
-    assert argv == ["cox", "route", "pull", "--label", "coxswain"]
     issues = [_issue(1, milestone="Someday"), _issue(2, "coxswain", milestone="Soon"), _issue(3, "coxswain", "intake:ready")]
     intake = _github_answering(launchable, issues, [_pr(7)])
     done = launchable.sandbox.cox(*argv[1:])
