@@ -65,6 +65,7 @@ from harness.invoke import Invocation, invoke_graphs
 from harness.lane_database import database_name, lane_env
 from harness.lane_database_create import create_lane_database, creation_failure
 from harness.lane_database_drop import drop_lane_database
+from harness.render_on_touch import render_for_patch
 from harness.smoke_timings import folded_timings, smoke_files
 from harness.store_steps import with_checks
 from harness.worktree import apply_patch, create_worktree, keep_worktree, link_venv, read_lock, remove_worktree
@@ -248,7 +249,7 @@ def run_level_checks(ctx: Ctx, phase: str, record: PhaseRecord) -> None:
         return
     log = _ChecksLog(log_dir=ctx.runs_dir / ctx.run_id / "checks" / phase / "level", log_prefix=f"checks/{phase}/level/")
     with repo_gate_lock(ctx.repo):
-        results = run_checks(ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level"), **log)
+        results = run_checks(ctx.phase_worktree(phase), checks, env=checks_env(ctx, {}, phase, "@level", gate=True), **log)
     record["level_checks"] = results
     if reason := level_failure_reason(phase, results):
         record["status"], record["reason"] = "partial", reason
@@ -288,7 +289,7 @@ def run_level_integration(ctx: Ctx, phase: str, base: str, record: PhaseRecord) 
             log_prefix=f"checks/{phase}/level-integration/",
         )
         with repo_gate_lock(ctx.repo):
-            results = run_checks(worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration"), **log)
+            results = run_checks(worktree, list(scoped.checks), env=checks_env(ctx, lane, phase, "@level-integration", gate=True), **log)
     record["level_integration"], record["level_integration_scope"] = results, scoped.selection
     if reason := _level_integration_reason(phase, creation, results):
         record["status"], record["reason"] = "partial", reason
@@ -391,6 +392,21 @@ def _fold_patch(ctx: Ctx, worktree: Path, phase: str, result: Mapping[str, objec
     _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
     if is_dict(build_field) and folded:
         build_field["patch"] = folded + "\n"
+
+
+def _amend_and_fold(ctx: Ctx, worktree: Path, phase: str, result: Mapping[str, object]) -> bool:
+    """Amend a dirty worktree into the task's one commit and fold the new diff into `result`'s patch.
+
+    True when the commit was amended; a clean worktree, or a failed amend, returns False and changes nothing.
+    """
+    _, dirty = git_in("-C", str(worktree), "status", "--porcelain")
+    if not dirty:
+        return False
+    git_in(*IDENTITY, "-C", str(worktree), "add", "-A")
+    ok, _ = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
+    if ok:
+        _fold_patch(ctx, worktree, phase, result)
+    return ok
 
 
 def _fold_smoke_timings(worktree: Path, record: BuildRecord) -> bool:
@@ -501,13 +517,13 @@ def _build_task_checked(
     record["lint_fixed"] = False
     if fixable:
         run_checks(worktree, fixable, env=env)
-        _, dirty = git_in("-C", str(worktree), "status", "--porcelain")
-        if dirty:
-            git_in(*IDENTITY, "-C", str(worktree), "add", "-A")
-            ok, detail = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
-            if ok:
-                record["lint_fixed"] = True
-                _fold_patch(ctx, worktree, phase, result)
+        record["lint_fixed"] = _amend_and_fold(ctx, worktree, phase, result)
+
+    # The lane runs the repo's render commands the patch triggers (`.agent-render`), because the builder's sandbox
+    # cannot. Rows are evidence only: a failing command never quarantines, the gate's own test then fails as usual.
+    record["render"] = render_for_patch(worktree, ctx.phase_branch(phase), env)
+    if record["render"]:
+        _amend_and_fold(ctx, worktree, phase, result)
 
     # Model-free as well: a new smoke file needs a line in smoke/timings.json, and the next smoke run corrects it.
     record["smoke_timings_added"] = _fold_smoke_timings(worktree, record)

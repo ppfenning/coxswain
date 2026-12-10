@@ -58,6 +58,12 @@ a whole, and name the file that proves each answer.
    goal does run and only this wiring is missing, `partial: false` when
    nothing the phase added is reached. The smoke-test half applies as the
    smoke suite (docs/smoke.md) grows to cover the entry point.
+   The smoke proof is the lane's `phase smoke` row. Read the row and never ask
+   the builder to quote a smoke run, because the builder sandbox cannot run
+   one. When the row is missing or reads none while a smoke file is named, the
+   finding asks for a lane rerun of that file and names it in `missing`. It
+   does not ask the builder for output. A failing row is a finding on the code
+   or test, quoting the row's tail.
 
 ## Failure modes
 

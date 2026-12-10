@@ -6,6 +6,7 @@ import argparse
 import faulthandler
 import hashlib
 import json
+import logging
 import os
 import shlex
 import shutil
@@ -42,7 +43,7 @@ from harness.decompose_ports import DecomposePorts
 from harness.escalate import escalate_self_modification
 from harness.gate import apply_decisions, auto_apply, gate
 from harness.lane_pytest_tmp import lane_scratch_dir, lane_tmp_env, run_scratch_root
-from harness.lane_workers import stated_check_env
+from harness.lane_workers import stated_check_env, task_gate_workers
 from harness.lanes import resolve_max_parallel
 from harness.phase import run_phase
 from harness.registry import GraphSpec
@@ -54,6 +55,8 @@ from runner.protocol import RunnerError
 
 if TYPE_CHECKING:
     from harness.epic import PoolSetting
+
+logger = logging.getLogger(__name__)
 
 
 DEFAULT_POOL_KEEP = 4
@@ -453,6 +456,76 @@ def _decompose_repo_trees(
     )
 
 
+def _open_initiative_rows(
+    initiatives: Sequence[tuple[str, str, Sequence[Mapping[str, Any]]]],
+) -> list[dict[str, Any]]:
+    """Rows `{id, title, tasks}` for each `(id, title, items)`; shaping only.
+
+    The decompose graph owns the filters: it drops closed tasks, empty initiatives and its own initiative.
+    """
+    return [
+        {
+            "id": ident,
+            "title": title,
+            "tasks": [
+                {
+                    "id": str(t["id"]),
+                    "phase": str(t.get("phase") or ""),
+                    "state": str(t.get("state") or ""),
+                    "surfaces": [str(s) for s in t.get("surfaces") or []],
+                }
+                for t in items
+            ],
+        }
+        for ident, title, items in initiatives
+    ]
+
+
+def _read_item_or_skip(path: Path) -> workstore.WorkItem | None:
+    try:
+        return workstore.read_item(path)
+    except workstore.WorkStoreError as exc:
+        logger.warning("skipping unreadable work item %s: %s", path, exc)
+        return None
+
+
+def _initiative_identity(directory: Path) -> tuple[str, str]:
+    """`(id, title)` from the directory's `initiative.md`; the directory name stands for whatever is missing or unreadable."""
+    overview = directory / "initiative.md"
+    if not overview.is_file():
+        return directory.name, directory.name
+    try:
+        meta, _ = workstore.split_frontmatter(overview.read_text(encoding="utf-8"), overview)
+    except (OSError, UnicodeDecodeError, workstore.WorkStoreError) as exc:
+        logger.warning("skipping unreadable work item %s: %s", overview, exc)
+        return directory.name, directory.name
+    return str(meta.get("id") or directory.name), str(meta.get("title") or directory.name)
+
+
+def _work_store_initiatives(store_root: Path) -> list[tuple[str, str, list[Any]]]:
+    """Edge: every initiative directory under the work store as `(id, title, items)`, unreadable files skipped."""
+    return [
+        (
+            *_initiative_identity(directory),
+            [
+                item
+                for item in map(_read_item_or_skip, sorted(directory.glob("*/*.md")))
+                if item is not None
+            ],
+        )
+        for directory in sorted(p for p in store_root.glob("*") if p.is_dir())
+    ]
+
+
+def _decompose_open_initiatives(cartridge: Mapping[str, Any], workspace: Path) -> list[dict[str, Any]]:
+    """Edge: the initiatives under the cartridge's planned landing in `workspace`; empty when it routes none."""
+    try:
+        landing = landing_for(cartridge, "planned")
+    except ContractViolation:
+        return []
+    return _open_initiative_rows(_work_store_initiatives(workspace / landing))
+
+
 def _file_decompose_follow_ups(
     result: Mapping[str, Any],
     *,
@@ -738,7 +811,7 @@ def register_stack_dump(stream: TextIO) -> None:
 
 def _run_phase_lane(
     *, parser: argparse.ArgumentParser, args: argparse.Namespace, cartridge: Mapping[str, Any], runner: Any,
-    specs: dict[str, GraphSpec], run_id: str, store: Store | None,
+    specs: dict[str, GraphSpec], run_id: str, store: Store | None, ports: DecomposePorts,
 ) -> int:
     """Edge. `shell.py phase-lane`: build the one phase a worker claimed (`harness.phase_lane`), under its epoch."""
     from core.cartridge import test_database_setting
@@ -747,7 +820,6 @@ def _run_phase_lane(
     from harness.cli_launch import _child_pids, _pgrep_children, lane_store_url, profile_storage_url
     from harness.epic import Ctx, resolve_default_ref
     from harness.epic_context import phase_goal
-    from harness.lane_workers import lane_workers
     from harness.store_scoped import open_scoped
 
     phase = (getattr(args, "phase", None) or [None])[0]
@@ -763,6 +835,7 @@ def _run_phase_lane(
     repo = Path(args.repo)
     claim = phase_lane.LaneClaim(str(initiative.get("id")), phase, args.lane_worker, args.claim_epoch)
     threads = phase_lane.threads_for(store.conn, claim.worker, os.environ)
+    task_workers, gate_workers = task_gate_workers(os.cpu_count() or 1, phase_lane.lanes_of(os.environ), threads)
     try:
         checks_text = (repo / ".agent-checks").read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
@@ -780,11 +853,11 @@ def _run_phase_lane(
         fix_attempts=0, initiative_id=claim.initiative, default_ref=default_ref, repo_checks=repo_checks(checks_text),
         check_levels=True,  # the phase model: each `.agent-checks` level at its own gate (the smoke is `_smoke`'s)
         store=store, test_database=cast("Mapping[str, str] | None", test_database_setting(cartridge)),
-        # each check's own workers: the cores split over every task build this machine runs at once
-        lane_workers=lane_workers(os.cpu_count() or 1, threads * phase_lane.lanes_of(os.environ)),
+        # a task check's workers split the cores over every task build this machine runs at once; a gate check's over the lanes
+        lane_workers=task_workers, gate_workers=gate_workers, environ=os.environ,
         pool=_pool_setting(enabled=not getattr(args, "no_pool", False), keep=getattr(args, "pool_keep", DEFAULT_POOL_KEEP),
                            worktree_root=worktree_root, landing_areas=cartridge.get("landing_areas")),
-        artifacts=artifacts,
+        artifacts=artifacts, file_follow_up=ports.file_follow_up,
     )
     url, _ = lane_store_url(profile_storage_url(provider, args.runs_dir))
     register_stack_dump(sys.stdout)
@@ -822,8 +895,9 @@ def _run_graph(
     ports: DecomposePorts | None = None,
 ) -> int:
     if args.graph == "phase-lane":
+        assert ports is not None, "a phase lane started without the tools' ports"
         return _run_phase_lane(parser=parser, args=args, cartridge=cartridge, runner=runner, specs=specs,
-                               run_id=run_id, store=store)
+                               run_id=run_id, store=store, ports=ports)
 
     if args.graph == "epic":
         # The whole initiative. The driver gates and records PER PHASE — phase
@@ -891,6 +965,8 @@ def _run_graph(
             epoch=epoch,
             lease_name=lease_name,
             work_state=work_state,
+            cores=os.cpu_count() or 1,
+            environ=os.environ,
             base=getattr(args, "base", None),
             **({"only_phases": frozenset(args.phase)} if getattr(args, "phase", None) else {}),
         )
@@ -1077,6 +1153,11 @@ def _run_graph(
             )
             if trees:
                 graph_args["repo_trees"] = trees
+            # an explicit --open-initiatives file wins; otherwise the work store says what else is in flight
+            if "open_initiatives" not in graph_args:
+                others = _decompose_open_initiatives(cartridge, Path(getattr(runner, "cwd", None) or Path.cwd()))
+                if others:
+                    graph_args["open_initiatives"] = others
         try:
             result = spec.run(graph_args, runner)
         except LintRefusal as exc:

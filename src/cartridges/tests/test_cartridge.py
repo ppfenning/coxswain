@@ -27,6 +27,9 @@ from core.skills import index_from_roots
 from tests.conftest import write_cartridge
 
 REPO = Path(__file__).resolve().parent.parent
+# `base` is covered through the chain of `local`. `example-team` binds `example-skills:*`,
+# which cannot resolve here, and declares no crew.
+SHIPPED_TEAMS = ["local", "local-comfort0", "local-comfort1"]
 
 
 def _write_fragment(directory: Path, name: str, config: dict) -> Path:
@@ -82,7 +85,7 @@ def test_merge_replaces_a_nested_seat_context_list() -> None:
 
 
 # Guards the shipped files against regression; the load test above is the proof of the fix.
-@pytest.mark.parametrize("team", ["local", "local-comfort0", "local-comfort1"])
+@pytest.mark.parametrize("team", SHIPPED_TEAMS)
 def test_shipped_cartridges_resolve_no_character_list_seat_context(team: str) -> None:
     resolved = load(team, REPO / "cartridges", skill_index=index_from_roots([REPO / "skills-plugins"]))
     for seat, entry in resolved["crew"].items():
@@ -90,6 +93,12 @@ def test_shipped_cartridges_resolve_no_character_list_seat_context(team: str) ->
             value = entry["context"]
             spread = isinstance(value, list) and bool(value) and all(isinstance(v, str) and len(v) == 1 for v in value)
             assert not spread, f"seat {seat} context is a list of characters: {value!r}"
+
+
+@pytest.mark.parametrize("team", SHIPPED_TEAMS)
+def test_shipped_cartridges_resolve_with_no_deprecations(team: str) -> None:
+    resolved = load(team, REPO / "cartridges", skill_index=index_from_roots([REPO / "skills-plugins"]))
+    assert resolved["deprecations"] == []
 
 
 def test_write_kinds_deep_merge_rather_than_replace(cartridges: Path, skill_index) -> None:
