@@ -35,6 +35,7 @@ def test_a_check_that_could_not_run_is_a_harness_fault():
 def test_a_pass_that_only_skipped_passes_but_is_never_evidence_to_reuse():
     assert lane_smoke.skips_only(SKIPPED) and lane_smoke.skips_only(NO_TESTS)
     assert not lane_smoke.skips_only(PASS) and not lane_smoke.skips_only(SCRIPT)
+    assert not lane_smoke.skips_only({"counts": {"failed": 1, "skipped": 2}})
     assert lane_smoke.outcome([PASS, SKIPPED]) == lane_smoke.Smoke(True, "passed", reusable=False)
     assert lane_smoke.outcome([NO_TESTS]) == lane_smoke.Smoke(True, "passed", reusable=False)
 

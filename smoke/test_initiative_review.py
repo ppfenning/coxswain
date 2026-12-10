@@ -247,6 +247,23 @@ def test_phases_whose_merge_breaks_the_suite_open_no_pull_request_until_a_fix_pa
     assert pr["url"] and _origin_tip(sandbox, clone, INIT) == fixed, pr
 
 
+def test_an_initiative_that_adds_a_smoke_file_the_suite_did_not_select_gets_a_review_that_sees_its_row(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    note = "smoke/test_note.py"
+    seen = launchable.answers.with_name("prompts.jsonl")
+    added = plan.new_file_patch("notes/a.txt", "a") + plan.new_file_patch(note, "def test_note(): pass")
+    launchable.scripted({**_plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=APPROVE),
+                         "build@a": {**_build("a", "notes/a.txt"), "patch": added, "files_touched": ["notes/a.txt", note]},
+                         "@prompts": str(seen)})
+    tip = _phases_built_and_merged(sandbox, env, name, clone)
+    _queued_review(sandbox)
+    _claim_once(sandbox, env, name)
+    calls = [json.loads(line) for line in seen.read_text(encoding="utf-8").splitlines()]
+    (prompt,) = [c["prompt"] for c in calls if c["role"] == "review_phase" and c["task"] == "initiative-review-1"]
+    assert f"- {note}: passed (lane-run)" in prompt, prompt
+    assert _rounds(sandbox) == [(1, "approve", tip)]
+
+
 def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_files_the_fat_as_an_intake(review_machine):
     sandbox, name, env, launchable, clone = review_machine
     fat = {"verdict": "revise", "rationale": "the goal is met",
