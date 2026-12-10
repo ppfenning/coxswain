@@ -684,13 +684,22 @@ def _takes_cache(read: Callable[..., list[dict]], cache: object) -> Callable[...
     return (lambda *args, **kwargs: read(*args, cache=cache, **kwargs)) if takes else read
 
 
-def _base_by_kind_for(profile: dict, repo_for: Callable[[Mapping], str]) -> Callable[[Mapping], Mapping[str, object] | None]:
-    """Edge. An action's `landing_areas.base_by_kind` as `route launch epic` reads it: the team cartridge with its repo's overlay."""
+def _base_by_kind_for(
+    profile: dict, repo_for: Callable[[Mapping], str], echo: Callable[[str], None] = lambda _line: None,
+) -> Callable[[Mapping], Mapping[str, object] | None]:
+    """Edge. An action's `landing_areas.base_by_kind` as `route launch epic` reads it: the team cartridge with its repo's overlay.
+
+    A cartridge that cannot be resolved gives no map, so the chair launches with no `--base`; `echo` says so once per reason."""
     from core.cartridge import OVERLAY_ALLOWED_KEYS  # lazy: core sits beside agent_tools in one venv
+
+    told: set[str] = set()
 
     def read(action: Mapping) -> Mapping[str, object] | None:
         repo = repo_for(action)  # "" is no repo, never the chair's own cwd
-        cartridge, _ = _team_cartridge(profile, Path(repo) if repo else None, OVERLAY_ALLOWED_KEYS)
+        cartridge, why = _team_cartridge(profile, Path(repo) if repo else None, OVERLAY_ALLOWED_KEYS)
+        if why and why not in told:
+            told.add(why)
+            echo(f"chair run: base_by_kind unread, launching with no --base: {why}")
         return (cartridge.get("landing_areas") or {}).get("base_by_kind")
 
     return read
@@ -1225,7 +1234,7 @@ def _chair_run_deps(
         ids_mode=profile.get("ids", "slug"),
         dry_run=dry_run,
         lane_capacity=lane_capacity,
-        base_by_kind=_base_by_kind_for(profile, repo_for),
+        base_by_kind=_base_by_kind_for(profile, repo_for, echo),
     )
     exec_deps = dataclasses.replace(
         exec_deps,

@@ -93,6 +93,10 @@ def test_the_core_validators_refuse_a_bad_epic_branch_and_kind() -> None:
         _carry({}, {"epic": "Bad Epic"})
     with pytest.raises(LintRefusal, match="^target_branch:"):
         _carry({}, {"target_branch": "a..b"})
-    with pytest.raises(LintRefusal, match="^kind:"):
-        _carry({}, {"kind": "Not A Word"})
     assert _carry({}, {"kind": "hotfix"}) == {"kind": "hotfix"}
+
+
+@pytest.mark.parametrize("kind", ["Hotfix", "bug fix", "Not A Word"])
+def test_a_kind_that_is_not_a_lowercase_word_is_refused_not_normalised(kind: str) -> None:
+    with pytest.raises(LintRefusal, match="^kind:"):
+        _carry({}, {"kind": kind})

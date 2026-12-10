@@ -394,7 +394,8 @@ def _target_branch_edge(
     base_by_kind: Callable[[Mapping[str, object]], Mapping[str, object] | None] | None = None,
 ) -> str | None:
     """Edge. Reads the initiative's row, then its own epic's file only when the row sets no branch, then `target_for`
-    with the initiative's `base_by_kind` map. A value that cannot be told raises TargetUnreadable; None means no branch is set anywhere."""
+    with the initiative's `base_by_kind` map, so the land resolves the base by kind as the launch's `--base` does and agrees
+    with it. A value that cannot be told raises TargetUnreadable; None means no branch is set anywhere."""
     from core.epic_files import parse_epic
 
     rows = run_store.read_queue(runs_dir, initiative)
@@ -469,7 +470,8 @@ def edge_deps(
     unset, only the initiative row and its epic file name one.
 
     `base_by_kind` gives an action's `landing_areas.base_by_kind` as its repo reads it, overlay included: an initiative whose
-    row carries a `kind` in it targets that branch, and its epic launch passes it as `--base`. Unset, no kind moves a base.
+    row carries a `kind` in it targets that branch: its epic launch passes it as `--base` and its land (`target_branch`) reads
+    the same map, so the two agree. Unset, no kind moves a base.
 
     `lane_capacity` is the lane cap the carry's `.agent-checks` run under; None leaves them uncapped.
 
