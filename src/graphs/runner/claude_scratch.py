@@ -36,6 +36,7 @@ PROXY_TOKEN_ENV = "COX_PROXY_TOKEN"
 _BASE_URL_ENV = "ANTHROPIC_BASE_URL"
 _AUTH_TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN"
 _API_KEY_ENV = "ANTHROPIC_API_KEY"
+_CUSTOM_HEADERS_ENV = "ANTHROPIC_CUSTOM_HEADERS"
 # On a proxy host the child gets no login of its own and no endpoint other than the proxy's.
 _PROXY_DROPPED = frozenset({_API_KEY_ENV, TOKEN_ENV, _BASE_URL_ENV, _AUTH_TOKEN_ENV, PROXY_URL_ENV, PROXY_TOKEN_ENV})
 
@@ -51,19 +52,40 @@ def proxy_login(environ: Mapping[str, str]) -> dict[str, str] | None:
     return {}
 
 
-def child_env(environ: Mapping[str, str], bash: str | None, token: str | None = None) -> dict[str, str]:
+def run_header_line(lane: str, run_id: str) -> str:
+    return f"x-cox-run: {lane}/{run_id}"
+
+
+def with_run_header(existing: str, line: str) -> str:
+    """`line` after the custom header lines already in `existing`, one header per line."""
+    kept = existing.rstrip("\n")
+    return f"{kept}\n{line}" if kept.strip() else line
+
+
+def lane_and_run(run_id: str | None) -> tuple[str | None, str | None]:
+    """The runner's `run:phase[:task]` id as (lane, run). The lane is the phase; a run-level id has none."""
+    run, _, rest = (run_id or "").partition(":")
+    return (rest.partition(":")[0] or None), (run or None)
+
+
+def child_env(
+    environ: Mapping[str, str], bash: str | None, token: str | None = None, lane: str | None = None, run_id: str | None = None
+) -> dict[str, str]:
     """Claude Code's Bash tool runs in $SHELL, and zsh fails an unquoted glob such as `--include=*.py`.
 
     With no proxy variable, a given `token` replaces whatever `environ` holds under TOKEN_ENV. With both proxy
-    variables the child gets the proxy endpoint and host token and no local login; with one it gets neither. The beat
-    records that host as held (`cli_host._proxy_record`), so no run is claimed onto it. `token` is ignored whenever
-    either proxy variable is set.
+    variables the child gets the proxy endpoint and host token and no local login, and, when `lane` and `run_id` are
+    both given, an `x-cox-run: <lane>/<run id>` line after any ANTHROPIC_CUSTOM_HEADERS already set; with one it gets
+    neither. The beat records that host as held (`cli_host._proxy_record`), so no run is claimed onto it. `token` is
+    ignored whenever either proxy variable is set.
     """
     with_shell = {**environ, "SHELL": bash} if bash is not None else dict(environ)
     login = proxy_login(environ)
     if login is None:
         return {**with_shell, TOKEN_ENV: token} if token is not None else with_shell
-    return {**{k: v for k, v in with_shell.items() if k not in _PROXY_DROPPED}, **login}
+    headers = environ.get(_CUSTOM_HEADERS_ENV, "")
+    tagged = {_CUSTOM_HEADERS_ENV: with_run_header(headers, run_header_line(lane, run_id))} if login and lane and run_id else {}
+    return {**{k: v for k, v in with_shell.items() if k not in _PROXY_DROPPED}, **login, **tagged}
 
 
 def _capture_diff(scratch: Path) -> str:
@@ -211,11 +233,11 @@ def files_touched_from_patch(patch: str) -> list[str]:
     return seen
 
 
-def agent_env(scratch: Path | None) -> dict[str, str]:
+def agent_env(scratch: Path | None, lane: str | None = None, run_id: str | None = None) -> dict[str, str]:
     """Edge. `child_env`, under a scratch's linked shared venv with uv never syncing it (`shared_venv_env`)."""
     from harness.worktree import linked_venv_bin, shared_venv_env  # here: harness imports this module
 
-    env = child_env(os.environ, shutil.which("bash"), read_token(token_path(str(Path.home()))))
+    env = child_env(os.environ, shutil.which("bash"), read_token(token_path(str(Path.home()))), lane, run_id)
     return shared_venv_env(env, linked_venv_bin(scratch) if scratch is not None else None, os.path.realpath)
 
 
