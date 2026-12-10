@@ -122,6 +122,15 @@ def test_a_review_round_s_arguments_name_its_graph_run_the_goal_the_diff_the_smo
         "smoke": {"verdict": "passed"}, "previous": [{"round": 1, "verdict": "revise", "reason": "dup", "ordered": ["lib/a.py: drop it"]}]}
 
 
+def test_only_the_initiative_review_s_arguments_carry_the_smoke_rows():
+    rows = [{"path": "smoke/test_a.py", "status": "passed", "failing_ids": [], "source": "suite"}]
+    whole = phase_lane.LaneClaim("ship", phase_lane.initiative_review.QUEUE_PHASE, "w1", 3)
+    one = phase_lane.LaneClaim("ship", "p1", "w1", 3)
+    given = ("ship.p1-4", "2026-11-20", {"team": "t"})
+    assert phase_lane.review_args(*given, whole, 1, "g", [], "d", {}, (), smoke_rows=rows)["smoke_rows"] == rows
+    assert "smoke_rows" not in phase_lane.review_args(*given, one, 1, "g", [], "d", {}, (), smoke_rows=rows)
+
+
 def test_a_stored_round_s_revision_reaches_the_next_round_s_prompt_as_what_it_ordered():
     from graphs.delivery.phase_review import _ticket
     from graphs.delivery.prior_rulings import OVERRULE_RULE
