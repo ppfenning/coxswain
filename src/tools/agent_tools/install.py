@@ -133,6 +133,26 @@ def _binary_step(name: str, spec: Mapping, facts: Mapping, channel: str) -> list
     return [dash_binary.binary_step(name, dict(spec), facts.get("target"), facts.get("bin_dir", ""))]
 
 
+def routed_profile_files(profile: Mapping, host: str) -> list[str] | str:
+    """Pure. The provider profile files `profile` sends a role to at `host`, read as `build_runner` reads them (its
+    `role_providers`, with that host's `host_providers` over them), once each in first sight order; a malformed map is
+    the message. It imports `harness.role_runner` on call, which loads `harness/__init__` (core, graphs, yaml), so it
+    needs the graphs install importable."""
+    from harness.role_runner import host_role_maps, routed_providers
+
+    maps = host_role_maps(profile)
+    if isinstance(maps, str):
+        return maps
+    return list(dict.fromkeys(routed_providers(*maps, host).values()))
+
+
+def probed_commands(default_command: str | None, routed: Mapping[str, Mapping]) -> list[str]:
+    """Pure. The CLIs a host must have on PATH: `default_command`, then the `command` of each routed provider
+    profile (`routed`, keyed by its file), once each in first sight order."""
+    named = [default_command, *(profile.get("command") for profile in routed.values())]
+    return [command for command in dict.fromkeys(named) if isinstance(command, str) and command]
+
+
 def plan(manifest: Mapping, facts: Mapping, options: Mapping) -> list[dict]:
     """Steps in manifest order: `clone`/`fetch_checkout`/`skip`/`refuse` for
     the checkout, then for each requested component, then one `binary` (or `skip`) step per
@@ -172,11 +192,11 @@ def plan(manifest: Mapping, facts: Mapping, options: Mapping) -> list[dict]:
                     for step in _binary_step(name, spec, facts, channel)]
     setup_install_step = {"kind": "setup_install", "component": "setup_install",
                            "detail": f"channel={channel} team={options.get('team')} workspace={options.get('workspace')}"}
-    named_command = providers[provider].get("command")
-    cli_note = f" {named_command}" if named_command else ""
-    login_note = "; its login is not checked" if named_command else ""
-    doctor_step = {"kind": "doctor", "component": "doctor",
-                   "detail": f"run cox setup doctor; provider CLI{cli_note} on PATH: {facts.get('provider_cli_on_path')}{login_note}"}
+    clis = ", ".join(f"{command} {on_path}" for command, on_path in (facts.get("provider_clis") or {}).items())
+    doctor_detail = (f"run cox setup doctor; provider CLIs on PATH: {clis or 'none named'}"
+                     f"{'; its login is not checked' if clis else ''}"
+                     f"{'; ' + facts['provider_routes_error'] if facts.get('provider_routes_error') else ''}")
+    doctor_step = {"kind": "doctor", "component": "doctor", "detail": doctor_detail}
     desktop_steps = [_desktop_step(name, spec) for name, spec in requested if spec.get("path")]
     return checkout_steps + binary_steps + [setup_install_step, doctor_step] + desktop_steps
 

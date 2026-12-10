@@ -220,8 +220,14 @@ def _provider_row(facts: Mapping, cascade: bool) -> dict:
         return {"check": "provider", "ok": False, "detail": f"provider on PATH unknown: {display_command}"}
     if not on_path:
         return {"check": "provider", "ok": False, "detail": f"not on PATH: {display_command}"}
+    if facts.get("provider_routes_error"):
+        return {"check": "provider", "ok": False, "detail": facts["provider_routes_error"]}
+    routed = facts.get("provider_routed_on_path") or {}
+    missing = [other for other, present in routed.items() if not present]
+    if missing:
+        return {"check": "provider", "ok": False, "detail": f"not on PATH: {', '.join(missing)}"}
     version = facts.get("provider_version") or display_command
-    return {"check": "provider", "ok": True, "detail": version}
+    return {"check": "provider", "ok": True, "detail": f"{version}; also on PATH: {', '.join(routed)}" if routed else version}
 
 
 def _claude_token_row(facts: Mapping) -> dict:

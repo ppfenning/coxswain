@@ -1,5 +1,9 @@
 import subprocess
 import sys
+import tomllib
+from pathlib import Path
+
+import yaml
 
 from agent_tools import cli, install, install_exec, version_info
 
@@ -32,8 +36,8 @@ def _manifest():
     }
 
 
-def _facts(checkouts=None, provider_cli_on_path=True):
-    return {"root": "/root", "checkouts": checkouts or {}, "provider_cli_on_path": provider_cli_on_path}
+def _facts(checkouts=None, provider_clis=None):
+    return {"root": "/root", "checkouts": checkouts or {}, "provider_clis": provider_clis or {"claude": True}}
 
 
 def _options(provider="claude-code", with_=None, team="example-team", workspace="/ws", root="/root"):
@@ -134,19 +138,52 @@ def test_rows_statuses_ok_drift_missing_extra():
     assert by_name["extra-thing"] == ("extra-thing", None, "v9.9.9", "extra")
 
 
-def test_the_doctor_step_names_the_manifests_provider_command_and_says_the_login_is_not_checked():
+def test_the_doctor_step_names_the_manifests_provider_command():
     manifest = {**_manifest(), "providers": {"gemini": {"status": "supported", "command": "agy"}}}
-    steps = install.plan(manifest, _facts(provider_cli_on_path=False), _options(provider="gemini"))
+    steps = install.plan(manifest, _facts(provider_clis={"agy": False}), _options(provider="gemini"))
     doctor_step = next(s for s in steps if s["kind"] == "doctor")
-    assert doctor_step["detail"] == "run cox setup doctor; provider CLI agy on PATH: False; its login is not checked"
-    assert "login" not in next(s for s in install.plan(_manifest(), _facts(), _options()) if s["kind"] == "doctor")["detail"]
+    assert doctor_step["detail"] == "run cox setup doctor; provider CLIs on PATH: agy False; its login is not checked"
+
+
+def test_the_default_claude_code_profile_has_the_doctor_step_name_agy_because_the_review_roles_route_to_it():
+    review_roles = ("review_phase", "review_charter", "review_adversary", "validate_phase", "validate_chunk")
+    profile = {"command": "claude", "role_providers": dict.fromkeys(review_roles, "antigravity.yaml")}
+    shipped = yaml.safe_load((Path(__file__).parents[2] / "cartridges" / "providers" / "claude-code.yaml").read_text())
+    assert shipped["role_providers"] == profile["role_providers"]
+    assert install.routed_profile_files(profile, "host-a") == ["antigravity.yaml"]
+    commands = install.probed_commands("claude", {"antigravity.yaml": {"command": "agy"}})
+    assert commands == ["claude", "agy"]
+    steps = install.plan(_manifest(), _facts(provider_clis={"claude": True, "agy": False}), _options())
+    doctor_step = next(s for s in steps if s["kind"] == "doctor")
+    assert doctor_step["detail"] == "run cox setup doctor; provider CLIs on PATH: claude True, agy False; its login is not checked"
+
+
+def test_a_host_override_routes_a_review_role_back_and_names_no_other_cli():
+    profile = {"command": "claude", "role_providers": {"review_phase": "antigravity.yaml"},
+               "host_providers": {"host-a": {"review_phase": "claude-code.yaml"}}}
+    assert install.routed_profile_files(profile, "host-a") == ["claude-code.yaml"]
+    assert install.routed_profile_files(profile, "host-b") == ["antigravity.yaml"]
+    assert install.probed_commands("claude", {"claude-code.yaml": {"command": "claude"}}) == ["claude"]
+    assert install.routed_profile_files({"role_providers": ["antigravity.yaml"]}, "host-a") == (
+        "provider profile 'role_providers' must map a role to a provider profile file")
 
 
 def test_doctor_step_names_provider_cli_on_path_from_facts_in_both_directions():
     for on_path in (True, False):
-        steps = install.plan(_manifest(), _facts(provider_cli_on_path=on_path), _options())
+        steps = install.plan(_manifest(), _facts(provider_clis={"claude": on_path}), _options())
         doctor_step = next(s for s in steps if s["kind"] == "doctor")
-        assert str(on_path) in doctor_step["detail"]
+        assert doctor_step["detail"] == (
+            f"run cox setup doctor; provider CLIs on PATH: claude {on_path}; its login is not checked")
+
+
+def test_the_doctor_step_carries_a_route_error_and_drops_the_login_note_when_no_cli_is_named():
+    facts = {**_facts(), "provider_routes_error": "provider profile 'role_providers' must map a role to a file"}
+    detail = next(s for s in install.plan(_manifest(), facts, _options()) if s["kind"] == "doctor")["detail"]
+    assert detail == ("run cox setup doctor; provider CLIs on PATH: claude True; its login is not checked"
+                      "; provider profile 'role_providers' must map a role to a file")
+    bare = {"root": "/root", "checkouts": {}, "provider_clis": {}}
+    detail = next(s for s in install.plan(_manifest(), bare, _options()) if s["kind"] == "doctor")["detail"]
+    assert detail == "run cox setup doctor; provider CLIs on PATH: none named"
 
 
 _MANIFEST_TOML = """
@@ -257,6 +294,36 @@ def test_cli_install_exits_two_when_a_refuse_is_mixed_among_other_steps(tmp_path
     assert "refuse harness" in out
     assert "clone cartridges" in out
     assert "doctor" in out
+
+
+def _stub_cli(directory, name):
+    directory.mkdir(exist_ok=True)
+    (directory / name).write_text("#!/bin/sh\n")
+    (directory / name).chmod(0o755)
+
+
+def test_provider_clis_of_the_real_manifest_and_profiles_probe_claude_then_agy(tmp_path, monkeypatch):
+    repo = Path(__file__).parents[3]
+    manifest = tomllib.loads((repo / "manifest.toml").read_text())
+    (tmp_path / "empty").mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert cli._provider_clis(manifest, "claude-code", repo) == {"provider_clis": {"claude": False, "agy": False}}
+    _stub_cli(tmp_path / "bin", "claude")
+    _stub_cli(tmp_path / "bin", "agy")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    facts = cli._provider_clis(manifest, "claude-code", repo)
+    assert list(facts["provider_clis"]) == ["claude", "agy"] and all(facts["provider_clis"].values())
+    assert "provider_routes_error" not in facts
+
+
+def test_provider_clis_carries_a_malformed_route_map_as_provider_routes_error(tmp_path):
+    profiles = tmp_path / "src" / "cartridges" / "providers"
+    profiles.mkdir(parents=True)
+    (profiles / "p.yaml").write_text("command: claude\nrole_providers: [antigravity.yaml]\n")
+    manifest = {"providers": {"p": {"status": "supported", "profile": "providers/p.yaml", "command": "claude"}}}
+    facts = cli._provider_clis(manifest, "p", tmp_path)
+    assert facts["provider_routes_error"] == "provider profile 'role_providers' must map a role to a provider profile file"
+    assert list(facts["provider_clis"]) == ["claude"]
 
 
 def test_cli_install_resolves_provider_cli_from_the_manifests_command_not_the_provider_key(tmp_path, monkeypatch):
@@ -536,7 +603,9 @@ def test_cli_install_relative_home_refuses_and_exits_two(capsys):
 def test_cli_install_root_flag_output_is_the_same_as_before(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("COXSWAIN_HOME", str(tmp_path / "ignored"))
     manifest_path = tmp_path / "manifest.toml"
-    manifest_path.write_text(_MANIFEST_TOML)
+    manifest_path.write_text(_MANIFEST_TOML.replace('status = "supported"', 'status = "supported"\ncommand = "claude"'))
+    (tmp_path / "bin").mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     rc = cli.main(["install", "--dry-run", "--root", str(tmp_path / "R"), "--manifest", str(manifest_path),
                    *_HOME_ARGS, "--workspace", str(tmp_path / "ws")])
     out = capsys.readouterr().out
@@ -547,7 +616,7 @@ def test_cli_install_root_flag_output_is_the_same_as_before(tmp_path, monkeypatc
         "clone harness: clone org/harness at v1.0.0\n"
         "clone cartridges: clone org/cartridges at v1.0.0\n"
         f"setup_install setup_install: channel=release team=example-team workspace={tmp_path / 'ws'}\n"
-        "doctor doctor: run cox setup doctor; provider CLI on PATH: False\n"
+        "doctor doctor: run cox setup doctor; provider CLIs on PATH: claude False; its login is not checked\n"
     )
     assert not (tmp_path / "ignored").exists() and "--home" not in out
 
