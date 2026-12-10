@@ -27,6 +27,9 @@ with open(log, "a") as out:
     out.write(json.dumps(args) + "\\n")
 if args[:2] == ["pr", "create"]:
     print("https://forge.invalid/pr/" + str(text.count('["pr", "create"') + 1))
+elif args[:2] == ["pr", "view"] and args[2] == os.environ.get("GH_SHIM_FAIL_VIEW"):
+    sys.stderr.write("error connecting to forge.invalid")
+    sys.exit(1)
 elif args[:2] == ["pr", "view"] and '"--head", ' + json.dumps(args[2]) in text:
     print("https://forge.invalid/pr/existing")
 elif args[:2] == ["pr", "view"]:
@@ -59,7 +62,9 @@ def _wait_exit(pid: int) -> bool:
     return False
 
 
-def test_stacked_phase_prs_open_as_drafts_in_dependency_order(launchable, repo, tmp_path):
+def _run_stacked(launchable, tmp_path, fail_view: str | None = None) -> tuple[str, str]:
+    """Run the two-phase epic against the shim; `fail_view` is a head whose `gh pr view` fails with a forge error.
+    Returns the shim's log and the tail of the run log."""
     sandbox = launchable.sandbox
     (launchable.cartridges / "smoke" / "cartridge.yaml").write_text(
         plan.team_cartridge_text("smoke", str(launchable.worktrees),
@@ -71,6 +76,8 @@ def test_stacked_phase_prs_open_as_drafts_in_dependency_order(launchable, repo, 
     shim.write_text(SHIM, encoding="utf-8")
     shim.chmod(shim.stat().st_mode | stat.S_IEXEC)
     sandbox.env["GH_SHIM_LOG"] = str(log)
+    if fail_view:
+        sandbox.env["GH_SHIM_FAIL_VIEW"] = fail_view
     sandbox.env["PATH"] = f"{bin_dir}{os.pathsep}{sandbox.env['PATH']}"
 
     _filed(sandbox)
@@ -86,8 +93,19 @@ def test_stacked_phase_prs_open_as_drafts_in_dependency_order(launchable, repo, 
     pid = int((runs / "ship-1.pid").read_text(encoding="utf-8"))
     assert _wait_exit(pid), f"the harness (pid {pid}) was still running after {EXIT_WAIT_S}s"
     run_log = (runs / "ship-1.log").read_text(encoding="utf-8")
+    return log.read_text(encoding="utf-8") if log.exists() else "", run_log[-3000:]
 
-    assert plan.gh_creates(log.read_text(encoding="utf-8")) == [
+
+def test_stacked_phase_prs_open_as_drafts_in_dependency_order(launchable, repo, tmp_path):
+    gh_log, run_log = _run_stacked(launchable, tmp_path)
+    assert plan.gh_creates(gh_log) == [
         {"base": "main", "head": f"epic/{INITIATIVE}/p1", "draft": True},
         {"base": f"epic/{INITIATIVE}/p1", "head": f"epic/{INITIATIVE}/p2", "draft": True},
-    ], run_log[-3000:]
+    ], run_log
+
+
+def test_a_child_phase_is_held_when_the_forge_cannot_say_whether_its_parent_has_a_pr(launchable, repo, tmp_path):
+    """`gh pr view` of the p1 head fails with a forge error, not 'no pull requests': p1 gets no PR, and p2 is held
+    rather than opened against a branch with no PR."""
+    gh_log, run_log = _run_stacked(launchable, tmp_path, fail_view=f"epic/{INITIATIVE}/p1")
+    assert plan.gh_creates(gh_log) == [], run_log

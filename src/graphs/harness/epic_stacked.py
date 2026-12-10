@@ -6,7 +6,7 @@ branch and opens, or finds, its PR."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
 from harness.epic_branches import existing_pr, open_review_pr
 from harness.epic_context import Ctx
@@ -19,10 +19,6 @@ def declared_graph(order: Sequence[str], parents: Mapping[str, Collection[str]])
     return {
         phase: sorted(ps, key=lambda p: (rank.get(p, len(rank)), p)) for phase, ps in parents.items()
     }
-
-
-def stacked_head(initiative: str, phase: str) -> str:
-    return f"epic/{initiative}/{phase}"
 
 
 def _carried(phase: str, graph: Mapping[str, Sequence[str]]) -> set[str]:
@@ -52,10 +48,12 @@ def uncarried_parents(phase: str, graph: Mapping[str, Sequence[str]]) -> list[st
     return [p for p in graph.get(phase) or [] if p not in carried]
 
 
-def stacked_base(phase: str, graph: Mapping[str, Sequence[str]], initiative: str, default_ref: str) -> str:
-    """The default branch for a root phase, else the branch of its stacked parent."""
+def stacked_base(
+    phase: str, graph: Mapping[str, Sequence[str]], branch: Callable[[str], str], default_ref: str
+) -> str:
+    """The default branch for a root phase, else the branch of its stacked parent; `branch` names a phase's branch."""
     top = stacked_parent(phase, graph)
-    return stacked_head(initiative, top) if top else default_ref.removeprefix("origin/")
+    return branch(top) if top else default_ref.removeprefix("origin/")
 
 
 def recorded_prs(records: Iterable[Mapping[str, object]]) -> set[str]:
@@ -69,43 +67,52 @@ def hold_reason(phase: str, graph: Mapping[str, Sequence[str]], opened: Collecti
     return None if missing is None else f"parent phase '{missing}' has no PR yet, so the PR of phase '{phase}' is held"
 
 
-def pr_title(initiative: str, phase: str) -> str:
-    return f"{initiative}: phase {phase}"
-
-
-def pr_body(initiative: str, phase: str, graph: Mapping[str, Sequence[str]], base: str) -> str:
+def pr_body(
+    initiative: str, phase: str, graph: Mapping[str, Sequence[str]], base: str, branch: Callable[[str], str]
+) -> str:
     """The body names the base and every parent whose work the base does not carry."""
     lines = [f"Phase {phase} of {initiative}, stacked on {base}. A draft: a person marks it ready."]
     others = uncarried_parents(phase, graph)
     if others:
-        lines.append("Also needs phase(s): " + ", ".join(f"{p} ({stacked_head(initiative, p)})" for p in others))
+        lines.append("Also needs phase(s): " + ", ".join(f"{p} ({branch(p)})" for p in others))
     return "\n\n".join(lines)
+
+
+def found_prs(lookups: Mapping[str, tuple[bool, str]]) -> set[str]:
+    """The phases whose forge lookup `(known, url)` found a PR. An unknown lookup carries error text, not a PR."""
+    return {phase for phase, (known, url) in lookups.items() if known and url}
+
+
+def pr_record(url: str, head: str, base: str, *, opened_here: bool) -> dict[str, object]:
+    """The phase PR record. `draft` is claimed only for a PR opened here; a found PR's state was not checked."""
+    record: dict[str, object] = {"url": url, "head": head, "base": base}
+    return {**record, "draft": True} if opened_here else record
 
 
 def opened_parents(ctx: Ctx, phase: str, graph: Mapping[str, Sequence[str]], recorded: Collection[str]) -> set[str]:
     """Edge. The parents of `phase` with a PR: those `recorded` in this run, and any other whose branch the forge
     already has a PR for, as one opened by an earlier run or for a parent outside this run."""
     asked = [p for p in graph.get(phase) or [] if p not in recorded]
-    return set(recorded) | {p for p in asked if existing_pr(ctx, stacked_head(ctx.initiative_id, p))[1]}
+    return set(recorded) | found_prs({p: existing_pr(ctx, ctx.phase_branch(p)) for p in asked})
 
 
 def open_stacked_pr(
     ctx: Ctx, phase: str, graph: Mapping[str, Sequence[str]]
 ) -> tuple[dict[str, object] | None, str]:
     """Edge. Publish the phase branch, then reuse its PR or open a draft one. (phase_pr, "") or (None, why not)."""
-    head = stacked_head(ctx.initiative_id, phase)
-    base = stacked_base(phase, graph, ctx.initiative_id, ctx.default_ref)
+    head = ctx.phase_branch(phase)
+    base = stacked_base(phase, graph, ctx.phase_branch, ctx.default_ref)
     if warning := publish_branch(ctx, head):
         return None, warning
     known, found = existing_pr(ctx, head)
     if not known:
         return None, f"could not check for an existing PR, so none was opened: {found}"
     if found:
-        return {"url": found, "head": head, "base": base, "draft": True}, ""
+        return pr_record(found, head, base, opened_here=False), ""
     ok, detail = open_review_pr(
-        ctx, title=pr_title(ctx.initiative_id, phase), body=pr_body(ctx.initiative_id, phase, graph, base),
-        head=head, base=base, draft=True,
+        ctx, title=f"{ctx.initiative_id}: phase {phase}",
+        body=pr_body(ctx.initiative_id, phase, graph, base, ctx.phase_branch), head=head, base=base, draft=True,
     )
     if not ok:
         return None, f"PR for {head} failed: {detail}"
-    return {"url": detail, "head": head, "base": base, "draft": True}, ""
+    return pr_record(detail, head, base, opened_here=True), ""
