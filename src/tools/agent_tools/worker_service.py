@@ -38,6 +38,16 @@ def service_file[Home: PurePath](platform: str, home: Home) -> Home | None:
     return None
 
 
+def default_unit(platform: str) -> str:
+    """The name `cox worker restart` restarts when `--unit` is not given: the unit the installer writes, without
+    `.service`, on linux; the agent label on darwin; empty where no service manager is supported."""
+    if platform == "linux":
+        return UNIT_NAME.removesuffix(".service")
+    if platform == "darwin":
+        return PLIST_LABEL
+    return ""
+
+
 def run_arguments(
     cox: str, profile: str, lanes: int | None, name: str | None, capabilities: Sequence[str] | None,
 ) -> list[str]:

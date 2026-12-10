@@ -8,6 +8,7 @@ store shows it: active, on the success path, on the timeout path, and after a SI
 from __future__ import annotations
 
 import json
+import os
 import signal
 import socket
 import stat
@@ -87,6 +88,25 @@ def test_restart_waits_for_the_lane_to_end_then_restarts_and_leaves_the_host_act
     assert done.stdout.splitlines()[-3] == f"wait {HOST}: no claims left", done.stdout
     ran = record.read_text(encoding="utf-8").splitlines()
     assert len(ran) == 1 and UNIT in ran[0], f"the service manager ran once, on the named unit, after the lane ended: {ran}"
+    assert _rows(sandbox)[HOST]["state"] == "active"
+
+
+def test_restart_with_no_unit_restarts_the_unit_that_worker_service_writes(sandbox, tmp_path):
+    machine, record = _stand_in(sandbox, tmp_path)
+    _ok(machine.cox("host", "add", HOST, "--ssh", f"{HOST}.invalid", "--capacity", "2"))
+    _lane_in_flight(sandbox, "ship")
+    ender = threading.Timer(1.5, _end_lane, (sandbox, "ship"))
+    ender.start()
+    try:
+        done = machine.cox("worker", "restart", "--when-idle", "--timeout", "60")
+    finally:
+        ender.join()
+    assert done.returncode == 0, done.stdout + done.stderr
+    steps = _steps(done.stdout)
+    assert steps[0] == "drain" and steps[-2:] == ["restart", "activate"] and "wait" in steps, done.stdout
+    ran = record.read_text(encoding="utf-8").splitlines()
+    assert len(ran) == 1, ran
+    assert ran[0] in ("systemctl --user restart coxswain-worker.service", f"launchctl kickstart -k gui/{os.getuid()}/coxswain-worker"), ran
     assert _rows(sandbox)[HOST]["state"] == "active"
 
 
