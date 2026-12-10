@@ -3,7 +3,8 @@
 The profile names a GitHub source and nothing else is queued, so every other condition of a pull holds. Under `on`,
 the default, the tick would run a bare pull; under `off` it plans none; under `explicit` the pull names its label.
 A cartridge that cannot be resolved plans none either. The last two cases run `cox route pull` for real over a `gh`
-answered from a script on PATH: the explicit policy's own argv files only the labelled issues, as drafts.
+answered from a script on PATH: the explicit policy's own argv files only the labelled issues, as drafts. An
+unlabelled issue's milestone note stays out of the output, and an unlabelled pull request is listed but not reviewed.
 """
 
 import json
@@ -54,24 +55,38 @@ def test_the_cartridge_decides_whether_a_tick_plans_a_pull(launchable, intake, p
     assert [item for item in _would(launchable, intake) if item.startswith("pull:")] == pulls
 
 
-def _issue(n: int, *labels: str) -> dict:
-    return {
+def _issue(n: int, *labels: str, milestone: str = "") -> dict:
+    raw = {
         "number": n, "title": f"Fix {n}", "body": "b", "url": f"https://github.com/acme/widgets/issues/{n}",
         "labels": [{"name": name} for name in ("intake", *labels)],
     }
+    return {**raw, "milestone": {"title": milestone}} if milestone else raw
 
 
-def _github_answering(launchable, issues: list[dict]) -> Path:
-    """Put a `gh` on the sandbox's PATH that lists `issues` and accepts every mark, and name `acme/widgets` in the
-    profile with a repository for it; returns the workspace's intake folder."""
+def _pr(n: int, *labels: str) -> dict:
+    """A `gh pr list` row: it carries the `review` label the listing asks for, plus `labels`."""
+    return {
+        "number": n, "title": f"Pr {n}", "body": "b", "url": f"https://github.com/acme/widgets/pull/{n}",
+        "labels": [{"name": name} for name in ("review", *labels)],
+    }
+
+
+def _github_answering(launchable, issues: list[dict], prs: list[dict] | None = None) -> Path:
+    """Put a `gh` on the sandbox's PATH that lists `issues` and `prs`, accepts every mark and logs each call to
+    `gh-calls.log` in the sandbox home, and name `acme/widgets` in the profile with a repository for it; returns the
+    workspace's intake folder."""
     home = launchable.sandbox.home
     listing = home / "listing.json"
     listing.write_text(json.dumps(issues), encoding="utf-8")
+    pr_listing = home / "pr-listing.json"
+    pr_listing.write_text(json.dumps(prs or []), encoding="utf-8")
     gh = home / "bin" / "gh"
     gh.parent.mkdir()
     gh.write_text(
         f"#!{sys.executable}\nimport sys\nargs = sys.argv[1:]\n"
-        f"print(open({str(listing)!r}).read() if args[:2] == ['issue', 'list'] and 'intake:taken' not in args else '[]')\n",
+        f"open({str(home / 'gh-calls.log')!r}, 'a').write(' '.join(args) + '\\n')\n"
+        f"print(open({str(listing)!r}).read() if args[:2] == ['issue', 'list'] and 'intake:taken' not in args\n"
+        f"      else open({str(pr_listing)!r}).read() if args[:2] == ['pr', 'list'] else '[]')\n",
         encoding="utf-8",
     )
     gh.chmod(0o755)
@@ -96,10 +111,16 @@ def test_the_planned_explicit_pull_run_for_real_files_only_the_labelled_issue_as
     policy = resolve_pull_policy(cartridge, None)
     argv = argv_for(pull_action(policy))
     assert argv == ["cox", "route", "pull", "--label", "coxswain"]
-    intake = _github_answering(launchable, [_issue(1), _issue(2, "coxswain"), _issue(3, "coxswain", "intake:ready")])
+    issues = [_issue(1, milestone="Someday"), _issue(2, "coxswain", milestone="Soon"), _issue(3, "coxswain", "intake:ready")]
+    intake = _github_answering(launchable, issues, [_pr(7)])
     done = launchable.sandbox.cox(*argv[1:])
     assert done.returncode == 0, done.stdout + done.stderr
     assert _filed(intake) == [("2", "draft"), ("3", "draft")]
+    assert "milestone 'Soon'" in done.stdout
+    assert "milestone 'Someday'" not in done.stdout + done.stderr
+    calls = (launchable.sandbox.home / "gh-calls.log").read_text(encoding="utf-8").splitlines()
+    assert any(call.startswith("pr list") for call in calls)
+    assert not [call for call in calls if call.startswith("pr ") and not call.startswith("pr list")]
 
 
 def test_a_hand_run_pull_without_the_label_files_every_issue(launchable):
