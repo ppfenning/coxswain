@@ -460,7 +460,8 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
             *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling"), fit=True),
         ] if initiative else None
     if kind == "pull":
-        return ["cox", "route", "pull"]
+        pull_label = action.get("pull_label", "")
+        return ["cox", "route", "pull", *(["--label", pull_label] if pull_label else [])]
     if kind in ("steer_clear", "waiting", "deferred", "unlaunched"):  # recorded only; no command runs
         return None
     return None

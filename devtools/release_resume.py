@@ -4,7 +4,8 @@ Every function takes `run(argv, cwd) -> (rc, out)` and does nothing else to the 
 text is opaque here; its format belongs to `release_rehearsal_gate`.
 """
 
-from collections.abc import Callable
+import tomllib
+from collections.abc import Callable, Collection
 
 from devtools import release
 
@@ -84,3 +85,22 @@ def release_branch_sha(directory: str, version: str, run: Run) -> str | None:
     ref = f"refs/heads/{release.release_branch_name(version)}"
     rc, out = run(release.ls_remote_ref_argv(directory, ref), directory)
     return release.parse_ls_remote_ref(out, ref) if rc == 0 else None
+
+
+def component_release_ref(directory: str, version: str, tags: Collection[str] | None, run: Run) -> str | None:
+    """The ref holding a component's release files on resume: `origin/release/<version>` when listed,
+    else `v<version>` when listed in `tags`, else None."""
+    if release_branch_sha(directory, version, run) is not None:
+        return f"origin/{release.release_branch_name(version)}"
+    return f"v{version}" if f"v{version}" in (tags or ()) else None
+
+
+def component_toml_at(directory: str, ref: str, path: str, run: Run) -> tuple[str | None, dict | None]:
+    """`(text, parsed_toml)` for `path` at `ref`, or `(None, None)` when absent or unparseable."""
+    text = file_at(directory, ref, path, run)
+    if text is None:
+        return None, None
+    try:
+        return text, tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return None, None

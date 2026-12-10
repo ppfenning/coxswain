@@ -35,6 +35,34 @@ def required_names(protection_json: str) -> list[str] | None:
     return list(dict.fromkeys(n for n in found if isinstance(n, str)))
 
 
+def ruleset_required_names(ruleset_json: str) -> list[str] | None:
+    """Context names from `required_status_checks` rules in `rules/branches/{base}` JSON; None when unreadable."""
+    doc = _load(ruleset_json)
+    if not isinstance(doc, list):
+        return None
+    found: list[str] = []
+    for rule in doc:
+        if not isinstance(rule, dict):
+            return None
+        if rule.get("type") != "required_status_checks":
+            continue
+        params = rule.get("parameters")
+        checks = params.get("required_status_checks") if isinstance(params, dict) else None
+        if not isinstance(checks, list):
+            return None
+        for entry in checks:
+            if not isinstance(entry, dict) or not isinstance(entry.get("context"), str):
+                return None
+            found.append(entry["context"])
+    return list(dict.fromkeys(found))
+
+
+def is_not_protected(rc: int, out: str) -> bool:
+    """True when `gh api` failed because the branch is not protected or no protection/ruleset exists (HTTP 404)."""
+    lowered = out.lower()
+    return rc != 0 and ("not protected" in lowered or "404" in out or "not found" in lowered)
+
+
 def _buckets(reported_json: str) -> dict[str, set[str]]:
     rows = _load(reported_json)
     entries = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []

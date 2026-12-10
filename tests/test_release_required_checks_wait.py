@@ -99,3 +99,77 @@ def test_missing_prints_one_waiting_line_and_head_none_polls_current_branch(caps
     assert cli._await_required("main", None, "/d", run, clock.sleep, clock.now) == (True, "green")
     assert clock.sleeps == [15, 15] and len(capsys.readouterr().out.strip().splitlines()) == 1
     assert calls[1] == release.pr_checks_json_argv()
+
+
+def test_ruleset_required_checks_wait_when_classic_protection_returns_404():
+    ruleset_body = json.dumps([
+        {"type": "deletion"},
+        {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "test"}]}},
+    ])
+    queue = [_reported(("lint", "pass")), _reported(("lint", "pass"), ("test", "pass"))]
+    calls = []
+
+    def run(argv, cwd):
+        calls.append(argv)
+        if argv == release.required_checks_argv("main"):
+            return UNPROTECTED
+        if argv == release.required_ruleset_checks_argv("main"):
+            return 0, ruleset_body
+        if argv[:3] == ["gh", "pr", "checks"] and "--json" in argv:
+            return queue.pop(0) if len(queue) > 1 else queue[0]
+        if argv[:3] == ["gh", "pr", "checks"]:
+            return 0, "lint\tpass\n"
+        if argv[:4] == ["git", "-C", "/d", "ls-remote"]:
+            return 0, f"{'a' * 40}\trefs/heads/{BRANCH}\n"
+        if argv[:3] == ["gh", "pr", "list"]:
+            return 0, '[{"number": 1}]'
+        return 0, ""
+
+    clock = Clock()
+    ok, _ = cli._merge_back({"kind": "merge_back", "component": "dash", "branch": BRANCH}, "/d", run, clock.sleep, clock.now)
+    assert ok and clock.sleeps == [15] and _merged(calls)
+    assert release.required_ruleset_checks_argv("main") in calls
+
+
+def test_ruleset_required_check_never_reported_blocks_merge_back():
+    ruleset_body = json.dumps([
+        {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "test"}]}},
+    ])
+    calls = []
+
+    def run(argv, cwd):
+        calls.append(argv)
+        if argv == release.required_checks_argv("main"):
+            return UNPROTECTED
+        if argv == release.required_ruleset_checks_argv("main"):
+            return 0, ruleset_body
+        if argv[:3] == ["gh", "pr", "checks"] and "--json" in argv:
+            return _reported(("lint", "pass"))
+        if argv[:3] == ["gh", "pr", "checks"]:
+            return 0, "lint\tpass\n"
+        if argv[:4] == ["git", "-C", "/d", "ls-remote"]:
+            return 0, f"{'a' * 40}\trefs/heads/{BRANCH}\n"
+        if argv[:3] == ["gh", "pr", "list"]:
+            return 0, '[{"number": 1}]'
+        return 0, ""
+
+    clock = Clock()
+    ok, detail = cli._merge_back({"kind": "merge_back", "component": "dash", "branch": BRANCH}, "/d", run, clock.sleep, clock.now)
+    assert not ok and "test" in detail and not _merged(calls)
+
+
+def test_unreadable_ruleset_after_404_prints_one_line_and_returns_green(capsys):
+    calls = []
+
+    def run(argv, cwd):
+        calls.append(argv)
+        if argv == release.required_checks_argv("main"):
+            return UNPROTECTED
+        if argv == release.required_ruleset_checks_argv("main"):
+            return 1, "gh: HTTP 500"
+        return 0, ""
+
+    clock = Clock()
+    assert cli._await_required("main", None, "/d", run, clock.sleep, clock.now) == (True, "green")
+    assert len(capsys.readouterr().out.strip().splitlines()) == 1
+    assert calls == [release.required_checks_argv("main"), release.required_ruleset_checks_argv("main")]
