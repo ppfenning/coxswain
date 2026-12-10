@@ -1,6 +1,11 @@
 """`route pull --label NAME` considers only the items carrying NAME, PRs included, and files each issue as a draft."""
 
+import json
+import os
+import sys
+
 from agent_tools import route
+from agent_tools.cli import main
 from agent_tools.intake_pull_map import PullMap
 from agent_tools.sources import Candidate
 
@@ -57,3 +62,55 @@ def test_a_ready_label_on_the_labelled_issue_still_files_a_draft():
     drafted, _, _ = _plan((cand,), only_label="cox", pull_map=PullMap(), default_stage="ready")
     assert [f["stage"] for f in _fronts(ready)] == ["ready"]
     assert [f["stage"] for f in _fronts(drafted)] == ["draft"]
+
+
+# -- the command itself: the real `route pull` over the real github adapter, with `gh` answered from a script on PATH --
+
+
+def _gh_issue(n: int, *labels: str, milestone: str = "") -> dict:
+    raw = {
+        "number": n, "title": f"Fix {n}", "body": "b", "url": f"https://github.com/a/b/issues/{n}",
+        "labels": [{"name": name} for name in ("intake", *labels)],
+    }
+    return {**raw, "milestone": {"title": milestone}} if milestone else raw
+
+
+def _pull_command(tmp_path, monkeypatch, issues):
+    """A file-mode profile over repo a/b and a `gh` on PATH that lists `issues` and accepts every mark."""
+    listing = tmp_path / "listing.json"
+    listing.write_text(json.dumps(issues), encoding="utf-8")
+    script = tmp_path / "bin" / "gh"
+    script.parent.mkdir()
+    script.write_text(
+        f"#!{sys.executable}\nimport sys\nargs = sys.argv[1:]\n"
+        f"print(open({str(listing)!r}).read() if args[:2] == ['issue', 'list'] and 'intake:taken' not in args else '[]')\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(script.parent), os.environ["PATH"]]))
+    ws, widget, cartridges = tmp_path / "workspace", tmp_path / "repos" / "widget", tmp_path / "cartridges"
+    ws.mkdir()
+    (widget / ".git").mkdir(parents=True)
+    (cartridges / "acme").mkdir(parents=True)
+    (cartridges / "acme" / "cartridge.yaml").write_text("team: acme\n")
+    profile = tmp_path / "profile.yaml"
+    profile.write_text(
+        "team: acme\n"
+        f"workspace_dir: {ws}\n"
+        "harness_dir: /opt/coxswain-graphs\n"
+        f"cartridges_dir: {cartridges}\n"
+        "provider_profile: /opt/providers/acme.yaml\n"
+        'sources: {"github": {"repos": ["a/b"]}}\n'
+        f'repo_map: {{"a/b": "{widget}"}}\n'
+    )
+    return profile, ws
+
+
+def test_the_label_flag_keeps_an_unlabelled_issue_out_of_the_notes_and_the_dry_run(tmp_path, monkeypatch, capsys):
+    issues = [_gh_issue(1, milestone="Someday"), _gh_issue(2, "cox", milestone="Soon")]
+    profile, ws = _pull_command(tmp_path, monkeypatch, issues)
+    assert main(["route", "pull", "--label", "cox", "--dry-run", "--profile", str(profile)]) == 0
+    out = capsys.readouterr().out
+    assert "milestone 'Soon' is not a version" in out
+    assert "milestone 'Someday'" not in out and "issues/1" not in out
+    assert not list((ws / "intake").glob("*.md"))
