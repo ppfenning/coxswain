@@ -608,6 +608,7 @@ class QueueLeases(NamedTuple):
     now: str  # the store's clock at the read; "" when it failed
     seen: bool  # a chair:<kind> lease row has been read in this process
     failing_s: float  # seconds the read has been failing; 0.0 when it answers
+    since: str = ""  # the store's clock at this reader's first answered read (when it began watching); "" before one
 
 
 @dataclass(frozen=True)
@@ -657,6 +658,7 @@ class Facts(TypedDict):
     queue_lease_now: NotRequired[str]  # the store's clock when queue_leases was read
     queue_leases_seen: NotRequired[bool]  # a chair:<kind> lease row has been read in this process; absent means False
     queue_leases_failing_s: NotRequired[float]  # seconds the leases read has been failing; 0 when it answers
+    queue_watching_since: NotRequired[str]  # the store's clock when this process's reader first answered; absent: long ago
     drafts: int  # initiatives waiting for approval
     # An initiative's newest run is remote and unfetched: a `<run>.remote.json` beside the runs
     # directory with no local run directory or log for that run id. Maps the initiative id to

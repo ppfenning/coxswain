@@ -119,26 +119,29 @@ def mark_seen(runs_dir: Path) -> bool:
 
 class QueueLeasesReader:
     """Edge. `read_queue_leases` with what the tick needs to fail closed sensibly: whether a worker lease row has ever
-    been seen (in this process, or by any earlier one on this machine: `SEEN_MARKER`), and since when (on `clock`,
-    monotonic seconds) the read has been failing. The tick's facts, its pre-perform re-read and its per-action check
-    share one reader."""
+    been seen (in this process, or by any earlier one on this machine: `SEEN_MARKER`), since when (on `clock`,
+    monotonic seconds) the read has been failing, and the store's clock at its first answered read: when it began
+    watching, which `chair_kinds.unowned_kinds` times a kind with no lease row from. The tick's facts, its pre-perform
+    re-read and its per-action check share one reader."""
 
     def __init__(self, runs_dir: Path, clock: Callable[[], float]) -> None:
         self._runs_dir, self._clock = runs_dir, clock
         self._seen = seen_marker(runs_dir).exists()
         self._failing_since: float | None = None
+        self._since = ""  # the store's clock at the first answered read
 
     def __call__(self) -> QueueLeases:
         leases, now = read_queue_leases(self._runs_dir)
         if leases is None:
             at = self._clock()
             self._failing_since = at if self._failing_since is None else self._failing_since
-            return QueueLeases(None, "", self._seen, at - self._failing_since)
+            return QueueLeases(None, "", self._seen, at - self._failing_since, self._since)
         if leases and not self._seen:
             mark_seen(self._runs_dir)
             self._seen = True
         self._failing_since = None
-        return QueueLeases(leases, now, self._seen, 0.0)
+        self._since = self._since or now
+        return QueueLeases(leases, now, self._seen, 0.0, self._since)
 
     def held(self, kind: str) -> bool:
         """Whether a worker holds `kind`'s lease now, by the store's clock. Unreadable: held when a worker could be

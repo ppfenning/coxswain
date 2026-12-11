@@ -214,3 +214,19 @@ def test_a_quarantine_lease_taken_mid_perform_skips_the_triage_and_the_relaunch_
         ("launch_epic", "i", "skipped"),
     ], statuses
     assert ("clear_branches", "j", "done") in statuses  # another initiative's pair is untouched
+
+
+def test_the_reader_takes_its_watching_start_at_the_first_answered_read_and_keeps_it(tmp_path: Path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    reader = chair_read_queues.QueueLeasesReader(runs, lambda: 0.0)
+    absent = reader()
+    assert (absent.leases, absent.now, absent.since) == ({}, "", "")  # no store yet: not watching
+    open_store(run_store.store_url_for(runs), "2026-11-20T00:00:00Z").close()
+    first = reader()
+    assert first.leases == {} and first.since == first.now != ""  # no holder yet, and watching from this read on
+    assert reader().since == first.since  # later reads keep the first start
+    _break_store(runs)
+    failing = reader()
+    assert (failing.leases, failing.since) == (None, first.since)  # a failed read keeps it too
+    assert chair_read_queues.QueueLeasesReader(runs, lambda: 0.0)().since == ""  # nothing answered: not watching yet

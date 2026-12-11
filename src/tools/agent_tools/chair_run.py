@@ -747,7 +747,7 @@ def queue_facts(facts: Facts, read: QueueLeases) -> Facts:
     """Pure. `facts` with the kinds' worker leases replaced by a fresh read (None leases: unreadable)."""
     return {
         **facts, "queue_leases": None if read.leases is None else dict(read.leases), "queue_lease_now": read.now,
-        "queue_leases_seen": read.seen, "queue_leases_failing_s": read.failing_s,
+        "queue_leases_seen": read.seen, "queue_leases_failing_s": read.failing_s, "queue_watching_since": read.since,
     }
 
 
