@@ -73,8 +73,10 @@ def test_a_beat_records_the_proxy_live_and_then_the_host_login_lost_once_it_is_s
     assert versions["proxy"]["reachable"] is False
 
 
-def _chair_login_pass(sandbox, name: str) -> dict:
-    return sandbox.python_json(CHECK_LOGIN.format(workspace=str(sandbox.workspace), name=name))
+def _chair_login_pass(sandbox, name: str, proxy_env: dict[str, str] | None = None) -> dict:
+    """The chair's login pass for `name`; `proxy_env` is set in the process that runs the host's `cox proxy probe`."""
+    code = CHECK_LOGIN.format(workspace=str(sandbox.workspace), name=name)
+    return sandbox.python_json(f"import os\nos.environ.update({proxy_env or {}!r})\n{code}")
 
 
 def test_the_chair_login_pass_on_a_host_with_no_login_keeps_the_proxy_records_verdict(sandbox, tmp_path):
@@ -155,3 +157,23 @@ def test_a_beat_with_no_proxy_variables_records_no_proxy_and_leaves_the_login_al
     assert beat.returncode == 0, beat.stdout + beat.stderr
     versions = _row(sandbox, this_host)["versions_json"]
     assert "proxy" not in versions and versions.get("login_ok") is not False
+
+
+def test_the_chair_login_pass_holds_a_host_whose_proxy_died_after_its_last_beat(sandbox, tmp_path):
+    env, tokens = _env(sandbox), tmp_path / "tokens.json"
+    this_host = socket.gethostname()
+    upsert_host(sandbox, this_host)
+    enrolled = _cox(sandbox.install, env, "proxy", "enroll", this_host, "--tokens", str(tokens), "--host-store", sandbox.store_url)
+    assert enrolled.returncode == 0, enrolled.stderr
+    token = enrolled.stdout.strip()
+
+    with _serving(sandbox.install, env, _accounts_file(tmp_path), tokens, cwd=sandbox.home) as port:
+        url = f"http://127.0.0.1:{port}"
+        proxy_env = {"COX_PROXY_URL": url, "COX_PROXY_TOKEN": token}
+        live = _cox(sandbox.install, {**env, **proxy_env}, "host", "beat")
+        assert live.returncode == 0, live.stdout + live.stderr
+        assert _chair_login_pass(sandbox, this_host, proxy_env)["blocked"] == []
+
+    checked = _chair_login_pass(sandbox, this_host, proxy_env)  # no beat since the proxy stopped: only the probe sees it
+    assert (checked["versions"]["login_ok"], checked["versions"]["reason"]) == (False, "proxy unreachable"), checked
+    assert checked["blocked"] == [this_host], checked

@@ -25,6 +25,7 @@ from smoke.test_proxy_forward import (
     write_accounts,
 )
 
+LARGE_BODY = MODEL_BODY[:-1] + b', "pad": "' + b"x" * (2 * 1024 * 1024) + b'"}'
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SEED = """import json
 from harness import store_proxy_usage
@@ -71,7 +72,7 @@ def test_requests_go_to_the_account_with_headroom_and_stop_when_every_account_is
         assert rows == [["claude-b"]]
 
         seed(("s3", "claude-a", 6.0), ("s4", "claude-b", 9.0))
-        refused = _post(port, token, body=MODEL_BODY)
+        refused = _post(port, token, body=LARGE_BODY)  # a body past the socket buffers: the refusal must still be read
         status, body = refused.status, refused.read()
         time.sleep(1.0)
         after = sandbox.python_json(READ.format(url=sandbox.store_url))

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -103,6 +105,16 @@ def _proxy_enroll(a: argparse.Namespace) -> int:
     proxy_tokens.save_tokens(path, proxy_tokens.issue(entries, a.name, token))
     print(token)
     print(f"proxy: enrolled {a.name}; the token is shown once and is not stored", file=sys.stderr)
+    return 0
+
+
+def _proxy_probe(a: argparse.Namespace) -> int:
+    """Edge. Print this host's proxy record as one JSON object, as its beat would store it; 0 whatever it says.
+
+    The chair runs this on a lane host to read the proxy now and not as the last beat saw it."""
+    from agent_tools import cli_host
+
+    print(json.dumps(cli_host._proxy_record(os.environ) or {"configured": False}, sort_keys=True))
     return 0
 
 

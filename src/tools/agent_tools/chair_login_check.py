@@ -115,15 +115,29 @@ def _stored_proxy(versions: Mapping[str, object]) -> Mapping[str, object] | None
     return cast("Mapping[str, object]", record) if isinstance(record, Mapping) else None
 
 
-def _proxy_check(record: Mapping[str, object]) -> _Check:
-    """A passing check when the stored proxy record is reachable and enrolled; otherwise a failure that blocks at
-    once with the record's reason (`proxy unreachable`, `proxy not enrolled`, `proxy half-configured`). Nothing is run
-    on the host and nothing probes the proxy: a proxy that died since the last beat reads as up until the next one.
+def fresh_proxy_record(stdout: str) -> dict[str, object] | None:
+    """The record `cox proxy probe` printed, or None when it printed none or the host named no usable proxy.
 
-    The chair cannot probe it: `GET /health` answers only a listed host's token (`proxy_server.health_reply` refuses
-    anything else with 401 or 403), and the token is read from COX_PROXY_TOKEN in the beat's own environment
-    (`cli_host._proxy_record`), which the chair never holds. The hold therefore lags a dead proxy by up to one beat."""
-    ok, reason = host_cmd.proxy_login_status(record)
+    A `configured: false` record is dropped: the host's login shell may not hold COX_PROXY_TOKEN the beat holds, and
+    a missing variable over ssh must not block a host whose beat found the proxy."""
+    record = json_object_in(stdout)
+    if record is None or "reachable" not in record or record.get("configured") is False:
+        return None
+    return record
+
+
+def _proxy_check(record: Mapping[str, object], host_name: str, ssh: str, ssh_run: SshRun) -> _Check:
+    """A passing check when the proxy is reachable and enrolled; otherwise a failure that blocks at once with the
+    reason (`proxy unreachable`, `proxy not enrolled`, `proxy half-configured`).
+
+    The host is asked now, with `cox proxy probe` run where its beat runs (`fresh_proxy_record`), so a proxy that died
+    since the last beat holds the host on this pass. The stored beat record is the answer only when that probe cannot
+    be read. What remains is the interval between two chair checks: a proxy that dies inside it reads as up until the
+    next one. An ssh failure is an unreachable check, as for the token verb."""
+    reply = ssh_run(_remote_argv(host_name, ssh, ["cox", "proxy", "probe"]))
+    if chair_login_watch.is_unreachable_reply(reply.returncode, reply.mixed):
+        return _Check(False, False, _failure_reason(reply.returncode, reply.mixed), reply.mixed, True)
+    ok, reason = host_cmd.proxy_login_status(fresh_proxy_record(reply.stdout) or record)
     return _Check(ok, not ok, reason or None, "")
 
 
@@ -194,7 +208,7 @@ def check_login_on_host(
     `lane probe` row: the host is blocked with that reason, and its login state is kept."""
     proxy = _stored_proxy(current_versions) if runner == "claude-code" else None
     if proxy is not None:
-        check = _proxy_check(proxy)
+        check = _proxy_check(proxy, host_name, ssh, ssh_run)
     elif runner == "claude-code":
         check = _claude_check(host_name, ssh, ssh_run)
     else:

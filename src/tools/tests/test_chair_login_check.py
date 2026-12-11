@@ -4,14 +4,15 @@ from lane_probe_replies import PASSING, PASSING_VERSIONS, is_lane_probe
 
 from agent_tools import chair_login_check, host_cmd, lane_prereqs
 from agent_tools.chair_exec import ArgvResult
-from agent_tools.chair_login_check import check_login_on_host
-from agent_tools.proxy_probe import half_configured_record
+from agent_tools.chair_login_check import check_login_on_host, fresh_proxy_record
+from agent_tools.proxy_probe import half_configured_record, proxy_record
 from agent_tools.remote_argv import ssh_argv, token_status_argv
 
 NOW = "2026-09-28T00:00:00+00:00"
 SSH_BOUND = ["ssh", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
 VERB = token_status_argv(probe=True)
 LANE = lane_prereqs.probe_argv()
+PROXY = ["cox", "proxy", "probe"]
 TOKEN_PATH = "/home/user/.config/coxswain/claude-token"
 NO_FILE_REASON = f"claude token: no token file at {TOKEN_PATH}"
 REJECTED_REASON = "claude token: the probe was rejected"
@@ -44,9 +45,9 @@ def _recording_cli(captured: list, argvs: list | None = None) -> object:
     return cli_run
 
 
-def _fake(statuses: list[ArgvResult]):
-    """A runner that answers the token verb argv from `statuses` in order and the lane probe with a passing
-    reply, and records every argv. Any other argv raises."""
+def _fake(statuses: list[ArgvResult], proxy: ArgvResult | None = None):
+    """A runner that answers the token verb argv from `statuses` in order, the proxy probe with `proxy` (an unreadable
+    reply when None) and the lane probe with a passing reply, and records every argv. Any other argv raises."""
     calls: list = []
     queue = list(statuses)
 
@@ -55,6 +56,8 @@ def _fake(statuses: list[ArgvResult]):
         text = argv[-1] if argv[0] == "ssh" else " ".join(argv)
         if is_lane_probe(argv):
             return _reply(0, PASSING)
+        if "cox proxy probe" in text:
+            return proxy or _reply(1, "")
         if "cox setup token status --probe" in text:
             return queue.pop(0)
         raise AssertionError(f"unexpected argv {argv}")
@@ -102,7 +105,33 @@ def test_a_stored_half_configured_proxy_record_blocks_the_host_and_never_runs_th
     check_login_on_host("shed", "user@shed", half, NOW, run, _recording_cli(captured))
 
     assert (captured[0]["login_ok"], captured[0]["check"], captured[0]["reason"]) == (False, "proxy", "proxy half-configured")
-    assert calls == [ssh_argv("user@shed", LANE)]
+    assert calls == [ssh_argv("user@shed", PROXY), ssh_argv("user@shed", LANE)]
+
+
+def _proxy_check_of(stored: dict, reply: ArgvResult) -> dict:
+    run, _ = _fake([], reply)
+    captured: list = []
+    check_login_on_host("shed", "user@shed", {"proxy": stored}, NOW, run, _recording_cli(captured))
+    return captured[0]
+
+
+def test_a_proxy_that_died_since_the_last_beat_holds_the_host_now() -> None:
+    up = proxy_record(200, {"accounts": [{"id": "claude-a", "login_valid": True}]})
+    down = _reply(0, json.dumps(proxy_record(None, None, "connection refused")))
+
+    versions = _proxy_check_of(up, down)
+
+    assert (versions["login_ok"], versions["check"]) == (False, "proxy")
+    assert "proxy unreachable" in versions["reason"]
+
+
+def test_an_unreadable_or_unconfigured_probe_leaves_the_stored_record_as_the_answer() -> None:
+    up = proxy_record(200, {"accounts": [{"id": "claude-a", "login_valid": True}]})
+
+    assert _proxy_check_of(up, _reply(1, ""))["login_ok"] is True
+    assert _proxy_check_of(up, _reply(0, '{"configured": false}'))["login_ok"] is True
+    assert fresh_proxy_record('{"configured": false}') is None
+    assert fresh_proxy_record("noise\n" + json.dumps(up)) == up
 
 
 def test_a_rejected_token_counts_a_failure_and_blocks_on_the_second() -> None:

@@ -6,9 +6,11 @@ revoke takes effect on a running server. The token's host must also be a row of 
 every 30 seconds; a host the store no longer lists gets a 403. A request body is read by its Content-Length; a chunked
 request is refused with a 411 and a bad Content-Length with a 400. `GET /health` answers each account's id and login
 validity to a listed host's token, with the 401 and 403 a forwarded request gets. Only GET and POST are served, which
-is all the model CLIs send. Once the upstream's status line is sent, an upstream failure ends the stream there: the
-lane sees a truncated body, never a second response written inside it. When the server has a recorder, each forwarded
-response's usage is metered after the stream ends (`proxy_meter`); a failed record is logged, never a failed request.
+is all the model CLIs send. A refused request's body is read and discarded up to 16 MiB before the reply, so the
+refusal is not lost to a connection reset; a larger one is answered and the connection closed. Once the upstream's
+status line is sent, an upstream failure ends the stream there: the lane sees a truncated body, never a second
+response written inside it. When the server has a recorder, each forwarded response's usage is metered after the
+stream ends (`proxy_meter`); a failed record is logged, never a failed request.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ _HOP_BY_HOP = frozenset({
     "upgrade",
 })
 _CHUNK = 64 * 1024
+_REFUSED_BODY_CAP = 16 * 1024 * 1024  # a refused request's body is read and dropped up to this many bytes
 _UPSTREAM_TIMEOUT_S = 600
 
 
@@ -81,6 +84,20 @@ def request_body_length(headers: Mapping[str, str]) -> int | Refusal:
         return Refusal(411, "chunked request bodies are not supported; send a Content-Length")
     raw = lowered.get("content-length", "0").strip()
     return int(raw) if raw.isascii() and raw.isdigit() else Refusal(400, f"bad Content-Length {raw!r}")
+
+
+def drain_body(read: Callable[[int], bytes], length: int, cap: int) -> bool:
+    """Discard up to `cap` bytes of a `length`-byte body; True when the whole body was consumed.
+
+    A close with request bytes still unread makes the kernel send a TCP reset, which can reach the client before it
+    has read the refusal. So a refused body is read and dropped, never held; past `cap` the caller closes instead."""
+    left = min(length, cap)
+    while left > 0:
+        got = read(min(left, _CHUNK))
+        if not got:
+            return False
+        left -= len(got)
+    return length <= cap
 
 
 def health_reply(
@@ -243,7 +260,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._refuse(length)
             return
         if isinstance(decision, Refusal):
-            self.close_connection = length > 0 or self.close_connection  # a refused body is left unread, never buffered
+            drained = drain_body(self.rfile.read, length, _REFUSED_BODY_CAP)
+            self.close_connection = self.close_connection or not drained  # past the cap the body stays unread: close
             self._refuse(decision)
             return
         body = self.rfile.read(length) if length else None

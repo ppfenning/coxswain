@@ -738,6 +738,10 @@ PROXY_COMMANDS = [
         (commands.Arg(("name",), {"help": "the host's name"}), _PROXY_TOKENS),
         "agent_tools.cli:_proxy_revoke", False, (),
     ),
+    commands.Command(
+        "probe", "proxy", "print whether this host's proxy answers its token now, as one JSON object",
+        (), "agent_tools.cli:_proxy_probe", False, (),
+    ),
 ]
 
 
