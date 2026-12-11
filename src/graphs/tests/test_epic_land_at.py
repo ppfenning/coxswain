@@ -52,7 +52,7 @@ def prs(monkeypatch) -> Forge:
         return True, (f"pr:{head}" if head in forge else "")
 
     monkeypatch.setattr(epic_module, "_push_review_ref", lambda ctx, local, name: (True, ""))
-    monkeypatch.setattr(epic_module, "_existing_pr", existing)
+    monkeypatch.setattr(epic_module, "existing_pr", existing)
     monkeypatch.setattr(epic_module, "open_review_pr", open_pr)
     return forge
 
