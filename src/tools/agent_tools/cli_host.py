@@ -188,7 +188,7 @@ def _package_version() -> str | None:
     return package_version()
 
 
-def _proxy_record(env: Mapping[str, str]) -> dict[str, object] | None:
+def proxy_record(env: Mapping[str, str]) -> dict[str, object] | None:
     """Edge. The proxy's record when `env` holds COX_PROXY_URL and COX_PROXY_TOKEN; None and no request when it holds
     neither; the half-configured record, which holds the host's claims, when it holds only one."""
     url, token = env.get("COX_PROXY_URL"), env.get("COX_PROXY_TOKEN")
@@ -208,7 +208,7 @@ def _beat_argv(profile: Mapping, name: str, runs_dir: Path, env: Mapping[str, st
         _run_local, _package_version(), harness, _cartridges_checkout(profile) or None, workspace, _host_repos(profile),
         runs_dir,
     )
-    return host_cmd.beat_argv(name, host_cmd.with_proxy(versions, _proxy_record(env or {})))
+    return host_cmd.beat_argv(name, host_cmd.with_proxy(versions, proxy_record(env or {})))
 
 
 def _host_beat(a: argparse.Namespace) -> int:

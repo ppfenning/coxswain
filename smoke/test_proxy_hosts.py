@@ -18,15 +18,10 @@ from smoke.test_proxy_forward import (
     _post,
     _serving,
     listed_env,
+    store_host,
 )
 
 CACHE_LAPSE_S = 32
-
-
-def _store(sandbox, *args: str):
-    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", *args)
-    assert done.returncode == 0, done.stdout + done.stderr
-    return done
 
 
 def _enroll_with(sandbox, env, tokens, name: str, *extra: str):
@@ -56,8 +51,8 @@ def test_a_host_removed_from_the_store_gets_a_403_once_the_cache_lapses(sandbox,
         upstream.release.set()
         listed = _post(port, token)
         assert listed.status == 200 and listed.read() == b"".join(CHUNKS)
-        _store(sandbox, "set-state", "host-a", "draining", "--by", "smoke")
-        _store(sandbox, "delete", "host-a")
+        store_host(sandbox, "set-state", "host-a", "draining", "--by", "smoke")
+        store_host(sandbox, "delete", "host-a")
         time.sleep(CACHE_LAPSE_S)
         removed = _post(port, token)
         assert removed.status == 403 and b"host-a" in removed.read()

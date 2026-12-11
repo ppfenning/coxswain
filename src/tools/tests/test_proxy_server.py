@@ -1,14 +1,20 @@
-from agent_tools.proxy_accounts import Account
+import io
+import socket
+import threading
+
+from agent_tools.proxy_accounts import Account, AccountBook
 from agent_tools.proxy_server import (
     Forward,
+    ProxyServer,
     Refusal,
     bearer_of,
+    drain_body,
     frame_chunk,
     request_body_length,
     route_request,
     split_provider,
 )
-from agent_tools.proxy_tokens import issue
+from agent_tools.proxy_tokens import issue, save_tokens
 
 ACCOUNTS = (Account(id="claude-a", provider="claude", kind="api_key", secret="sk-fake-key-a"),)
 ENTRIES = issue((), "host-a", "fake-token-a")
@@ -78,3 +84,34 @@ def test_a_non_numeric_or_negative_content_length_is_a_400():
 
 def test_a_chunk_is_framed_with_its_hex_length():
     assert frame_chunk(b"event: a\n\n") == b"a\r\nevent: a\n\n\r\n"
+
+
+def test_a_body_is_drained_up_to_the_cap_and_a_longer_one_is_left_for_the_caller_to_close():
+    assert drain_body(io.BytesIO(b"x" * 100).read, 100, 100) is True
+    assert drain_body(io.BytesIO(b"x" * 100).read, 0, 100) is True
+    assert drain_body(io.BytesIO(b"x" * 100).read, 100, 40) is False
+    assert drain_body(io.BytesIO(b"x" * 10).read, 100, 100) is False
+
+
+def _refused_reply(tmp_path, auth: str, rows: list[dict[str, str]]) -> bytes:
+    """What a client reads back after it sends a body larger than the loopback socket buffers to a refusing proxy."""
+    tokens = tmp_path / "tokens.json"
+    save_tokens(tokens, ENTRIES)
+    server = ProxyServer(("127.0.0.1", 0), AccountBook(tmp_path / "accounts.json", ACCOUNTS), tokens, None, lambda: rows)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    body = b"x" * (2 * 1024 * 1024)
+    head = f"POST /claude/v1/messages HTTP/1.1\r\nHost: proxy\r\nAuthorization: Bearer {auth}\r\nContent-Length: {len(body)}\r\n\r\n"
+    try:
+        with socket.create_connection(server.server_address, timeout=10) as conn:
+            conn.sendall(head.encode() + body)
+            return conn.recv(65536)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_refused_request_with_a_large_body_is_answered_not_reset(tmp_path):
+    unknown = _refused_reply(tmp_path, "other", ROWS)
+    unlisted = _refused_reply(tmp_path, "fake-token-a", [])
+    assert unknown.startswith(b"HTTP/1.1 401"), unknown
+    assert unlisted.startswith(b"HTTP/1.1 403"), unlisted

@@ -140,30 +140,17 @@ def test_a_failed_refresh_marks_the_login_invalid_and_posts_no_second_time(tmp_p
     assert json.loads(book.path.read_text(encoding="utf-8"))["accounts"][0]["access_token"] == "fake-old-access"
 
 
-def test_a_transient_failure_returns_its_reason_without_marking_the_login_and_posts_again(tmp_path):
-    endpoint = _TokenEndpoint(503, {"error": "temporarily_unavailable"})
+@pytest.mark.parametrize("status", [503, 429])
+def test_a_transient_failure_returns_its_reason_without_marking_the_login_and_posts_again(tmp_path, status):
+    endpoint = _TokenEndpoint(status, {"error": "temporarily_unavailable"})
     try:
         book, account = _book(tmp_path)
         first = credential_for_request(book, account, endpoint.url, 1000.0)
         second = credential_for_request(book, account, endpoint.url, 1000.0)
     finally:
         endpoint.close()
-    assert isinstance(first, str) and "HTTP 503" in first and "claude-b" in first
-    assert isinstance(second, str) and "HTTP 503" in second
-    assert len(endpoint.posts) == 2
-    assert book.invalid_reason(account.id) is None
-
-
-def test_a_429_from_the_token_endpoint_is_transient_and_posts_again(tmp_path):
-    endpoint = _TokenEndpoint(429, {"error": "rate_limited"})
-    try:
-        book, account = _book(tmp_path)
-        first = credential_for_request(book, account, endpoint.url, 1000.0)
-        second = credential_for_request(book, account, endpoint.url, 1000.0)
-    finally:
-        endpoint.close()
-    assert isinstance(first, str) and "HTTP 429" in first
-    assert isinstance(second, str) and "HTTP 429" in second
+    assert isinstance(first, str) and f"HTTP {status}" in first and "claude-b" in first
+    assert isinstance(second, str) and f"HTTP {status}" in second
     assert len(endpoint.posts) == 2
     assert book.invalid_reason(account.id) is None
 
