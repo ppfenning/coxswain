@@ -273,16 +273,23 @@ def _fold_line(items: list[str], line: str) -> list[str]:
     return [*items[:-1], f"{items[-1]} {line}"] if items else items
 
 
+def _in_list(line: str) -> bool:
+    """A line of the tasks list: a list item, or text indented under one."""
+    return line[:1].isspace() or _bullet_text(line.strip()) is not None
+
+
 def arbiter_tasks(reason: str) -> list[tuple[str | None, str]]:
     """Pure. The arbiter's own revision tasks, in order, from the list that follows the last `Revision tasks:` line of
-    its reason (any case, markdown around it, or a qualifier before the colon). Blank lines before the first item are
-    skipped and a blank line after it ends the list. A line that is not a list item continues the item above it. A
-    path is the token before the first colon when it holds a slash or a file suffix, else None and the whole item is
-    the edit. Empty when the reason has no such section."""
-    lines = [line.strip() for line in reason.splitlines()]
-    starts = [i for i, line in enumerate(lines) if _TASKS_HEADER.fullmatch(line)]
-    section = takewhile(bool, dropwhile(lambda s: not s, lines[starts[-1] + 1:])) if starts else ()
-    return [_task_of(item) for item in reduce(_fold_line, section, []) if item]
+    its reason (any case, markdown around it, or a qualifier before the colon). Blank lines are skipped, so a loose
+    list keeps every item. An indented line continues the item above it; an unindented line that is not a list item
+    ends the list. A path is the token before the first colon when it holds a slash or a file suffix, else None and
+    the whole item is the edit. Empty when the reason has no such section."""
+    lines = [line.rstrip() for line in reason.splitlines()]
+    starts = [i for i, line in enumerate(lines) if _TASKS_HEADER.fullmatch(line.strip())]
+    filled = [line for line in lines[starts[-1] + 1:] if line.strip()] if starts else []
+    opened = dropwhile(lambda line: _bullet_text(line.strip()) is None, filled)
+    return [_task_of(item) for item in reduce(_fold_line, (line.strip() for line in takewhile(_in_list, opened)), [])
+            if item]
 
 
 def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
