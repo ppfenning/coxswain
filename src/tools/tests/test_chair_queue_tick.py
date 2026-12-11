@@ -225,3 +225,15 @@ def test_the_reader_keeps_the_store_clock_of_its_first_answered_read_as_when_it_
     failing = reader()
     assert (failing.leases, failing.since) == (None, first.since)  # a failed read keeps when it began
     assert chair_read_queues.QueueLeasesReader(runs, lambda: 0.0)().since == ""  # nothing answered: not watching yet
+
+
+def test_a_missing_store_is_no_answered_read_and_the_start_is_taken_when_the_store_first_answers(tmp_path: Path):
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    reader = chair_read_queues.QueueLeasesReader(runs, lambda: 0.0)
+    absent = reader()
+    assert (absent.leases, absent.now, absent.since) == ({}, "", "")  # no store yet: not watching
+    open_store(run_store.store_url_for(runs), "2026-11-20T00:00:00Z").close()
+    first = reader()
+    assert first.since == first.now != ""
+    assert reader().since == first.since  # later reads keep the first start
