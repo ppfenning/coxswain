@@ -104,6 +104,7 @@ from typing import Any, cast
 from graphs._contract import ContractViolation
 from graphs.delivery.review_fat import not_carried
 from harness import (
+    claim_check,
     initiative_review,
     initiative_smoke,
     lane_feedback,
@@ -343,10 +344,14 @@ class Fence:
         try:
             with self._lock:  # another thread's check first: this one's bound starts once it has the connection
                 started = self._monotonic()
-                if self._conn is None:
-                    self._conn = open_within(self._bounded, phase_pick.CHECK_CALL_S)
-                with self._conn.within(phase_pick.CHECK_CALL_S - (self._monotonic() - started)):
-                    seen = store_phases.lease_left(self._conn, c.initiative, c.phase, c.worker, c.epoch)
+                conn = self._conn
+                reopened = conn is None
+                if conn is None:
+                    conn = open_within(self._bounded, claim_check.OPEN_CALL_S)
+                    self._conn = conn
+                read_s = claim_check.read_budget_s(reopened, started, self._monotonic(), phase_pick.CHECK_CALL_S)
+                with conn.within(read_s):
+                    seen = store_phases.lease_left(conn, c.initiative, c.phase, c.worker, c.epoch)
         except StoreDeadline as exc:  # the store went silent: nothing else of the lane's will hear back
             why = f"the claim could not be read: StoreDeadline: {' '.join(str(exc).split())[:200]}"
             self._on_silent(why)
