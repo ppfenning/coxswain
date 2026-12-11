@@ -274,10 +274,9 @@ def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
 
 
 def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, str]]:
-    """The tasks in the arbitration's raw reasoning; the round's `reason` only when no arbiter decided. The `reason` of
-    an arbitrated round is that reasoning flattened to one line, which has lost the newlines the section is read by."""
-    reasoning = str(_part(output, "arbitration").get("reasoning") or "")
-    return arbiter_tasks(reasoning or str(output.get("reason") or ""))
+    """The tasks in the arbitration's raw `reasoning`. The round's `reason` is never read: `phase_review` flattens it to
+    one line on every path, which has lost the newlines the `Revision tasks:` section is read by."""
+    return arbiter_tasks(str(_part(output, "arbitration").get("reasoning") or ""))
 
 
 def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:

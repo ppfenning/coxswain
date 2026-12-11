@@ -79,10 +79,3 @@ def test_the_raw_reasoning_is_read_though_the_flattened_reason_holds_the_section
     task = review_loop.revision_task(1, output)
     assert [ask.split(":")[0] for ask in task["ordered"]] == [FILE_A, FILE_B]
     assert task["surfaces"] == [FILE_A, FILE_B]
-
-
-def test_with_no_arbitration_a_multi_line_reason_is_still_read():
-    output = {"phase": "p1", "goal": "g", "reason": "why\n" + SECTION, "review": REVIEW, "arbitration": None}
-    task = review_loop.revision_task(1, output)
-    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
-    assert task["surfaces"] == [FILE_A, FILE_B]
