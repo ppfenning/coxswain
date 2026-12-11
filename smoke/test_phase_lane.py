@@ -607,3 +607,28 @@ def test_a_lane_whose_host_states_no_thread_budget_spawns_each_task_check_with_o
 
     seen = {tuple(line.split()) for line in (marks / "task-workers").read_text(encoding="utf-8").splitlines()}
     assert seen == {("t1", "1"), ("t2", "1"), ("t3", "1")}, seen
+
+
+EMPTY_LINE = "t1: patch_empty: the build passed with no files touched"
+
+
+def test_a_task_whose_build_passes_with_no_files_touched_leaves_a_failing_build_row_and_its_line_in_the_log(lane_machine):
+    """t1's scripted build returns a patch that names no file and no files touched, a row the store marks ok before
+    the fix. The lane writes a failing `build` row for t1 whose error is
+    the task's own line, rolls nothing of t1 up, and logs that line in the `not rolled up` entry for t1."""
+    sandbox, repo, name, env, init_sha, launchable = lane_machine
+    answers = _answers({"t1": 1, "t2": 1, "t3": 1})
+    answers["build@t1"] = {"patch": "diff --git a/notes/t1.txt b/notes/t1.txt\n", "summary": "nothing to change", "files_touched": [], "commands_run": []}
+    launchable.scripted(answers)
+    Worker(sandbox, env, "once", "--name", name).finished()
+
+    run_id = _row(sandbox)["run_id"]
+    (built,) = [s for s in _steps(sandbox, run_id) if s["kind"] == "build" and s["task_id"] == "t1"]
+    assert built["ok"] == 0, built
+    ((stored,),) = _owner(sandbox, "SELECT result_json::text FROM step_results WHERE run_id = %s AND step = %s",
+                          args=(run_id, built["step"]))[0]
+    assert json.loads(stored)["error"] == EMPTY_LINE, stored
+    assert "t1" not in {c["task"] for c in _commits(sandbox, repo.origin)}
+    assert f"lane: t1 not rolled up: {EMPTY_LINE}" in _run_log(sandbox, run_id)
+    # The phase's own verdict reason, read from its queue row, quotes the same line: that is what the operator reads.
+    assert "t1 (patch_empty: the build passed with no files touched)" in _row(sandbox)["reason"], _row(sandbox)
