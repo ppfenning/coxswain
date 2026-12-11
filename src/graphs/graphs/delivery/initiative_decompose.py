@@ -644,6 +644,7 @@ def _core_validators() -> dict[str, Callable[[Any], str]]:
     from core.landing import is_kind_word, valid_branch
 
     def valid_kind(value: Any) -> str:
+        """A `kind:` is matched as written: `Hotfix` or `bug fix` is refused, never lowercased, so an intake that sets `kind:` must use a lowercase word."""
         if is_kind_word(value):
             return str(value)
         raise ValueError("must be a lowercase word of letters, digits and hyphens")

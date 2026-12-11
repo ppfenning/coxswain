@@ -1,7 +1,7 @@
 """A hotfix intake lands on `main` from a `fix/` branch; an intake with no kind keeps the repository's default and `feat/`.
 
 The team cartridge routes by kind: `landing_areas.base_by_kind: {hotfix: main}`, and `initiative_pr.branch` maps
-`develop` to `feat/{name}` and `main` to `fix/{name}`. The repository's origin HEAD is `develop`.
+`develop` to `feat/{name}` and `main` to `fix/{name}`. The repository's origin HEAD is `develop`, a commit ahead of `main`.
 
 Each intake goes through the installed `cox`, offline (the harness's scripted runner): `cox route launch decompose`
 writes the initiative's rows and `cox route export` its file, which carries the intake's `kind`.
@@ -12,11 +12,8 @@ runs with a `cox` ahead of the installed one on PATH that appends its arguments 
 command. The case reads the `route launch epic` line the chair sent: `--base` for the hotfix, none for the plain intake.
 
 A real run cuts the initiative branch and starts its landing record, whose parent is the branch the initiative's pull
-request targets. The record is read once the run has exited; the run's tasks are not the point here.
-
-The chair's own launch is a real tick of the installed `cox chair run`, whose `launch_epic` passes `--base main` for the
-hotfix. `develop` is a commit ahead of `main` there, so the record's cut point, `main`'s tip, is the base the epic's
-harness was handed.
+request targets. The record is read once the run has exited; the run's tasks are not the point here. For the chair's
+hotfix its `base_sha` is `main`'s tip, the base the epic's harness was handed.
 """
 
 from __future__ import annotations
@@ -166,6 +163,10 @@ def _chair_tick(launchable, name: str, **intake: str) -> tuple[list[str], str]:
 def test_a_chair_tick_launches_a_hotfix_with_base_main_and_a_plain_intake_with_none(launchable, repo, name, intake, base):
     sandbox = launchable.sandbox
     _develop_is_the_default(sandbox, repo)
+    sandbox.git(repo.path, "commit", "--quiet", "--allow-empty", "-m", "develop moves past main")
+    sandbox.git(repo.path, "push", "--quiet", "origin", "develop")
+    main_tip = sandbox.git(repo.path, "rev-parse", "origin/main")
+    assert main_tip != sandbox.git(repo.path, "rev-parse", "origin/develop")
     _routed_by_kind(launchable)
     argv, run_id = _chair_tick(launchable, name, **intake)
     if base is None:
@@ -175,6 +176,8 @@ def test_a_chair_tick_launches_a_hotfix_with_base_main_and_a_plain_intake_with_n
     record = _read_record(sandbox, run_id, name)
     expected = ("fix/hot", "main") if base else ("feat/plain", "develop")
     assert (record["branch"], record["parent"]) == expected, record
+    if base:
+        assert record["base_sha"] == main_tip, record  # cut from main's tip, though develop is a commit ahead
 
 
 def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_keeps_develop(launchable, repo):
@@ -192,28 +195,3 @@ def test_a_hotfix_intake_cuts_a_fix_branch_from_main_and_an_intake_with_no_kind_
     assert (hot["branch"], hot["parent"]) == ("fix/hot", "main"), hot
     plain = _landing_record(launchable, "plain")
     assert (plain["branch"], plain["parent"]) == ("feat/plain", "develop"), plain
-
-
-def _chair_launch_output(sandbox, name: str) -> str:
-    """The output of the `launch_epic` a real tick of the installed chair ran for `name`, as its action row records it."""
-    done = sandbox.cox("chair", "run", "--once", timeout=300)
-    assert done.returncode == 0 and f"launched: launch_epic:{name}" in done.stdout, done.stdout + done.stderr
-    rows = [json.loads(line) for line in (sandbox.workspace / "runs" / "chair.actions.jsonl").read_text(encoding="utf-8").splitlines()]
-    row = next((r for r in rows if r.get("kind") == "launch_epic" and r.get("initiative") == name), None)
-    assert row is not None and row["status"] == "done", rows
-    return row["reason"]
-
-
-def test_the_chairs_own_launch_cuts_a_hotfix_from_mains_tip_onto_a_fix_branch(launchable, repo):
-    sandbox = launchable.sandbox
-    _develop_is_the_default(sandbox, repo)
-    sandbox.git(repo.path, "commit", "--quiet", "--allow-empty", "-m", "develop moves past main")
-    sandbox.git(repo.path, "push", "--quiet", "origin", "develop")
-    main_tip = sandbox.git(repo.path, "rev-parse", "origin/main")
-    assert main_tip != sandbox.git(repo.path, "rev-parse", "origin/develop")
-    _routed_by_kind(launchable)
-    _decomposed(launchable, "hot", kind="hotfix", repo="~/src/app")  # the chair launches on the initiative's own `repo:`
-
-    _epic_scripted(launchable)
-    hot = _record_of_run(launchable, "hot", _chair_launch_output(sandbox, "hot"))
-    assert (hot["branch"], hot["parent"], hot["base_sha"]) == ("fix/hot", "main", main_tip), hot
