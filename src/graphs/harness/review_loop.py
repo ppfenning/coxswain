@@ -32,8 +32,10 @@ failed, since a phase is never approved with a failing smoke.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import takewhile
 from typing import Literal, cast
 
 from graphs.delivery.review_fat import deferred_fat, deferred_fat_text
@@ -244,18 +246,54 @@ def _asks(output: Mapping[str, object]) -> list[str]:
 
 
 
+TASKS_HEADER = "Revision tasks:"
+_FILE_SUFFIX = re.compile(r"\.\w+$")
+
+
+def _task_of(item: str) -> tuple[str | None, str]:
+    head, sep, edit = item.partition(":")
+    path = head.strip()
+    named = bool(sep) and " " not in path and ("/" in path or _FILE_SUFFIX.search(path) is not None)
+    return (path, edit.strip()) if named else (None, item)
+
+
+def arbiter_tasks(reason: str) -> list[tuple[str | None, str]]:
+    """Pure. The arbiter's own revision tasks, in order, from the `- <path>: <edit>` lines that follow the last
+    `Revision tasks:` line of its reason; a path is the token before the first colon when it holds a slash or a file
+    suffix, else None and the whole line is the edit. Empty when the reason has no such section."""
+    lines = [line.strip() for line in reason.splitlines()]
+    starts = [i for i, line in enumerate(lines) if line == TASKS_HEADER]
+    items = [line[2:].strip() for line in takewhile(lambda s: s.startswith("- "), lines[starts[-1] + 1:])] \
+        if starts else []
+    return [_task_of(item) for item in items if item]
+
+
+def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
+    """The distinct paths the tasks name, in first-seen order."""
+    return list(dict.fromkeys(path for path, _ in tasks if path is not None))
+
+
+def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, str]]:
+    """The tasks in the round's reason, else in the arbitration's own reasoning."""
+    return arbiter_tasks(str(output.get("reason") or "")) \
+        or arbiter_tasks(str(_part(output, "arbitration").get("reasoning") or ""))
+
 
 def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:
     """The one revision task review round `number` asks for, from the `phase-review` graph's result (its `phase`,
     `goal`, `reason`, and the reviewers' answers): a work item the lane builds like any task of the phase, whose
     roll-up is the round's revision commit (`Cox-Kind: revision`, `Cox-Round`). Its body carries what the reviewers
-    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. It declares no
-    surfaces: the files the reviewers named are where they looked, not a fence, and a revision across the phase that
-    touched another file was stopped at its first build checkpoint ("outside the task's surfaces") with its checks
-    passing. The next review round judges whether it went beyond what was asked."""
+    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. When the arbiter's
+    reason ends in a `Revision tasks:` section, those tasks are the asks alone and the files they name are the
+    surfaces. Otherwise it declares no surfaces: the files the reviewers named are where they looked, not a fence,
+    and a revision across the phase that touched another file was stopped at its first build checkpoint ("outside
+    the task's surfaces") with its checks passing. The next review round judges whether it went beyond what was
+    asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
-    asks = _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
+    tasks = _arbiter_tasks_of(reviewer_output)
+    asks = [f"{path}: {edit}" if path else edit for path, edit in tasks] \
+        or _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
     body = "\n".join([
         f"Review round {number} of phase {phase} asked for one revision of the phase branch.",
         *([f"\nThe phase's goal: {goal}"] if goal else []),
@@ -264,7 +302,8 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
     ])
     return {
         "id": revision_id(phase, number), "title": f"Revise {phase} after review round {number}", "phase": phase,
-        "state": "ready", "kind": "revision", "round": number, "needs": [], "surfaces": [],
+        "state": "ready", "kind": "revision", "round": number, "needs": [],
+        "surfaces": _surfaces_of(tasks),
         "body": body, "ordered": asks,
     }
 
