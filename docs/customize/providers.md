@@ -30,15 +30,35 @@ to use:
 ```
 claude-code = { status = "supported", profile = "providers/claude-code.yaml" }
 codex       = { status = "planned" }
-gemini      = { status = "planned" }
+gemini      = { status = "supported", profile = "providers/antigravity.yaml" }
 local       = { status = "experimental", profile = "providers/local-oss.yaml" }
 ```
 
-Only `claude-code` is `status = "supported"` today. `local` is
+`claude-code` is `status = "supported"` for every role. `gemini` is
+`supported` for the review roles only: its profile,
+`providers/antigravity.yaml`, drives the Antigravity CLI `agy` read-only,
+and a team's profile puts review_phase, review_charter, review_adversary,
+validate_phase and validate_chunk on it with `role_providers`, each role
+naming that profile file; every other role stays on the team's own
+runner. Routing is opt-in per host: the shipped `claude-code.yaml` routes no
+role, so every role stays on Claude Code until a host's own copy of it adds
+that block. `local` is
 `status = "experimental"`: its profile, `providers/local-oss.yaml`, declares
 its capabilities and puts the `cheap` tier on a local OpenAI-compatible
-endpoint, but no runner drives it yet. The others are `status = "planned"`
-and have no profile to point at.
+endpoint, but no runner drives it yet. `codex` is `status = "planned"`
+and has no profile to point at.
+
+`host_providers` moves a role on one machine only. It maps a host name to
+the same role-to-profile-file map, and that host's entry overrides
+`role_providers` there. A host is matched by its exact name, and another
+host's entry is ignored. A profile file an entry names that cannot be loaded
+stops the run at build time.
+
+```yaml
+host_providers:
+  host-a:
+    review_charter: claude-code.yaml   # host-a reviews on Claude Code; every other host keeps role_providers
+```
 
 ## Where the profile lives
 

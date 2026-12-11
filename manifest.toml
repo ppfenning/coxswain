@@ -24,7 +24,7 @@ status  = "beta"
 dash = { repo = "ppfenning/coxswain-dash", tag = "v2026.12.3", flag = "dash", provides = "towpath", since = "0.26.0", docs = ["README.md"] }
 
 [providers]
-claude-code = { status = "supported", profile = "providers/claude-code.yaml" }
+claude-code = { status = "supported", profile = "providers/claude-code.yaml", command = "claude" }
 codex       = { status = "planned" }
-gemini      = { status = "planned" }
+gemini      = { status = "supported", profile = "providers/antigravity.yaml", command = "agy" }
 local       = { status = "experimental", profile = "providers/local-oss.yaml" }

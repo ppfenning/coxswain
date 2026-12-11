@@ -1,4 +1,5 @@
 {
+"smoke/test_antigravity_review_role.py": 6.5,
 "smoke/test_artifacts_store.py": 43.5,
 "smoke/test_builder_deletes_a_file.py": 5.0,
 "smoke/test_cartridge_writers_keep_comments.py": 7.7,
@@ -40,6 +41,7 @@
 "smoke/test_doctor_warm_postgres.py": 9.9,
 "smoke/test_edge_upgrade.py": 0.0,
 "smoke/test_forge_land.py": 0.0,
+"smoke/test_gemini_reviewers_only.py": 13.0,
 "smoke/test_h10_gate.py": 6.0,
 "smoke/test_harness_launch.py": 10.3,
 "smoke/test_hotfix_intake_base.py": 16.4,

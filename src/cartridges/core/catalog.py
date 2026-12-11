@@ -41,6 +41,8 @@ __all__ = [
 
 CLASSES = frozenset({"extract", "reason", "judge", "frontier"})
 _PRICE_KEYS = ("input", "output", "cache_write", "cache_read")
+# Providers billed by subscription, not per token: only their entries may leave the price null or out.
+_UNPRICED_PROVIDERS = frozenset({"google"})
 _FAMILIES = frozenset({"sonnet", "opus", "haiku"})
 _MODEL_ID = re.compile(r"(?:claude-)?([a-z][a-z-]*?)((?:-\d{1,3})+)(?:-\d{8})?")
 _LATEST = re.compile(r"[a-z]+(?:-[a-z]+)*-latest")
@@ -80,7 +82,14 @@ def _str_list(v: object) -> list[str] | None:
     return cast("list[str]", list(v)) if is_list(v) and all(isinstance(s, str) for s in v) else None
 
 
-def _price_errors(label: str, price: object) -> list[str]:
+def _unpriced(price: object) -> bool:
+    """A subscription meters no dollars: every price field null (or no price) reads as zero."""
+    return price is None or (is_dict(price) and all(price.get(k) is None for k in _PRICE_KEYS))
+
+
+def _price_errors(label: str, price: object, provider: object) -> list[str]:
+    if provider in _UNPRICED_PROVIDERS and _unpriced(price):
+        return []
     if not is_dict(price):
         return [f"{label}: price must be a mapping"]
     return [
@@ -102,7 +111,7 @@ def _entry_errors(i: int, e: object) -> list[str]:
         *([] if isinstance(e.get("id"), str) and e["id"] else [f"{label}: id must be a non-empty string"]),
         *([] if aliases is not None else [f"{label}: aliases must be a list of strings"]),
         *([] if isinstance(e.get("provider"), str) and e["provider"] else [f"{label}: provider must be a non-empty string"]),
-        *_price_errors(label, e.get("price")),
+        *_price_errors(label, e.get("price"), e.get("provider")),
         *([] if effort is None or effort else [f"{label}: effort list is empty"]),
         *([] if effort is not None else [f"{label}: effort must be a list of strings"]),
         *([] if classes is not None else [f"{label}: classes must be a list of strings"]),
@@ -138,12 +147,12 @@ def _collision_errors(entries: list[dict[str, object]]) -> list[str]:
 
 
 def _build(e: dict[str, object]) -> ModelEntry:
-    price = cast("dict[str, float]", e["price"])
+    price = {} if _unpriced(e.get("price")) else cast("dict[str, float]", e["price"])
     return ModelEntry(
         id=cast("str", e["id"]),
         aliases=tuple(cast("list[str]", e.get("aliases", []))),
         provider=cast("str", e["provider"]),
-        price=Price(**{k: float(price[k]) for k in _PRICE_KEYS}),
+        price=Price(**{k: float(price.get(k, 0.0)) for k in _PRICE_KEYS}),
         effort=tuple(cast("list[str]", e["effort"])),
         classes=tuple(cast("list[str]", e["classes"])),
         context_window=cast("int | None", e.get("context_window")),

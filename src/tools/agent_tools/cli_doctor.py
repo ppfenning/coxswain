@@ -30,7 +30,7 @@ from agent_tools.cli_chair_service import (
 )
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_host import _run_ssh
-from agent_tools.cli_install import _load_lazy_modules, _migrate_kind, _schema_versions
+from agent_tools.cli_install import _load_lazy_modules, _migrate_kind, _routed_profiles, _schema_versions
 from agent_tools.cli_lazy import (
     bounded_run,
     chair_facts,
@@ -41,6 +41,7 @@ from agent_tools.cli_lazy import (
     forge,
     home_paths,
     host_cmd,
+    install,
     install_exec,
     install_root,
     lane_hosts,
@@ -246,6 +247,12 @@ def _provider_facts(provider_profile_path: str) -> dict:
     if command is None:
         return {"provider_command": None, "provider_on_path": False}
     facts = {"provider_command": command, "provider_on_path": shutil.which(command) is not None}
+    routed = _routed_profiles(Path(provider_profile_path))
+    if isinstance(routed, str):
+        facts["provider_routes_error"] = routed
+    else:
+        facts["provider_routed_on_path"] = {other: shutil.which(other) is not None
+                                            for other in install.probed_commands(command, routed) if other != command}
     if facts["provider_on_path"]:
         try:
             proc = subprocess.run([command, "--version"], capture_output=True, text=True, timeout=20)

@@ -8,11 +8,14 @@ import json
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
+
+import yaml
 
 from agent_tools.cli import _LAZY_MODULES
 from agent_tools.cli_chair_service import (
@@ -106,6 +109,40 @@ def _manifest_provider_command(manifest: dict, provider: str) -> str:
     """The executable to look up on PATH: the manifest's own `command` for
     this provider when it names one, else the provider key itself."""
     return manifest.get("providers", {}).get(provider, {}).get("command", provider)
+
+
+def _routed_profiles(profile_path: Path) -> dict[str, dict] | str:
+    """Edge. Each provider profile the profile at `profile_path` routes a role to on this host
+    (`install.routed_profile_files`), read from beside it, keyed by the file it names; `{}` for a profile that
+    cannot be read; a malformed map, or a routed profile that cannot be read, is the message."""
+    try:
+        profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    files = install.routed_profile_files(profile, socket.gethostname()) if isinstance(profile, Mapping) else []
+    if isinstance(files, str):
+        return files
+    routed: dict[str, dict] = {}
+    for name in files:
+        path = profile_path.parent / Path(name).expanduser()
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            return f"routed provider profile {path} cannot be read: {exc}"
+        routed[name] = dict(loaded) if isinstance(loaded, Mapping) else {}
+    return routed
+
+
+def _provider_clis(manifest: dict, provider: str, checkout: Path) -> dict:
+    """Edge. The install facts for the chosen provider's profile (under `checkout`/src/cartridges): `provider_clis`,
+    each CLI a role runs on here, on PATH or not (the manifest provider's command, then every routed profile's, by
+    `install.probed_commands`), and `provider_routes_error` when the route map or a routed profile is unusable."""
+    spec = manifest.get("providers", {}).get(provider, {})
+    routed = _routed_profiles(checkout / "src" / "cartridges" / spec["profile"]) if spec.get("profile") else {}
+    commands = install.probed_commands(_manifest_provider_command(manifest, provider),
+                                       routed if isinstance(routed, Mapping) else {})
+    clis = {command: shutil.which(command) is not None for command in commands}
+    return {"provider_clis": clis, **({"provider_routes_error": routed} if isinstance(routed, str) else {})}
 
 
 def _real_run(argv: list, cwd: str | None) -> tuple:
@@ -256,7 +293,7 @@ def _install(a: argparse.Namespace) -> int:
     facts = {
         "root": str(root),
         "checkouts": _gather_checkout_facts(root, manifest.get("components", {}), fetch=a.edge),
-        "provider_cli_on_path": shutil.which(_manifest_provider_command(manifest, a.provider)) is not None,
+        **_provider_clis(manifest, a.provider, manifest_path.parent),
         "cargo": shutil.which("cargo") is not None,
         **_host_binary_facts(manifest),
     }
@@ -325,7 +362,7 @@ def _upgrade_facts(manifest: dict, root: Path, provider: str) -> dict:
     return {
         "root": str(root),
         "checkouts": _gather_checkout_facts(root, manifest.get("components", {})),
-        "provider_cli_on_path": shutil.which(_manifest_provider_command(manifest, provider)) is not None,
+        **_provider_clis(manifest, provider, _checkout_path(root)),
         **_host_binary_facts(manifest),
     }
 
@@ -890,7 +927,7 @@ def _versions(a: argparse.Namespace) -> int:
         print(_NO_MANIFEST.format(manifest_path))
         return 2
     facts = {"root": str(root), "checkouts": _gather_checkout_facts(root, manifest.get("components", {})),
-              "provider_cli_on_path": False}
+              "provider_clis": {}}
     schema_versions = _checkout_schema_versions(root)
     from agent_tools import versions_hint
     from agent_tools.version_info import UNKNOWN, package_version

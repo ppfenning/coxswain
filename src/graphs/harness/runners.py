@@ -5,11 +5,13 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import os
+import socket
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from harness.role_runner import RoleRunner, host_role_maps, routed_providers
 from runner import ScriptedRunner
 from runner.system_one import ConfigError, DecisionRunner, FastPathRunner, SystemOneConfig, parse_system_one_block
 from runner.system_one_specs import role_specs
@@ -188,6 +190,24 @@ def _openai_compatible(
     return _with_workdir(OpenAICompatibleRunner(profile, role_skills=role_skills or {}), workdir, repo)
 
 
+def _antigravity(
+    profile: Mapping[str, Any],
+    *,
+    role_skills: Mapping[str, str] | None,
+    workdir: str | Path | None,
+    repo: str | Path | None,
+) -> Any:
+    from runner.antigravity_runner import AntigravityRunner
+
+    return AntigravityRunner(
+        profile,
+        role_skills=role_skills or {},
+        cwd=workdir,
+        repo_dir=repo,
+        trace_dir=os.environ.get("AGENT_GRAPHS_TRACE_DIR") or None,
+    )
+
+
 def _scripted(
     profile: Mapping[str, Any],
     *,
@@ -207,6 +227,7 @@ _RUNNERS: dict[str, _RunnerFactory] = {
     "claude-code": _claude_code,
     "anthropic": _anthropic,
     "openai-compatible": _openai_compatible,
+    "antigravity_cli_runner": _antigravity,
     "scripted": _scripted,
 }
 
@@ -241,32 +262,36 @@ def build_runner(
     repo: str | Path | None = None,
     notes: Callable[[str], None] = _to_stderr,
 ) -> Any:
-    """A ScriptedRunner from canned responses, or one of the live runners.
-
-    The live imports stay inside their branches: the scripted path must work on
-    a machine with no SDK installed, because that is the whole point of it.
-
-    `role_skills` maps role -> bound skill body path, resolved by the harness.
-    The scripted runner ignores it — canned responses already ARE the node's
-    output — but the live runners prepend the body to the node's system, which
-    is the moment a cartridge binding stops being a validated name and starts
-    being what the node actually knows.
-
-    Which runner is the PROFILE's call (`runner:` names a built-in, claude-code,
-    anthropic, openai-compatible or the offline scripted, or a plugin registered under coxswain.runners; no key means
-    anthropic, and an unregistered name refuses), because the
-    vendor axis is the profile's whole job and a CLI flag would be a second copy
-    of it. `workdir` and `repo` matter only to a runner whose nodes can read
-    the world: the work store root the arms write under, and the repository the
-    build and review roles read.
-    """
+    """The `--scripted` replay, else the profile's `runner:` with each role in its `role_providers`, or this host's
+    `host_providers`, on that profile's. A routed profile that cannot be loaded raises; no role falls back."""
     if scripted:
         responses = json.loads(Path(scripted).read_text(encoding="utf-8"))
         return ScriptedRunner(responses, repo)
 
     from runner.anthropic_runner import load_provider_profile
+    from runner.protocol import RunnerError
 
     profile = load_provider_profile(provider_profile)
-    factory = _runner_factory(profile.get("runner") or "anthropic")
-    real = factory(profile, role_skills=role_skills or {}, workdir=workdir, repo=repo)
+    maps = host_role_maps(profile)
+    if isinstance(maps, str):
+        raise ValueError(maps)
+    host = socket.gethostname()
+    base = Path(provider_profile).expanduser().parent
+    routes = {role: base / Path(p).expanduser() for role, p in routed_providers(*maps, host).items()}
+
+    def built(chosen: Mapping[str, Any]) -> Any:
+        factory = _runner_factory(chosen.get("runner") or "anthropic")
+        return factory(chosen, role_skills=role_skills or {}, workdir=workdir, repo=repo)
+
+    def routed(role: str, path: Path) -> Any:
+        try:
+            return built(load_provider_profile(path))
+        except RunnerError as exc:
+            raise ValueError(f"role {role!r} on host {host!r} runs on provider profile {path}, which cannot be loaded: {exc}") from exc
+
+    real = built(profile)
+    if routes:
+        first_role = {path: role for role, path in reversed(routes.items())}
+        by_file = {path: routed(first_role[path], path) for path in dict.fromkeys(routes.values())}
+        real = RoleRunner(real, {role: by_file[path] for role, path in routes.items()})
     return _with_fast_path(real, profile, notes)
