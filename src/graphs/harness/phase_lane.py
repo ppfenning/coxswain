@@ -54,10 +54,13 @@ the default 60 s): by then its worker has gone the 45 s it may go without a hear
 that found at least that margin and is bounded to `lane_rollup.REMOTE_TIMEOUT_S` (8 s), and the margin holds that
 check's own bound (`phase_pick.CHECK_CALL_S`) and that push with slack to spare (`phase_pick.MARGIN_FLOOR_S`), so a
 lane that keeps running cannot push once its lease has lapsed. The fence's check is bounded on the client's side
-(`store_dialect.Connection.within`), and a second tighter on the server's (`phase_pick.CHECK_SERVER_MS`), so a store
-gone silent, its sockets open and nothing coming back, loses the claim at the next check rather than holding the lane
-past its lease, while a live store busy with a lock the check waits on (a migration's ALTER TABLE) answers with an
-error, and the lane checks again on the lease it last read (`Fence`). What no check
+(`store_dialect.Connection.within`), and a second tighter on the server's (`phase_pick.CHECK_SERVER_MS`). A check the
+store does not answer in that bound (`StoreDeadline`), its sockets open and nothing coming back, is treated like a busy
+store: the claim is kept while the lease the last good check read still has its margin left, and lost only once that
+margin is gone, so the lane never holds past its lease. That can be most of the lease (about 36 s of a 48 s one), and
+until then the lane's write and upload connections stay blocked on a store that really is silent: `on_silent` abandons
+them only when the claim is given up. A live store busy with a lock the check waits on (a migration's ALTER TABLE)
+answers with an error, and the lane checks again on the lease it last read (`Fence`). What no check
 can close is a lane frozen (stopped, swapped out, its machine suspended) between its last check and the moment git
 sends the refs: it may wake after another lane holds the claim. Then the push is a plain fast-forward: if the new
 holder pushed first it is refused; if not, it lands one commit, which is a whole roll-up of a task built on the phase
@@ -104,6 +107,7 @@ from typing import Any, cast
 from graphs._contract import ContractViolation
 from graphs.delivery.review_fat import not_carried
 from harness import (
+    claim_check,
     initiative_review,
     initiative_smoke,
     lane_feedback,
@@ -295,16 +299,17 @@ class Fence:
     once (it stops the lane's agents and checks). Any part of the lane may also `lose` it, when a fenced write was
     refused or the branch moved under it.
 
-    The check tells a busy store from a silent one. Its connection's statements and lock waits are bounded on the
-    server (`phase_pick.CHECK_SERVER_MS`) a second under the client's bound on the whole check, open included
-    (`phase_pick.CHECK_CALL_S`, `Connection.within`, `open_within`). Its reads wait on a table lock that blocks them
-    (ACCESS EXCLUSIVE: a migration's ALTER TABLE, a VACUUM FULL, a REINDEX), so such a store answers with the server's
-    error, and an error is "busy, check again": the claim is held as long as the lease the last good check read,
-    timed on the lane's own monotonic clock from before that read, still has more than its margin left. Only two
-    things lose it: that estimate reaching the margin (or there being none yet, on the first check), and a check the
-    store does not answer within the client's bound (a store gone silent). That one first runs `on_silent`, which
-    abandons the lane's other connections, so a write blocked on the silent store fails at once rather than holding
-    the lane past its lease."""
+    The check's connection open and its lease read each have their own client bound (`phase_pick.CHECK_CALL_S`,
+    `open_within`, `Connection.within`), so a slow reopen does not leave the read without time. Its statements and lock
+    waits are bounded on the server (`phase_pick.CHECK_SERVER_MS`) a second under the client's bound. Its reads wait on
+    a table lock that blocks them (ACCESS EXCLUSIVE: a migration's ALTER TABLE, a VACUUM FULL, a REINDEX), so such a
+    store answers with the server's error, and an error is "busy, check again". A check the store does not answer
+    within the client's bound (`StoreDeadline`) is treated the same way, and its connection is dropped so the next check
+    reopens. The claim is held as long as the lease the last good check read, timed on the lane's own monotonic clock
+    from before that read, still has more than its margin left (`claim_check.keeps_claim`). It is lost when that
+    estimate reaches the margin, when there is none yet on the first check, or when the store says the claim is
+    another worker's. A claim lost after a `StoreDeadline` first runs `on_silent`, which abandons the lane's other
+    connections, so a write blocked on the silent store fails at once rather than holding the lane past its lease."""
 
     def __init__(self, open_conn: Callable[[], Connection], claim: LaneClaim, log: Callable[[str], None],
                  on_lost: Callable[[], None], beat: Callable[[int], None] = lambda _n: None,
@@ -343,15 +348,16 @@ class Fence:
         try:
             with self._lock:  # another thread's check first: this one's bound starts once it has the connection
                 started = self._monotonic()
-                if self._conn is None:
-                    self._conn = open_within(self._bounded, phase_pick.CHECK_CALL_S)
-                with self._conn.within(phase_pick.CHECK_CALL_S - (self._monotonic() - started)):
-                    seen = store_phases.lease_left(self._conn, c.initiative, c.phase, c.worker, c.epoch)
-        except StoreDeadline as exc:  # the store went silent: nothing else of the lane's will hear back
-            why = f"the claim could not be read: StoreDeadline: {' '.join(str(exc).split())[:200]}"
-            self._on_silent(why)
-            self.lose(why)
-            return False
+                conn = self._conn
+                if conn is None:
+                    conn = open_within(self._bounded, phase_pick.CHECK_CALL_S)
+                    self._conn = conn
+                # The open and the read each get their own bound, so a slow reopen does not leave the read without time.
+                with conn.within(phase_pick.CHECK_CALL_S):
+                    seen = store_phases.lease_left(conn, c.initiative, c.phase, c.worker, c.epoch)
+        except StoreDeadline as exc:  # no answer in the bound: busy, unless the lease read last is within its margin
+            self._drop_broken()
+            return self._busy(f"StoreDeadline: {' '.join(str(exc).split())[:200]}", silent=True)
         except Exception as exc:  # a live store's error (a lock wait or statement it cut short, a restart): busy
             self._drop_broken()
             return self._busy(f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}")
@@ -368,19 +374,25 @@ class Fence:
                     self._conn.close()
                 self._conn = None
 
-    def _busy(self, error: str) -> bool:
-        """A check the store answered with an error: held while the last lease read has more than its margin left."""
+    def _busy(self, error: str, silent: bool = False) -> bool:
+        """A check the store did not answer well: held while the last lease read has more than its margin left. When it
+        is lost for a store that went silent (`silent`), `on_silent` runs first so the lane's other connections give up."""
         if self._seen is None:
-            self.lose(f"the claim could not be read ({error}), and no earlier check read its lease")
-            return False
+            return self._give_up(f"the claim could not be read ({error}), and no earlier check read its lease", silent)
         at, left, margin = self._seen
-        remaining = at + left - self._monotonic()
-        if remaining <= margin:
-            self.lose(f"the claim could not be read ({error}), and the lease read last has {max(remaining, 0):.0f}s "
-                      f"left, within its {margin}s margin")
-            return False
+        now = self._monotonic()
+        remaining = at + left - now
+        if not claim_check.keeps_claim(now, at, left, margin):
+            return self._give_up(f"the claim could not be read ({error}), and the lease read last has "
+                                 f"{max(remaining, 0):.0f}s left, within its {margin}s margin", silent)
         self._log(f"lane: the store is busy ({error}); the lease read last has {remaining:.0f}s left; checking again")
         return True
+
+    def _give_up(self, why: str, silent: bool) -> bool:
+        if silent:
+            self._on_silent(why)
+        self.lose(why)
+        return False
 
     @property
     def checked(self) -> bool:
