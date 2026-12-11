@@ -104,6 +104,22 @@ def test_a_revise_round_s_revision_is_the_one_task_of_its_own_phase():
     assert task["surfaces"] == []  # a revision is not fenced to the files the reviewers named
 
 
+def test_a_revise_round_s_revision_carries_the_arbiter_s_tasks_and_their_files_not_the_contradicting_reviewer_line():
+    review = {"verdict": "revise", "findings": [{"file": "lib/x.py", "detail": "No other change is requested"}]}
+    arbitration = {"verdict": "revise", "sided_with": "charter", "reasoning":
+                   "Held case is wrong.\n\nRevision tasks:\n- src/a.py: set the ref to None\n- smoke/test_b.py: reach the hold\n"}
+    reason = phase_review._reason("revise", review, None, arbitration)
+    output = phase_review._result({"run_id": "r", "date": "d", "phase": ir.QUEUE_PHASE, "goal": "ship it"}, "revise",
+                                  reason, review=review, arbitration=arbitration)
+    task = ir.revision_task("ship", 2, output)
+    assert (task["id"], task["phase"]) == ("revise-2", "revise-2")
+    body = str(task["body"])
+    assert body.startswith("Initiative review round 2 of ship asked for one revision of the initiative branch.")
+    assert "- src/a.py: set the ref to None" in body and "- smoke/test_b.py: reach the hold" in body
+    assert "No other change is requested" not in body
+    assert task["surfaces"] == ["src/a.py", "smoke/test_b.py"]
+
+
 def test_the_initiative_s_goal_is_its_own_prose():
     assert ir.initiative_goal({"id": "ship", "title": "Ship", "body": "Three notes."}) == "initiative 'ship': Ship\n\nThree notes."
     assert ir.initiative_goal({"id": "ship"}) == "initiative 'ship'"

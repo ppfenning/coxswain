@@ -35,7 +35,8 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from itertools import takewhile
+from functools import reduce
+from itertools import dropwhile, takewhile
 from typing import Literal, cast
 
 from graphs.delivery.review_fat import deferred_fat, deferred_fat_text
@@ -246,7 +247,8 @@ def _asks(output: Mapping[str, object]) -> list[str]:
 
 
 
-TASKS_HEADER = "Revision tasks:"
+_TASKS_HEADER = re.compile(r"[#*_\s]*revision tasks\b[^:]*:[*_\s]*", re.IGNORECASE)
+_BULLET = re.compile(r"(?:[-*+]|\d+[.)])(?:\s+(.*))?")
 _FILE_SUFFIX = re.compile(r"\.\w+$")
 
 
@@ -257,15 +259,30 @@ def _task_of(item: str) -> tuple[str | None, str]:
     return (path, edit.strip()) if named else (None, item)
 
 
+def _bullet_text(line: str) -> str | None:
+    """The text of a `-`, `*`, `+` or numbered (`1.`, `1)`) list line; None for any other line."""
+    found = _BULLET.fullmatch(line)
+    return None if found is None else (found.group(1) or "").strip()
+
+
+def _fold_line(items: list[str], line: str) -> list[str]:
+    """One more line of the section: a list line opens an item, any other line continues the item above it."""
+    text = _bullet_text(line)
+    if text is not None:
+        return [*items, text]
+    return [*items[:-1], f"{items[-1]} {line}"] if items else items
+
+
 def arbiter_tasks(reason: str) -> list[tuple[str | None, str]]:
-    """Pure. The arbiter's own revision tasks, in order, from the `- <path>: <edit>` lines that follow the last
-    `Revision tasks:` line of its reason; a path is the token before the first colon when it holds a slash or a file
-    suffix, else None and the whole line is the edit. Empty when the reason has no such section."""
+    """Pure. The arbiter's own revision tasks, in order, from the list that follows the last `Revision tasks:` line of
+    its reason (any case, markdown around it, or a qualifier before the colon). Blank lines before the first item are
+    skipped and a blank line after it ends the list. A line that is not a list item continues the item above it. A
+    path is the token before the first colon when it holds a slash or a file suffix, else None and the whole item is
+    the edit. Empty when the reason has no such section."""
     lines = [line.strip() for line in reason.splitlines()]
-    starts = [i for i, line in enumerate(lines) if line == TASKS_HEADER]
-    items = [line[2:].strip() for line in takewhile(lambda s: s.startswith("- "), lines[starts[-1] + 1:])] \
-        if starts else []
-    return [_task_of(item) for item in items if item]
+    starts = [i for i, line in enumerate(lines) if _TASKS_HEADER.fullmatch(line)]
+    section = takewhile(bool, dropwhile(lambda s: not s, lines[starts[-1] + 1:])) if starts else ()
+    return [_task_of(item) for item in reduce(_fold_line, section, []) if item]
 
 
 def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
