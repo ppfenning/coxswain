@@ -15,6 +15,7 @@ import tempfile
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from core.bounded_proc import GIT_SLOW_TIMEOUT_SECONDS, GIT_TIMEOUT_SECONDS, completed_in_group
 from runner.claude_token import TOKEN_ENV, read_token, token_path
@@ -31,12 +32,36 @@ _DIFF_CMD = "git add -A && git diff --cached --binary --full-index"
 SCRATCH_GIT_TIMEOUT_S = GIT_SLOW_TIMEOUT_SECONDS
 
 
-def child_env(environ: Mapping[str, str], bash: str | None, token: str | None = None) -> dict[str, str]:
+GATEWAY_URL_ENV = "ANTHROPIC_BASE_URL"
+GATEWAY_KEY_ENV = "ANTHROPIC_AUTH_TOKEN"
+
+
+def gateway_mode(environ: Mapping[str, str], profile: Mapping[str, Any], token: str | None) -> bool:
+    """`auth: gateway` forces it; with no `auth` key, both default gateway variables and no OAuth token in file or env."""
+    auth = profile.get("auth")
+    if auth is not None:
+        return auth == "gateway"
+    return GATEWAY_URL_ENV in environ and GATEWAY_KEY_ENV in environ and token is None and TOKEN_ENV not in environ
+
+
+def child_env(
+    environ: Mapping[str, str], bash: str | None, token: str | None = None, profile: Mapping[str, Any] | None = None
+) -> dict[str, str]:
     """Claude Code's Bash tool runs in $SHELL, and zsh fails an unquoted glob such as `--include=*.py`.
 
-    A given `token` replaces whatever `environ` holds under TOKEN_ENV.
+    A given `token` replaces whatever `environ` holds under TOKEN_ENV. In gateway mode the profile's `base_url_env`
+    and `api_key_env` name host variables copied to the gateway variables (one that is unset is left out), and
+    TOKEN_ENV is dropped so an OAuth token never meets the gateway key.
     """
     with_shell = {**environ, "SHELL": bash} if bash is not None else dict(environ)
+    prof = profile or {}
+    if gateway_mode(environ, prof, token):
+        names = {
+            GATEWAY_URL_ENV: str(prof.get("base_url_env") or GATEWAY_URL_ENV),
+            GATEWAY_KEY_ENV: str(prof.get("api_key_env") or GATEWAY_KEY_ENV),
+        }
+        gateway = {target: environ[source] for target, source in names.items() if source in environ}
+        return {k: v for k, v in {**with_shell, **gateway}.items() if k != TOKEN_ENV}
     return {**with_shell, TOKEN_ENV: token} if token is not None else with_shell
 
 
@@ -185,11 +210,11 @@ def files_touched_from_patch(patch: str) -> list[str]:
     return seen
 
 
-def agent_env(scratch: Path | None) -> dict[str, str]:
+def agent_env(scratch: Path | None, profile: Mapping[str, Any] | None = None) -> dict[str, str]:
     """Edge. `child_env`, under a scratch's linked shared venv with uv never syncing it (`shared_venv_env`)."""
     from harness.worktree import linked_venv_bin, shared_venv_env  # here: harness imports this module
 
-    env = child_env(os.environ, shutil.which("bash"), read_token(token_path(str(Path.home()))))
+    env = child_env(os.environ, shutil.which("bash"), read_token(token_path(str(Path.home()))), profile)
     return shared_venv_env(env, linked_venv_bin(scratch) if scratch is not None else None, os.path.realpath)
 
 

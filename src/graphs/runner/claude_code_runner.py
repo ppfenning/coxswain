@@ -663,9 +663,8 @@ class ClaudeCodeRunner:
                 raise RunnerError(f"cannot read context pack {path}: {exc}") from exc
         return "\n\n".join(chunks)
 
-    @staticmethod
-    def _agent_env(scratch: Path | None) -> dict[str, str]:
-        return agent_env(scratch)
+    def _agent_env(self, scratch: Path | None) -> dict[str, str]:
+        return agent_env(scratch, self.profile)
 
     def _make_scratch(self, role: str) -> tuple[Path, Path]:
         return make_scratch(self.repo_dir, role)
