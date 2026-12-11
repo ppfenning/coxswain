@@ -6920,14 +6920,31 @@ running it on a cheaper tier is a profile decision, not a code change.</p>
 to use:</p>
 <div class="highlight"><pre><span></span><code>claude-code = { status = "supported", profile = "providers/claude-code.yaml" }
 codex       = { status = "planned" }
-gemini      = { status = "planned" }
+gemini      = { status = "supported", profile = "providers/antigravity.yaml" }
 local       = { status = "experimental", profile = "providers/local-oss.yaml" }
 </code></pre></div>
-<p>Only <code>claude-code</code> is <code>status = "supported"</code> today. <code>local</code> is
+<p><code>claude-code</code> is <code>status = "supported"</code> for every role. <code>gemini</code> is
+<code>supported</code> for the review roles only: its profile,
+<code>providers/antigravity.yaml</code>, drives the Antigravity CLI <code>agy</code> read-only,
+and a team's profile puts review_phase, review_charter, review_adversary,
+validate_phase and validate_chunk on it with <code>role_providers</code>, each role
+naming that profile file; every other role stays on the team's own
+runner. Routing is opt-in per host: the shipped <code>claude-code.yaml</code> routes no
+role, so every role stays on Claude Code until a host's own copy of it adds
+that block. <code>local</code> is
 <code>status = "experimental"</code>: its profile, <code>providers/local-oss.yaml</code>, declares
 its capabilities and puts the <code>cheap</code> tier on a local OpenAI-compatible
-endpoint, but no runner drives it yet. The others are <code>status = "planned"</code>
-and have no profile to point at.</p>
+endpoint, but no runner drives it yet. <code>codex</code> is <code>status = "planned"</code>
+and has no profile to point at.</p>
+<p><code>host_providers</code> moves a role on one machine only. It maps a host name to
+the same role-to-profile-file map, and that host's entry overrides
+<code>role_providers</code> there. A host is matched by its exact name, and another
+host's entry is ignored. A profile file an entry names that cannot be loaded
+stops the run at build time.</p>
+<div class="highlight"><pre><span></span><code><span class="nt">host_providers</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">host-a</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">review_charter</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">claude-code.yaml</span><span class="w">   </span><span class="c1"># host-a reviews on Claude Code; every other host keeps role_providers</span>
+</code></pre></div>
 <h2 id="where-the-profile-lives">Where the profile lives</h2>
 <p>A provider profile is team configuration, not code. The checkout ships
 defaults in <code>&lt;checkout&gt;/src/cartridges/providers/</code>; <code>cox install</code> points a

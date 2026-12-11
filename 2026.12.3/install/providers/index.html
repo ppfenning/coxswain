@@ -6768,8 +6768,8 @@ the profile it writes always names the shipped
 </tr>
 <tr>
 <td>Gemini</td>
-<td>planned</td>
-<td>A profile still needs to name the Gemini CLI on <code>PATH</code> and map Coxswain's seat tiers to Gemini's model and budget controls.</td>
+<td>supported (review roles)</td>
+<td><code>providers/antigravity.yaml</code> drives the Antigravity CLI <code>agy</code> on <code>PATH</code>, read-only, with the per-tier model; a team's profile routes the review roles to it with <code>role_providers</code>.</td>
 </tr>
 <tr>
 <td>local</td>
@@ -6778,8 +6778,24 @@ the profile it writes always names the shipped
 </tr>
 </tbody>
 </table>
-<p>Only Claude Code is installable today. <code>cox install --provider</code> refuses any
-other name: <code>provider 'codex' is 'planned', not supported</code>.</p>
+<p>For <code>gemini</code>, <code>status = "supported"</code> means a host can route the review roles
+(phase review, initiative review, review adversary, charter review, validate)
+to <code>providers/antigravity.yaml</code> through <code>role_providers</code>. It is opt-in per
+host: the shipped <code>claude-code.yaml</code> routes no role there, so a host without a
+working <code>agy</code> keeps every review on Claude Code. To opt in, copy that profile,
+add the five review roles under <code>role_providers</code>, and point the host's
+<code>provider_profile</code> at the copy. The runner sends only
+<code>--mode plan</code>; whether plan mode lets a reviewer run the read-only check
+commands it runs today is not measured, so treat reviewer check runs on <code>agy</code>
+as unverified when comparing outcomes with Claude rounds. <code>cox install</code>
+reports on <code>PATH</code> the provider's own <code>command</code> and the <code>command</code> of every
+profile a role routes to on this host (<code>role_providers</code>, then that host's
+<code>host_providers</code>), so the default <code>claude-code</code> install reports only
+<code>claude</code>, and a host that opted in reports <code>agy</code> too;
+<code>cox setup doctor</code> fails its <code>provider</code> row when one of them is missing.
+Neither checks the <code>agy</code> login. <code>cox install --provider</code>
+refuses a name that is not supported: <code>provider 'codex' is 'planned', not
+supported</code>.</p>
 <p>A team's own profile lives outside the checkout, in <code>&lt;home&gt;/providers/</code> or
 the workspace; see <a href="../#the-provider-profile">The provider profile</a>.</p>
 
