@@ -1,6 +1,10 @@
-from agent_tools.proxy_accounts import Account
+import socket
+import threading
+
+from agent_tools.proxy_accounts import Account, AccountBook
 from agent_tools.proxy_server import (
     Forward,
+    ProxyServer,
     Refusal,
     bearer_of,
     frame_chunk,
@@ -8,7 +12,7 @@ from agent_tools.proxy_server import (
     route_request,
     split_provider,
 )
-from agent_tools.proxy_tokens import issue
+from agent_tools.proxy_tokens import issue, save_tokens
 
 ACCOUNTS = (Account(id="claude-a", provider="claude", kind="api_key", secret="sk-fake-key-a"),)
 ENTRIES = issue((), "host-a", "fake-token-a")
@@ -78,3 +82,19 @@ def test_a_non_numeric_or_negative_content_length_is_a_400():
 
 def test_a_chunk_is_framed_with_its_hex_length():
     assert frame_chunk(b"event: a\n\n") == b"a\r\nevent: a\n\n\r\n"
+
+
+def test_a_refused_request_is_answered_without_reading_its_declared_body(tmp_path):
+    tokens = tmp_path / "tokens.json"
+    save_tokens(tokens, ENTRIES)
+    server = ProxyServer(("127.0.0.1", 0), AccountBook(tmp_path / "accounts.json", ACCOUNTS), tokens, None, lambda: ROWS)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        head = b"POST /claude/v1/messages HTTP/1.1\r\nHost: proxy\r\nAuthorization: Bearer other\r\nContent-Length: 1048576\r\n\r\n"
+        with socket.create_connection(server.server_address, timeout=5) as conn:
+            conn.sendall(head + b"{}")  # a few bytes of the megabyte it declares: a handler that reads the body first waits here
+            reply = conn.recv(65536)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert reply.startswith(b"HTTP/1.1 401"), reply

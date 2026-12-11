@@ -11,13 +11,19 @@ classifies the reason string as a limit stop.
 from __future__ import annotations
 
 import json
-import os
 import time
-import urllib.error
-import urllib.request
 from datetime import UTC, datetime, timedelta
 
-from smoke.test_proxy_forward import READY_TIMEOUT_S, _enroll, _serving, listed_env, usage_upstream
+from smoke.test_proxy_forward import (
+    MODEL_BODY,
+    READY_TIMEOUT_S,
+    _enroll,
+    _post,
+    _serving,
+    listed_env,
+    usage_upstream,
+    write_accounts,
+)
 
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SEED = """import json
@@ -37,27 +43,15 @@ print(json.dumps([list(r) for r in c.query_all("SELECT account_id FROM proxy_usa
 """
 
 
-def _post(url: str, token: str) -> tuple[int, str]:
-    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
-    request = urllib.request.Request(f"{url}/claude/v1/messages", b'{"model": "claude-sonnet-4-5"}', headers)
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return response.status, response.read().decode()
-    except urllib.error.HTTPError as err:
-        return err.code, err.read().decode()
-
-
 def test_requests_go_to_the_account_with_headroom_and_stop_when_every_account_is_at_its_stop(sandbox, tmp_path):
     env = listed_env(sandbox)
     now = datetime.now(UTC)
     window = {"ceiling_usd": 10.0, "window_start": (now - timedelta(hours=50)).strftime(STAMP), "window_hours": 100}
-    accounts, tokens = tmp_path / "accounts.json", tmp_path / "tokens.json"
-    entries = [
+    tokens = tmp_path / "tokens.json"
+    accounts = write_accounts(tmp_path, [
         {"id": "claude-a", "provider": "claude", "kind": "api_key", "api_key": "sk-fake-key-a", **window},
         {"id": "claude-b", "provider": "claude", "kind": "api_key", "api_key": "sk-fake-key-b", **window},
-    ]
-    accounts.write_text(json.dumps({"accounts": entries}), encoding="utf-8")
-    os.chmod(accounts, 0o600)
+    ])
     token = _enroll(sandbox, env, tokens)
     used_at = (now - timedelta(hours=1)).strftime(STAMP)
 
@@ -66,9 +60,9 @@ def test_requests_go_to_the_account_with_headroom_and_stop_when_every_account_is
 
     seed(("s1", "claude-a", 4.0), ("s2", "claude-b", 1.0))
     with usage_upstream() as (upstream, hits), _serving(sandbox.install, env, accounts, tokens, upstream, cwd=sandbox.home) as port:
-        url = f"http://127.0.0.1:{port}"
-        status, _ = _post(url, token)
-        assert status == 200 and hits == ["sk-fake-key-b"]
+        first = _post(port, token, body=MODEL_BODY)
+        first.read()
+        assert first.status == 200 and hits == ["sk-fake-key-b"]
         deadline = time.monotonic() + READY_TIMEOUT_S
         rows = sandbox.python_json(READ.format(url=sandbox.store_url))
         while not rows and time.monotonic() < deadline:
@@ -77,7 +71,8 @@ def test_requests_go_to_the_account_with_headroom_and_stop_when_every_account_is
         assert rows == [["claude-b"]]
 
         seed(("s3", "claude-a", 6.0), ("s4", "claude-b", 9.0))
-        status, body = _post(url, token)
+        refused = _post(port, token, body=MODEL_BODY)
+        status, body = refused.status, refused.read()
         time.sleep(1.0)
         after = sandbox.python_json(READ.format(url=sandbox.store_url))
 

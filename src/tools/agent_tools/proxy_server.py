@@ -242,10 +242,11 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True  # the body is unread, so this connection cannot carry another request
             self._refuse(length)
             return
-        body = self.rfile.read(length) if length else None
         if isinstance(decision, Refusal):
+            self.close_connection = length > 0 or self.close_connection  # a refused body is left unread, never buffered
             self._refuse(decision)
             return
+        body = self.rfile.read(length) if length else None
         sent = {name: value for name, value in decision.headers.items() if name.lower() not in _HOP_BY_HOP}
         target = urllib.parse.urlsplit(decision.url)
         connect = http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection

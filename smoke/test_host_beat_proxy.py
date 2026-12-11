@@ -11,14 +11,12 @@ one of the two variables is held by the beat and the chair even when a local tok
 from __future__ import annotations
 
 import json
-import os
 import socket
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from smoke.test_proxy_forward import _serving
+from smoke.test_proxy_forward import _cox, _serving, store_host, upsert_host, without_login, write_accounts
 
 # The chair's login pass for one host, run the way the chair loop runs it: the `check_login` edge `edge_deps` wires.
 CHECK_LOGIN = """import json
@@ -36,48 +34,30 @@ print(json.dumps({{"versions": chair_login_watch.versions_of(row), "blocked": so
 
 
 def _env(sandbox) -> dict[str, str]:
-    """The sandbox's environment with no provider login and no proxy variables."""
-    drop = ("ANTHROPIC", "CLAUDE", "COX_PROXY")
-    return {k: v for k, v in sandbox.env.items() if not k.startswith(drop)}
-
-
-def _run(sandbox, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([str(sandbox.install.cox), *args], env=env, cwd=sandbox.home, capture_output=True,
-                          text=True, timeout=120, check=False)
-
-
-def _upsert(sandbox, name: str) -> None:
-    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "upsert", name,
-                           "--ssh", name, "--capacity", "1", "--by", "smoke")
-    assert done.returncode == 0, done.stdout + done.stderr
+    """The sandbox's environment with no provider login and no proxy variables, and its own home."""
+    return without_login(sandbox.env, "COX_PROXY")
 
 
 def _row(sandbox, name: str) -> dict:
-    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "list")
-    assert done.returncode == 0, done.stderr
-    return next(row for row in json.loads(done.stdout) if row["name"] == name)
+    return next(row for row in json.loads(store_host(sandbox, "list").stdout) if row["name"] == name)
 
 
 def _accounts_file(tmp_path: Path) -> Path:
-    path = tmp_path / "accounts.json"
-    account = {"id": "claude-a", "provider": "claude", "kind": "api_key", "api_key": "sk-fake-account-key-a"}
-    path.write_text(json.dumps({"accounts": [account]}), encoding="utf-8")
-    os.chmod(path, 0o600)
-    return path
+    return write_accounts(tmp_path, [{"id": "claude-a", "provider": "claude", "kind": "api_key", "api_key": "sk-fake-account-key-a"}])
 
 
 def test_a_beat_records_the_proxy_live_and_then_the_host_login_lost_once_it_is_stopped(sandbox, tmp_path):
     env, tokens = _env(sandbox), tmp_path / "tokens.json"
     this_host = socket.gethostname()
-    _upsert(sandbox, this_host)
-    _upsert(sandbox, "host-a")
-    enrolled = _run(sandbox, env, "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store", sandbox.store_url)
+    upsert_host(sandbox, this_host)
+    upsert_host(sandbox, "host-a")
+    enrolled = _cox(sandbox.install, env, "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store", sandbox.store_url)
     assert enrolled.returncode == 0, enrolled.stderr
     beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
 
     with _serving(sandbox.install, env, _accounts_file(tmp_path), tokens, cwd=sandbox.home) as port:
         url = f"http://127.0.0.1:{port}"
-        live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+        live = _cox(sandbox.install, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
         assert live.returncode == 0, live.stdout + live.stderr
         versions = _row(sandbox, this_host)["versions_json"]
         assert versions["proxy"] == {
@@ -86,7 +66,7 @@ def test_a_beat_records_the_proxy_live_and_then_the_host_login_lost_once_it_is_s
         }
         assert versions.get("login_ok") is not False
 
-    down = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+    down = _cox(sandbox.install, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
     assert down.returncode == 0, down.stdout + down.stderr
     versions = _row(sandbox, this_host)["versions_json"]
     assert (versions["login_ok"], versions["reason"]) == (False, "proxy unreachable")
@@ -100,20 +80,20 @@ def _chair_login_pass(sandbox, name: str) -> dict:
 def test_the_chair_login_pass_on_a_host_with_no_login_keeps_the_proxy_records_verdict(sandbox, tmp_path):
     env, tokens = _env(sandbox), tmp_path / "tokens.json"
     this_host = socket.gethostname()
-    _upsert(sandbox, this_host)
-    enrolled = _run(sandbox, env, "proxy", "enroll", this_host, "--tokens", str(tokens), "--host-store", sandbox.store_url)
+    upsert_host(sandbox, this_host)
+    enrolled = _cox(sandbox.install, env, "proxy", "enroll", this_host, "--tokens", str(tokens), "--host-store", sandbox.store_url)
     assert enrolled.returncode == 0, enrolled.stderr
     beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
 
     with _serving(sandbox.install, env, _accounts_file(tmp_path), tokens, cwd=sandbox.home) as port:
         url = f"http://127.0.0.1:{port}"
-        live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+        live = _cox(sandbox.install, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
         assert live.returncode == 0, live.stdout + live.stderr
         checked = _chair_login_pass(sandbox, this_host)
         assert (checked["versions"]["login_ok"], checked["versions"]["check"]) == (True, "proxy"), checked
         assert checked["blocked"] == [], checked
 
-    down = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+    down = _cox(sandbox.install, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
     assert down.returncode == 0, down.stdout + down.stderr
     checked = _chair_login_pass(sandbox, this_host)
     assert (checked["versions"]["login_ok"], checked["versions"]["reason"]) == (False, "proxy unreachable"), checked
@@ -124,12 +104,12 @@ def test_the_chair_login_pass_on_a_host_with_no_login_keeps_the_proxy_records_ve
 @pytest.mark.parametrize("half", [{"COX_PROXY_URL": "http://127.0.0.1:9"}, {"COX_PROXY_TOKEN": "fake-host-token"}])
 def test_a_half_configured_host_with_a_local_login_is_held_by_the_beat_and_the_chair(sandbox, half):
     this_host = socket.gethostname()
-    _upsert(sandbox, this_host)
+    upsert_host(sandbox, this_host)
     token_file = sandbox.home / ".config" / "agent-tools" / "claude-token"
     token_file.parent.mkdir(parents=True, exist_ok=True)
     token_file.write_text("fake-local-token\n", encoding="utf-8")
 
-    beat = _run(sandbox, {**_env(sandbox), **half}, "host", "beat")
+    beat = _cox(sandbox.install, {**_env(sandbox), **half}, "host", "beat")
     assert beat.returncode == 0, beat.stdout + beat.stderr
     versions = _row(sandbox, this_host)["versions_json"]
     assert (versions["login_ok"], versions["reason"]) == (False, "proxy half-configured")
@@ -149,20 +129,20 @@ def _proxy_row(sandbox) -> dict:
 def test_the_doctor_prints_the_proxy_row_the_last_beat_stored(sandbox, tmp_path):
     env, tokens = _env(sandbox), tmp_path / "tokens.json"
     this_host = socket.gethostname()
-    _upsert(sandbox, this_host)
-    enrolled = _run(sandbox, env, "proxy", "enroll", this_host, "--tokens", str(tokens), "--host-store", sandbox.store_url)
+    upsert_host(sandbox, this_host)
+    enrolled = _cox(sandbox.install, env, "proxy", "enroll", this_host, "--tokens", str(tokens), "--host-store", sandbox.store_url)
     assert enrolled.returncode == 0, enrolled.stderr
     beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
 
     with _serving(sandbox.install, env, _accounts_file(tmp_path), tokens, cwd=sandbox.home) as port:
         url = f"http://127.0.0.1:{port}"
-        live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+        live = _cox(sandbox.install, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
         assert live.returncode == 0, live.stdout + live.stderr
         assert _proxy_row(sandbox) == {
             "check": "proxy", "ok": True, "detail": "reachable, enrolled, 1 accounts valid (as of last beat)",
         }
 
-    down = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+    down = _cox(sandbox.install, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
     assert down.returncode == 0, down.stdout + down.stderr
     row = _proxy_row(sandbox)
     assert row["ok"] is False and "unreachable" in row["detail"] and row["detail"].endswith("(as of last beat)"), row
@@ -170,8 +150,8 @@ def test_the_doctor_prints_the_proxy_row_the_last_beat_stored(sandbox, tmp_path)
 
 def test_a_beat_with_no_proxy_variables_records_no_proxy_and_leaves_the_login_alone(sandbox):
     this_host = socket.gethostname()
-    _upsert(sandbox, this_host)
-    beat = _run(sandbox, _env(sandbox), "host", "beat")
+    upsert_host(sandbox, this_host)
+    beat = _cox(sandbox.install, _env(sandbox), "host", "beat")
     assert beat.returncode == 0, beat.stdout + beat.stderr
     versions = _row(sandbox, this_host)["versions_json"]
     assert "proxy" not in versions and versions.get("login_ok") is not False

@@ -118,7 +118,11 @@ def _stored_proxy(versions: Mapping[str, object]) -> Mapping[str, object] | None
 def _proxy_check(record: Mapping[str, object]) -> _Check:
     """A passing check when the stored proxy record is reachable and enrolled; otherwise a failure that blocks at
     once with the record's reason (`proxy unreachable`, `proxy not enrolled`, `proxy half-configured`). Nothing is run
-    on the host and nothing probes the proxy: a proxy that died since the last beat reads as up until the next one."""
+    on the host and nothing probes the proxy: a proxy that died since the last beat reads as up until the next one.
+
+    The chair cannot probe it: `GET /health` answers only a listed host's token (`proxy_server.health_reply` refuses
+    anything else with 401 or 403), and the token is read from COX_PROXY_TOKEN in the beat's own environment
+    (`cli_host._proxy_record`), which the chair never holds. The hold therefore lags a dead proxy by up to one beat."""
     ok, reason = host_cmd.proxy_login_status(record)
     return _Check(ok, not ok, reason or None, "")
 

@@ -8,12 +8,10 @@ reaches the upstream.
 
 from __future__ import annotations
 
-import http.client
 import json
-import os
 from pathlib import Path
 
-from smoke.test_proxy_forward import CHUNKS, _enroll, _fake_upstream, _serving, listed_env
+from smoke.test_proxy_forward import CHUNKS, _enroll, _fake_upstream, _post, _serving, listed_env, write_accounts
 
 SECRET = "fake-gemini-key-a"
 OAUTH_SECRET = "fake-gemini-oauth-b"
@@ -24,27 +22,15 @@ API_ACCOUNT = {"id": "gemini-a", "provider": "gemini", "kind": "api_key", "api_k
 OAUTH_ACCOUNT = {"id": "gemini-b", "provider": "gemini", "kind": "oauth", "access_token": OAUTH_SECRET}
 
 
-def _accounts_file(tmp_path: Path, accounts: list[dict]) -> Path:
-    path = tmp_path / "accounts.json"
-    path.write_text(json.dumps({"accounts": accounts}), encoding="utf-8")
-    os.chmod(path, 0o600)
-    return path
-
-
-def _post(port: int, token: str, path: str) -> http.client.HTTPResponse:
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-    conn.request("POST", path, BODY, {
-        "Authorization": f"Bearer {token}", "x-goog-api-key": "fake-lane-key", "Content-Type": "application/json",
-    })
-    return conn.getresponse()
+GEMINI_HEADERS = {"x-goog-api-key": "fake-lane-key", "Content-Type": "application/json"}
 
 
 def _through_the_proxy(sandbox, tmp_path: Path, accounts: list[dict], path: str) -> tuple[int, dict | None, bytes, str]:
     install, env, tokens = sandbox.install, listed_env(sandbox), tmp_path / "tokens.json"
     token = _enroll(sandbox, env, tokens)
-    with _fake_upstream() as upstream, _serving(install, env, _accounts_file(tmp_path, accounts), tokens, upstream.url) as port:
+    with _fake_upstream() as upstream, _serving(install, env, write_accounts(tmp_path, accounts), tokens, upstream.url) as port:
         upstream.release.set()
-        response = _post(port, token, path)
+        response = _post(port, token, path, BODY, GEMINI_HEADERS)
         body = response.read()
         return response.status, (upstream.requests[0] if upstream.requests else None), body, token
 

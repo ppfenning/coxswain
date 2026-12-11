@@ -108,33 +108,51 @@ def usage_upstream():
         server.server_close()
 
 
+def without_login(env: dict[str, str], *also: str) -> dict[str, str]:
+    """`env` without any provider login, and without the variables starting with one of `also`."""
+    return {k: v for k, v in env.items() if not k.startswith(("ANTHROPIC", "CLAUDE", *also))}
+
+
 def _env(install, home: Path) -> dict[str, str]:
     """The sandboxed environment with a home of its own and no provider login of any kind."""
-    env = {k: v for k, v in install.env.items() if not k.startswith(("ANTHROPIC", "CLAUDE"))}
-    return {**env, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    return {**without_login(install.env), "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
 
 
-def _cox(install, env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([str(install.cox), *args], env=env, capture_output=True, text=True, timeout=60, check=False)
+def _cox(install, env: dict[str, str], *args: str, cwd: Path | None = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(install.cox), *args], env=env, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
 
 
-def _accounts_file(tmp_path: Path, mode: int, *, oauth_first: bool = False) -> Path:
+def write_accounts(tmp_path: Path, accounts: list[dict], mode: int = 0o600) -> Path:
+    """`tmp_path/accounts.json` holding `accounts`, at `mode`."""
     path = tmp_path / "accounts.json"
-    accounts = [
-        {"id": "claude-a", "provider": "claude", "kind": "api_key", "api_key": SECRET},
-        {"id": "claude-b", "provider": "claude", "kind": "oauth", "access_token": OAUTH_SECRET},
-    ]
-    path.write_text(json.dumps({"accounts": accounts[::-1] if oauth_first else accounts}), encoding="utf-8")
+    path.write_text(json.dumps({"accounts": accounts}), encoding="utf-8")
     os.chmod(path, mode)
     return path
 
 
+def _accounts_file(tmp_path: Path, mode: int, *, oauth_first: bool = False) -> Path:
+    accounts = [
+        {"id": "claude-a", "provider": "claude", "kind": "api_key", "api_key": SECRET},
+        {"id": "claude-b", "provider": "claude", "kind": "oauth", "access_token": OAUTH_SECRET},
+    ]
+    return write_accounts(tmp_path, accounts[::-1] if oauth_first else accounts, mode)
+
+
+def store_host(sandbox, *args: str) -> subprocess.CompletedProcess[str]:
+    """`store_cli host <args>` against the sandbox store; the exit code is asserted."""
+    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", *args)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done
+
+
+def upsert_host(sandbox, name: str) -> None:
+    store_host(sandbox, "upsert", name, "--ssh", name, "--capacity", "1", "--by", "smoke")
+
+
 def listed_env(sandbox) -> dict[str, str]:
     """The sandbox's environment without any provider login, with host-a listed in its store's hosts table."""
-    listed = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "upsert", "host-a",
-                             "--ssh", "host-a", "--capacity", "1", "--by", "smoke")
-    assert listed.returncode == 0, listed.stdout + listed.stderr
-    return {k: v for k, v in sandbox.env.items() if not k.startswith(("ANTHROPIC", "CLAUDE"))}
+    upsert_host(sandbox, "host-a")
+    return without_login(sandbox.env)
 
 
 def _enroll(sandbox, env: dict[str, str], tokens: Path) -> str:
@@ -164,11 +182,15 @@ def _serving(install, env, accounts: Path, tokens: Path, upstream_url: str | Non
         proc.wait(timeout=10)
 
 
-def _post(port: int, token: str) -> http.client.HTTPResponse:
+MODEL_BODY = b'{"model": "claude-sonnet-4-5"}'
+CLAUDE_PATH = "/claude/v1/messages"
+CLAUDE_HEADERS = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
+
+
+def _post(port: int, token: str, path: str = CLAUDE_PATH, body: bytes = BODY, headers: dict[str, str] | None = None) -> http.client.HTTPResponse:
+    """POST `body` to the proxy at `path` with the host's bearer token and `headers` (a Claude request's by default)."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-    conn.request("POST", "/claude/v1/messages", BODY, {
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json", "anthropic-version": "2023-06-01",
-    })
+    conn.request("POST", path, body, {"Authorization": f"Bearer {token}", **(CLAUDE_HEADERS if headers is None else headers)})
     return conn.getresponse()
 
 
