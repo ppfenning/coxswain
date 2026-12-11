@@ -351,8 +351,7 @@ class Fence:
                     conn = open_within(self._bounded, phase_pick.CHECK_CALL_S)
                     self._conn = conn
                 # A reopen has its own bound, so the read after it gets a full call, not what the open left over.
-                read_s = (phase_pick.CHECK_CALL_S if reopened
-                          else max(0.0, phase_pick.CHECK_CALL_S - (self._monotonic() - started)))
+                read_s = claim_check.read_budget_s(reopened, started, self._monotonic(), phase_pick.CHECK_CALL_S)
                 with conn.within(read_s):
                     seen = store_phases.lease_left(conn, c.initiative, c.phase, c.worker, c.epoch)
         except StoreDeadline as exc:  # no answer in the bound: busy, unless the lease read last is within its margin
