@@ -4507,6 +4507,17 @@ Coxswain is in beta — versions may change between releases
 </li>
       
         <li class="md-nav__item">
+  <a href="#restart" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        restart
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#forget" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6896,6 +6907,17 @@ Coxswain is in beta — versions may change between releases
 </li>
       
         <li class="md-nav__item">
+  <a href="#restart" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        restart
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#forget" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6944,21 +6966,24 @@ Coxswain is in beta — versions may change between releases
 
 
 <h1 id="worker">worker</h1>
-<div class="highlight"><pre><span></span><code>usage: cox worker [-h] {run,once,status,service,checkout,forget,reopen} ...
+<div class="highlight"><pre><span></span><code>usage: cox worker [-h]
+                  {run,once,status,service,checkout,restart,forget,reopen} ...
 
 The phase worker. The chair queues each ready phase of a phase-model initiative; a worker claims the next one it qualifies for, runs it through the harness on this machine, and keeps its claim alive while it runs.
 Nothing reaches a worker over ssh: it pulls.
 
 positional arguments:
-  {run,once,status,service,checkout,forget,reopen}
+  {run,once,status,service,checkout,restart,forget,reopen}
     run                 claim and run phases until interrupted
     once                one claim pass, then run what it claimed to its end
-    status              every queued phase with its claim, and every
-                        registered worker
+    status              every queued phase with its claim and every registered
+                        worker, a draining one with the claims it still holds
     service             write or show the systemd user unit or launchd agent;
                         never runs the service manager
     checkout            clone a repository here, borrowing objects from this
                         machine's git mirror
+    restart             drain this host, wait for its lanes to end, restart
+                        the worker, then activate the host
     forget              mark a dead worker's row stopping, so the next start
                         of its name takes it over
     reopen              put a new-model phase that finished failed back to
@@ -7056,6 +7081,27 @@ options:
                    default branch)
   --base BASE      the commit or ref to check out or to start --branch at
   --json           print what the clone did and cost as JSON
+</code></pre></div>
+<h2 id="restart">restart</h2>
+<div class="highlight"><pre><span></span><code>usage: cox worker restart [-h] [--unit UNIT] [--when-idle] [--timeout SECONDS]
+                          [--profile PROFILE]
+                          [name]
+
+positional arguments:
+  name               the host to drain and restart; only this machine's own
+                     host name is accepted (default)
+
+options:
+  -h, --help         show this help message and exit
+  --unit UNIT        the worker's service: the systemd user unit (without
+                     .service) or the launchd label (default: the one `cox
+                     worker service` writes, coxswain-worker)
+  --when-idle        required: a plain restart kills the lanes
+  --timeout SECONDS  give up waiting after this long, then activate again
+                     without restarting (default: 3600); 0 restarts only if
+                     the host holds no claim at the first poll
+  --profile PROFILE  the routing profile (default: ~/.config/agent-
+                     tools/profile.yaml or $AGENT_TOOLS_PROFILE)
 </code></pre></div>
 <h2 id="forget">forget</h2>
 <div class="highlight"><pre><span></span><code>usage: cox worker forget [-h] [--force] [--profile PROFILE] name
