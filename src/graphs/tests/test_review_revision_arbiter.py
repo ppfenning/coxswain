@@ -55,22 +55,42 @@ def test_a_lane_item_with_no_path_is_kept_as_an_ask_and_adds_no_surface():
     assert "No other change is requested" not in str(only["body"])
 
 
-def test_the_path_is_the_token_before_the_first_colon_holding_a_slash_or_a_suffix():
+def test_a_surface_is_the_token_before_the_first_colon_with_markdown_stripped_and_a_list_ends_at_a_blank_line():
     reason = ("why\nRevision tasks:\n- a/b: dir edit\n- setup.cfg: suffix edit\n- fix the thing: not a path\n"
-              "- Lane: x\n- src/a.py: one\n- src/a.py: two\n\nnot a task\n- late: ignored")
-    assert review_loop.arbiter_tasks(reason) == [
-        ("a/b", "dir edit"), ("setup.cfg", "suffix edit"), (None, "fix the thing: not a path"), (None, "Lane: x"),
-        ("src/a.py", "one"), ("src/a.py", "two")]
-    assert review_loop._surfaces_of(review_loop.arbiter_tasks(reason)) == ["a/b", "setup.cfg", "src/a.py"]
-    assert review_loop.arbiter_tasks("no section here") == []
+              "- Lane: x\n- `src/a.py`: one\n- **docs/y.md**: two\n- src/a.py: three\n\nnot a task\n- late: ignored")
+    task = review_loop.revision_task(1, _output(reason))
+    assert task["ordered"] == ["a/b: dir edit", "setup.cfg: suffix edit", "fix the thing: not a path", "Lane: x",
+                               "src/a.py: one", "docs/y.md: two", "src/a.py: three"]
+    assert task["surfaces"] == ["a/b", "setup.cfg", "src/a.py", "docs/y.md"]
 
 
-def test_markdown_around_the_path_is_not_part_of_the_surface():
-    assert review_loop._task_of("`src/x.py`: edit `y` too") == ("src/x.py", "edit `y` too")
-    assert review_loop._task_of("**src/x.py**: edit") == ("src/x.py", "edit")
-    assert review_loop._task_of("src/__init__.py: edit") == ("src/__init__.py", "edit")
-    section = "Revision tasks:\n- `src/x.py`: one\n- **docs/y.md**: two\n"
-    assert review_loop._surfaces_of(review_loop.arbiter_tasks(section)) == ["src/x.py", "docs/y.md"]
+def test_a_blank_line_between_the_header_and_the_first_item_does_not_lose_the_tasks():
+    task = review_loop.revision_task(1, _output("Why.\n\nRevision tasks:\n\n" + SECTION.split("\n", 1)[1]))
+    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
+    assert task["surfaces"] == [FILE_A, FILE_B]
+    assert "No other change is requested" not in str(task["body"])
+
+
+def test_the_header_and_the_list_marker_may_be_written_in_the_other_markdown_forms():
+    wanted = [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
+    for header in ("**Revision tasks:**", "Revision tasks (by file):", "## Revision tasks:", "revision tasks:"):
+        for marks in (("*", "*"), ("1.", "2."), ("1)", "2)"), ("+", "+")):
+            reason = f"Why.\n{header}\n{marks[0]} {FILE_A}: {EDIT_A}\n{marks[1]} {FILE_B}: {EDIT_B}\n"
+            task = review_loop.revision_task(1, _output(reason))
+            assert (task["ordered"], task["surfaces"]) == (wanted, [FILE_A, FILE_B]), (header, marks)
+            assert "No other change is requested" not in str(task["body"])
+
+
+def test_an_edit_that_wraps_onto_a_continuation_line_is_kept_whole():
+    reason = f"Revision tasks:\n- {FILE_A}: {EDIT_A},\n  then rerun it\n- {FILE_B}: {EDIT_B}\n"
+    task = review_loop.revision_task(1, _output(reason))
+    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}, then rerun it", f"{FILE_B}: {EDIT_B}"]
+    assert task["surfaces"] == [FILE_A, FILE_B]
+
+
+def test_a_reason_naming_the_section_inline_with_no_list_builds_from_the_reviewers():
+    task = review_loop.revision_task(1, _output("Revision tasks: see above"))
+    assert task["ordered"] == ["lib/x.py: No other change is requested"] and task["surfaces"] == []
 
 
 def test_the_raw_reasoning_is_read_though_the_flattened_reason_holds_the_section_on_one_line():
