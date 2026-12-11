@@ -22,6 +22,7 @@ pytest.importorskip("psycopg")
 INITIATIVE, TASK, NOTE, RUN = "ship", "t1", plan.SMOKE_NOTE, "ship-1"
 SUMMARY = f"epic {RUN}: 1 phase(s) complete, 0 partial, 0 blocked, 0 awaiting land, 0 task(s) quarantined"
 REVIEW = {"verdict": "approve", "findings": [], "rationale": "matches the charter"}
+MAX_PROMPT_BYTES = 120_000  # antigravity_runner.MAX_PROMPT_BYTES: the most one agy argv string carries
 
 # agy's headless json result (1.5.25). Only the flags the owner ruling of 2026-12-07 verified are accepted, each once
 # and in pairs after `-p PROMPT`; any other flag, or a value the ruling did not verify, exits 2 as an unknown CLI would.
@@ -70,8 +71,8 @@ def _calls(sandbox, run_id: str) -> list[tuple]:
             for role, detail, model in rows]
 
 
-def test_a_review_role_routed_to_antigravity_runs_on_agy_and_the_builder_does_not(launchable, repo, tmp_path):
-    sandbox = launchable.sandbox
+def _route_review_to_agy(sandbox, tmp_path):
+    """Put the fake `agy` first on PATH and route review_charter to the shipped antigravity profile; its directory."""
     fake = tmp_path / "agy-bin"
     fake.mkdir()
     (fake / "agy").write_text(FAKE_AGY.format(python=sandbox.install.python), encoding="utf-8")
@@ -83,6 +84,33 @@ def test_a_review_role_routed_to_antigravity_runs_on_agy_and_the_builder_does_no
     provider = config / "provider.yaml"
     provider.write_text(provider.read_text(encoding="utf-8") + "role_providers:\n  review_charter: antigravity.yaml\n",
                         encoding="utf-8")
+    return fake
+
+
+def test_an_oversized_review_prompt_runs_on_the_default_runner_and_never_reaches_agy(launchable, repo, tmp_path):
+    sandbox = launchable.sandbox
+    fake = _route_review_to_agy(sandbox, tmp_path)
+    prompts = tmp_path / "prompts.jsonl"
+    answers = plan.scripted_epic_responses(plan.new_file_patch(NOTE, "ok"), [NOTE])
+    answers["@prompts"] = str(prompts)
+    launchable.scripted(answers)
+    # The ticket body alone is over agy's argv limit, so the review prompt that carries it cannot go to agy.
+    body = f"Add {NOTE} holding ok.\n\n" + "Background detail the reviewer is shown.\n" * (MAX_PROMPT_BYTES // 30)
+    sandbox.file_initiative(INITIATIVE, TASK, "Ship the note.", "Add the note", body)
+
+    _, log = sandbox.launch_epic(INITIATIVE, RUN)
+    assert SUMMARY in log, log[-3000:]
+    # The scripted default answered the review, and agy was never run, so the oversized call did not fail or hang.
+    seen = [json.loads(line) for line in prompts.read_text(encoding="utf-8").splitlines()]
+    reviews = [row for row in seen if row["role"] == "review_charter"]
+    assert len(reviews) == 1 and len(reviews[0]["prompt"].encode("utf-8")) > MAX_PROMPT_BYTES, seen
+    assert not (fake / "agy.calls.jsonl").exists()
+    assert sandbox.store_row(INITIATIVE, TASK)["state"] == "approved"
+
+
+def test_a_review_role_routed_to_antigravity_runs_on_agy_and_the_builder_does_not(launchable, repo, tmp_path):
+    sandbox = launchable.sandbox
+    fake = _route_review_to_agy(sandbox, tmp_path)
     answers = plan.scripted_epic_responses(plan.new_file_patch(NOTE, "ok"), [NOTE])
     del answers["review_charter"]
     launchable.scripted(answers)
