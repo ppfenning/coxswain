@@ -171,13 +171,21 @@ class Deps:
     # None when it cannot be read this tick (a failed store read): the miss is then recorded with no fingerprint,
     # which the facts read as no change to the backoff.
     intake_fingerprint: Callable[[str], str | None] = _no_intake_id
+    kind_base: Callable[[Action], str] | None = None  # an epic launch's `--base`: its kind's `base_by_kind` entry, or ""
 
 
-def resolved_target(cartridge_target: str | None, epic_branch: str | None, initiative_branch: str | None) -> str | None:
-    """Pure. The initiative's value, else its epic's, else the cartridge's; None when none is set."""
+def resolved_target(
+    cartridge_target: str | None,
+    epic_branch: str | None,
+    initiative_branch: str | None,
+    kind: str | None = None,
+    base_by_kind: Mapping[str, object] | None = None,
+) -> str | None:
+    """Pure. The initiative's value, else `base_by_kind[kind]`, else its epic's, else the cartridge's; None when none is set."""
     from core.landing import resolve_target_branch  # lazy: core sits beside agent_tools in one venv
 
-    return resolve_target_branch({"landing_areas": {"target_branch": cartridge_target}}, epic_branch, initiative_branch)
+    landing = {"target_branch": cartridge_target, "base_by_kind": base_by_kind}
+    return resolve_target_branch({"landing_areas": landing}, epic_branch, initiative_branch, kind)
 
 
 class TargetUnreadable(RuntimeError):
@@ -194,8 +202,9 @@ def target_for(
     rows: Sequence[Mapping[str, object]],
     epics: Mapping[str, Mapping[str, object]],
     cartridge_target: str | None,
+    base_by_kind: Mapping[str, object] | None = None,
 ) -> str | None:
-    """Pure. The branch `initiative` lands on, from its queue row and its epic's definition."""
+    """Pure. The branch `initiative` lands on, from its queue row (its `kind` too) and its epic's definition."""
     row = initiative_row(initiative, rows)
     epic = queue_rows.epic_of_row(row) if row is not None else None
     initiative_branch = queue_rows.target_branch_of_row(row) if row is not None else None
@@ -203,13 +212,40 @@ def target_for(
 
     declared = (epics.get(epic) or {}).get("target_branch") if epic is not None else None
     epic_branch = None if declared is None else valid_branch(declared, "epic")  # a non-string raises, as `resolved_target` does
-    return resolved_target(cartridge_target, epic_branch, initiative_branch)
+    kind = queue_rows.kind_of_row(row) if row is not None else None
+    return resolved_target(cartridge_target, epic_branch, initiative_branch, kind, base_by_kind)
 
 
 def target_branch_of(deps: Deps, initiative: str) -> str | None:
     """The branch `initiative` lands on, or None for the repo default. A caller's stub with no `target_branch` has none."""
     read = getattr(deps, "target_branch", None)
     return read(initiative) if read is not None and initiative else None
+
+
+def kind_base(kind: str | None, base_by_kind: Mapping[str, object] | None, own_target: str | None, epic: str | None) -> str:
+    """Pure. The `base_by_kind` entry for `kind`, only for an initiative with no own `target_branch:` and no epic; else "".
+    An initiative with either resolves its base in `route launch`, which also forks a stacked epic and holds an unknown stack."""
+    if not kind or own_target or epic:
+        return ""
+    try:
+        return resolved_target(None, None, None, kind, base_by_kind) or ""
+    except ValueError:  # a bad map entry: `route launch` refuses it
+        return ""
+
+
+LOCAL_EPIC_LAUNCHES = ("relaunch", "retry", "launch_epic")
+
+
+def launch_base(deps: Deps, action: Action) -> str:
+    """The `--base` a local epic launch passes: its kind's `base_by_kind` entry, else "" so `route launch` resolves it as before.
+    A remote launch resolves its own, and `route launch` refuses an explicit `--base` there."""
+    read = deps.kind_base
+    if read is None or action.get("kind") not in LOCAL_EPIC_LAUNCHES or not action.get("initiative") or action.get("host"):
+        return ""
+    try:
+        return read(action)
+    except TargetUnreadable:
+        return ""
 
 
 LAUNCH_KINDS = ("relaunch", "retry", "launch_epic", "launch_decompose", "rescue")
@@ -378,7 +414,7 @@ def failed_reason(stdout: str, stderr: str, cap: int = _REASON_CAP) -> str:
         return ""
 
 
-def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", label: str = "") -> list[str] | None:
+def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", label: str = "", base: str = "") -> list[str] | None:
     """The cox argv for a land, fetch, launch or pull action; None for any other kind or a missing required field.
 
     A decompose launch needs `initiative_id`, which `decompose_id` derives from the intake; it is never taken from the path.
@@ -387,6 +423,7 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
     flag, today's behaviour.
     `label` is the chair's own holder label. A land or launch is guarded by the loop lock and its subprocess has no
     COX_SESSION_LABEL, so without `--label` it reads as unlabeled and the chair's own live lock refuses it.
+    `base` is the epic launch's `--base`, the initiative's resolved target branch; "" passes none.
     """
     kind = action.get("kind")
     tag = ["--label", label] if label else []
@@ -419,7 +456,7 @@ def argv_for(action: Action, initiative_id: str = "", ids_mode: str = "slug", la
         host = action.get("host", "")
         return [
             "cox", "route", "launch", "epic", "--initiative", f"work/{initiative}", "--no-claim", *tag,
-            *(["--repo", repo] if repo else []), *(["--on", host] if host else []),
+            *(["--base", base] if base else []), *(["--repo", repo] if repo else []), *(["--on", host] if host else []),
             *ceiling_flags(action.get("tier_ceiling"), action.get("effort_ceiling"), fit=True),
         ] if initiative else None
     if kind == "pull":
@@ -940,7 +977,7 @@ def perform_launch(action: Action, deps: Deps) -> Result:
         failure = _merge_and_write(deps.work_dir, deps.runs_dir, action_text(action, "initiative"))
         if failure:
             return make_result(action, "failed", failure)
-    argv = argv_for(action, initiative_id, deps.ids_mode, deps.label)
+    argv = argv_for(action, initiative_id, deps.ids_mode, deps.label, launch_base(deps, action))
     if argv is None:
         return make_result(action, "refused", f"{action.get('kind')} names no initiative, task or intake id")
     if launch_graph(argv) in chair_kinds.LAUNCH_LEASES and deps.queue_proof is not None:
