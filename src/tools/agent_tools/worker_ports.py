@@ -35,6 +35,7 @@ from agent_tools import (
     run_store,
     unit_children,
     worker,
+    worker_restart,
 )
 from agent_tools.chair_read_run_id import next_run_id, taken_names
 from harness import courier_adapter, initiative_review, phase_pick, review_loop, store_phases, worker_identity
@@ -535,6 +536,23 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
 def status(conn: Connection) -> tuple[list[dict[str, object]], list[dict[str, object]], str]:
     """Edge. The queue, the registry and the store's time, as `cox worker status` shows them."""
     return store_phases.list_rows(conn), store_phases.list_workers(conn), store_phases.store_now(conn)
+
+
+def read_claims(runs_dir: Path) -> worker_restart.Reading | None:
+    """Edge. The hosts, live lanes and worker phase queue as one reading judged by the store's clock, never this machine's;
+    None when any of them could not be read."""
+    store = Store(runs_dir)
+    try:
+        phases, now, workers = store.call(
+            lambda c: (store_phases.list_rows(c), store_phases.store_now(c), store_phases.list_workers(c)))
+    except Exception:  # an unreachable or unmigrated store is "unknown", never "no claims"
+        return None
+    finally:
+        store.close()
+    leased = run_store.host_leases(runs_dir, now)
+    if leased is None:
+        return None
+    return worker_restart.Reading(leased[0], leased[1], phases, now, workers)
 
 
 def read_workers(runs_dir: Path) -> tuple[list[dict[str, object]], str]:
