@@ -69,6 +69,7 @@ def test_a_loose_list_with_blank_lines_between_its_items_keeps_every_task_and_su
     task = review_loop.revision_task(1, _output(reason))
     assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}", "Lane: rerun it"]
     assert task["surfaces"] == [FILE_A, FILE_B]
+    assert "No other change is requested" not in str(task["body"])
 
 
 def test_a_closing_sentence_under_the_last_item_is_not_part_of_its_edit():
@@ -78,27 +79,14 @@ def test_a_closing_sentence_under_the_last_item_is_not_part_of_its_edit():
     assert "That is all" not in str(task["body"])
 
 
-def test_a_task_that_names_no_file_for_its_edit_stays_an_ask_and_adds_no_surface():
-    task = review_loop.revision_task(1, _output(f"Revision tasks:\n- {FILE_A}: {EDIT_A}\n- Lane: regenerate the snapshot\n"))
-    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", "Lane: regenerate the snapshot"]
-    assert task["surfaces"] == [FILE_A]
-
-
-def test_a_blank_line_between_the_header_and_the_first_item_does_not_lose_the_tasks():
-    task = review_loop.revision_task(1, _output("Why.\n\nRevision tasks:\n\n" + SECTION.split("\n", 1)[1]))
-    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
-    assert task["surfaces"] == [FILE_A, FILE_B]
-    assert "No other change is requested" not in str(task["body"])
-
-
 def test_the_header_and_the_list_marker_may_be_written_in_the_other_markdown_forms():
     wanted = [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
-    headers = ("**Revision tasks:**", "Revision tasks (by file):", "## Revision tasks:", "revision tasks:")
-    for header, marks in zip(headers, (("*", "*"), ("1.", "2."), ("1)", "2)"), ("+", "+")), strict=True):
-        reason = f"Why.\n{header}\n{marks[0]} {FILE_A}: {EDIT_A}\n{marks[1]} {FILE_B}: {EDIT_B}\n"
-        task = review_loop.revision_task(1, _output(reason))
-        assert (task["ordered"], task["surfaces"]) == (wanted, [FILE_A, FILE_B]), (header, marks)
-        assert "No other change is requested" not in str(task["body"])
+    for header in ("**Revision tasks:**", "Revision tasks (by file):", "## Revision tasks:", "revision tasks:"):
+        for marks in (("*", "*"), ("1.", "2."), ("1)", "2)"), ("+", "+")):
+            reason = f"Why.\n{header}\n{marks[0]} {FILE_A}: {EDIT_A}\n{marks[1]} {FILE_B}: {EDIT_B}\n"
+            task = review_loop.revision_task(1, _output(reason))
+            assert (task["ordered"], task["surfaces"]) == (wanted, [FILE_A, FILE_B]), (header, marks)
+            assert "No other change is requested" not in str(task["body"])
 
 
 def test_an_edit_that_wraps_onto_a_continuation_line_is_kept_whole():
@@ -108,6 +96,14 @@ def test_an_edit_that_wraps_onto_a_continuation_line_is_kept_whole():
     assert task["surfaces"] == [FILE_A, FILE_B]
 
 
+def test_an_unindented_wrapped_tail_ends_the_list_and_the_rest_of_it_is_lost():
+    # Pins `_in_list`: an unindented non-bullet line ends the list, so a hard-wrapped edit loses its tail and the items after it.
+    reason = f"Revision tasks:\n- {FILE_A}: {EDIT_A},\nthen rerun it\n- {FILE_B}: {EDIT_B}\n"
+    task = review_loop.revision_task(1, _output(reason))
+    assert task["ordered"] == [f"{FILE_A}: {EDIT_A},"]
+    assert task["surfaces"] == [FILE_A]
+
+
 def test_a_reason_naming_the_section_inline_with_no_list_builds_from_the_reviewers():
     task = review_loop.revision_task(1, _output("Revision tasks: see above"))
     assert task["ordered"] == ["lib/x.py: No other change is requested"] and task["surfaces"] == []
@@ -115,7 +111,7 @@ def test_a_reason_naming_the_section_inline_with_no_list_builds_from_the_reviewe
 
 def test_the_raw_reasoning_is_read_though_the_flattened_reason_holds_the_section_on_one_line():
     output = _output("Why.\n" + SECTION)
-    assert "\n" not in str(output["reason"])
+    assert "Revision tasks: - " in str(output["reason"]) and review_loop.arbiter_tasks(str(output["reason"])) == []
     task = review_loop.revision_task(1, output)
     assert [ask.split(":")[0] for ask in task["ordered"]] == [FILE_A, FILE_B]
     assert task["surfaces"] == [FILE_A, FILE_B]
