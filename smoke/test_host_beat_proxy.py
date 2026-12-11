@@ -158,6 +158,33 @@ def test_a_half_configured_host_with_a_local_login_is_held_by_the_beat_and_the_c
     assert checked["blocked"] == [this_host], checked
 
 
+def _proxy_row(sandbox) -> dict:
+    """The `proxy` row of the installed `cox setup doctor --json`, whatever the other rows say."""
+    done = sandbox.cox("setup", "doctor", "--json", timeout=300)
+    return next(row for row in json.loads(done.stdout)["rows"] if row["check"] == "proxy")
+
+
+def test_the_doctor_prints_the_proxy_row_the_last_beat_stored(sandbox, tmp_path):
+    env, tokens = _env(sandbox), tmp_path / "tokens.json"
+    this_host = socket.gethostname()
+    _upsert(sandbox, this_host)
+    enrolled = _run(sandbox, env, "proxy", "enroll", this_host, "--tokens", str(tokens), "--host-store", sandbox.store_url)
+    assert enrolled.returncode == 0, enrolled.stderr
+    beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
+
+    with _serving(sandbox, env, _accounts_file(tmp_path), tokens) as url:
+        live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+        assert live.returncode == 0, live.stdout + live.stderr
+        assert _proxy_row(sandbox) == {
+            "check": "proxy", "ok": True, "detail": "reachable, enrolled, 1 accounts valid (as of last beat)",
+        }
+
+    down = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
+    assert down.returncode == 0, down.stdout + down.stderr
+    row = _proxy_row(sandbox)
+    assert row["ok"] is False and "unreachable" in row["detail"] and row["detail"].endswith("(as of last beat)"), row
+
+
 def test_a_beat_with_no_proxy_variables_records_no_proxy_and_leaves_the_login_alone(sandbox):
     this_host = socket.gethostname()
     _upsert(sandbox, this_host)

@@ -242,6 +242,26 @@ def _claude_token_row(facts: Mapping) -> dict:
     return {"check": "claude token", "ok": True, "detail": f"token file at {path}"}
 
 
+def _proxy_row(facts: Mapping) -> dict:
+    """The provider proxy as this host's last beat stored it. No record means no proxy is configured: the row passes,
+    since the doctor never probes. A record that is unreachable, not enrolled, or holds an invalid account login fails.
+    Every detail ends "as of last beat": it is the stored record, which can be older than the proxy's state now."""
+    record = facts.get("proxy")
+    if not isinstance(record, Mapping):
+        return {"check": "proxy", "ok": True, "detail": "skipped: no proxy configured"}
+    stored = " (as of last beat)"
+    if not record.get("reachable"):
+        error = record.get("error")
+        return {"check": "proxy", "ok": False, "detail": (f"proxy unreachable: {error}" if error else "proxy unreachable") + stored}
+    if not record.get("enrolled"):
+        return {"check": "proxy", "ok": False, "detail": "host not enrolled with the proxy" + stored}
+    accounts = [a for a in record.get("accounts") or [] if isinstance(a, Mapping)]
+    invalid = [f"{a.get('id')}: {a.get('reason') or 'no reason given'}" for a in accounts if a.get("login_valid") is not True]
+    if invalid:
+        return {"check": "proxy", "ok": False, "detail": "invalid login: " + "; ".join(invalid) + stored}
+    return {"check": "proxy", "ok": True, "detail": f"reachable, enrolled, {len(accounts)} accounts valid{stored}"}
+
+
 _TOOLS_PLUGIN_GROUPS = ("sources", "forges", "trackers")
 _HARNESS_PLUGIN_GROUPS = ("system_one", "runners")
 
@@ -369,8 +389,8 @@ def checks(facts: Mapping) -> list[dict]:
     """Judge a Facts mapping. Returns rows `{"check", "ok", "detail"}` in a
     fixed check order: git, forge, profile, profile paths, harness venv, core
     importable, cartridge (and one warn row per cartridge deprecation), project overlay, skills, provider, claude token,
-    plugins, store, workspace, schema, cast, chair unit PATH. A fact that was never gathered fails as "not checked",
-    except `cast` and `claude token`, which pass when ungathered; a profile that fails to parse
+    proxy, plugins, store, workspace, schema, cast, chair unit PATH. A fact that was never gathered fails as "not
+    checked", except `cast`, `claude token` and `proxy`, which pass when ungathered; a profile that fails to parse
     fails every row after it as "skipped: no profile"; an empty collection
     where paths, skill roots or workspace dirs belong fails naming that
     nothing was configured to check, rather than passing vacuously."""
@@ -389,6 +409,7 @@ def checks(facts: Mapping) -> list[dict]:
         _skills_row(facts, cascade, parsed),
         _provider_row(facts, cascade),
         _claude_token_row(facts),
+        _proxy_row(facts),
         _plugins_row(facts),
         _store_row(facts, cascade),
         _workspace_row(facts, cascade),
@@ -514,14 +535,19 @@ def dash_build_row(dev_install: bool, dash_present: bool, toolchain_found: bool)
 _WORKER_UNIT = "worker unit"
 
 
-def this_host_inputs(rows: list[dict], hostname: str) -> tuple[bool, int]:
-    """(active, capacity) of this machine's hosts row; (False, 0) when none, a null or non-numeric capacity is 0.
-    A row matches by its exact name first, else by name ignoring case and any domain (`host-a` and `host-a.local`).
-    Two or more such rows with none exact are ambiguous, so no row decides and the result is (False, 0)."""
+def this_host_row(rows: list[dict], hostname: str) -> dict | None:
+    """This machine's hosts row, or None. A row matches by its exact name first, else by name ignoring case and any
+    domain (`host-a` and `host-a.local`). Two or more such rows with none exact are ambiguous, so none is chosen."""
     short = hostname.split(".")[0].lower()
     named = [r for r in rows if str(r.get("name")).split(".")[0].lower() == short]
     exact = [r for r in named if str(r.get("name")) == hostname]
-    mine = exact[0] if exact else (named[0] if len(named) == 1 else None)
+    return exact[0] if exact else (named[0] if len(named) == 1 else None)
+
+
+def this_host_inputs(rows: list[dict], hostname: str) -> tuple[bool, int]:
+    """(active, capacity) of this machine's hosts row; (False, 0) when none, a null or non-numeric capacity is 0.
+    The row is `this_host_row`'s, so an ambiguous match gives (False, 0)."""
+    mine = this_host_row(rows, hostname)
     if mine is None:
         return False, 0
     try:

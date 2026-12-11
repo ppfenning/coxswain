@@ -354,6 +354,14 @@ def _chair_unit_facts() -> dict:
     return facts
 
 
+def _proxy_fact(workspace: str) -> dict | None:
+    """Edge. The proxy record this machine's last beat stored in its hosts row; None when there is no such row or the
+    beat named no proxy. It reads the store and probes nothing."""
+    runs = Path(workspace) / "runs"
+    rows = run_store.hosts(runs) if runs.is_dir() else []
+    return host_cmd.proxy_of(doctor.this_host_row(rows, socket.gethostname()))
+
+
 def _gather_doctor_facts(profile_path: Path, repo: Path) -> dict:
     """Gathers exactly the Facts keys `doctor.checks` reads; never refuses on
     a missing or unparseable profile, since reporting that is the doctor's
@@ -391,6 +399,9 @@ def _gather_doctor_facts(profile_path: Path, repo: Path) -> dict:
             facts["store"] = _store_facts(expand(profile["provider_profile"]), expand(profile["workspace_dir"]))
     if profile.get("workspace_dir"):
         facts.update(_workspace_facts(expand(profile["workspace_dir"])))
+        proxy = _proxy_fact(expand(profile["workspace_dir"]))
+        if proxy is not None:
+            facts["proxy"] = proxy
     facts["schema_versions"] = _schema_versions(harness_dir, expand(profile.get("provider_profile", "")),
                                                  [expand(r) for r in roots])
     return facts

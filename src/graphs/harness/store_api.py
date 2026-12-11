@@ -686,3 +686,8 @@ def apply_phase_changes(url: str, changes: Sequence[Mapping[str, object]], by: s
 def record_proxy_usage(url: str, row: Mapping[str, Cell], now: str) -> bool | Failed | NotAvailable:
     """One `proxy_usage` row (`store_proxy_usage.record_usage_on`); False when its key was already stored."""
     return _write(url, now, lambda c: store_proxy_usage.record_usage_on(c, row))
+
+
+def proxy_spend(url: str, account_id: str, since: str) -> float | Failed | NotAvailable:
+    """The USD one proxy account spent from `since` on (`store_proxy_usage.account_spend_on`)."""
+    return _read(url, lambda c: store_proxy_usage.account_spend_on(c, account_id, since))

@@ -98,6 +98,12 @@ def cartridge_snapshot_of(row: Row | None) -> dict[str, str | None]:
     return {key: held[key] if isinstance(held.get(key), str) else None for key in ("on_disk", "local")}
 
 
+def proxy_of(row: Row | None) -> dict | None:
+    """The proxy record a host's beat stored under `proxy`; None when the row or the record is absent."""
+    raw = _versions(row).get("proxy") if row is not None else None
+    return dict(raw) if isinstance(raw, Mapping) else None
+
+
 def snapshot_label(row: Row | None) -> str:
     """The first 12 characters of the snapshot the host last built with, `none recorded` when its beat has no record."""
     held = cartridge_snapshot_of(row)["on_disk"]

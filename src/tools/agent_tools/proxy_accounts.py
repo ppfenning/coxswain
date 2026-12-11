@@ -8,6 +8,8 @@ The file is JSON, because the proxy host needs nothing beyond the standard libra
 It holds secrets, so a file whose mode grants anything to group or other is refused, naming the path and the mode.
 An oauth entry may also carry `refresh_token`, `expires_at` (epoch seconds), `token_url` and `client_id`; the proxy
 refreshes a login from them and rewrites the file (see proxy_refresh.py).
+Any entry may carry `ceiling_usd`, `window_start` (an ISO 8601 instant, UTC when it names no zone) and `window_hours`:
+the metered spend the account may reach in each repeating window, which the proxy paces and refuses by (proxy_pick.py).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import time
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_tools import proxy_refresh
@@ -39,6 +42,33 @@ class Account:
     kind: str
     secret: str
     expires_at: float | None = None
+    # A pacing limit: `ceiling_usd` of metered spend per window of `window_hours` that began at `window_start` and
+    # repeats. The three are read together; an account without all of them is not paced.
+    ceiling_usd: float | None = None
+    window_start: datetime | None = None
+    window_hours: float | None = None
+    # Why a pacing field the file set could not be read. Such an account is refused, never treated as unpaced.
+    pacing_problem: str | None = None
+
+
+def _number(value: object) -> float | None:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def _when(value: object) -> datetime | None:
+    """A UTC instant from an ISO 8601 string; a naive one is read as UTC; None when it is not one."""
+    try:
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _pacing_problem(entry: Mapping[str, object]) -> str | None:
+    """Names each pacing field the entry sets that `_number` or `_when` could not read; None when there is none."""
+    fields = (("ceiling_usd", _number), ("window_start", _when), ("window_hours", _number))
+    bad = [name for name, parse in fields if entry.get(name) is not None and parse(entry.get(name)) is None]
+    return f"{', '.join(bad)} not readable" if bad else None
 
 
 def check_mode(path: str, mode: int) -> str | None:
@@ -64,6 +94,8 @@ def _account(entry: object, position: int) -> Account | str:
     expires_at = float(expires) if isinstance(expires, (int, float)) and not isinstance(expires, bool) else None
     return Account(
         id=str(values["id"]), provider=str(values["provider"]), kind=str(kind), secret=str(values[field]), expires_at=expires_at,
+        ceiling_usd=_number(entry.get("ceiling_usd")), window_start=_when(entry.get("window_start")),
+        window_hours=_number(entry.get("window_hours")), pacing_problem=_pacing_problem(entry),
     )
 
 

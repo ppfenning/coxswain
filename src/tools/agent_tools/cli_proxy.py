@@ -43,6 +43,18 @@ def _usage_recorder(runs_dir: Path) -> Callable[[dict[str, str | int | float]], 
     return record
 
 
+def _spend_reader(runs_dir: Path) -> Callable[[str, str], float | None]:
+    """Edge. The USD the store's meter holds for an account from a time on; None when the store cannot say."""
+    url = run_store.store_url_for(runs_dir)
+
+    def read(account_id: str, since: str) -> float | None:
+        api = run_store.harness_store_api()
+        spent = api.proxy_spend(url, account_id, since)
+        return None if isinstance(spent, (api.Failed, api.NotAvailable)) else spent
+
+    return read
+
+
 def _proxy_serve(a: argparse.Namespace) -> int:
     """Edge. Serve until interrupted; 2 when the accounts or tokens file is unusable."""
     accounts, problem = proxy_accounts.load_accounts(Path(a.accounts).expanduser())
@@ -58,6 +70,7 @@ def _proxy_serve(a: argparse.Namespace) -> int:
     server = proxy_server.ProxyServer(
         (a.host, a.port), proxy_accounts.AccountBook(Path(a.accounts).expanduser(), accounts), tokens_path, a.upstream,
         lambda: run_store.hosts(runs_dir), a.token_url, _usage_recorder(runs_dir),
+        _spend_reader(runs_dir),
     )
     print(f"proxy: listening on http://{a.host}:{server.server_address[1]}", flush=True)
     try:
