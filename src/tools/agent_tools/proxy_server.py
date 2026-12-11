@@ -7,21 +7,25 @@ every 30 seconds; a host the store no longer lists gets a 403. A request body is
 request is refused with a 411 and a bad Content-Length with a 400. `GET /health` answers each account's id and login
 validity to a listed host's token, with the 401 and 403 a forwarded request gets. Only GET and POST are served, which
 is all the model CLIs send. Once the upstream's status line is sent, an upstream failure ends the stream there: the
-lane sees a truncated body, never a second response written inside it.
+lane sees a truncated body, never a second response written inside it. When the server has a recorder, each forwarded
+response's usage is metered after the stream ends (`proxy_meter`); a failed record is logged, never a failed request.
 """
 
 from __future__ import annotations
 
 import http.client
 import json
+import sys
 import time
 import urllib.parse
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agent_tools import proxy_hosts, proxy_tokens
+from agent_tools import proxy_hosts, proxy_meter, proxy_tokens
 from agent_tools.proxy_accounts import Account, AccountBook, accounts_for, credential_for_request
 from agent_tools.proxy_inject import inject
 from agent_tools.proxy_inject_gemini import CODE_ASSIST_PATH_PREFIX, accounts_for_path
@@ -39,6 +43,8 @@ _UPSTREAM_TIMEOUT_S = 600
 class Forward:
     url: str
     headers: dict[str, str]
+    account_id: str = ""
+    host: str = ""
 
 
 @dataclass(frozen=True)
@@ -134,7 +140,7 @@ def route_request(
     if injected is None:
         return Refusal(404, f"unknown provider {provider!r}")
     base, outgoing = injected
-    return Forward(url=f"{(upstream_override or base).rstrip('/')}{rest}", headers=outgoing)
+    return Forward(url=f"{(upstream_override or base).rstrip('/')}{rest}", headers=outgoing, account_id=chosen.id, host=host)
 
 
 class ProxyServer(ThreadingHTTPServer):
@@ -143,8 +149,11 @@ class ProxyServer(ThreadingHTTPServer):
     def __init__(
         self, address: tuple[str, int], book: AccountBook, tokens_path: Path, upstream_override: str | None,
         rows_source: Callable[[], list[dict[str, object]]], token_url_flag: str | None = None,
+        recorder: Callable[[dict[str, str | int | float]], str | None] | None = None,
     ) -> None:
+        """`recorder` writes one `proxy_usage` row after a response ends and returns the problem, or None."""
         super().__init__(address, _Handler)
+        self.recorder = recorder
         self.book = book
         self.token_url_flag = token_url_flag
         self.tokens_path = tokens_path
@@ -217,16 +226,45 @@ class _Handler(BaseHTTPRequestHandler):
             except (OSError, http.client.HTTPException) as exc:
                 self._refuse(Refusal(502, f"upstream unreachable: {exc}"))  # nothing has gone to the lane yet
                 return
-            self._stream(response)
+            seen = self._stream(response)
         finally:
             upstream.close()
+        self._record(decision, headers, body, response, seen)
 
-    def _stream(self, response: http.client.HTTPResponse) -> None:
+    def _record(
+        self, decision: Forward, headers: Mapping[str, str], body: bytes | None, response: http.client.HTTPResponse,
+        seen: bytes,
+    ) -> None:
+        """Edge. Meter the finished response into the store; a failed write is logged and never reaches the lane."""
+        recorder = self.server.recorder
+        if recorder is None:
+            return
+        try:
+            row = proxy_meter.build_row(
+                uuid.uuid4().hex, decision.account_id, decision.host, proxy_meter.header_value(headers, proxy_meter.RUN_HEADER),
+                proxy_meter.request_model(self.path, body),
+                proxy_meter.usage_from_body(seen, response.getheader("Content-Encoding") or ""), response.status,
+                datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
+            problem = recorder(row)
+        except Exception as exc:  # metering must never fail a request that already went out
+            problem = f"{type(exc).__name__}: {exc}"
+        if problem:
+            print(f"proxy: usage not recorded: {problem}", file=sys.stderr, flush=True)
+
+    def _stream(self, response: http.client.HTTPResponse) -> bytes:
         """Send the upstream's status and headers, then its body chunk by chunk as each arrives, unchanged.
 
         Past the status line only body bytes may be written. An upstream failure ends the stream and a client failure
-        ends the connection; either way the connection closes, so the lane sees a truncated body.
+        ends the connection; either way the connection closes, so the lane sees a truncated body. Each chunk goes to
+        the lane first and is copied into the meter after, so the meter never holds a chunk back; what is returned is
+        the head and tail of the body the lane was sent.
         """
+        tee = proxy_meter.BodyTee()
+        self._send(response, tee)
+        return tee.body()
+
+    def _send(self, response: http.client.HTTPResponse, tee: proxy_meter.BodyTee) -> None:
         sized = response.getheader("Content-Length") is not None
         try:
             self.send_response(response.status, response.reason)
@@ -246,6 +284,7 @@ class _Handler(BaseHTTPRequestHandler):
                     break
                 self.wfile.write(chunk if sized else frame_chunk(chunk))
                 self.wfile.flush()
+                tee.add(chunk)
             if not sized:
                 self.wfile.write(b"0\r\n\r\n")
         except OSError:

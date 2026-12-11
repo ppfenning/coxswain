@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from agent_tools import proxy_accounts, proxy_hosts, proxy_server, proxy_tokens, run_store
@@ -28,6 +29,20 @@ def _read_tokens(raw: str) -> tuple[Path, tuple[TokenEntry, ...] | None]:
     return path, entries
 
 
+def _usage_recorder(runs_dir: Path) -> Callable[[dict[str, str | int | float]], str | None]:
+    """Edge. Writes a metered row to the store `runs_dir` names; the problem when the store refuses it, else None."""
+    url = run_store.store_url_for(runs_dir)
+
+    def record(row: dict[str, str | int | float]) -> str | None:
+        api = run_store.harness_store_api()
+        done = api.record_proxy_usage(url, row, str(row["used_at"]))
+        if isinstance(done, api.Failed):
+            return done.detail
+        return done.reason if isinstance(done, api.NotAvailable) else None
+
+    return record
+
+
 def _proxy_serve(a: argparse.Namespace) -> int:
     """Edge. Serve until interrupted; 2 when the accounts or tokens file is unusable."""
     accounts, problem = proxy_accounts.load_accounts(Path(a.accounts).expanduser())
@@ -42,7 +57,7 @@ def _proxy_serve(a: argparse.Namespace) -> int:
         return runs_dir
     server = proxy_server.ProxyServer(
         (a.host, a.port), proxy_accounts.AccountBook(Path(a.accounts).expanduser(), accounts), tokens_path, a.upstream,
-        lambda: run_store.hosts(runs_dir), a.token_url,
+        lambda: run_store.hosts(runs_dir), a.token_url, _usage_recorder(runs_dir),
     )
     print(f"proxy: listening on http://{a.host}:{server.server_address[1]}", flush=True)
     try:

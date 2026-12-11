@@ -64,6 +64,7 @@ from runner.claude_scratch import (
     agent_env,
     drop_scratch,
     files_touched_from_patch,
+    lane_and_run,
     make_scratch,
     reconcile_patch,
     recover_diff,
@@ -663,9 +664,9 @@ class ClaudeCodeRunner:
                 raise RunnerError(f"cannot read context pack {path}: {exc}") from exc
         return "\n\n".join(chunks)
 
-    @staticmethod
-    def _agent_env(scratch: Path | None) -> dict[str, str]:
-        return agent_env(scratch)
+    def _agent_env(self, scratch: Path | None) -> dict[str, str]:
+        lane, run = lane_and_run(self.run_id)
+        return agent_env(scratch, lane, run)
 
     def _make_scratch(self, role: str) -> tuple[Path, Path]:
         return make_scratch(self.repo_dir, role)

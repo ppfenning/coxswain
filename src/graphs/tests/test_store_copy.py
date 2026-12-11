@@ -34,6 +34,7 @@ EXPECTED_ORDER = (
     "review_rounds",
     "workers",
     "chair_queue",
+    "proxy_usage",
 )
 
 SEED = {
@@ -107,6 +108,10 @@ SEED = {
         {"id": "housekeeping:sweep", "kind": "housekeeping", "key": "sweep", "state": "queued", "reason": "timer",
          "queued_at": T0, "due_at": T0, "claimed_by": "", "claimed_at": "", "lease_until": "", "attempts": 0,
          "last_error": "", "updated_at": T0},
+    ],
+    "proxy_usage": [
+        {"key": "k1", "account_id": "claude-a", "host": "host-a", "lane": "lane-1", "run_id": "run-1", "model": "m",
+         "input_tokens": 3, "output_tokens": 4, "status": 200, "spend_usd": 0.5, "used_at": T0},
     ],
 }
 
