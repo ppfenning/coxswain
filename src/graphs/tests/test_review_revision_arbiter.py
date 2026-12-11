@@ -73,7 +73,7 @@ def test_a_loose_list_with_blank_lines_between_its_items_keeps_every_task_and_su
 
 
 def test_a_closing_sentence_under_the_last_item_is_not_part_of_its_edit():
-    reason = f"Revision tasks:\n- {FILE_A}: {EDIT_A}\n- {FILE_B}: {EDIT_B}\nThat is all the arbiter asks.\n"
+    reason = f"Revision tasks:\n- {FILE_A}: {EDIT_A}\n- {FILE_B}: {EDIT_B}\n\nThat is all the arbiter asks.\n"
     task = review_loop.revision_task(1, _output(reason))
     assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
     assert "That is all" not in str(task["body"])
@@ -96,12 +96,11 @@ def test_an_edit_that_wraps_onto_a_continuation_line_is_kept_whole():
     assert task["surfaces"] == [FILE_A, FILE_B]
 
 
-def test_an_unindented_wrapped_tail_ends_the_list_and_the_rest_of_it_is_lost():
-    # Pins `_in_list`: an unindented non-bullet line ends the list, so a hard-wrapped edit loses its tail and the items after it.
+def test_an_edit_that_wraps_onto_an_unindented_line_is_kept_whole_and_the_next_item_survives():
     reason = f"Revision tasks:\n- {FILE_A}: {EDIT_A},\nthen rerun it\n- {FILE_B}: {EDIT_B}\n"
     task = review_loop.revision_task(1, _output(reason))
-    assert task["ordered"] == [f"{FILE_A}: {EDIT_A},"]
-    assert task["surfaces"] == [FILE_A]
+    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}, then rerun it", f"{FILE_B}: {EDIT_B}"]
+    assert task["surfaces"] == [FILE_A, FILE_B]
 
 
 def test_a_reason_naming_the_section_inline_with_no_list_builds_from_the_reviewers():

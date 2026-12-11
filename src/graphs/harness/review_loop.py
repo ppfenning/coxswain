@@ -36,7 +36,6 @@ import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import reduce
-from itertools import dropwhile, takewhile
 from typing import Literal, cast
 
 from graphs.delivery.review_fat import deferred_fat, deferred_fat_text
@@ -265,31 +264,38 @@ def _bullet_text(line: str) -> str | None:
     return None if found is None else (found.group(1) or "").strip()
 
 
-def _fold_line(items: list[str], line: str) -> list[str]:
-    """One more line of the section: a list line opens an item, any other line continues the item above it."""
+def _fold_line(state: tuple[list[str], bool, bool], raw: str) -> tuple[list[str], bool, bool]:
+    """One more line of the section, the state being (items, the line before was blank, the list has ended). A list
+    line opens an item and a blank line is remembered. Any other line continues the item above it, unless it is
+    unindented and follows a blank line: that ends the list. Lines before the first item are skipped."""
+    items, after_blank, ended = state
+    line = raw.strip()
     text = _bullet_text(line)
+    if ended or (not line and not items):
+        return state
+    if not line:
+        return items, True, False
     if text is not None:
-        return [*items, text]
-    return [*items[:-1], f"{items[-1]} {line}"] if items else items
-
-
-def _in_list(line: str) -> bool:
-    """A line of the tasks list: a list item, or text indented under one."""
-    return line[:1].isspace() or _bullet_text(line.strip()) is not None
+        return [*items, text], False, False
+    if not items:
+        return state
+    if after_blank and not raw[:1].isspace():
+        return items, False, True
+    return [*items[:-1], f"{items[-1]} {line}"], False, False
 
 
 def arbiter_tasks(reason: str) -> list[tuple[str | None, str]]:
     """Pure. The arbiter's own revision tasks, in order, from the list that follows the last `Revision tasks:` line of
-    its reason (any case, markdown around it, or a qualifier before the colon). Blank lines are skipped, so a loose
-    list keeps every item. An indented line continues the item above it; an unindented line that is not a list item
-    ends the list. A path is the token before the first colon when it holds a slash or a file suffix, else None and
-    the whole item is the edit. Empty when the reason has no such section."""
+    its reason (any case, markdown around it, or a qualifier before the colon). Blank lines before the first item are
+    skipped, and a blank line between two items keeps a loose list going. A line that is not a list item continues the
+    item above it when it is indented or directly follows an item line, so a hard-wrapped edit stays whole. An
+    unindented line that is not a list item and follows a blank line ends the list. A path is the token before the
+    first colon when it holds a slash or a file suffix, else None and the whole item is the edit. Empty when the
+    reason has no such section."""
     lines = [line.rstrip() for line in reason.splitlines()]
     starts = [i for i, line in enumerate(lines) if _TASKS_HEADER.fullmatch(line.strip())]
-    filled = [line for line in lines[starts[-1] + 1:] if line.strip()] if starts else []
-    opened = dropwhile(lambda line: _bullet_text(line.strip()) is None, filled)
-    return [_task_of(item) for item in reduce(_fold_line, (line.strip() for line in takewhile(_in_list, opened)), [])
-            if item]
+    items, _, _ = reduce(_fold_line, lines[starts[-1] + 1:] if starts else [], ([], False, False))
+    return [_task_of(item) for item in items if item]
 
 
 def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
