@@ -303,7 +303,7 @@ class Fence:
     store answers with the server's error, and an error is "busy, check again". A check the store does not answer
     within the client's bound (`StoreDeadline`) is treated the same way, and its connection is dropped so the next check
     reopens. The claim is held as long as the lease the last good check read, timed on the lane's own monotonic clock
-    from before that read, still has more than its margin left (`claim_check.keeps_claim`). It is lost when that
+    from before that read, still has more than its margin left (`claim_check.claim_verdict`). It is lost when that
     estimate reaches the margin, when there is none yet on the first check, or when the store says the claim is
     another worker's. A claim lost after a `StoreDeadline` first runs `on_silent`, which abandons the lane's other
     connections, so a write blocked on the silent store fails at once rather than holding the lane past its lease."""
@@ -357,10 +357,10 @@ class Fence:
                     seen = store_phases.lease_left(conn, c.initiative, c.phase, c.worker, c.epoch)
         except StoreDeadline as exc:  # no answer in the bound: busy, unless the lease read last is within its margin
             self._drop_broken(force=True)
-            return self._busy(f"StoreDeadline: {' '.join(str(exc).split())[:200]}", silent=True)
+            return self._busy(f"StoreDeadline: {' '.join(str(exc).split())[:200]}", "deadline", silent=True)
         except Exception as exc:  # a live store's error (a lock wait or statement it cut short, a restart): busy
             self._drop_broken()
-            return self._busy(f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}")
+            return self._busy(f"{type(exc).__name__}: {' '.join(str(exc).split())[:200]}", "error")
         if seen is None or seen[0] <= seen[1]:
             self.lose(f"the claim at epoch {c.epoch} is no longer {c.worker}'s, or its lease is about to lapse")
             return False
@@ -374,7 +374,7 @@ class Fence:
                     self._conn.close()
                 self._conn = None
 
-    def _busy(self, error: str, silent: bool = False) -> bool:
+    def _busy(self, error: str, answer: claim_check.StoreAnswer, silent: bool = False) -> bool:
         """A check the store did not answer well: held while the last lease read has more than its margin left. When it
         is lost for a store that went silent (`silent`), `on_silent` runs first so the lane's other connections give up."""
         if self._seen is None:
@@ -382,7 +382,7 @@ class Fence:
         at, left, margin = self._seen
         now = self._monotonic()
         remaining = at + left - now
-        if not claim_check.keeps_claim(now, at, left, margin):
+        if claim_check.claim_verdict(now, at, left, margin, answer) == "lose":
             return self._give_up(f"the claim could not be read ({error}), and the lease read last has "
                                  f"{max(remaining, 0):.0f}s left, within its {margin}s margin", silent)
         self._log(f"lane: the store is busy ({error}); the lease read last has {remaining:.0f}s left; checking again")
