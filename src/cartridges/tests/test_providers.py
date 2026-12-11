@@ -113,8 +113,62 @@ def test_local_oss_defaults_record_the_graph_roles_at_todays_classes() -> None:
     assert defaults["triage"] == "judge"
 
 
+GATEWAY_PATH = Path(__file__).resolve().parent.parent / "providers" / "claude-code-gateway.yaml"
+GATEWAY_PROFILE = yaml.safe_load(GATEWAY_PATH.read_text())
+
+
+def test_the_gateway_profile_reports_runner_and_auth() -> None:
+    assert GATEWAY_PROFILE["profile"] == "claude-code-gateway"
+    assert GATEWAY_PROFILE["runner"] == "claude-code"
+    assert GATEWAY_PROFILE["command"] == "claude"
+    assert GATEWAY_PROFILE["auth"] == "gateway"
+    assert GATEWAY_PROFILE["base_url_env"] == "ANTHROPIC_BASE_URL"
+    assert GATEWAY_PROFILE["api_key_env"] == "ANTHROPIC_AUTH_TOKEN"
+
+
+def test_the_gateway_profile_names_placeholder_models_not_claude_aliases() -> None:
+    assert GATEWAY_PROFILE["tiers"] == {
+        "cheap": "gateway-small",
+        "standard": "gateway-medium",
+        "deep": "gateway-large",
+    }
+    assert GATEWAY_PROFILE["classes"] == {
+        "extract": ["gateway-small"],
+        "reason": ["gateway-medium"],
+        "judge": ["gateway-large"],
+        "frontier": ["gateway-large"],
+    }
+
+
+def test_the_gateway_profile_copies_the_claude_code_grants_budgets_and_effort() -> None:
+    for key in (
+        "tools",
+        "effort",
+        "budget_usd",
+        "role_budget_usd",
+        "role_ceiling_usd",
+        "tier_overrides",
+        "defaults",
+    ):
+        assert GATEWAY_PROFILE[key] == PROFILE[key], key
+
+
+def test_the_gateway_profile_grants_bash_only_to_the_build_roles() -> None:
+    def with_bash(profile: dict) -> set[str]:
+        return {role for role, tools in profile["tools"].items() if "Bash" in tools}
+
+    assert with_bash(GATEWAY_PROFILE) == {"build", "sweep_build"}
+    assert with_bash(PROFILE) == {"build", "sweep_build"}
+
+
+def test_the_gateway_profile_file_carries_no_url() -> None:
+    text = GATEWAY_PATH.read_text()
+    assert "http://" not in text
+    assert "https://" not in text
+
+
 def test_no_provider_profile_turns_system_one_on() -> None:
-    for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE):
+    for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE, GATEWAY_PROFILE):
         assert "system_one" not in profile
 
 

@@ -1,0 +1,131 @@
+# Provider profile — headless Claude Code behind an Anthropic-compatible gateway.
+#
+# Same runner and same per-role tool grants as claude-code.yaml, but every
+# `claude -p` session talks to a gateway such as LiteLLM instead of the
+# vendor's own endpoint. The profile needs no claude-token: the gateway key
+# named by `api_key_env` is the only credential.
+#
+# Tools, effort and budgets are copied from claude-code.yaml by value. The
+# long measurement history behind those numbers stays in that file.
+#
+# Changing anything here resets autonomy streaks (see base policy): a track
+# record earned on one runner is not a track record on another.
+profile: claude-code-gateway
+description: Headless Claude Code (`claude -p`) behind an Anthropic-compatible gateway; per-role tool grants
+runner: claude-code
+command: claude            # the binary; must be on PATH
+
+# `auth` selects gateway mode: the session authenticates with the gateway key
+# instead of the claude-token login.
+auth: gateway
+# `base_url_env` names the environment variable that holds the gateway address.
+# The address itself is never written in this file.
+base_url_env: ANTHROPIC_BASE_URL
+# `api_key_env` names the environment variable that holds the gateway key.
+api_key_env: ANTHROPIC_AUTH_TOKEN
+
+# The model ids below are placeholders. Replace them with the model names your
+# own gateway serves. They are not Claude aliases.
+tiers:
+  cheap:     gateway-small    # bulk classification, enumeration
+  standard:  gateway-medium   # most nodes
+  deep:      gateway-large    # verification, adversarial review, arbitration
+
+# Capability classes -> ordered gateway model ids, first entry preferred.
+# Placeholders again: name your gateway's own models.
+classes:
+  extract:  [gateway-small]
+  reason:   [gateway-medium]
+  judge:    [gateway-large]
+  frontier: [gateway-large]
+
+effort:
+  cheap:     low
+  standard:  high
+  deep:      high
+
+# Dollar ceilings per node session. A budget stop is a shape constraint: split
+# the task, do not raise the number.
+budget_usd:
+  cheap:     0.15
+  standard:  0.35
+  deep:      0.80
+role_budget_usd:
+  review_charter:   1.20
+  review_adversary: 1.20
+  review_phase:     1.50
+  triage:           0.80
+  build:            1.50
+  plan:             1.00
+  plan_alternative: 0.50
+  plan_arbitrate:   1.20
+  plan_adversary:   1.20
+  validate_phase:   1.00
+  decompose:        2.00
+  work_item_arm:    0.80
+  work_state_arm:   0.80
+  docs_apply_arm:   0.80
+  style_pass:       1.20
+  merge_tasks:      1.20
+  sweep_plan:       1.50
+  sweep_build:      2.00
+
+# Runaway failsafe per role, across slices.
+role_ceiling_usd:
+  build: 6.0
+
+tier_overrides:
+  build: standard
+  scope_epic: cheap
+
+defaults:
+  plan:            reason
+  build:           reason
+  review_charter:  reason
+  review_adversary: reason
+  arbitrate:       judge
+  triage_classify: extract
+  evidence_verify: judge
+  plan_alternative: reason
+  plan_arbitrate:  judge
+  plan_adversary:  judge
+  style_pass:      reason
+  sweep_plan:      judge
+  sweep_build:     reason
+  decompose:       reason
+  dispatch:        reason
+  handoff:         reason
+  reconcile:       reason
+  retro:           judge
+  scope_epic:      reason
+  triage:          judge
+  validate_chunk:  reason
+  validate_phase:  judge
+  review_phase:    reason
+  merge_tasks:     reason
+
+tools:
+  # Read the world, change nothing.
+  decompose:        [Read, Grep, Glob]
+  plan:             [Read, Grep, Glob]
+  plan_alternative: [Read, Grep, Glob]
+  plan_arbitrate:   [Read, Grep, Glob]
+  plan_adversary:   [Read, Grep, Glob]
+  sweep_plan:       [Read, Grep, Glob]
+  review_charter:   [Read, Grep, Glob]
+  review_phase:     [Read, Grep, Glob]
+  review_adversary: [Read, Grep, Glob]
+  arbitrate:        [Read, Grep, Glob]
+  evidence_verify:  [Read, Grep, Glob]
+  reconcile:        [Read, Grep, Glob]
+  retro:            [Read, Grep, Glob]
+  # The build roles write in a scratch worktree and run the project's commands.
+  build:            [Read, Write, Edit, Grep, Glob, Bash]
+  sweep_build:      [Read, Write, Edit, Grep, Glob, Bash]
+  # Writes, but never runs anything: no Bash.
+  style_pass:       [Read, Write, Edit, Grep, Glob]
+  merge_tasks:      [Read, Grep, Glob]
+  # The arms write into the work store and nowhere else.
+  work_item_arm:    [Read, Write, Edit, Glob, Grep]
+  work_state_arm:   [Read, Edit, Glob, Grep]
+  docs_apply_arm:   [Read, Write, Edit, Glob, Grep]
