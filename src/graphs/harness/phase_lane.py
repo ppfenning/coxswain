@@ -54,10 +54,13 @@ the default 60 s): by then its worker has gone the 45 s it may go without a hear
 that found at least that margin and is bounded to `lane_rollup.REMOTE_TIMEOUT_S` (8 s), and the margin holds that
 check's own bound (`phase_pick.CHECK_CALL_S`) and that push with slack to spare (`phase_pick.MARGIN_FLOOR_S`), so a
 lane that keeps running cannot push once its lease has lapsed. The fence's check is bounded on the client's side
-(`store_dialect.Connection.within`), and a second tighter on the server's (`phase_pick.CHECK_SERVER_MS`), so a store
-gone silent, its sockets open and nothing coming back, loses the claim at the next check rather than holding the lane
-past its lease, while a live store busy with a lock the check waits on (a migration's ALTER TABLE) answers with an
-error, and the lane checks again on the lease it last read (`Fence`). What no check
+(`store_dialect.Connection.within`), and a second tighter on the server's (`phase_pick.CHECK_SERVER_MS`). A check the
+store does not answer in that bound (`StoreDeadline`), its sockets open and nothing coming back, is treated like a busy
+store: the claim is kept while the lease the last good check read still has its margin left, and lost only once that
+margin is gone, so the lane never holds past its lease. That can be most of the lease (about 36 s of a 48 s one), and
+until then the lane's write and upload connections stay blocked on a store that really is silent: `on_silent` abandons
+them only when the claim is given up. A live store busy with a lock the check waits on (a migration's ALTER TABLE)
+answers with an error, and the lane checks again on the lease it last read (`Fence`). What no check
 can close is a lane frozen (stopped, swapped out, its machine suspended) between its last check and the moment git
 sends the refs: it may wake after another lane holds the claim. Then the push is a plain fast-forward: if the new
 holder pushed first it is refused; if not, it lands one commit, which is a whole roll-up of a task built on the phase
@@ -346,16 +349,14 @@ class Fence:
             with self._lock:  # another thread's check first: this one's bound starts once it has the connection
                 started = self._monotonic()
                 conn = self._conn
-                reopened = conn is None
                 if conn is None:
                     conn = open_within(self._bounded, phase_pick.CHECK_CALL_S)
                     self._conn = conn
-                # A reopen has its own bound, so the read after it gets a full call, not what the open left over.
-                read_s = claim_check.read_budget_s(reopened, started, self._monotonic(), phase_pick.CHECK_CALL_S)
-                with conn.within(read_s):
+                # The open and the read each get their own bound, so a slow reopen does not leave the read without time.
+                with conn.within(phase_pick.CHECK_CALL_S):
                     seen = store_phases.lease_left(conn, c.initiative, c.phase, c.worker, c.epoch)
         except StoreDeadline as exc:  # no answer in the bound: busy, unless the lease read last is within its margin
-            self._drop_broken(force=True)
+            self._drop_broken()
             return self._busy(f"StoreDeadline: {' '.join(str(exc).split())[:200]}", silent=True)
         except Exception as exc:  # a live store's error (a lock wait or statement it cut short, a restart): busy
             self._drop_broken()
@@ -366,9 +367,9 @@ class Fence:
         self._seen = (started, *seen)
         return True
 
-    def _drop_broken(self, force: bool = False) -> None:
+    def _drop_broken(self) -> None:
         with self._lock:
-            if self._conn is not None and (force or self._conn.broken):
+            if self._conn is not None and self._conn.broken:
                 with contextlib.suppress(Exception):
                     self._conn.close()
                 self._conn = None
