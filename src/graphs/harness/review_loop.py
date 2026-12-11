@@ -252,7 +252,7 @@ _FILE_SUFFIX = re.compile(r"\.\w+$")
 
 def _task_of(item: str) -> tuple[str | None, str]:
     head, sep, edit = item.partition(":")
-    path = head.strip()
+    path = head.strip().strip("`*\"' ")
     named = bool(sep) and " " not in path and ("/" in path or _FILE_SUFFIX.search(path) is not None)
     return (path, edit.strip()) if named else (None, item)
 
@@ -274,9 +274,10 @@ def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
 
 
 def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, str]]:
-    """The tasks in the round's reason, else in the arbitration's own reasoning."""
-    return arbiter_tasks(str(output.get("reason") or "")) \
-        or arbiter_tasks(str(_part(output, "arbitration").get("reasoning") or ""))
+    """The tasks in the arbitration's raw reasoning; the round's `reason` only when no arbiter decided. The `reason` of
+    an arbitrated round is that reasoning flattened to one line, which has lost the newlines the section is read by."""
+    reasoning = str(_part(output, "arbitration").get("reasoning") or "")
+    return arbiter_tasks(reasoning or str(output.get("reason") or ""))
 
 
 def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:
