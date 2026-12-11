@@ -220,6 +220,8 @@ def test_the_reader_takes_its_watching_start_at_the_first_answered_read_and_keep
     runs = tmp_path / "runs"
     runs.mkdir()
     reader = chair_read_queues.QueueLeasesReader(runs, lambda: 0.0)
+    absent = reader()
+    assert (absent.leases, absent.now, absent.since) == ({}, "", "")  # no store yet: not watching
     open_store(run_store.store_url_for(runs), "2026-11-20T00:00:00Z").close()
     first = reader()
     assert first.leases == {} and first.since == first.now != ""  # no holder yet, and watching from this read on
@@ -227,3 +229,4 @@ def test_the_reader_takes_its_watching_start_at_the_first_answered_read_and_keep
     _break_store(runs)
     failing = reader()
     assert (failing.leases, failing.since) == (None, first.since)  # a failed read keeps it too
+    assert chair_read_queues.QueueLeasesReader(runs, lambda: 0.0)().since == ""  # nothing answered: not watching yet

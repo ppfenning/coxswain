@@ -32,9 +32,8 @@ read as `queue_lease_now` (so every comparison is on the store's clock, never a 
 has ever been seen (`queue_leases_seen`), how long the read has been failing (`queue_leases_failing_s`), and the
 store's clock at the reader's first answered read (`queue_watching_since`): while some worker holds a lease row, a kind
 with no row is unowned only once the watcher has looked for its holder for longer than the lease's time to live, so a
-worker's first pass never counts a sibling that is still starting as missing. A worker holds its own lease while it
-reads, so its first read, even an empty one, is timed the same way. A kind whose row expired is dead the time to live
-after that expiry, and for the tick, which holds no lease, with no row held by anyone every listed kind is dead at once.
+worker's first pass never counts a sibling that is still starting as missing. A kind whose row expired is dead the time
+to live after that expiry, and with no row held by anyone every listed kind is dead at once, whenever the watcher began.
 """
 
 from __future__ import annotations
@@ -164,19 +163,17 @@ def worker_acts(kind: str, facts: Facts) -> bool:
     return kind in queued_kinds(list(facts.get("chair_queues") or ()))
 
 
-def unowned_kinds(facts: Facts, ttl: int = LEASE_TTL_SECONDS, running: str = "") -> frozenset[str]:
+def unowned_kinds(facts: Facts, ttl: int = LEASE_TTL_SECONDS) -> frozenset[str]:
     """The listed kinds no worker has held for longer than `ttl` by the store's clock. A lease row is dead `ttl` after
     its expiry, whenever the watcher began: a late watcher does not make an old lease live. A kind with no row is timed
-    from `queue_watching_since` while some other row exists, or while `running` names a worker that holds its own lease
-    (a worker is up, so a sibling not yet written is starting, not missing, and the worker's first read can precede
-    every write). With no row and no `running` worker (the tick), or no watching start, it is dead at once. Nothing is
-    unowned when the leases are unread."""
+    from `queue_watching_since` while some other row exists (a worker is up, so a sibling not yet written is starting,
+    not missing); with no row at all, or no watching start, it is dead. Nothing is unowned when the leases are unread."""
     leases = _leases(facts)
     now = _at(facts.get("queue_lease_now", ""))
     if leases is None or now is None:
         return frozenset()
     queued = queued_kinds(list(facts.get("chair_queues") or ()))
-    since = _at(facts.get("queue_watching_since", "")) if leases or running else None
+    since = _at(facts.get("queue_watching_since", "")) if leases else None
 
     def dead(kind: str) -> bool:
         last = _at(leases.get(kind, "")) or since
@@ -202,10 +199,10 @@ def unreadable_actions(facts: Facts, ttl: int = LEASE_TTL_SECONDS) -> list[Actio
     }]
 
 
-def unowned_actions(facts: Facts, exclude: frozenset[str] = frozenset(), running: str = "") -> list[Action]:
+def unowned_actions(facts: Facts, exclude: frozenset[str] = frozenset()) -> list[Action]:
     """One needs_chair per listed kind with no live worker, but those in `exclude` (a worker never reports its own
-    kind: it is running; `running` names it for the watching-start rule of `unowned_kinds`). It stands each pass, so the
-    status line names it, and the notifier pushes its key once while it stands (`notify_core.due`)."""
+    kind: it is running). It stands each pass, so the status line names it, and the notifier pushes its key once while
+    it stands (`notify_core.due`)."""
     return [
         {
             # The lease as the task: the record's key is (ts, holder, kind, target) and the target is the task first,
@@ -217,7 +214,7 @@ def unowned_actions(facts: Facts, exclude: frozenset[str] = frozenset(), running
                 f"nothing plans it: start `cox chair worker --kind {kind}`, or take {kind} out of chair.queues"
             ),
         }
-        for kind in sorted(unowned_kinds(facts, running=running) - exclude)
+        for kind in sorted(unowned_kinds(facts) - exclude)
     ]
 
 
@@ -262,7 +259,7 @@ def watcher_actions(kind: str, facts: Facts) -> list[Action]:
     leases have failed to read for longer than their time to live (by the worker's own reader, as the tick's)."""
     if not watcher(kind, facts):
         return []
-    return [*unowned_actions(facts, exclude=frozenset({kind}), running=kind), *unreadable_actions(facts)]
+    return [*unowned_actions(facts, exclude=frozenset({kind})), *unreadable_actions(facts)]
 
 
 # The launches a queue worker makes, by graph, and the kind lease each is made under. `cox route launch <graph>` started
