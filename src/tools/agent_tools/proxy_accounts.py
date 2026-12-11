@@ -47,6 +47,8 @@ class Account:
     ceiling_usd: float | None = None
     window_start: datetime | None = None
     window_hours: float | None = None
+    # Why a pacing field the file set could not be read. Such an account is refused, never treated as unpaced.
+    pacing_problem: str | None = None
 
 
 def _number(value: object) -> float | None:
@@ -60,6 +62,13 @@ def _when(value: object) -> datetime | None:
     except ValueError:
         return None
     return moment if moment is None or moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _pacing_problem(entry: Mapping[str, object]) -> str | None:
+    """Names each pacing field the entry sets that `_number` or `_when` could not read; None when there is none."""
+    fields = (("ceiling_usd", _number), ("window_start", _when), ("window_hours", _number))
+    bad = [name for name, parse in fields if entry.get(name) is not None and parse(entry.get(name)) is None]
+    return f"{', '.join(bad)} not readable" if bad else None
 
 
 def check_mode(path: str, mode: int) -> str | None:
@@ -86,7 +95,7 @@ def _account(entry: object, position: int) -> Account | str:
     return Account(
         id=str(values["id"]), provider=str(values["provider"]), kind=str(kind), secret=str(values[field]), expires_at=expires_at,
         ceiling_usd=_number(entry.get("ceiling_usd")), window_start=_when(entry.get("window_start")),
-        window_hours=_number(entry.get("window_hours")),
+        window_hours=_number(entry.get("window_hours")), pacing_problem=_pacing_problem(entry),
     )
 
 

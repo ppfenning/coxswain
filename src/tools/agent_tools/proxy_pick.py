@@ -48,16 +48,35 @@ def _headroom(assessment: pacing.Assessment) -> float:
     return float("-inf") if assessment.headroom_usd is None else assessment.headroom_usd
 
 
+def _closed(account: Account, spent_usd: float | None, now: datetime) -> str | None:
+    """Why `account` takes no request whatever its spend: a pacing field the file set was unreadable, or the meter
+    could not say what a paced account has spent. An unpaced account has nothing to read and is never closed."""
+    if account.pacing_problem:
+        return account.pacing_problem
+    if spent_usd is None and window_bounds(account, now) is not None:
+        return "usage not readable; refused until the store answers"
+    return None
+
+
 def pick_account(
-    accounts: Sequence[Account], spend_by_id: Mapping[str, float], policy: pacing.Policy, now: datetime,
+    accounts: Sequence[Account], spend_by_id: Mapping[str, float | None], policy: pacing.Policy, now: datetime,
 ) -> tuple[Account | None, str]:
     """The account with the most headroom whose verdict is not stop, and "". With none, None and the 429 message.
 
-    A tie keeps the earlier account, so an unpaced file picks its first account as it always did.
+    A spend of None is a meter that could not answer: that account is refused, not counted as unspent. A tie keeps
+    the earlier account, so an unpaced file picks its first account as it always did.
+
+    Limitation: the meter is written after a response ends, so concurrent or long streaming requests read the same
+    stale spend. `_assess` passes no burn rate and no runs in flight, so headroom is the ceiling less what was spent
+    and only the hard stop is enforced, not the pacing module's projection.
     """
-    judged = [(a, _assess(a, spend_by_id.get(a.id, 0.0), policy, now)) for a in accounts]
-    open_ = [(a, v) for a, v in judged if v.verdict != _STOP]
+    judged: list[tuple[Account, pacing.Assessment | str]] = []
+    for a in accounts:
+        spent = spend_by_id.get(a.id, 0.0)
+        closed = _closed(a, spent, now)
+        judged.append((a, closed if closed else _assess(a, spent or 0.0, policy, now)))
+    open_ = [(a, v) for a, v in judged if not isinstance(v, str) and v.verdict != _STOP]
     if open_:
         return max(open_, key=lambda pair: _headroom(pair[1]))[0], ""
-    stopped = "; ".join(f"{a.id} ({v.reason})" for a, v in judged)
+    stopped = "; ".join(f"{a.id} ({v if isinstance(v, str) else v.reason})" for a, v in judged)
     return None, f"usage limit reached for account {stopped}" if stopped else "no account to choose from"

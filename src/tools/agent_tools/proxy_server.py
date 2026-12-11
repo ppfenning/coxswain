@@ -208,17 +208,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _spent(self, account: Account, now: datetime) -> float:
-        """Edge. What the meter holds for `account` in its current window. A meter that cannot answer counts as no
-        spend, and says so on stderr: a store outage must not stop every lane."""
+    def _spent(self, account: Account, now: datetime) -> float | None:
+        """Edge. What the meter holds for `account` in its current window. None when the meter cannot answer: the
+        account is then refused (fail closed), because counting it as unspent would turn pacing off in an outage."""
         bounds = proxy_pick.window_bounds(account, now)
         reader = self.server.spend_reader
         if bounds is None or reader is None:
             return 0.0
         spent = reader(account.id, proxy_pick.since_text(bounds[0]))
         if spent is None:
-            print(f"proxy: usage of {account.id} not readable; counted as none", file=sys.stderr, flush=True)
-        return spent or 0.0
+            print(f"proxy: usage of {account.id} not readable; refusing its requests", file=sys.stderr, flush=True)
+        return spent
 
     def _choose(self, candidates: tuple[Account, ...]) -> Account | Refusal:
         """Edge. The candidate with the most headroom, or a 429 naming the accounts that are at their stop."""

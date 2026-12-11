@@ -244,20 +244,22 @@ def _claude_token_row(facts: Mapping) -> dict:
 
 def _proxy_row(facts: Mapping) -> dict:
     """The provider proxy as this host's last beat stored it. No record means no proxy is configured: the row passes,
-    since the doctor never probes. A record that is unreachable, not enrolled, or holds an invalid account login fails."""
+    since the doctor never probes. A record that is unreachable, not enrolled, or holds an invalid account login fails.
+    Every detail ends "as of last beat": it is the stored record, which can be older than the proxy's state now."""
     record = facts.get("proxy")
     if not isinstance(record, Mapping):
         return {"check": "proxy", "ok": True, "detail": "skipped: no proxy configured"}
+    stored = " (as of last beat)"
     if not record.get("reachable"):
         error = record.get("error")
-        return {"check": "proxy", "ok": False, "detail": f"proxy unreachable: {error}" if error else "proxy unreachable"}
+        return {"check": "proxy", "ok": False, "detail": (f"proxy unreachable: {error}" if error else "proxy unreachable") + stored}
     if not record.get("enrolled"):
-        return {"check": "proxy", "ok": False, "detail": "host not enrolled with the proxy"}
+        return {"check": "proxy", "ok": False, "detail": "host not enrolled with the proxy" + stored}
     accounts = [a for a in record.get("accounts") or [] if isinstance(a, Mapping)]
     invalid = [f"{a.get('id')}: {a.get('reason') or 'no reason given'}" for a in accounts if a.get("login_valid") is not True]
     if invalid:
-        return {"check": "proxy", "ok": False, "detail": "invalid login: " + "; ".join(invalid)}
-    return {"check": "proxy", "ok": True, "detail": f"reachable, enrolled, {len(accounts)} accounts valid"}
+        return {"check": "proxy", "ok": False, "detail": "invalid login: " + "; ".join(invalid) + stored}
+    return {"check": "proxy", "ok": True, "detail": f"reachable, enrolled, {len(accounts)} accounts valid{stored}"}
 
 
 _TOOLS_PLUGIN_GROUPS = ("sources", "forges", "trackers")

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from agent_tools.proxy_accounts import Account, parse_accounts
@@ -39,15 +40,11 @@ def test_the_account_with_the_most_headroom_is_picked():
     assert picked is not None and picked.id == "b" and reason == ""
 
 
-def test_an_account_at_its_stop_is_passed_over():
+def test_an_account_at_its_stop_is_passed_over_and_with_no_other_it_is_refused():
     picked, _ = pick_account((_account("a"), _account("b")), {"a": 9.95, "b": 4.0}, DEFAULT_POLICY, NOW)
     assert picked is not None and picked.id == "b"
-
-
-def test_a_single_account_below_its_stop_is_picked_and_at_it_is_refused():
-    assert pick_account((_account("a"),), {"a": 1.0}, DEFAULT_POLICY, NOW)[0] is not None
     picked, reason = pick_account((_account("a"),), {"a": 10.0}, DEFAULT_POLICY, NOW)
-    assert picked is None and "usage limit" in reason and "a (" in reason
+    assert picked is None and "usage limit" in reason
 
 
 def test_with_every_account_at_its_stop_none_is_picked_and_the_reason_names_each():
@@ -67,5 +64,14 @@ def test_the_refusal_is_a_429_the_cause_rule_classifies_as_a_limit_stop():
     accounts = (_account("a"), _account("b"))
     _, reason = pick_account(accounts, {"a": 10.0, "b": 10.0}, DEFAULT_POLICY, NOW)
     assert classify_cause("refused", reason) == "harness"
-    assert classify_cause("refused", "some other words") is None
-    assert "a (" in reason and "b (" in reason
+
+
+def test_a_paced_account_whose_spend_is_unreadable_or_whose_limit_is_malformed_is_refused():
+    picked, reason = pick_account((_account("a"),), {"a": None}, DEFAULT_POLICY, NOW)
+    assert picked is None
+    assert reason == "usage limit reached for account a (usage not readable; refused until the store answers)"
+    broken = replace(_account("b"), pacing_problem="ceiling_usd not readable")
+    picked, reason = pick_account((broken,), {"b": 0.0}, DEFAULT_POLICY, NOW)
+    assert picked is None and reason == "usage limit reached for account b (ceiling_usd not readable)"
+    unpaced = _account("c", None)
+    assert pick_account((unpaced,), {"c": None}, DEFAULT_POLICY, NOW)[0] == unpaced

@@ -2,8 +2,10 @@
 
 Two accounts carry a spend ceiling and a window; `proxy_usage` rows are seeded for them in the sandbox store. The proxy is
 the installed command, serving with `--upstream` at a fake that counts the requests it receives. The first request goes to
-the account with more headroom. Once both accounts are seeded to their stop, the next gets a 429 whose text the cause rule
-classifies as a limit stop, the fake sees no second request, and no row is metered for it.
+the account with more headroom. Once both accounts are seeded to their stop, the next gets a 429, the fake sees no
+second request, and no row is metered for it. That the real Claude CLI surfaces the 429 body, `{"error": "<string>"}`,
+as the run's reason, and how it retries a 429, are not exercised here; a unit test shows only that the cause rule
+classifies the reason string as a limit stop.
 """
 
 from __future__ import annotations
