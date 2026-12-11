@@ -216,6 +216,14 @@ def test_a_kind_is_unowned_only_after_the_watcher_has_looked_for_its_holder_for_
     # no worker holds any lease: nothing is starting, so the kinds are unowned at once
     nobody = _facts(**listed, queue_leases={}, queue_watching_since=NOW)
     assert chair_kinds.unowned_kinds(nobody) == {"housekeeping", "decompose"}
+    # a running worker's first read can precede every lease write: it times the empty map from its watching start
+    first = _facts(**listed, queue_leases={}, queue_watching_since="2026-11-20T12:00:28Z")
+    assert chair_kinds.unowned_kinds(first, running="housekeeping") == frozenset()
+    assert chair_kinds.watcher_actions("housekeeping", first) == []
+    late = _facts(**listed, queue_leases={}, queue_watching_since="2026-11-20T11:59:29Z")
+    assert chair_kinds.unowned_kinds(late, running="housekeeping") == {"housekeeping", "decompose"}
+    (action,) = chair_kinds.watcher_actions("housekeeping", late)
+    assert action["cause"] == "queue_unowned decompose"  # its own kind is never reported by the worker running it
 
 
 def test_the_unowned_notice_is_pushed_once_while_it_stands():
