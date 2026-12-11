@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import stat
+from pathlib import Path
+
 import pytest
 
 from harness.role_runner import RoleRunner, fallback_note, host_role_maps, routed_providers
@@ -9,8 +12,11 @@ from harness.store_migrate import open_store
 from harness.store_read import calls as store_calls
 from harness.store_write import Store
 from runner.antigravity_runner import MAX_PROMPT_BYTES, AntigravityRunner, prompt_fits
+from runner.claude_code_runner import ClaudeCodeRunner
 from runner.protocol import RunnerError
+from runner.scripted import ScriptedRunner
 
+SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
 BASE = {"review_charter": "gemini.yaml", "validate_phase": "gemini.yaml"}
 HOSTS = {"host-a": {"review_charter": "claude.yaml", "build": "other.yaml"}}
 
@@ -32,19 +38,12 @@ def test_a_malformed_block_is_a_message() -> None:
     assert "host_providers" in str(host_role_maps({"host_providers": {"host-a": {"build": ""}}}))
 
 
-class _Echo:
-    def __init__(self, name: str) -> None:
-        self.name, self.calls = name, []
-
-    def run(self, *, role: str, **kwargs: object) -> str:
-        self.calls.append({"role": role})
-        return self.name
-
-
 def test_the_role_runner_sends_each_call_to_its_roles_runner() -> None:
-    default, gemini = _Echo("default"), _Echo("gemini")
-    runner = RoleRunner(default, {"review_charter": gemini})
-    assert [runner.run(role="review_charter"), runner.run(role="build")] == ["gemini", "default"]
+    default = ScriptedRunner({"build": {"ran": "default"}})
+    routed = ScriptedRunner({"review_charter": {"ran": "routed"}})
+    runner = RoleRunner(default, {"review_charter": routed})
+    got = [runner.run(role="review_charter", schema={}, prompt="p"), runner.run(role="build", schema={}, prompt="p")]
+    assert [dict(g) for g in got] == [{"ran": "routed"}, {"ran": "default"}]
     assert [c["role"] for c in runner.calls] == ["build", "review_charter"]
 
 
@@ -67,28 +66,28 @@ AGY_PROFILE = {
 }
 
 
-class _Recorder:
-    """A default runner that writes one row per call to its store, the way the real runners do."""
+CLAUDE_ANSWER = '{"type": "result", "subtype": "success", "is_error": false, "structured_output": {"ok": true}}'
 
-    def __init__(self, store: object) -> None:
-        self.store, self.calls = store, []
 
-    def run(self, *, role: str, prompt: str, **kwargs: object) -> str:
-        call = {"id": f"c-{len(self.calls)}", "role": role, "provider": "claude-code", "model": "m", "ok": True}
-        self.calls.append(call)
-        self.store.record_call(call, None, run_id="r1", seq=len(self.calls))
-        return "default"
+def _claude(tmp_path: Path, store: Store) -> ClaudeCodeRunner:
+    """The real Claude Code runner and store; only the external `claude` executable is a script that prints a result."""
+    script = tmp_path / "claude"
+    script.write_text(f"#!/bin/sh\ncat >/dev/null\necho '{CLAUDE_ANSWER}'\n", encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    profile = {"tiers": {"cheap": "m-cheap", "standard": "m-standard", "deep": "m-deep"}}
+    return ClaudeCodeRunner(profile, claude_bin=str(script), cwd=tmp_path, store=store, run_id="r1")
 
 
 def test_an_oversized_review_prompt_runs_on_the_default_and_its_row_says_it_fell_back(tmp_path) -> None:
     conn = open_store("sqlite:///:memory:", "2026-12-10T00:00:00Z")
     try:
-        default = _Recorder(Store(conn))
+        default = _claude(tmp_path, Store(conn))
         runner = RoleRunner(default, {"review_charter": AntigravityRunner(AGY_PROFILE, cwd=tmp_path)})
-        assert runner.run(role="review_charter", schema={}, prompt="x" * (MAX_PROMPT_BYTES + 1)) == "default"
-        assert runner.run(role="build", schema={}, prompt="small") == "default"
+        oversized = runner.run(role="review_charter", tier="standard", schema=SCHEMA, prompt="x" * (MAX_PROMPT_BYTES + 1))
+        assert dict(oversized) == {"ok": True}
+        assert dict(runner.run(role="build", tier="standard", schema=SCHEMA, prompt="small")) == {"ok": True}
         with pytest.raises(RunnerError, match="agy-not-installed-here"):
-            runner.run(role="review_charter", schema={}, prompt="x" * MAX_PROMPT_BYTES)
+            runner.run(role="review_charter", tier="standard", schema=SCHEMA, prompt="x" * MAX_PROMPT_BYTES)
         fell, plain = store_calls(conn, "r1")
     finally:
         conn.close()
