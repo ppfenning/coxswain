@@ -114,7 +114,7 @@ def _proxy_probe(a: argparse.Namespace) -> int:
     The chair runs this on a lane host to read the proxy now and not as the last beat saw it."""
     from agent_tools import cli_host
 
-    print(json.dumps(cli_host._proxy_record(os.environ) or {"configured": False}, sort_keys=True))
+    print(json.dumps(cli_host.proxy_record(os.environ) or {"configured": False}, sort_keys=True))
     return 0
 
 

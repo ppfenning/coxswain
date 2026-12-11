@@ -76,7 +76,7 @@ def child_env(
     With no proxy variable, a given `token` replaces whatever `environ` holds under TOKEN_ENV. With both proxy
     variables the child gets the proxy endpoint and host token and no local login, and, when `lane` and `run_id` are
     both given, an `x-cox-run: <lane>/<run id>` line after any ANTHROPIC_CUSTOM_HEADERS already set; with one it gets
-    neither. The beat records that host as held (`cli_host._proxy_record`), so no run is claimed onto it. `token` is
+    neither. The beat records that host as held (`cli_host.proxy_record`), so no run is claimed onto it. `token` is
     ignored whenever either proxy variable is set.
     """
     with_shell = {**environ, "SHELL": bash} if bash is not None else dict(environ)

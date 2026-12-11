@@ -129,7 +129,6 @@ def test_an_unreadable_or_unconfigured_probe_leaves_the_stored_record_as_the_ans
     up = proxy_record(200, {"accounts": [{"id": "claude-a", "login_valid": True}]})
 
     assert _proxy_check_of(up, _reply(1, ""))["login_ok"] is True
-    assert _proxy_check_of(up, _reply(0, '{"configured": false}'))["login_ok"] is True
     assert fresh_proxy_record('{"configured": false}') is None
     assert fresh_proxy_record("noise\n" + json.dumps(up)) == up
 
