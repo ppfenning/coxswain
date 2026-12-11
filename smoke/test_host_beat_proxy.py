@@ -14,12 +14,11 @@ import json
 import os
 import socket
 import subprocess
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-from smoke.test_proxy_forward import _serving as serve_port
+from smoke.test_proxy_forward import _serving
 
 # The chair's login pass for one host, run the way the chair loop runs it: the `check_login` edge `edge_deps` wires.
 CHECK_LOGIN = """import json
@@ -67,13 +66,6 @@ def _accounts_file(tmp_path: Path) -> Path:
     return path
 
 
-@contextmanager
-def _serving(sandbox, env: dict[str, str], accounts: Path, tokens: Path):
-    """The shared `cox proxy serve` helper, yielding the proxy's URL where it yields the port."""
-    with serve_port(sandbox.install, env, accounts, tokens, cwd=sandbox.home) as port:
-        yield f"http://127.0.0.1:{port}"
-
-
 def test_a_beat_records_the_proxy_live_and_then_the_host_login_lost_once_it_is_stopped(sandbox, tmp_path):
     env, tokens = _env(sandbox), tmp_path / "tokens.json"
     this_host = socket.gethostname()
@@ -83,7 +75,8 @@ def test_a_beat_records_the_proxy_live_and_then_the_host_login_lost_once_it_is_s
     assert enrolled.returncode == 0, enrolled.stderr
     beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
 
-    with _serving(sandbox, env, _accounts_file(tmp_path), tokens) as url:
+    with _serving(sandbox.install, env, _accounts_file(tmp_path), tokens, cwd=sandbox.home) as port:
+        url = f"http://127.0.0.1:{port}"
         live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
         assert live.returncode == 0, live.stdout + live.stderr
         versions = _row(sandbox, this_host)["versions_json"]
@@ -112,7 +105,8 @@ def test_the_chair_login_pass_on_a_host_with_no_login_keeps_the_proxy_records_ve
     assert enrolled.returncode == 0, enrolled.stderr
     beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
 
-    with _serving(sandbox, env, _accounts_file(tmp_path), tokens) as url:
+    with _serving(sandbox.install, env, _accounts_file(tmp_path), tokens, cwd=sandbox.home) as port:
+        url = f"http://127.0.0.1:{port}"
         live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
         assert live.returncode == 0, live.stdout + live.stderr
         checked = _chair_login_pass(sandbox, this_host)
@@ -160,7 +154,8 @@ def test_the_doctor_prints_the_proxy_row_the_last_beat_stored(sandbox, tmp_path)
     assert enrolled.returncode == 0, enrolled.stderr
     beat_env = {**env, "COX_PROXY_TOKEN": enrolled.stdout.strip()}
 
-    with _serving(sandbox, env, _accounts_file(tmp_path), tokens) as url:
+    with _serving(sandbox.install, env, _accounts_file(tmp_path), tokens, cwd=sandbox.home) as port:
+        url = f"http://127.0.0.1:{port}"
         live = _run(sandbox, {**beat_env, "COX_PROXY_URL": url}, "host", "beat")
         assert live.returncode == 0, live.stdout + live.stderr
         assert _proxy_row(sandbox) == {
