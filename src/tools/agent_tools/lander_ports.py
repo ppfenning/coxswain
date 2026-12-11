@@ -684,12 +684,12 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
             log(f"lander: {initiative} was not split: {type(exc).__name__}: {exc}")
             return None
 
-    unsynced: set[str] = set()  # initiatives whose sync exited 0 with no issue; guarded by WORKSPACE_WRITES
+    unsynced: set[str] = set()  # initiatives whose sync left no issue, whatever its exit code; guarded by WORKSPACE_WRITES
 
     def sync_issue(initiative: str) -> str | None:
         """Run the one-item route sync for the initiative, then read its issue back from the store row.
-        With no tracker configured nothing runs. Only a sync that exited 0 and found no issue (the scope does not
-        cover the item) is not repeated by this process; a failed sync is retried on the next open.
+        With no tracker configured nothing runs. A sync that leaves no issue, whether it exited 0 (the scope does not
+        cover the item) or failed (a bad `tracker_project`, no gh login), is not repeated by this process.
         The sync prints to the live stdout, and its lines also reach `said`, so the log names the cause.
         Redirecting stdout would swap `sys.stdout` under the other lanes."""
         if cli._resolved_tracker(dict(profile), runs_dir) == "none":
@@ -699,14 +699,15 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
                                   profile=profile_path, said=said)
         with WORKSPACE_WRITES:
             if initiative in unsynced:
-                log(f"lander: {initiative} is not synced again: an earlier route sync exited 0 and found no issue")
+                log(f"lander: {initiative} is not synced again: an earlier route sync found no issue")
                 return None
             code = cli._route_sync(sync)
             issue = head_issue(store_queue.read(store, initiative)) or file_issue(_frontmatter(work / initiative / "initiative.md"))
-            if issue is None and code == 0:
+            if issue is None:
                 unsynced.add(initiative)
         if code != 0:
-            log(f"lander: route sync of {initiative} exited {code}: {said[-1] if said else 'no output'}")
+            log(f"lander: route sync of {initiative} exited {code}: {said[-1] if said else 'no output'}"
+                + ("; it is not synced again by this process" if issue is None else ""))
         elif issue is None:
             log(f"lander: route sync of {initiative} exited 0 and found no issue; it is not synced again by this process")
         return issue

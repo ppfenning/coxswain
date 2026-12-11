@@ -118,9 +118,30 @@ def test_the_sync_port_syncs_from_the_profile_file_the_lander_was_started_with(w
         made.conn.close()
     assert (first, second) == (None, None)
     cause = "route sync: no tracker named bogus (built in: none, github-projects)"
-    assert lines == [f"lander: route sync of ghost exited 2: {cause}"] * 2, "a failed sync is retried and names its cause"
-    assert capsys.readouterr().out.count("no tracker named bogus") == 2, "the sync printed to the live stdout each time"
+    assert lines == [
+        f"lander: route sync of ghost exited 2: {cause}; it is not synced again by this process",
+        "lander: ghost is not synced again: an earlier route sync found no issue",
+    ], "a failed sync names its cause and is not retried"
+    assert capsys.readouterr().out.count("no tracker named bogus") == 1, "the second call ran no sync"
     assert sys.stdout is stdout_before
+
+
+def test_a_sync_that_is_refused_on_its_item_names_the_cause_and_is_not_retried(ws: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("tracker: github-projects\n", encoding="utf-8")
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    lines: list[str] = []
+    made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
+                              log=lines.append, forge_module=object(), profile_path=str(profile))
+    try:
+        results = [made.sync_issue("ghost"), made.sync_issue("ghost")]
+    finally:
+        made.conn.close()
+    assert results == [None, None]
+    assert "no output" not in lines[0] and "matches 0 work-store items" in lines[0], lines
+    assert lines[0].endswith("; it is not synced again by this process")
+    assert lines[1] == "lander: ghost is not synced again: an earlier route sync found no issue"
+    assert capsys.readouterr().out.count("matches 0 work-store items") == 1, "the second call ran no sync"
 
 
 def test_the_sync_port_does_not_repeat_a_sync_that_exited_0_with_no_issue(ws: Path, tmp_path: Path, monkeypatch, capsys) -> None:
@@ -137,7 +158,7 @@ def test_the_sync_port_does_not_repeat_a_sync_that_exited_0_with_no_issue(ws: Pa
     assert results == [None, None]
     assert lines == [
         "lander: route sync of ghost exited 0 and found no issue; it is not synced again by this process",
-        "lander: ghost is not synced again: an earlier route sync exited 0 and found no issue",
+        "lander: ghost is not synced again: an earlier route sync found no issue",
     ]
     assert capsys.readouterr().out.count("tracker is none") == 1, "the second call ran no sync"
 

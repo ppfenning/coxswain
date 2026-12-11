@@ -784,7 +784,7 @@ def _resolve_sync_project(a: argparse.Namespace, items: list, state_path: Path):
         return a.project, None
     configured, error = _configured_project(a)
     if error is not None:
-        print(f"route sync: {error}")
+        _say(a, f"route sync: {error}")
         return None, 2
     if configured is not None:
         return configured, None
@@ -793,11 +793,11 @@ def _resolve_sync_project(a: argparse.Namespace, items: list, state_path: Path):
         return cached.strip(), None
     owner = items[0].repo.split("/", 1)[0] if items and "/" in items[0].repo else ""
     if not owner:
-        print("route sync: no --project given and no repo to derive a project owner from")
+        _say(a, "route sync: no --project given and no repo to derive a project owner from")
         return None, 2
     ok, found = route_sync_gh.find_project(bounded_run.completed, owner)
     if not ok:
-        print(f"route sync: {found}")
+        _say(a, f"route sync: {found}")
         return None, 2
     if found is not None:
         return f"{owner}/{found}", None
@@ -805,7 +805,7 @@ def _resolve_sync_project(a: argparse.Namespace, items: list, state_path: Path):
         return None, None
     ok, number = route_sync_gh.create_project(bounded_run.completed, owner)
     if not ok:
-        print(f"route sync: {number}")
+        _say(a, f"route sync: {number}")
         return None, 2
     project = f"{owner}/{number}"
     state_path.write_text(f"{project}\n")
@@ -896,12 +896,12 @@ def _sync_items(a: argparse.Namespace, workspace: str) -> tuple[list[route_sync.
     profile = route.parse_profile(text) if text is not None else {}
     scope, threshold, error = _tracker_scope(profile)
     if error:
-        print(f"route sync: {error}; refusing rather than guessing a scope")
+        _say(a, f"route sync: {error}; refusing rather than guessing a scope")
         return [], scope, 2, 0
     everything = route_sync_gh.items_from_store(workspace, lazy=True)
     _, refusal = _only_item(everything, a.item)
     if refusal:
-        print(refusal)
+        _say(a, refusal)
         return [], scope, 2, 0
     scoped_items = route_sync.scoped(everything, scope, threshold)
     kept = route_sync.unbackfilled(scoped_items, everything, scope, profile.get("tracker_backfill") == "true")
@@ -914,7 +914,7 @@ def _sync_items(a: argparse.Namespace, workspace: str) -> tuple[list[route_sync.
     if a.item and not chosen:
         why = ("is settled with no issue; tracker_backfill: true creates one" if any(i.id == a.item for i in scoped_items)
                else f"is out of scope under tracker_scope {scope}")
-        print(f"route sync: {a.item} {why}; nothing to mirror")
+        _say(a, f"route sync: {a.item} {why}; nothing to mirror")
         return [], scope, 0, 0
     if not a.item and len(kept) < len(scoped_items):
         print(f"route sync: left {len(scoped_items) - len(kept)} settled item(s) without an issue "
@@ -922,14 +922,14 @@ def _sync_items(a: argparse.Namespace, workspace: str) -> tuple[list[route_sync.
     resolved = route_sync_gh.resolve_repos(chosen, profile.get("repo_aliases") or {})
     items, settled, unsettled = route_sync.split_unresolved(resolved, everything)
     if a.item and not items and not unsettled:
-        print(f"route sync: {a.item} is settled and its repo does not resolve; nothing to mirror")
+        _say(a, f"route sync: {a.item} is settled and its repo does not resolve; nothing to mirror")
         return [], scope, 0, 0
     for line in dict.fromkeys(item.repo_error for item in unsettled):
-        print(line)
+        _say(a, line)
     skipped = collections.Counter(item.repo_named for item in [*settled, *unsettled])
     if skipped:
         listed = ", ".join(f"{repo} ({count})" for repo, count in skipped.items())
-        print(f"route sync: skipped {sum(skipped.values())} item(s): {listed}")
+        _say(a, f"route sync: skipped {sum(skipped.values())} item(s): {listed}")
     return items, scope, (2 if unsettled and not items else None), len(unsettled)
 
 
@@ -956,10 +956,10 @@ def _route_sync_registered(a: argparse.Namespace, name: str, mirror: object, wor
     try:
         ok, lines = sync(workspace, items, dry_run=a.dry_run)
     except Exception as exc:
-        print(f"route sync: tracker {name} failed: {type(exc).__name__}: {exc}")
+        _say(a, f"route sync: tracker {name} failed: {type(exc).__name__}: {exc}")
         return 1
     for line in lines:
-        print(line)
+        _say(a, line)
     return 1 if not ok else 2 if skipped else 0
 
 
