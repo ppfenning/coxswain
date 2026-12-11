@@ -122,16 +122,25 @@ def queued_kinds(raw: object) -> frozenset[str]:
 
 
 def _at(stamp: str) -> datetime | None:
+    """A store time as UTC: `YYYY-MM-DDTHH:MM:SSZ`, or the same with a space, no `Z` or fractional seconds. A row in any
+    of those forms is a holder; only text no time can be read from is None."""
     try:
-        return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        parsed = datetime.fromisoformat(stamp.strip().replace("Z", "+00:00"))
     except ValueError:
         return None
+    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
 def live_kinds(leases: Mapping[str, str], now: str) -> frozenset[str]:
-    """The kinds whose worker lease is unexpired at `now`. `leases` maps a kind to its lease's `expires_at`; both
-    times are the store's `YYYY-MM-DDTHH:MM:SSZ` stamps, which sort as text."""
-    return frozenset(kind for kind, expires_at in leases.items() if kind in QUEUE_KINDS and str(expires_at) > now)
+    """The kinds whose worker lease is unexpired at `now`. `leases` maps a kind to its lease's `expires_at`; both are
+    store times, read the way `unowned_kinds` reads them. A `now` no time can be read from compares as text."""
+    at = _at(now)
+
+    def live(expires_at: object) -> bool:
+        until = _at(str(expires_at))
+        return str(expires_at) > now if at is None or until is None else until > at
+
+    return frozenset(kind for kind, expires_at in leases.items() if kind in QUEUE_KINDS and live(expires_at))
 
 
 def _leases(facts: Facts) -> Mapping[str, str] | None:

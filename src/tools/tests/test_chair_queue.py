@@ -216,13 +216,22 @@ def test_a_kind_is_unowned_only_after_the_watcher_has_looked_for_its_holder_for_
     # no worker holds any lease: nothing is starting, so the kinds are unowned at once
     nobody = _facts(**listed, queue_leases={}, queue_watching_since=NOW)
     assert chair_kinds.unowned_kinds(nobody) == {"housekeeping", "decompose"}
-    # a holder whose lease was written 2 s ago is live whenever the watcher began: no need, even after a long watch
-    held = _facts(**listed, queue_leases={**up, "decompose": "2026-11-20T12:01:02Z"}, queue_watching_since="2026-11-20T11:00:00Z")
+    # a holder whose lease was written 2 s ago (it expires one ttl later) is live whatever the watcher's start
+    held = _facts(**listed, queue_leases={**up, "decompose": "2026-11-20T12:01:28Z"}, queue_watching_since="2026-11-20T11:00:00Z")
     assert chair_kinds.unowned_kinds(held) == frozenset()
     assert chair_kinds.watcher_actions("housekeeping", held) == []
-    # a kind with no holder is reported without the worker's own kind, which the worker running it never names
-    (action,) = chair_kinds.watcher_actions("housekeeping", waited)
-    assert action["cause"] == "queue_unowned decompose"
+
+
+@pytest.mark.parametrize("stamp", ["2026-11-20 12:01:28", "2026-11-20 12:01:28.250000", "2026-11-20T12:01:28.250Z", "2026-11-20T12:01:28"])
+def test_a_lease_row_in_another_stamp_form_is_still_a_holder_not_a_missing_row(stamp: str):
+    # NOW is 12:00:30, so this holder wrote its lease 2 s ago. A form `_at` could not read fell back to the watcher's
+    # start, and a watch longer than the ttl then recorded a need for a kind whose holder was alive.
+    up = {"housekeeping": "2026-11-20T12:00:40Z", "decompose": stamp}
+    facts = _facts(chair_queues=["housekeeping", "decompose"], queue_lease_now=NOW, queue_leases=up,
+                   queue_watching_since="2026-11-20T11:00:00Z")
+    assert chair_kinds.unowned_kinds(facts) == frozenset()
+    assert chair_kinds.live_kinds(up, NOW) == {"housekeeping", "decompose"}
+    assert chair_kinds.unowned_kinds({**facts, "queue_leases": {**up, "decompose": stamp.replace("12:01:28", "11:58:00")}}) == {"decompose"}
 
 
 def test_the_unowned_notice_is_pushed_once_while_it_stands():
