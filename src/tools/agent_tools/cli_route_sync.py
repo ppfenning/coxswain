@@ -1005,6 +1005,14 @@ def _route_sync_prune(a: argparse.Namespace, workspace: str, profile_path: Path)
     return 1 if any(not step_ok for _, step_ok, _ in log) else 0
 
 
+def _say(a: argparse.Namespace, line: str) -> None:
+    """Print `line`; when the caller put a list at `a.said` (the lander), also hand the line to it for its own log."""
+    print(line)
+    said = getattr(a, "said", None)
+    if said is not None:
+        said.append(line)
+
+
 def _route_sync(a: argparse.Namespace) -> int:
     """Mirror the work store onto GitHub Projects: `--dry-run` renders the
     plan and touches nothing that outlives the run; otherwise `execute`
@@ -1017,16 +1025,16 @@ def _route_sync(a: argparse.Namespace) -> int:
     issue is created, a State value with no board option stops the run, exit 1, naming the option."""
     context = _sync_context(a)
     if isinstance(context, str):
-        print(f"route sync: {context}")
+        _say(a, f"route sync: {context}")
         return 2
     workspace, tracker_choice = context
     profile_path = _profile_path(a)
     if tracker_choice == "none":
-        print("route sync: tracker is none; set tracker: github-projects in the profile to mirror the work store")
+        _say(a, "route sync: tracker is none; set tracker: github-projects in the profile to mirror the work store")
         return 0
     mirror = tracker.tracker_for(tracker_choice)
     if mirror is None:
-        print(f"route sync: no tracker named {tracker_choice} (built in: none, github-projects)")
+        _say(a, f"route sync: no tracker named {tracker_choice} (built in: none, github-projects)")
         return 2
     # `route_sync_gh` here is a lazy proxy, so the identity test runs against the real module.
     prune = getattr(a, "prune_out_of_scope", False)
@@ -1042,7 +1050,7 @@ def _route_sync(a: argparse.Namespace) -> int:
     if rc is not None:
         return rc
     if not route_sync_gh.auth_ok(bounded_run.completed):
-        print("route sync: gh is not authenticated; run `gh auth login`")
+        _say(a, "route sync: gh is not authenticated; run `gh auth login`")
         return 2
     project, rc = _resolve_sync_project(a, items, _route_sync_state_path(profile_path))
     if rc is not None:
@@ -1053,7 +1061,7 @@ def _route_sync(a: argparse.Namespace) -> int:
     else:  # a roll-up has no issue number of its own to view: it is found by title among the listed issues
         ok, result = route_sync_gh.existing(bounded_run.completed, repo_names, project)
     if not ok:
-        print(f"route sync: {result}")
+        _say(a, f"route sync: {result}")
         return 2
     issues, project_items, item_node_ids = result
     items = route_sync.link_rollups(items, issues)
@@ -1063,7 +1071,7 @@ def _route_sync(a: argparse.Namespace) -> int:
         return 2 if skipped else 0
     log = route_sync_gh.execute(steps, subprocess.run, project, workspace, items, item_node_ids)
     for kind, _, detail in log:
-        print(f"{kind}: {detail}")
+        _say(a, f"{kind}: {detail}")
     hard_failure = any(not step_ok for kind, step_ok, _ in log if kind != "refuse")
     return 1 if hard_failure else 2 if skipped else 0
 
