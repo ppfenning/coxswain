@@ -123,7 +123,7 @@ cox route status [--profile PROFILE] [--json] [--all]   what is queued or runnin
 cox route file [--profile PROFILE] [--repo REPO] [--title TITLE] [--body BODY] [--phase PHASE] [--intake] [--from-intake FROM_INTAKE] [--force] [--link LINK] [--after AFTER] [--draft] [--ready] [--epic EPIC] [--priority PRIORITY] [--target-release TARGET_RELEASE] [--kind KIND] [--placeholder-names]   file a new ticket for the harness
 cox route priority [INITIATIVE] [--profile PROFILE] [--set N] [--up] [--down] [--top] [--bottom]   move an initiative or a queued intake up or down the launch order
 cox route schedule [--profile PROFILE] [--explain INITIATIVE] [--should-jump INITIATIVE]   project the whole queue as one schedule
-cox route pull [--profile PROFILE] [--source SOURCE] [--dry-run]   file intake tickets from a source, once per link
+cox route pull [--profile PROFILE] [--source SOURCE] [--dry-run] [--label NAME]   file intake tickets from a source, once per link
 cox route lint INITIATIVE_DIR [--repo REPO]   static ticket lint over a filed initiative, work-shape.md §3
 cox route groups [--profile PROFILE]   print the newest plans/intake-groups/<date>.md file, work-shape.md §5
 cox route cartridges publish|fetch [--sha SHA] [--replace] [--into INTO] [--profile PROFILE]   publish this machine's cartridges to the store, or write a published snapshot here
@@ -179,9 +179,10 @@ cox lander service [--install] [--status] [--interval INTERVAL] [--environment-f
 cox lander release INITIATIVE [--profile PROFILE]   lift a new-model merge hold so the next pass tries the merge again
 cox worker run [--name NAME] [--capability TOKEN] [--lanes LANES] [--lease-s SECONDS] [--profile PROFILE]   claim and run phases until interrupted
 cox worker once [--name NAME] [--capability TOKEN] [--lanes LANES] [--lease-s SECONDS] [--profile PROFILE]   one claim pass, then run what it claimed to its end
-cox worker status [--json] [--profile PROFILE]   every queued phase with its claim, and every registered worker
+cox worker status [--json] [--profile PROFILE]   every queued phase with its claim and every registered worker, a draining one with the claims it still holds
 cox worker service [--install] [--status] [--environment-file ENVIRONMENT_FILE] [--lanes LANES] [--name NAME] [--capability TOKEN] [--profile PROFILE]   write or show the systemd user unit or launchd agent; never runs the service manager
 cox worker checkout URL DEST [--branch BRANCH] [--base BASE] [--json]   clone a repository here, borrowing objects from this machine's git mirror
+cox worker restart [NAME] [--unit UNIT] [--when-idle] [--timeout SECONDS] [--profile PROFILE]   drain this host, wait for its lanes to end, restart the worker, then activate the host
 cox worker forget NAME [--force] [--profile PROFILE]   mark a dead worker's row stopping, so the next start of its name takes it over
 cox worker reopen INITIATIVE/PHASE --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   put a new-model phase that finished failed back to ready, for another try
 cox host add NAME --ssh SSH --capacity CAPACITY [--weight WEIGHT] [--capabilities CAPABILITIES]   add or update a host in the table

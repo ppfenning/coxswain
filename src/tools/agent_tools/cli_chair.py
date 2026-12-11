@@ -111,6 +111,7 @@ from agent_tools.cli_runs import _approved_branch_merged, _repo_for, _wrongly_re
 from agent_tools.cli_runs_fetch import _lane_host_candidates, _profile_lane_hosts, _store_held_records
 from agent_tools.cli_stats import _json_or
 from agent_tools.cli_usage import _chair_meter, _profile_month, _reconcile_ceilings, _resolved_pacing_policy
+from agent_tools.intake_pull_policy import resolve_pull_policy
 from agent_tools.store_dialect import is_postgres
 
 
@@ -683,6 +684,27 @@ def _takes_cache(read: Callable[..., list[dict]], cache: object) -> Callable[...
     return (lambda *args, **kwargs: read(*args, cache=cache, **kwargs)) if takes else read
 
 
+def _base_by_kind_for(
+    profile: dict, repo_for: Callable[[Mapping], str], echo: Callable[[str], None] = lambda _line: None,
+) -> Callable[[Mapping], Mapping[str, object] | None]:
+    """Edge. An action's `landing_areas.base_by_kind` as `route launch epic` reads it: the team cartridge with its repo's overlay.
+
+    A cartridge that cannot be resolved gives no map, so the chair launches with no `--base`; `echo` says so once per reason."""
+    from core.cartridge import OVERLAY_ALLOWED_KEYS  # lazy: core sits beside agent_tools in one venv
+
+    told: set[str] = set()
+
+    def read(action: Mapping) -> Mapping[str, object] | None:
+        repo = repo_for(action)  # "" is no repo, never the chair's own cwd
+        cartridge, why = _team_cartridge(profile, Path(repo) if repo else None, OVERLAY_ALLOWED_KEYS)
+        if why and why not in told:
+            told.add(why)
+            echo(f"chair run: base_by_kind unread, launching with no --base: {why}")
+        return (cartridge.get("landing_areas") or {}).get("base_by_kind")
+
+    return read
+
+
 def _chair_run_deps(
     runs_dir: Path, profile: dict, session: str, pid: int, host: str, dry_run: bool, echo: Callable[[str], None],
     profile_path: Path, mode: str, worker_epoch: Callable[[], int] | None = None,
@@ -1160,6 +1182,7 @@ def _chair_run_deps(
         initiative_states=initiative_states,
         work_rows=work_rows,
         repos=lambda: _initiative_repos(chair_read_quarantined.initiative_files(ws, work_files()), home),
+        pull_policy=lambda: resolve_pull_policy(*_team_cartridge(profile)),  # an unresolvable cartridge pulls nothing
         cartridge=lambda: _team_cartridge(profile)[0],  # {} when unreadable: land_at then reads the default
         land_at_values=lambda: _initiative_land_at(chair_read_quarantined.initiative_files(ws, work_files())),
         actions=actions,
@@ -1211,6 +1234,7 @@ def _chair_run_deps(
         ids_mode=profile.get("ids", "slug"),
         dry_run=dry_run,
         lane_capacity=lane_capacity,
+        base_by_kind=_base_by_kind_for(profile, repo_for, echo),
     )
     exec_deps = dataclasses.replace(
         exec_deps,

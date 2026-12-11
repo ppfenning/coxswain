@@ -134,6 +134,12 @@ def stamp_lane_model(row: Row, lane_model: str) -> Row:
     return {**row, "extra": {**(extra if isinstance(extra, Mapping) else {}), "lane_model": "phase"}}
 
 
+def kind_of_row(row: Mapping[str, Any]) -> str | None:
+    """The intake `kind` an initiative row carries in `extra.kind`; None for any other row or a non-string or empty value."""
+    value = _initiative_extra(row, "kind")
+    return value if isinstance(value, str) and value else None
+
+
 def target_branch_of_row(row: Mapping[str, Any]) -> str | None:
     """The branch an initiative row lands on. A bad value is None, not an error: a chair tick must not crash on a row."""
     from core.landing import valid_branch  # lazy: core sits beside agent_tools in one venv
@@ -211,7 +217,8 @@ def render_item(row: Row) -> str:
 def plan_to_rows(plan: Mapping[str, Any], intake_id: str, lane_model: str = DEFAULT_LANE_MODEL) -> list[Row]:
     """The rows parse_item gives for the plan's initiative.md, then its task files, in plan order.
 
-    `lane_model` is `policy.dispatch.lane_model` at decompose: `phase` stamps `extra.lane_model` on the initiative row."""
+    `lane_model` is `policy.dispatch.lane_model` at decompose: `phase` stamps `extra.lane_model` on the initiative row.
+    The intake's `kind`, when the plan carries one, is `extra.kind` there too, so the launch resolves its base by kind."""
     # A ticket's needs_json and surfaces_json are the `needs` and `surfaces` lists below: this row shape has no _json keys.
     initiative = plan["id"]
     head: Row = stamp_lane_model({
@@ -228,7 +235,8 @@ def plan_to_rows(plan: Mapping[str, Any], intake_id: str, lane_model: str = DEFA
             "id": initiative,
             "intake": f"intake/{intake_id}.md",  # route.link_intake's form: the intake path, not its id
             "phases": [{"id": p["id"], "goal": p["goal"]} for p in plan["phases"]],
-            **({"repo": plan["repo"]} if isinstance(plan.get("repo"), str) and plan["repo"] else {}),
+            **{k: plan[k] for k in ("repo", "epic", "target_branch") if isinstance(plan.get(k), str) and plan[k]},
+            **({"kind": plan["kind"]} if isinstance(plan.get("kind"), str) and plan["kind"] else {}),
         },
     }, lane_model)
     tasks = [

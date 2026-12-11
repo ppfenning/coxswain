@@ -854,6 +854,25 @@ def test_a_live_lease_with_no_run_row_of_its_prefix_is_skipped(tmp_path):
     assert run_store.live_lanes(tmp_path, NOW) == []
 
 
+def test_host_leases_joins_as_live_lanes_does_and_keeps_a_lease_with_no_run_row(tmp_path):
+    lane_store(
+        tmp_path,
+        [lane_run("x-3", "2026-09-25T09:00:00Z"), lane_run("z-1", "2026-09-25T09:30:00Z")],
+        [("runs:x", "x-3", LIVE, "2026-09-25T11:59:50Z"), ("runs:y", "y-1", LIVE, "2026-09-25T11:59:51Z"), ("runs:z", "z-1", NOW, "2026-09-25T11:00:00Z")],
+        host_column=True,
+    )
+    conn = sqlite3.connect(tmp_path / "cox.db")
+    conn.execute("CREATE TABLE hosts (name TEXT)")
+    conn.execute("INSERT INTO hosts (name) VALUES ('h')")
+    conn.commit()
+    conn.close()
+    hosts, lanes = run_store.host_leases(tmp_path, NOW)
+    assert hosts == [{"name": "h"}]
+    assert [lane for lane in lanes if lane.launched_at] == run_store.live_lanes(tmp_path, NOW)
+    assert [lane.run for lane in lanes] == ["x-3", "y"]
+    assert run_store.Lane("y", None, "", "2026-09-25T11:59:51Z") in lanes
+
+
 def test_live_lanes_is_empty_with_no_store(tmp_path):
     assert run_store.live_lanes(tmp_path, NOW) == []
 

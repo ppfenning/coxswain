@@ -109,6 +109,21 @@ frontmatter of its `initiative.md`. See
 [Landing](../methodology/landing.md#landing-granularity) for what each value
 lands and when.
 
+## Phase pull requests
+
+`landing_areas.phase_prs` sets how the phases of an epic land: `merge` or
+`stacked`. The default is `merge`, where each phase merges into the initiative
+branch.
+
+With `stacked`, each phase gets its own draft pull request, based on the branch
+of the phase it needs, or on the default branch for a root phase. The pull
+requests open in dependency order, and a child is held while its parent has no
+pull request. A person marks each one ready.
+
+Setting `stacked` alone does not turn this on. It takes effect only when
+`land_at` is `initiative`. With any other `land_at` the value is accepted, no
+message is printed, and phases land as they do under `merge`.
+
 ## Target branch
 
 `landing_areas.target_branch` names the branch initiatives land into by default.
@@ -121,14 +136,43 @@ landing_areas:
 An epic definition or an initiative can override it. See
 [Landing](../methodology/landing.md#target-branch).
 
+## Issue intake
+
+A team on a work install often adds `sources` so the lander knows which
+repositories it lands into, and still does not want the chair to build
+everyone's open issues. `intake.pull` is the setting for that case. It
+decides whether the chair plans a pull of issues on its own, and
+`intake.pull_label` names the label an issue must carry when the pull is
+restricted.
+
+`intake.pull` takes three values. `on` is the default and today's behaviour,
+so a cartridge that sets nothing keeps pulling as before. `off` stops the
+chair planning any pull. `explicit` pulls only the issues that carry
+`intake.pull_label` and files them as drafts, which a person readies before
+anything is built. Quote the value in YAML, because a bare `on` or `off` is
+read as a boolean and the validator refuses it.
+
+A few edges follow from that. A pull you run by hand without `--label` is not
+affected by the mode, since the mode only governs what the chair plans.
+`repo_map` alone never enables pulling, and only `sources` does. A cartridge
+that cannot be resolved counts as `off`, and so does `explicit` without a
+label, so a broken cartridge never imports issues unattended. The validator
+also refuses an `explicit` cartridge whose `pull_label` is missing or blank.
+
+```yaml
+intake:
+  pull: explicit
+  pull_label: coxswain
+```
+
 ## The project layer
 
 A repository can also carry `.agent/cartridge.yaml`. The harness reads it
 for runs against that repository and folds it in last. It may set only
 `description`, `context`, `policy.review_tier`, `policy.cost.level`,
-`landing_areas.checks` and `landing_areas.land_at`. Its checks list replaces
-the team's list for that repository; `.agent-checks` still adds to it. Any
-other key is refused.
+`landing_areas.checks`, `landing_areas.land_at` and
+`landing_areas.phase_prs`. Its checks list replaces the team's list for that
+repository; `.agent-checks` still adds to it. Any other key is refused.
 
 The project layer may only tighten review: it may lower a `review_tier`
 threshold, add to `tier2_surfaces` and remove from `tier0_patterns`, never

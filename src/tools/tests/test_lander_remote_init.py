@@ -538,3 +538,26 @@ def test_the_merge_push_goes_through_the_forge_and_a_forge_that_keeps_the_branch
     assert done.status == "done", done.detail
     assert ("push", "init/i") in local.calls, "the forge port was asked first"
     assert merge_sha(hosts, "p1") == origin_tip(hosts), "origin holds the merge all the same"
+
+
+def test_the_tip_a_conflict_is_judged_on_is_origins_after_a_push_from_another_host(hosts: Hosts) -> None:
+    run(hosts.home, "branch", "init/i", "origin/main")  # the lander's clone keeps its own, stale, init/i
+    stale = run(hosts.home, "rev-parse", "init/i")
+    run(hosts.lane, "branch", "init/i", "origin/main")
+    pushed = commit(hosts.lane, "init/i", "fix.txt", "resolved on the lane\n")
+    run(hosts.lane, "push", "-q", "origin", "init/i")
+    assert lg.branch_ref(hosts.home, "init/i") == "refs/heads/init/i", "unfetched, the stale local branch is what reads"
+
+    assert lander._fetched_tip(hosts.ports, hosts.home, "init/i") == pushed != stale
+    assert run(hosts.home, "rev-parse", "init/i") == pushed, "the local branch is brought forward to origin's"
+
+
+def test_a_local_branch_diverged_from_origins_gives_no_tip_to_judge(hosts: Hosts) -> None:
+    run(hosts.home, "branch", "init/i", "origin/main")
+    local = commit(hosts.home, "init/i", "here.txt", "only here\n")
+    run(hosts.lane, "branch", "init/i", "origin/main")
+    commit(hosts.lane, "init/i", "there.txt", "only there\n")
+    run(hosts.lane, "push", "-q", "origin", "init/i")
+
+    assert lander._fetched_tip(hosts.ports, hosts.home, "init/i") is None
+    assert run(hosts.home, "rev-parse", "init/i") == local, "a diverged branch is never moved"

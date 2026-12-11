@@ -100,7 +100,7 @@ from typing import TypeGuard, cast
 import yaml
 
 from core.init import init_plan, render_plan
-from core.jsontypes import is_dict, is_mapping
+from core.jsontypes import is_dict, is_list, is_mapping
 from core.landing import valid_branch
 from core.seats import rename_seats
 
@@ -111,6 +111,7 @@ RISK_ORDER: Mapping[str, int] = {"low": 0, "medium": 1, "high": 2}
 RAMP_ORDER: Mapping[str, int] = {"eligible": 0, "deferred": 1, "gated": 2, "never": 3}
 GATE_ORDER: Mapping[str, int] = {"ticket": 0, "phase": 1, "epic": 2, "full": 3}
 COST_LEVEL_ORDER: Mapping[str, int] = {"strict": 0, "moderate": 1, "liberal": 2}
+INTAKE_PULL_VALUES: tuple[str, ...] = ("off", "on", "explicit")
 
 # apply_arm usually names a role, but three values are literal sinks rather than
 # agent roles: the shell applies it itself, it goes out as a pull request, or
@@ -328,7 +329,9 @@ def _as_mapping(value: object) -> Mapping[str, object]:
 # `landing_areas.level_checks` and `ticket_checks` are additive lists of the same shape, for the level and ticket gates; absent stays absent.
 # `landing_areas.land_checks` is a `ci` or `local` selector, not a list; absent means local.
 # `landing_areas.land_at` is `ticket`, `level` or `task`, the granularity landing happens at; absent means ticket.
+# `landing_areas.phase_prs` is `merge` or `stacked`, how a phase of an epic lands; absent means merge.
 # `landing_areas.target_branch` is the default branch an initiative lands into; absent means the repository's default chain.
+# `landing_areas.base_by_kind` maps a lowercase kind word to the branch an initiative of that kind lands into, for example `{hotfix: main}`.
 # `landing_areas.integration_checks` is an additive list of the same shape, run against the packages a change touched; a `cmd` may hold the literal placeholder `{packages}`; absent stays absent.
 # `landing_areas.test_database` names a lane's test database (`env`, `template`) and optionally how to remove it (`drop`); absent means no per-lane test database.
 # `test_database.schema` is a repository-relative path (no leading slash, no `..` segment); `test_database.create` holds `{name}`, may hold `{schema}`, and requires `schema`.
@@ -342,7 +345,9 @@ _OVERLAY_NESTED_ALLOWED = {
             "integration_checks",
             "land_checks",
             "land_at",
+            "phase_prs",
             "target_branch",
+            "base_by_kind",
             "test_database",
         }
     ),
@@ -390,6 +395,16 @@ def _land_at_problems(value: object) -> list[str]:
         return []
     allowed = ", ".join(repr(v) for v in ACCEPTED_LAND_AT)
     return [f"project layer overlay refuses landing_areas.land_at: must be one of {allowed}, got {value!r}"]
+
+
+def _phase_prs_problems(value: object) -> list[str]:
+    """`phase_prs` must be `merge` or `stacked`."""
+    from core.landing import PHASE_PRS_VALUES  # lazy: keeps the import edge one way
+
+    if isinstance(value, str) and value in PHASE_PRS_VALUES:
+        return []
+    allowed = ", ".join(repr(v) for v in PHASE_PRS_VALUES)
+    return [f"project layer overlay refuses landing_areas.phase_prs: must be one of {allowed}, got {value!r}"]
 
 
 def _target_branch_problems(value: object) -> list[str]:
@@ -469,8 +484,14 @@ def overlay_errors(overlay: Mapping[str, object]) -> list[str]:
                 problems += _land_checks_problems(sub_value)
             elif allowed_subkey == "land_at":
                 problems += _land_at_problems(sub_value)
+            elif allowed_subkey == "phase_prs":
+                problems += _phase_prs_problems(sub_value)
             elif allowed_subkey == "target_branch":
                 problems += _target_branch_problems(sub_value)
+            elif allowed_subkey == "base_by_kind":
+                from core.landing import base_by_kind_problems  # lazy: keeps the import edge one way
+
+                problems += [f"project layer overlay refuses {problem}" for problem in base_by_kind_problems(sub_value)]
             elif allowed_subkey == "test_database":
                 problems += _test_database_problems(sub_value)
             elif allowed_subkey == "cost":
@@ -544,7 +565,9 @@ def apply_overlay(
             "integration_checks",
             "land_checks",
             "land_at",
+            "phase_prs",
             "target_branch",
+            "base_by_kind",
             "test_database",
         )
         if key in landing_areas
@@ -741,6 +764,33 @@ def _cartridge_sha(
     return digest.hexdigest()
 
 
+def _intake_problems(merged: Mapping[str, object]) -> list[str]:
+    """Problems with `intake`: `pull` is off, on or explicit; explicit needs a non-blank string `pull_label`."""
+    intake = merged.get("intake")
+    # A list is the older `intake` shape: the sources a cartridge feeds the chair (local, example-team).
+    # It replaces the base mapping when merged, so it carries no pull settings and `pull` reads as on.
+    if intake is None or is_list(intake):
+        return []
+    if not is_mapping(intake):
+        return [f"intake must be a mapping, got {type(intake).__name__}"]
+    pull = intake.get("pull")
+    label = intake.get("pull_label")
+    allowed = ", ".join(INTAKE_PULL_VALUES)
+    hint = "; quote it, YAML reads a bare on or off as a boolean" if isinstance(pull, bool) else ""
+    pull_problem = (
+        [f"intake.pull is set to unknown value '{pull}'; must be one of {allowed}{hint}"]
+        if pull is not None and pull not in INTAKE_PULL_VALUES
+        else []
+    )
+    if label is not None and not isinstance(label, str):
+        label_problem = [f"intake.pull_label must be a string, got {type(label).__name__}"]
+    elif pull == "explicit" and (label is None or not label.strip()):
+        label_problem = ["intake.pull is 'explicit' but intake.pull_label is missing or blank; set a non-empty string"]
+    else:
+        label_problem = []
+    return [*pull_problem, *label_problem]
+
+
 def _validate(merged: Mapping[str, object], skill_index: Mapping[str, Sequence[object]]) -> list[str]:
     problems: list[str] = []
     skills = cast("object", merged.get("skills") or {})
@@ -784,6 +834,8 @@ def _validate(merged: Mapping[str, object], skill_index: Mapping[str, Sequence[o
         bounds = _as_mapping(cost).get("bounds")
         if bounds is not None and not isinstance(bounds, str):
             problems.append(f"policy.cost.bounds must be null or a string, got {type(bounds).__name__}")
+
+    problems.extend(_intake_problems(merged))
 
     write_kinds = cast("object", merged.get("write_kinds") or {})
     if is_mapping(write_kinds):

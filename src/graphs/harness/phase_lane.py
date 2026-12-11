@@ -105,6 +105,7 @@ from graphs._contract import ContractViolation
 from graphs.delivery.review_fat import not_carried
 from harness import (
     initiative_review,
+    initiative_smoke,
     lane_feedback,
     lane_merge,
     lane_plan,
@@ -134,13 +135,14 @@ from harness.epic_build import (
 )
 from harness.epic_context import Ctx, git_in, git_raw
 from harness.epic_fat_followup import file_phase_fat_follow_up
-from harness.epic_types import as_list
+from harness.epic_types import as_list, as_mapping
 from harness.handoff import plan_context
 from harness.lane_workers import LANE_CAPACITY_VAR
 from harness.store_dialect import Connection, JsonObject, StoreDeadline, open_within
 from harness.store_steps import phase_review_rows, round_row, step_key, step_row, steps_of_result, with_checks
 from harness.store_types import StepRow
 from harness.worktree import clone_worktree, link_venv, remove_worktree
+from runner.claude_scratch import files_touched_from_patch
 from runner.protocol import LimitStop, RunnerError
 
 __all__ = [
@@ -242,12 +244,14 @@ def smoke_due(failed: Mapping[str, str], stopping: bool) -> bool:
 
 def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: LaneClaim, number: int, goal: str,
                 tasks: Sequence[str], patch: str, smoke: Mapping[str, object],
-                held: Sequence[review_loop.Round], fat_left: Sequence[str] = ()) -> dict[str, Any]:
+                held: Sequence[review_loop.Round], fat_left: Sequence[str] = (),
+                smoke_rows: Sequence[Mapping[str, object]] = ()) -> dict[str, Any]:
     """Pure. The `phase-review` graph's arguments for review round `number`: its graph run (`<run>:<phase>-review-N`,
     the task its model calls are recorded under), the phase's goal and tasks, the branch's diff against its base, the
     smoke at the tip, and what the episode's earlier rounds said. The initiative review's claim
     (`initiative_review.QUEUE_PHASE`) reviews the whole initiative: its run is `<run>:initiative-review-N`, and
-    `fat_left` names the fat its phases were approved with at their round cap."""
+    `fat_left` names the fat its phases were approved with at their round cap, and `smoke_rows` (the initiative's
+    only) holds one {path, status, failing_ids, source} row per smoke file it changed, read at the tip it judges."""
     return {
         "run_id": f"{lane_run}:{claim.phase}-review-{number}", "date": date, "cartridge": cartridge,
         "initiative": claim.initiative, "phase": claim.phase, "round": number, "goal": goal, "tasks": list(tasks),
@@ -256,6 +260,7 @@ def review_args(lane_run: str, date: str, cartridge: Mapping[str, Any], claim: L
                       "ordered": review_loop.ordered_of(r.revision)} for r in held],
         **({"scope": "initiative"} if claim.phase == initiative_review.QUEUE_PHASE else {}),
         **({"fat_left": list(fat_left)} if fat_left else {}),
+        **({"smoke_rows": [dict(r) for r in smoke_rows]} if claim.phase == initiative_review.QUEUE_PHASE else {}),
     }
 
 
@@ -525,6 +530,32 @@ def _rows_of(lane: Lane, result: Mapping[str, object], task: str, started: str, 
                                 "started_at": started}) for r in rows)
 
 
+# Lines a git patch carries for a change that has no `---`/`+++` header: a rename or copy, a mode change, a binary diff.
+_HEADERLESS_CHANGES = ("rename from ", "rename to ", "copy from ", "copy to ", "old mode ", "new mode ", "new file mode ",
+                       "deleted file mode ", "Binary files ", "GIT binary patch")
+
+
+def empty_build_failure(task: str, build: Mapping[str, object]) -> str | None:
+    """Pure. One `patch_empty` line for `task` when its build names no file in `files_touched` and its patch changes
+    none: no `---`/`+++` header (`files_touched_from_patch`) and no rename, copy, mode or binary line. Else None."""
+    patch = str(build.get("patch") or "")
+    if as_list(build.get("files_touched")) or files_touched_from_patch(patch):
+        return None
+    if any(line.startswith(_HEADERLESS_CHANGES) for line in patch.splitlines()):
+        return None
+    return f"{task}: patch_empty: the build passed with no files touched"
+
+
+def with_build_error(rows: Sequence[StepRow], line: str) -> tuple[StepRow, ...]:
+    """Pure. `rows` with the `build` row failed and its result carrying `line` as its error, so a passing build that
+    changed nothing leaves the task's own failure line in the store. Every other row is kept as it is."""
+    return tuple(
+        cast(StepRow, {**r, "ok": 0, "verdict": "failed", "result_json": {**r["result_json"], "error": line[:500]}})
+        if r["kind"] == "build" else r
+        for r in rows
+    )
+
+
 def _build(lane: Lane, task: str, base: str, ident: str = "") -> tuple[Mapping[str, object] | None, str, str, TaskCtx]:
     """Edge. The task's build-only lifecycle run, with its plan and build rows written: (result, why not, start). A
     rebuild after a collision passes `ident` (`<task>-rebuild`), which keys its graph run and its rows. The builder
@@ -603,8 +634,11 @@ def _run_build(lane: Lane, task: str, ident: str, started: str, tctx: TaskCtx,
         lane.put([lane.row(task, "build", False, "failed", {"error": str(exc)[:500]}, started, ident=ident)])
         return None, f"the build failed: {exc}", started, tctx
     rows = _rows_of(lane, result, task, started, ident)
-    lane.put(rows, result)
     stopped = result.get("build_stopped")
+    empty = None if stopped else empty_build_failure(task, as_mapping(result.get("build")))
+    lane.put(with_build_error(rows, empty) if empty else rows, result)
+    if empty:
+        return None, empty, started, tctx
     return (None if stopped else result), str(stopped or ""), started, tctx
 
 
@@ -964,6 +998,49 @@ def review_diff(worktree: Path, base_sha: str, tip: str) -> tuple[bool, str]:
     return git_raw("-C", str(worktree), "diff", "--no-color", "--no-renames", f"{base_sha}...{tip}")
 
 
+def _run_smoke_files(lane: Lane, tip: str, todo: Sequence[str]) -> list[initiative_smoke.SmokeRow]:
+    """Edge. Each smoke file in `todo` run once in the review worktree at `tip`, as one row each; a file whose check
+    returned no result has none."""
+    c, ctx = lane.claim, lane.ctx
+    lane.log(f"lane: the initiative's smoke files run at {tip[:12]}: {' '.join(todo)}")
+    checks = [{"name": f"smoke-file:{f}", "cmd": smoke_proof.smoke_command([f]), "timeout": lane_smoke.NAMED_SMOKE_TIMEOUT_S}
+              for f in todo]
+    factor, _ = lane_smoke.scale_of(os.environ.get(lane_smoke.SCALE_VAR))
+    shared = lane.shared or ctx
+    env = checks_env(ctx, {LANE_BASE_VAR: lane.base_sha}, c.phase, SMOKE_SCRATCH, gate=True)
+    link_venv(shared.repo, lane.phase_worktree)
+    try:
+        with repo_gate_lock(shared.repo):
+            results = list(run_checks(lane.phase_worktree, lane_smoke.scale_timeouts(checks, factor), env=env,
+                                      log_dir=ctx.runs_dir / ctx.run_id / "checks" / c.phase / SMOKE_SCRATCH,
+                                      log_prefix=f"checks/{c.phase}/{SMOKE_SCRATCH}/"))
+    finally:
+        drop_lane(ctx, c.phase, SMOKE_SCRATCH)
+    by_name = {str(r.get("name")): r for r in results}
+    return [initiative_smoke.row_from_check(f, by_name[f"smoke-file:{f}"], "lane-run")
+            for f in todo if f"smoke-file:{f}" in by_name]
+
+
+def _initiative_smoke_rows(lane: Lane, tip: str) -> list[dict[str, object]]:
+    """Edge. One row per smoke file the initiative adds or changes between `lane.base_sha` and `tip`, for the initiative
+    review's input (`smoke_rows`): the suite's own row where a suite ran at exactly `tip` and selected the file, else
+    the file run once here, at `tip`, in the review worktree. A file the worktree lacks, or that a stopping lane never
+    started, is a `skipped` row. No phase's smoke row is read, so a revision phase's earlier run is never reused."""
+    c = lane.claim
+    ok, text = git_raw("-C", str(lane.phase_worktree), "diff", "--name-only", "--no-renames", "--diff-filter=d",
+                       f"{lane.base_sha}...{tip}", "--", "smoke")
+    changed = sorted(smoke_proof.smoke_files(*text.splitlines())) if ok else []
+    with lane.store_lock:
+        stored_rows = store_phases.suite_rows(lane.conn, c.initiative, lane.scope)
+    suite = initiative_smoke.suite_smoke_rows(*initiative_smoke.suite_at_tip(stored_rows, tip))
+    todo = [f for f in initiative_smoke.unrun_files(changed, suite) if (lane.phase_worktree / f).is_file()]
+    ran = _run_smoke_files(lane, tip, todo) if todo and not lane.stopping() else []
+    merged = initiative_smoke.merge_rows(changed, suite, ran)
+    lane.log(f"lane: the initiative review's smoke rows at {tip[:12]}: "
+             + ("; ".join(f"{r.path} {r.status} ({r.source})" for r in merged) or "none"))
+    return initiative_smoke.as_input(merged)
+
+
 def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: str, progress: review_loop.Progress,
             pending_usd: float) -> bool:
     """Edge. Review round `number` of the phase at `tip`: the `phase-review` graph over the branch's diff against its
@@ -982,9 +1059,10 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
         filed = store_phases.intake_titles(
             lane.conn, [initiative_review.cleanup_title(line.partition(": ")[0], c.initiative) for line in fat])
     carried = initiative_review.carried_lines(fat, filed, c.initiative)
+    smoke_rows = _initiative_smoke_rows(lane, tip) if c.phase == initiative_review.QUEUE_PHASE else []
     smoke_row = _smoke_at(lane, tip, number)
     args = review_args(ctx.run_id, ctx.date, ctx.cartridge, c, number, lane.goal, titles, diff if ok and diff.strip() else "",
-                       smoke_row, held, fat)
+                       smoke_row, held, fat, smoke_rows)
     try:
         # The reviewers read the phase at the tip they judge, never the shared checkout's HEAD (`builder_runner`).
         reviewer = builder_runner(ctx.runner, lane.phase_worktree)

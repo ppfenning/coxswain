@@ -53,6 +53,7 @@ from agent_tools.cli_route import _courier_profile
 from agent_tools.cli_runs import _leader_heartbeat_minutes, _leader_runs_dir_or_refuse
 from agent_tools.cli_runs_fetch import _holder_label
 from agent_tools.file_modes import write_unit_text
+from agent_tools.interrupt_signals import sigterm_as_interrupt
 
 
 def _chair_run(a: argparse.Namespace) -> int:
@@ -212,7 +213,7 @@ def _chair_worker(a: argparse.Namespace) -> int:
     poll = a.poll if a.poll is not None else chair_kinds.POLL_SECONDS[a.kind]
     deadline = a.pass_deadline if getattr(a, "pass_deadline", None) is not None else chair_queue.PASS_DEADLINE_SECONDS[a.kind]
     timing = chair_queue.Timing(poll=poll, min_gap=a.min_gap, settle=a.settle, deadline=deadline)
-    restore = (lambda: None) if a.dry_run else chair_run.sigterm_as_interrupt()
+    restore = (lambda: None) if a.dry_run else sigterm_as_interrupt()
     try:
         return chair_queue.run(a.kind, ports, timing, a.once, a.dry_run, held)
     finally:

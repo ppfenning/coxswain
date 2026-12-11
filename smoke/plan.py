@@ -837,12 +837,33 @@ def level_checks(out: str) -> tuple[dict[str, str], ...]:
     return ({"name": "level-workers", "cmd": f'echo "workers=[${{PYTEST_XDIST_AUTO_NUM_WORKERS-}}]" > {out}'},)
 
 
-def team_cartridge_text(team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = ()) -> str:
+def team_cartridge_text(
+    team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = (), phase_prs: str | None = None
+) -> str:
     """A team cartridge over `base`: the smoke skills bound, worktrees under `worktree_root`, and `checks` run on each
-    built task. JSON is YAML, so the cartridge loader reads it as written."""
+    built task. `phase_prs` sets `landing_areas.phase_prs` when given. JSON is YAML, so the cartridge loader reads it
+    as written."""
     landing: dict[str, object] = {"worktree_root": worktree_root, "checks": [dict(c) for c in checks]}
+    if phase_prs is not None:
+        landing["phase_prs"] = phase_prs
     return json.dumps({"team": team, "extends": "base", "version": 1, "skills": SMOKE_SKILLS, "landing_areas": landing},
                       indent=2) + "\n"
+
+
+def gh_creates(log_text: str) -> list[dict[str, object]]:
+    """The `gh pr create` calls in a recording shim's log, in order, as `{base, head, draft}`. The log holds one JSON
+    list of arguments per line; any other call, and any line that is not such a list, is skipped."""
+    creates: list[dict[str, object]] = []
+    for line in log_text.splitlines():
+        try:
+            args = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(args, list) or args[:2] != ["pr", "create"]:
+            continue
+        value = {a: args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--base", "--head")}
+        creates.append({"base": value.get("--base"), "head": value.get("--head"), "draft": "--draft" in args})
+    return creates
 
 
 def skill_plugin_files(skills: Mapping[str, str] = SMOKE_SKILLS) -> dict[str, str]:

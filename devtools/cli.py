@@ -41,96 +41,20 @@ from devtools import (
     release_notes_index,
     release_notes_opener,
     release_notes_prs,
+    release_pr_checks,
     release_progress,
     release_rehearsal_gate,
-    release_required_checks,
     release_resume,
-    run_status,
 )
 
-_NO_CHECKS = "no checks reported"
 # the umbrella's own README is not the command table's; render tools' by default
 TOOLS_README = Path(__file__).resolve().parent.parent / "src" / "tools" / "README.md"
 # the canonical clean checker; the release runs it over every tree it pins
 CHECK_CLEAN = Path(__file__).resolve().parent.parent / ".github" / "check_clean.py"
 
-
-def _wait_decision(returncode: int, output: str, elapsed_s: float, timeout_s: float) -> str:
-    """`green`, `failed`, `retry` or `timeout`: a branch whose checks have not registered yet is retried until `timeout_s`."""
-    if returncode == 0:
-        return "green"
-    if _NO_CHECKS in output.lower():
-        return "retry" if elapsed_s < timeout_s else "timeout"
-    return "failed"
-
-
-def _runs_verdict(list_runs) -> run_status.Verdict | None:
-    """The classified `gh run list` output, or None when the listing failed or was not JSON."""
-    rc, output = list_runs()
-    if rc != 0:
-        return None
-    try:
-        return run_status.classify_runs(json.loads(output))
-    except (json.JSONDecodeError, AttributeError, KeyError):
-        return None
-
-
-def _await_checks(poll, timeout_s: float = 180.0, sleep=time.sleep, now=time.monotonic,
-                  list_runs=None, branch: str = "") -> tuple[bool, str]:
-    """`poll() -> (returncode, output)` until green or failed. No check yet means not yet: retry every 15s for `timeout_s`.
-    `list_runs() -> (returncode, output)` is the branch's `gh run list` JSON: a startup_failure ends the wait at once, and the timeout message says why."""
-    started, waiting = now(), False
-    while True:
-        rc, output = poll()
-        decision = _wait_decision(rc, output, now() - started, timeout_s)
-        if decision == "retry":
-            verdict = _runs_verdict(list_runs) if list_runs else None
-            if verdict is not None and verdict.kind == "startup_failure":
-                return False, run_status.render_verdict(verdict, branch)
-            if not waiting:
-                print(f"no checks reported yet, waiting up to {timeout_s:.0f}s for the first one to appear")
-            waiting = True
-            sleep(15)
-        elif decision == "timeout":
-            message = f"no checks reported within {timeout_s:.0f}s"
-            verdict = _runs_verdict(list_runs) if list_runs else None
-            if verdict is None:
-                return False, message
-            if verdict.kind == "unknown":
-                message += ", though runs exist"
-            return False, f"{message}: {run_status.render_verdict(verdict, branch)}"
-        else:
-            return decision == "green", "green" if decision == "green" else output.strip()
-
-
-def _await_required(base: str, branch: str | None, directory: str, run, sleep, now,
-                    timeout_s: float = 180.0) -> tuple[bool, str]:
-    """Waits for every check `base`'s branch protection requires on `branch`'s pull request (None: the checkout's own).
-    Pending waits without bound; a required check that never reports fails after `timeout_s`.
-    An unprotected or unreadable protection answer means no required checks: the caller merges as before."""
-    started, waiting = now(), False
-    rc, out = run(release.required_checks_argv(base), directory)
-    unprotected = rc != 0 and ("not protected" in out.lower() or "404" in out)
-    required = None if rc != 0 else release_required_checks.required_names(out)
-    if unprotected or required == []:
-        return True, "green"
-    if required is None:
-        print(f"required checks of {base} could not be read, merging on the passing checks alone")
-        return True, "green"
-    while True:
-        _, reported = run(release.pr_checks_json_argv(branch or None), directory)
-        verdict = release_required_checks.judge(required, reported)
-        if verdict.kind == "green":
-            return True, "green"
-        if verdict.kind == "failed":
-            return False, f"required checks failed: {', '.join(verdict.names)}"
-        if verdict.kind == "missing":
-            if now() - started >= timeout_s:
-                return False, release_required_checks.render_missing(verdict.names, timeout_s)
-            if not waiting:
-                print(f"required check not reported yet, waiting up to {timeout_s:.0f}s: {', '.join(verdict.names)}")
-            waiting = True
-        sleep(15)
+_runs_verdict = release_pr_checks.runs_verdict
+_await_checks = release_pr_checks.await_checks
+_await_required = release_pr_checks.await_required
 
 
 def _read_text_or_none(p: Path):
@@ -514,7 +438,9 @@ def _previous_release_tag(umbrella: str, name: str, version: str, run) -> str | 
     `version` is the first release this umbrella has notes for."""
     releases_dir = Path(umbrella) / "docs" / "releases"
     versions = release.versions_oldest_first(p.stem for p in releases_dir.glob("*.md") if p.stem != "index")
-    earlier = [v for v in versions if v != version]
+    target_key = release.release_key(version)
+    earlier = [v for v in versions if v != version and (
+        target_key is None or (k := release.release_key(v)) is None or k < target_key)]
     if not earlier:
         return None
     show_rc, show_out = run(["git", "-C", umbrella, "show", f"v{earlier[-1]}:manifest.toml"], None)
@@ -524,14 +450,15 @@ def _previous_release_tag(umbrella: str, name: str, version: str, run) -> str | 
 
 
 def _github_release_notes_text(umbrella: str, notes_path: str, heading: str, from_tag: str | None,
-                                link: str | None) -> str:
+                                link: str | None, notes_text: str | None = None) -> str:
     """The `github_release` step's own body for a component or crew section:
     `notes_path`'s text under `heading`, `unchanged since <from_tag>` when
     that section is absent and a previous release named a tag, or `first
     release` when none did — followed by the link line back to the umbrella
     release. The backfill command builds every body it creates or edits
     through this same function, so a rerun's comparison is apples to apples."""
-    section = release.extract_release_notes(str(Path(umbrella) / notes_path), heading)
+    section = (release.extract_release_notes_text(notes_text, heading) if notes_text is not None
+               else release.extract_release_notes(str(Path(umbrella) / notes_path), heading))
     fallback = f"unchanged since {from_tag}\n" if from_tag else "first release\n"
     body = section if section is not None else fallback
     link_line = f"\nSee the full release notes: {link}\n" if link else "\n"
@@ -709,10 +636,8 @@ def _merge_back(step: dict, directory: str, run, sleep, now) -> tuple[bool, str]
         pr_rc, pr_out = run(release.pr_create_argv(title, body, default, branch), directory)
         if pr_rc != 0:
             return False, pr_out.strip()
-    wc_ok, wc_out = _await_checks(
-        lambda: run(release.pr_checks_argv(branch), directory), sleep=sleep, now=now,
-        list_runs=lambda: run(["gh", "run", "list", "--branch", branch, "--json", "conclusion,name,url"], directory),
-        branch=branch)
+    wc_ok, wc_out = release_pr_checks.await_pr_checks(
+        directory, branch, branch, default, facts.branch_head, run, sleep, now)
     if not wc_ok:
         return False, wc_out if branch in wc_out else f"{branch}: {wc_out}"
     rq_ok, rq_out = _await_required(default, branch, directory, run, sleep, now)
@@ -863,7 +788,8 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
                       manifest: dict, manifest_path: str, sleep=time.sleep, now=time.monotonic,
                       fetch_index=_fetch_index, fetch_text=_fetch_text,
                       prefetched: frozenset = frozenset(), count_run=None,
-                      rehearsed: Mapping[str, str] | None = None, merged_back: Collection[str] = ()) -> int:
+                      rehearsed: Mapping[str, str] | None = None, merged_back: Collection[str] = (),
+                      files: Mapping[str, str | None] | None = None) -> int:
     """Runs `steps` for real, through `run`. `prefetched` names the checkouts
     `_release` already fetched, which are not fetched again; `count_run` is the
     stdout-only runner for the sync gate's commit counts. Every checkout that will be
@@ -926,7 +852,10 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
             return 2
 
     for notes_step in (s for s in steps if s["kind"] == "notes"):
-        if not (Path(umbrella) / notes_step["path"]).exists():
+        exists = (files.get(notes_step["path"]) is not None
+                  if files is not None and notes_step["path"] in files
+                  else (Path(umbrella) / notes_step["path"]).exists())
+        if not exists:
             print(f"refuse notes: {notes_step['path']} missing under {umbrella}")
             return 2
 
@@ -998,7 +927,9 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
             print(f"release_branch {step['component']}: {step['branch']} at {sha}")
         elif kind == "notes":
             index_path = Path(umbrella) / "docs" / "releases" / "index.md"
-            existing = index_path.read_text() if index_path.exists() else ""
+            existing = (files.get(_RELEASE_INDEX) or ""
+                        if files is not None and _RELEASE_INDEX in files
+                        else index_path.read_text() if index_path.exists() else "")
             new_index = release.release_index_text(existing, version, manifest, tagged=release.rejoined(steps))
             pending_index = new_index if new_index != existing else None
             print(f"notes notes: {step['path']}")
@@ -1090,15 +1021,14 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
                 continue
             directory = _release_step_dir(step["component"], root, overrides, umbrella)
             branch = next((s["branch"] for s in steps if s["kind"] == "push" and s["component"] == step["component"]), "")
-            # no push step means no branch to list runs for; wait on the checks alone
-            list_runs = (lambda d=directory, b=branch: run(["gh", "run", "list", "--branch", b, "--json", "conclusion,name,url"], d)) if branch else None
-            wc_ok, wc_out = _await_checks(
-                lambda d=directory: run(release.pr_checks_argv(), d), sleep=sleep, now=now,
-                list_runs=list_runs, branch=branch)
+            pr_base = step.get("base") or (_default_branch(directory, run) if branch else None)
+            head_sha = release_pr_checks.pr_head_sha(directory, run) if branch else None
+            wc_ok, wc_out = release_pr_checks.await_pr_checks(
+                directory, None, branch, pr_base, head_sha, run, sleep, now)
             if not wc_ok:
                 print(f"FAILED wait_checks {step['component']}: {wc_out}")
                 return 2
-            rq_ok, rq_out = _await_required(step.get("base") or _default_branch(directory, run), branch or None,
+            rq_ok, rq_out = _await_required(pr_base or _default_branch(directory, run), branch or None,
                                             directory, run, sleep, now)
             if not rq_ok:
                 print(f"FAILED wait_checks {step['component']}: {rq_out}")
@@ -1173,13 +1103,20 @@ def _release_execute(steps: list[dict], version: str, root: str, overrides: dict
             print(f"wait_workflows {step['component']}: {detail}")
         elif kind == "github_release":
             directory = umbrella if step["component"] == "coxswain" else release.component_dir(root, step["component"], overrides)
+            notes_text = files.get(step["notes_path"]) if files is not None and step["notes_path"] in files else None
             if step["heading"] is None:
-                notes_path = str(Path(umbrella) / step["notes_path"])
+                if notes_text is not None:
+                    with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as tmp:
+                        tmp.write(notes_text)
+                    notes_path = tmp.name
+                else:
+                    notes_path = str(Path(umbrella) / step["notes_path"])
             else:
                 bumped = any(s["kind"] == "tag" and s["component"] == step["component"] for s in steps)
                 from_tag = (_previous_release_tag(umbrella, step["component"], version, run)
                             if bumped else step.get("from"))
-                text = _github_release_notes_text(umbrella, step["notes_path"], step["heading"], from_tag, step.get("link"))
+                text = _github_release_notes_text(umbrella, step["notes_path"], step["heading"], from_tag,
+                                                  step.get("link"), notes_text=notes_text)
                 with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as tmp:
                     tmp.write(text)
                 notes_path = tmp.name
@@ -1360,7 +1297,11 @@ def _tree_hits(directory: str, ref: str, checker, active) -> list[str] | None:
 
 
 def _clean_gate(steps: list[dict], root: str, overrides: dict, umbrella: str,
-                environ: Mapping[str, str]) -> tuple[list[dict], str | None]:
+                environ: Mapping[str, str], *, version: str | None = None,
+                rehearsed: Mapping[str, str] | None = None, resuming: Collection[str] = (),
+                merged_back: Collection[str] = (), has_record: bool = False,
+                existing_tags: Mapping[str, Collection[str] | None] | None = None,
+                run=None) -> tuple[list[dict], str | None]:
     """`refuse` steps for every personal reference in a tree the plan pins,
     and the checker's one line when the names rule is skipped. The names rule
     reads COXSWAIN_CLEAN_DENY from `environ`, the same variable CI passes."""
@@ -1369,11 +1310,25 @@ def _clean_gate(steps: list[dict], root: str, overrides: dict, umbrella: str,
         active, skipped = checker.rules(environ)
     except re.error:
         return release_clean.unusable_deny(), None
+    runner = run or _real_run
     results = {}
     for component, ref in release_clean.clean_targets(steps):
         directory = umbrella if component == release_clean.UMBRELLA else release.component_dir(root, component, overrides)
-        # origin/<default>, as the commit count reads it: the sync gate holds HEAD level with it before any tag.
-        at = ref or f"origin/{_default_branch(directory, _real_run)}"
+        default_ref = f"origin/{_default_branch(directory, runner)}"
+        branch_ref: str | None = None
+        tag_ref: str | None = None
+        if ref is None and version is not None:
+            if component in merged_back:
+                tag_ref = f"v{version}"
+            elif component in resuming:
+                branch = release.release_branch_name(version)
+                if _origin_ref_sha(directory, f"refs/heads/{branch}", runner)[1] is not None:
+                    branch_ref = f"origin/{branch}"
+                elif f"v{version}" in ((existing_tags or {}).get(component) or ()):
+                    tag_ref = f"v{version}"
+        at = release_clean.resolve_ref(
+            ref, default_ref=default_ref, branch_ref=branch_ref, tag_ref=tag_ref,
+            rehearsed_sha=(rehearsed or {}).get(component), use_rehearsed=has_record)
         results[component] = (at, _tree_hits(directory, at, checker, active))
     return release_clean.refusals(results), skipped
 
@@ -1434,7 +1389,8 @@ def _rehearsed_shas(plan_steps: list[dict], resuming: Collection[str], version: 
                                               f"origin/{release.release_branch_name(version)}"), None)
         return out.strip() if rc == 0 else ""
     recorded = {release.UMBRELLA: record["coxswain"], "dash": record["dash"]} if record else {}
-    return {name: recorded.get(name) or sha_of(name, directory) for name, directory in directories.items()}
+    return {name: recorded[name] if name in recorded else sha_of(name, directory)
+            for name, directory in directories.items()}
 
 
 def _resuming(manifest: dict, version: str, pinned_commits: dict, umbrella: str, root: str, overrides: dict,
@@ -1477,9 +1433,11 @@ def _rehearsal_steps(a: argparse.Namespace, plan_steps: list[dict], root: str, o
     if isinstance(declared, release_migrations.MigrationError):
         return [{"kind": "refuse", "component": "rehearsal", "detail": declared.message}]
     if record is not None:
+        if shas is None:
+            shas = _rehearsed_shas(plan_steps, (), a.version, root, overrides, umbrella, run, record=record)
         found, jobs = (None, []) if a.allow_no_rehearsal is not None else _recorded_run(run, record["run_id"], umbrella)
         return release_rehearsal_gate.decide_recorded(record, found, jobs, declared or (), a.allow_no_rehearsal,
-                                                      notes_text)
+                                                      notes_text, shas=shas)
     if shas is None:
         shas = _rehearsed_shas(plan_steps, (), a.version, root, overrides, umbrella, run)
     _, tag_out = run(["git", "-C", umbrella, "tag", "--list"], None)
@@ -1603,11 +1561,32 @@ def _release(a: argparse.Namespace) -> int:
     plan = release_check.facts_plan(umbrella, manifest, component_dirs)
     facts = {**plan, **release_check.gather_version_facts(manifest, str(manifest_path), component_dirs, umbrella),
              **(_release_facts(files, a.version) if source is not None else {})}
-    drifts = release_check.run_checks(facts)
     components = manifest.get("components", {})
     umbrella_slug = release.umbrella_release_slug(manifest, _repository_url())
     existing_tags = {name: _remote_tags(spec["repo"]) for name, spec in components.items() if spec.get("repo")}
     existing_tags[release.UMBRELLA] = _remote_tags(umbrella_slug)
+    comp_refs: dict[str, str | None] = {}
+    comp_pyprojects: dict[str, tuple[str | None, dict | None]] = {}
+    comp_cargos: dict[str, tuple[str | None, dict | None]] = {}
+    if source is not None:
+        for name, spec in components.items():
+            if not spec.get("repo"):
+                continue
+            comp_ref = release_resume.component_release_ref(
+                component_dirs[name], a.version, existing_tags.get(name), _real_run)
+            comp_refs[name] = comp_ref
+            if comp_ref is not None:
+                py_pair = release_resume.component_toml_at(component_dirs[name], comp_ref, "pyproject.toml", _stdout_run)
+                cargo_pair = release_resume.component_toml_at(component_dirs[name], comp_ref, "Cargo.toml", _stdout_run)
+                comp_pyprojects[name] = py_pair
+                comp_cargos[name] = cargo_pair
+                if py_pair[1] is not None:
+                    facts["component_pyprojects"][name] = py_pair[1]
+                elif cargo_pair[1] is not None:
+                    facts["component_pyprojects"][name] = {}
+                if cargo_pair[1] is not None:
+                    facts["component_cargos"][name] = cargo_pair[1]
+    drifts = release_check.run_checks(facts)
     pinned_commits = {}
     for name, spec in components.items():
         if spec.get("repo"):
@@ -1615,10 +1594,26 @@ def _release(a: argparse.Namespace) -> int:
             # origin/<default>, not HEAD: a component with only remote commits is changed, not pinned.
             ref = f"origin/{_default_branch(directory, _real_run)}"
             rc, out = _stdout_run(["git", "-C", directory, "rev-list", f"{spec['tag']}..{ref}", "--count"], None)
-            pinned_commits[name] = int(out.strip()) if rc == 0 and out.strip().isdigit() else 0
+            count = int(out.strip()) if rc == 0 and out.strip().isdigit() else 0
+            branch_ref = f"origin/{release.release_branch_name(a.version)}"
+            if source is not None and (spec.get("tag") == f"v{a.version}" or comp_refs.get(name) == branch_ref):
+                count = max(count, 1)
+            pinned_commits[name] = count
     component_versions = {}
     cargo_versions = {}
     for name, directory in component_dirs.items():
+        py_text, py_doc = comp_pyprojects.get(name, (None, None))
+        cargo_text, cargo_doc = comp_cargos.get(name, (None, None))
+        if py_text is not None and py_doc is not None:
+            found = release.component_version(py_text)
+            if found is not None:
+                component_versions[name] = found
+            continue
+        if cargo_text is not None and cargo_doc is not None:
+            found = cargo_doc.get("package", {}).get("version")
+            if found is not None:
+                cargo_versions[name] = found
+            continue
         pyproject_path = Path(directory) / "pyproject.toml"
         if not pyproject_path.exists():
             found = facts.get("component_cargos", {}).get(name, {}).get("package", {}).get("version")
@@ -1658,7 +1653,10 @@ def _release(a: argparse.Namespace) -> int:
                                            + release.gate(drifts, a.allow_doc_drift, plan_steps) + plan_steps)
     if not a.tap_only:
         # Every tree the release pins, the coxswain checkout's included, is checked at that exact ref, dry run or not.
-        unclean, skipped = _clean_gate(plan_steps, root, overrides, umbrella, os.environ)
+        unclean, skipped = _clean_gate(
+            plan_steps, root, overrides, umbrella, os.environ,
+            version=a.version, rehearsed=rehearsed, resuming=resuming, merged_back=merged_back,
+            has_record=record is not None, existing_tags=existing_tags, run=_real_run)
         if skipped:
             print(skipped)
         steps = unclean + steps
@@ -1702,7 +1700,7 @@ def _release(a: argparse.Namespace) -> int:
     with contextlib.redirect_stdout(printed):
         # A tap-only resume tags nothing, so it has no sync gate to feed.
         gate = {} if a.tap_only else {"prefetched": prefetched, "count_run": _stdout_run, "rehearsed": rehearsed,
-                                      "merged_back": merged_back}
+                                      "merged_back": merged_back, **({"files": files} if source is not None else {})}
         rc = _release_execute(steps, a.version, root, overrides, umbrella, _real_run, manifest, str(manifest_path),
                               **gate)
     failed = (_failed_step(printed.text) or f"exit {rc}") if rc != 0 else None

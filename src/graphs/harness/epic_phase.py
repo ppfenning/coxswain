@@ -116,6 +116,7 @@ from harness.epic_records import (
     working_tree_paths,
     write_healed_surfaces,
 )
+from harness.epic_stacked import stacks_phase_prs
 from harness.epic_triage import (
     StaleBaseMissing,
     amend_in_store,
@@ -224,6 +225,12 @@ def over_build_cap(budget: float, cap: object) -> bool:
     return budget > cap
 
 
+def uses_pr_branch(initiative_landing: bool, needs_pr: bool, initiative_branch: bool, stacked_prs: bool) -> bool:
+    """A phase is cut from the pr branch only at initiative landing, and never in stacked mode, where a leftover pr
+    branch would disagree with the parent phase branch the PR is based on."""
+    return initiative_landing and (needs_pr or initiative_branch) and not stacked_prs
+
+
 def run_phase_tasks(
     ctx: Ctx,
     *,
@@ -248,7 +255,8 @@ def run_phase_tasks(
         stacked = bool(parents) or needs_other_phase(items, phase)
     # At initiative every phase is cut from the initiative branch, whose tip holds every merged parent phase.
     # (`stacked` still names the phases that need another phase's work, for a run with no initiative branch.)
-    pr_ref = ctx.pr_branch_ref() if is_initiative(ctx.land_at) and (stacked or ctx.initiative_branch) else None
+    use_pr = uses_pr_branch(is_initiative(ctx.land_at), stacked, bool(ctx.initiative_branch), stacks_phase_prs(ctx))
+    pr_ref = ctx.pr_branch_ref() if use_pr else None
     base_ref = pr_ref or (ctx.phase_branch(parent) if parent else ctx.default_ref)
     quarantined: list[Quarantine] = []
     assembled: _Assembled = {"assembled_from": list(parents)} if len(parents) > 1 and not pr_ref else {}
