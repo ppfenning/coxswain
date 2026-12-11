@@ -310,11 +310,10 @@ def settles(stored: Sequence[Row], tasks: Sequence[Row]) -> list[dict[str, objec
     nothing waits on it for ever. Which rows move is the store's conditional UPDATE: it refuses a live claim and a
     built or quarantined row, as `withdraw` and `exhaust` leave their states to it. `plan` keeps such a row out of
     `changes`."""
-    dropped = {i: initiative_review.all_dropped_phases([t for t in tasks if str(t.get("initiative")) == i])
-               for i in {str(t.get("initiative")) for t in tasks}}
+    dropped = dropped_phases(tasks)
     return [{"op": "settle", "initiative": key[0], "phase": key[1], "reason": phase_pick.ALL_DROPPED_REASON}
             for row in stored
-            if (key := _key(row))[1] in dropped.get(key[0], frozenset())
+            if (key := _key(row)) in dropped
             and not (row.get("state") == "finished" and row.get("outcome") == "approved")]
 
 

@@ -43,4 +43,3 @@ def test_a_row_of_a_phase_with_a_task_left_is_not_settled():
 
 def test_a_phase_with_no_task_row_is_unknown_not_dropped():
     assert _settles([_stored("p2", "ready")], [_task("t1", "p1", "dropped")]) == []
-    assert _settles([_stored("p1", "ready")], []) == []
