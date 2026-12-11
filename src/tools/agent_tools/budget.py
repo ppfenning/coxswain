@@ -95,7 +95,10 @@ def effective_monthly_budget(budget: float | None, provider: Mapping[str, object
 
 
 def profile_monthly_budget(profile: Mapping[str, object]) -> float | None:
-    """Edge. `effective_monthly_budget` for a parsed routing profile, reading the provider profile it names."""
+    """Edge. `effective_monthly_budget` for a parsed routing profile, reading the provider profile it names.
+
+    Only the monthly ceiling is exempted. `window_ceiling_usd` and `weekly_ceiling_usd` still apply to a gateway
+    profile, and gateway spend is not reported separately."""
     from agent_tools import store_url  # lazy: keeps this pure module free of yaml at import
 
     named = profile.get("provider_profile")

@@ -14,6 +14,7 @@ from agent_tools.remote_argv import (
     git_fetch_argv,
     git_fetch_phase_argv,
     launch_argv,
+    login_argv,
     rsync_check_argv,
     rsync_pull_argv,
     rsync_push_argv,
@@ -32,6 +33,11 @@ def test_ssh_argv_joins_the_remote_command_into_one_quoted_word():
         "me@box",
         "echo 'a b' 'it'\"'\"'s'",
     ]
+
+
+def test_a_gateway_profile_asks_the_token_verb_and_any_other_asks_claude_auth_status():
+    assert login_argv(True) == ["cox", "setup", "token", "status"]
+    assert login_argv(False) == ["claude", "auth", "status"]
 
 
 _SSH_HEAD = ["ssh", "-o", "ConnectTimeout=30", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "me@box"]

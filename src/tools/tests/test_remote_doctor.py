@@ -4,7 +4,7 @@ from lane_probe_replies import PASSING, PASSING_LINES, is_lane_probe
 
 from agent_tools.lane_hosts import LaneHost
 from agent_tools.remote_argv import auth_status_argv, ssh_argv, token_status_argv
-from agent_tools.remote_doctor import auth_verdict, doctor_on_host
+from agent_tools.remote_doctor import auth_verdict, doctor_on_host, login_verdict
 
 _NOT_LOGGED_IN = "claude auth: not logged in on the host (run claude auth login there)"
 _NO_FILE = "claude token: no token file at /srv/.config/coxswain/claude-token"
@@ -35,6 +35,20 @@ def _fake_run(status_output, doctor_code=0, seen=None):
 
 def test_auth_status_argv_is_the_claude_command():
     assert auth_status_argv() == ["claude", "auth", "status"]
+
+
+def test_a_gateway_host_that_answers_is_not_refused_at_launch():
+    assert login_verdict(True, '{"loggedIn": true, "mode": "gateway", "reason": null}') is None
+
+
+def test_a_gateway_host_that_refuses_the_key_gives_its_own_reason():
+    reply = '{"loggedIn": false, "mode": "gateway", "reason": "claude gateway: HTTP 401 from http://gw.invalid"}'
+    assert login_verdict(True, reply) == "claude gateway: HTTP 401 from http://gw.invalid"
+
+
+def test_a_host_with_no_gateway_profile_keeps_the_claude_auth_wording_at_launch():
+    assert login_verdict(False, '{"loggedIn": false}') == _NOT_LOGGED_IN
+    assert login_verdict(False, '{"loggedIn": true}') is None
 
 
 def test_a_logged_in_status_has_no_verdict():

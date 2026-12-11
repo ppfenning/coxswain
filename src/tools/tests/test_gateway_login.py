@@ -1,4 +1,6 @@
-from agent_tools.budget import effective_monthly_budget
+from pathlib import Path
+
+from agent_tools.budget import effective_monthly_budget, profile_monthly_budget
 from agent_tools.claude_token import gateway_login_report, gateway_probe_target
 
 URL = "http://gateway.invalid"
@@ -32,3 +34,12 @@ def test_a_failing_probe_is_not_logged_in_and_does_not_claim_a_missing_token_fil
 def test_a_gateway_profile_opts_out_of_the_monthly_budget() -> None:
     assert effective_monthly_budget(100.0, {"monthly_budget_exempt": True}) is None
     assert effective_monthly_budget(100.0, {}) == 100.0
+
+
+def test_the_named_provider_profile_decides_whether_the_monthly_budget_applies(tmp_path: Path) -> None:
+    exempt, seat = tmp_path / "gateway.yaml", tmp_path / "seat.yaml"
+    exempt.write_text("monthly_budget_exempt: true\n", encoding="utf-8")
+    seat.write_text("runner: claude-code\n", encoding="utf-8")
+    assert profile_monthly_budget({"provider_profile": str(exempt), "monthly_budget_usd": 100.0}) is None
+    assert profile_monthly_budget({"provider_profile": str(seat), "monthly_budget_usd": 100.0}) == 100.0
+    assert profile_monthly_budget({"monthly_budget_usd": 100.0}) == 100.0

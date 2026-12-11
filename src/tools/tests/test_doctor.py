@@ -319,6 +319,13 @@ def test_a_private_token_file_passes_naming_the_path():
     assert _token_row(mode=0o600) == {"check": "claude token", "ok": True, "detail": f"token file at {_TOKEN_PATH}"}
 
 
+def test_a_gateway_host_with_no_token_file_passes_naming_gateway_auth():
+    token = {"path": _TOKEN_PATH, "mode": None, "present": False, "empty": False, "source": None}
+    row = doctor._claude_token_row({"claude_token": token, "claude_gateway": True})
+    assert row["ok"] is True
+    assert "gateway auth" in row["detail"]
+
+
 def test_the_token_row_is_not_skipped_by_the_profile_cascade():
     facts = _good_facts() | {"profile_text": None}
     assert _rows_by_check(doctor.checks(facts))["claude token"]["detail"] == f"token file at {_TOKEN_PATH}"

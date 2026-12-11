@@ -130,15 +130,14 @@ def status(
     run: Callable[[list[str], Mapping[str, str]], tuple[int, str]],
     environ: Mapping[str, str] | None = None,
     profile: Mapping[str, object] | None = None,
-    gateway_probe: Callable[[str, str], tuple[int, str]] | None = None,
 ) -> int:
     environment = os.environ if environ is None else environ
     token = read_token(path)
     target = gateway_probe_target(profile or {}, environment, token)
     if target is not None:
         # Gateway host: no claude-token and no `claude auth status`; the gateway answering is the login.
-        code, tail = (gateway_probe or probe_gateway)(*target)
-        print(json.dumps(gateway_login_report(code, tail.replace(target[1], "***") if target[1] else tail)))
+        code, tail = probe_gateway(*target)
+        print(json.dumps(gateway_login_report(code, tail)))
         return 0 if code == 0 else 1
     source = "file"
     if token is None:

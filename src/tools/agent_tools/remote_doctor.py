@@ -29,13 +29,19 @@ def auth_verdict(output: str) -> str | None:
 def auth_status_verdict(output: str) -> str | None:
     """None when `claude auth status` output is JSON with `loggedIn` true; otherwise the refusal line.
 
-    The `route launch --on` preflight still asks `claude auth status`, so its lines keep the `claude auth:` wording."""
+    The `route launch --on` preflight asks `claude auth status` for a profile that does not declare `auth: gateway`,
+    so its lines keep the `claude auth:` wording. A gateway profile goes through `login_verdict` instead."""
     status = json_object_in(output)
     if status is None:
         return f"claude auth: status unreadable: {output.strip()[:80]}"
     if status.get("loggedIn") is True:
         return None
     return "claude auth: not logged in on the host (run claude auth login there)"
+
+
+def login_verdict(gateway: bool, output: str) -> str | None:
+    """`auth_verdict` for the token verb's reply on a gateway profile, `auth_status_verdict` for `claude auth status`."""
+    return auth_verdict(output) if gateway else auth_status_verdict(output)
 
 
 def env_verdict(names: tuple[str, ...], run_one: Callable[[str], str]) -> str | None:

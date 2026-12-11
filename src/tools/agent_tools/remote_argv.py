@@ -74,6 +74,11 @@ def token_status_argv(probe: bool = False) -> list[str]:
     return ["cox", "setup", "token", "status", "--probe"] if probe else ["cox", "setup", "token", "status"]
 
 
+def login_argv(gateway: bool) -> list[str]:
+    """The host's login check: its token verb on a gateway profile, `claude auth status` otherwise."""
+    return token_status_argv() if gateway else auth_status_argv()
+
+
 def json_object_in(output: str) -> dict[str, object] | None:
     """The first JSON object in `output`, or None. A login shell can print startup noise around it."""
     decoder = json.JSONDecoder()
