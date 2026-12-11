@@ -60,6 +60,7 @@ TRACKER_SCOPES = ("all", "epics", "initiatives")
 
 _SPEND_KEYS = {"window_ceiling_usd", "weekly_ceiling_usd", "node_cap_usd", "monthly_budget_usd"}
 _SPEND_TEXT_KEYS = {"weekly_reset", "budget_timezone"}  # `Sun 04:00 America/New_York`, parsed by usage_window.parse_weekly_reset; an IANA zone name
+_MONTHLY_BUDGET_SCOPES = {"seat", "none"}  # `spend: monthly_budget_scope:`; `none` drops monthly_budget_usd from the result
 
 _CHAIR_KEYS = {"housekeeping_hours", "stale_days", "idle_stall_minutes", "launch_stagger_s", "max_launches_per_hour", "max_shared_file_initiatives", "approval_hold_ticks", "quarantine_hold_after", "no_progress_after", "idle_alarm_minutes"}  # every key `cli._chair_run_deps` reads off `profile["chair"]`
 
@@ -109,7 +110,10 @@ def _parse_profile(text: str) -> tuple[dict, list[tuple[str, int]]]:
     `window_ceiling_usd:`/`weekly_ceiling_usd:`/`node_cap_usd:`/`monthly_budget_usd:` lines, all optional, parsed as
     floats onto the flat result, and `weekly_reset:`/`budget_timezone:` lines kept as text, quotes stripped.
     `monthly_budget_usd` must be above zero and `budget_timezone` must be an IANA zone name, else ProfileError
-    names the line; neither key appears in the result when absent, and the readers apply any default;
+    names the line; neither key appears in the result when absent, and the readers apply any default.
+    The `spend:` block also takes `monthly_budget_scope:`, `seat` (the default) or `none`, quotes and case ignored. With `none`
+    the result carries no `monthly_budget_usd`, whatever value is written, so a gateway profile is judged on its window and
+    weekly limits only; the scope itself is not kept in the result. Any other value raises ProfileError naming the key;
     and a bare `chair:` line followed by indented `housekeeping_hours:`/`stale_days:`/`idle_stall_minutes:`/`launch_stagger_s:`/`max_launches_per_hour:`/`max_shared_file_initiatives:`/`approval_hold_ticks:`/`quarantine_hold_after:`/`no_progress_after:`/`idle_alarm_minutes:` lines,
     all optional, parsed as floats into `result["chair"]` (every key `cli._chair_run_deps`
     reads off `profile["chair"]`; `log_retention_days` stays a flat top-level key, not one of
@@ -142,6 +146,7 @@ def _parse_profile(text: str) -> tuple[dict, list[tuple[str, int]]]:
     in_aliases = False  # `repo_aliases:` block: indented `<retired repo>: <owner/name>` lines, kept as text
     in_hosts = False  # `lane_hosts:` is a list of mappings that cli reads from the YAML text; its lines are skipped here
     in_unknown = False  # an unknown top-level key's indented block is dropped with the key, not read as a stray nested line
+    budget_scope = "seat"  # `spend: monthly_budget_scope:`; applied after the loop so line order does not matter
     for lineno, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.rstrip("\n")
         if not line.strip():
@@ -226,6 +231,11 @@ def _parse_profile(text: str) -> tuple[dict, list[tuple[str, int]]]:
                 raise ProfileError(f"line {lineno}: {raw_line}")
             key, _, value = content.partition(":")
             key, value = key.strip(), value.strip()
+            if key == "monthly_budget_scope":
+                budget_scope = value.strip("\"'").lower()
+                if budget_scope not in _MONTHLY_BUDGET_SCOPES:
+                    raise ProfileError(f"line {lineno}: {raw_line} (monthly_budget_scope is one of {', '.join(sorted(_MONTHLY_BUDGET_SCOPES))})")
+                continue
             if key in _SPEND_TEXT_KEYS:
                 text_value = value.strip("\"'")
                 if not text_value:
@@ -317,6 +327,8 @@ def _parse_profile(text: str) -> tuple[dict, list[tuple[str, int]]]:
             result[key] = channel_value
         else:
             result[key] = value
+    if budget_scope == "none":
+        result.pop("monthly_budget_usd", None)
     # An `assume:` with no value is treated the same as an absent key, not
     # as a literal empty string, so it never poisons the harness argv.
     if result.get("assume") == "":
