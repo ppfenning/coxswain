@@ -8,8 +8,6 @@ point. Nothing here decides anything about landing.
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import json
 import os
 import socket
@@ -686,18 +684,25 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
             log(f"lander: {initiative} was not split: {type(exc).__name__}: {exc}")
             return None
 
+    unsynced: set[str] = set()  # initiatives whose sync came back with no issue; guarded by WORKSPACE_WRITES
+
     def sync_issue(initiative: str) -> str | None:
-        """Run the one-item route sync for the initiative (the namespace `_sync_filed_items` builds), then read its
-        issue back from the store row. With no tracker configured nothing runs, so an install that has not opted in is unchanged."""
+        """Run the one-item route sync for the initiative, then read its issue back from the store row.
+        With no tracker configured nothing runs. An initiative that comes back with no issue is not synced again
+        by this process. The sync prints to the live stdout: redirecting it would swap `sys.stdout` under the other lanes."""
         if cli._resolved_tracker(dict(profile), runs_dir) == "none":
             return None
         sync = argparse.Namespace(item=f"initiative:{initiative}", workspace=str(ws), dry_run=False, project=None, profile=profile_path)
-        out = io.StringIO()
-        with WORKSPACE_WRITES, contextlib.redirect_stdout(out):
+        with WORKSPACE_WRITES:
+            if initiative in unsynced:
+                return None
             code = cli._route_sync(sync)
+            issue = head_issue(store_queue.read(store, initiative)) or file_issue(_frontmatter(work / initiative / "initiative.md"))
+            if issue is None:
+                unsynced.add(initiative)
         if code != 0:
-            log(f"lander: route sync of {initiative} exited {code}: {(out.getvalue().strip().splitlines() or [''])[-1]}")
-        return head_issue(store_queue.read(store, initiative)) or file_issue(_frontmatter(work / initiative / "initiative.md"))
+            log(f"lander: route sync of {initiative} exited {code}; its output is above")
+        return issue
 
     def notify(kind: str, fields: Mapping[str, object]) -> None:
         initiative = str(fields.get("initiative") or "")

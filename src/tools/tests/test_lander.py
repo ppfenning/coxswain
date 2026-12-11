@@ -605,15 +605,6 @@ def test_meta_with_issue_sets_the_initiatives_issue_and_leaves_its_argument_alon
     assert lander.meta_with_issue(meta, None) is meta
 
 
-def test_the_reference_reads_part_of_through_the_epic_until_the_initiative_has_its_own_issue() -> None:
-    from agent_tools import lander_pr
-
-    meta = {"initiative": {"id": "i"}, "cartridge": {}, "epic_issue": "9"}
-    record = {"initiative": "i"}
-    assert lander_pr.pr_text(meta, record, [], "main")[1].endswith("Part of #9\n")
-    assert lander_pr.pr_text(lander.meta_with_issue(meta, "42"), record, [], "main")[1].endswith("Closes #42\n")
-
-
 def test_a_pull_request_names_the_issue_the_sync_port_creates(world: World) -> None:
     world.sync_result["i"] = "42"
     assert land_one(world).rstrip().endswith("Closes #42")

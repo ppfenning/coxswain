@@ -103,18 +103,23 @@ def test_the_sync_port_runs_nothing_when_no_tracker_is_configured(ws: Path, port
     assert sorted(p.name for p in ws.rglob("*") if p.is_file()) == before, "no file was written"
 
 
-def test_the_sync_port_syncs_from_the_profile_file_the_lander_was_started_with(ws: Path, tmp_path: Path, monkeypatch) -> None:
+def test_the_sync_port_syncs_from_the_profile_file_the_lander_was_started_with(ws: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     profile = tmp_path / "profile.yaml"
     profile.write_text("tracker: bogus\n", encoding="utf-8")
     monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
     lines: list[str] = []
     made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
                               log=lines.append, forge_module=object(), profile_path=str(profile))
+    stdout_before = sys.stdout
     try:
-        made.sync_issue("demo")
+        first = made.sync_issue("ghost")
+        second = made.sync_issue("ghost")
     finally:
         made.conn.close()
-    assert lines == ["lander: route sync of demo exited 2: route sync: no tracker named bogus (built in: none, github-projects)"]
+    assert (first, second) == (None, None)
+    assert lines == ["lander: route sync of ghost exited 2; its output is above"], "the second call ran no sync"
+    assert capsys.readouterr().out.count("no tracker named bogus") == 1, "the sync printed to the live stdout, once"
+    assert sys.stdout is stdout_before
 
 
 def test_the_landing_tables_exist_after_connecting(ports) -> None:
