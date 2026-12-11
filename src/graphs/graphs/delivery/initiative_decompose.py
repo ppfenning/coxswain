@@ -659,9 +659,7 @@ def _carry(
 ) -> dict[str, str]:
     """The valid `epic`, `target_branch` and `kind` the intake's frontmatter names, else the idea's own; unset keys are absent.
 
-    Raises LintRefusal naming the key when a value is set but invalid. A `kind:` that is not a lowercase word of letters,
-    digits and hyphens is refused, not normalised: an intake that used `kind:` for another purpose must change it.
-    `validators` default to core's."""
+    Raises LintRefusal naming the key when a value is set but invalid. `validators` default to core's."""
     intake = args.get("intake")
     source = intake.get("frontmatter") if isinstance(intake, Mapping) else idea_frontmatter
     found = source if isinstance(source, Mapping) else {}
