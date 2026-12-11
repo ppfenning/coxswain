@@ -15,6 +15,7 @@ _CHECK_ORDER = (
     "skills",
     "provider",
     "claude token",
+    "proxy",
     "plugins",
     "store",
     "workspace",
@@ -346,7 +347,7 @@ def test_render_lists_every_row_in_order_with_its_own_check_label():
     data_lines = lines[1 : 1 + len(rows)]
     labels = [re.split(r"\s{2,}", line.strip())[0] for line in data_lines]
     assert labels == list(_CHECK_ORDER)
-    assert lines[-1] == "doctor: 17 ok, 0 failing"
+    assert lines[-1] == "doctor: 18 ok, 0 failing"
 
 
 def test_render_marks_a_failing_row_as_fail_and_counts_it():
@@ -355,13 +356,14 @@ def test_render_marks_a_failing_row_as_fail_and_counts_it():
     rows = doctor.checks(facts)
     text = doctor.render(rows)
     assert "FAIL" in text
-    assert "doctor: 16 ok, 1 failing" in text
+    assert "doctor: 17 ok, 1 failing" in text
 
 
 def test_empty_facts_dict_yields_all_rows_not_checked_and_exit_one():
     rows = _rows_by_check(doctor.checks({}))
     assert all(r["ok"] is False and r["detail"] == "not checked"
-               for check, r in rows.items() if check not in ("cast", "schema", "plugins", "chair unit PATH", "claude token"))
+               for check, r in rows.items() if check not in ("cast", "schema", "plugins", "chair unit PATH", "claude token", "proxy"))
+    assert rows["proxy"] == {"check": "proxy", "ok": True, "detail": "skipped: no proxy configured"}
     assert rows["claude token"] == {"check": "claude token", "ok": True, "detail": "not checked"}
     assert rows["cast"] == {"check": "cast", "ok": True, "detail": "not gathered"}
     assert rows["chair unit PATH"] == {"check": "chair unit PATH", "ok": True, "detail": "not gathered"}
@@ -828,7 +830,7 @@ def test_render_shows_warn_and_counts_warnings_apart_from_ok_and_failing():
     rows = doctor.checks(_good_facts()) + doctor.freshness_rows(_PROFILE, _CATALOG, None, lambda p, c: [_STALE])
     text = doctor.render(rows)
     assert re.search(r"model freshness\s+warn\s+" + re.escape(_STALE), text)
-    assert text.splitlines()[-1] == "doctor: 17 ok, 0 failing, 1 warning"
+    assert text.splitlines()[-1] == "doctor: 18 ok, 0 failing, 1 warning"
 
 
 _LOCATIONS = home.resolve({}, "/u", "linux", flag="/h")
