@@ -12,18 +12,13 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import threading
 import time
 import urllib.error
 import urllib.request
-from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from smoke.test_proxy_forward import READY_TIMEOUT_S, _serving
+from smoke.test_proxy_forward import READY_TIMEOUT_S, _enroll, _serving, listed_env, usage_upstream
 
-USAGE = {"model": "claude-sonnet-4-5", "usage": {"input_tokens": 1000, "output_tokens": 500}}
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SEED = """import json
 from harness import store_proxy_usage
@@ -42,33 +37,6 @@ print(json.dumps([list(r) for r in c.query_all("SELECT account_id FROM proxy_usa
 """
 
 
-@contextmanager
-def _fake_upstream():
-    hits: list[str] = []
-
-    class Upstream(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            self.rfile.read(int(self.headers.get("Content-Length", "0")))
-            hits.append(self.headers.get("x-api-key", ""))
-            body = json.dumps(USAGE).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args: object) -> None:
-            return
-
-    server = HTTPServer(("127.0.0.1", 0), Upstream)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}", hits
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
 def _post(url: str, token: str) -> tuple[int, str]:
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     request = urllib.request.Request(f"{url}/claude/v1/messages", b'{"model": "claude-sonnet-4-5"}', headers)
@@ -80,7 +48,7 @@ def _post(url: str, token: str) -> tuple[int, str]:
 
 
 def test_requests_go_to_the_account_with_headroom_and_stop_when_every_account_is_at_its_stop(sandbox, tmp_path):
-    env = {k: v for k, v in sandbox.env.items() if not k.startswith(("ANTHROPIC", "CLAUDE", "COX_PROXY"))}
+    env = listed_env(sandbox)
     now = datetime.now(UTC)
     window = {"ceiling_usd": 10.0, "window_start": (now - timedelta(hours=50)).strftime(STAMP), "window_hours": 100}
     accounts, tokens = tmp_path / "accounts.json", tmp_path / "tokens.json"
@@ -90,21 +58,14 @@ def test_requests_go_to_the_account_with_headroom_and_stop_when_every_account_is
     ]
     accounts.write_text(json.dumps({"accounts": entries}), encoding="utf-8")
     os.chmod(accounts, 0o600)
-    upserted = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "upsert", "host-a",
-                               "--ssh", "host-a", "--capacity", "1", "--by", "smoke")
-    assert upserted.returncode == 0, upserted.stdout + upserted.stderr
-    enrolled = subprocess.run(
-        [str(sandbox.install.cox), "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store",
-         sandbox.store_url], env=env, cwd=sandbox.home, capture_output=True, text=True, timeout=120, check=False)
-    assert enrolled.returncode == 0, enrolled.stderr
-    token = enrolled.stdout.strip()
+    token = _enroll(sandbox, env, tokens)
     used_at = (now - timedelta(hours=1)).strftime(STAMP)
 
     def seed(*seeds: tuple[str, str, float]) -> None:
         sandbox.python_json(SEED.format(url=sandbox.store_url, seeds=list(seeds), used_at=used_at))
 
     seed(("s1", "claude-a", 4.0), ("s2", "claude-b", 1.0))
-    with _fake_upstream() as (upstream, hits), _serving(sandbox.install, env, accounts, tokens, upstream, cwd=sandbox.home) as port:
+    with usage_upstream() as (upstream, hits), _serving(sandbox.install, env, accounts, tokens, upstream, cwd=sandbox.home) as port:
         url = f"http://127.0.0.1:{port}"
         status, _ = _post(url, token)
         assert status == 200 and hits == ["sk-fake-key-b"]

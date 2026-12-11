@@ -9,16 +9,11 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
-import threading
 import time
 import urllib.request
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from smoke.test_proxy_forward import READY_TIMEOUT_S, _serving
+from smoke.test_proxy_forward import READY_TIMEOUT_S, _enroll, _serving, listed_env, usage_upstream
 
-USAGE = {"model": "claude-sonnet-4-5", "usage": {"input_tokens": 1000, "output_tokens": 500}}
 # 1000 input and 500 output tokens at the sonnet rates, 3.00 and 15.00 USD per million.
 PRICED = 0.0105
 READ = """import json
@@ -28,31 +23,6 @@ rows = c.query_all("SELECT account_id, host, lane, run_id, model, input_tokens, 
                    "FROM proxy_usage ORDER BY lane")
 print(json.dumps([list(r) for r in rows]))
 """
-
-
-class _Upstream(BaseHTTPRequestHandler):
-    def do_POST(self) -> None:
-        self.rfile.read(int(self.headers.get("Content-Length", "0")))
-        body = json.dumps(USAGE).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args: object) -> None:
-        return
-
-
-@contextmanager
-def _fake_upstream():
-    server = HTTPServer(("127.0.0.1", 0), _Upstream)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}"
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def _post(url: str, token: str, run: str | None) -> int:
@@ -66,21 +36,14 @@ def _post(url: str, token: str, run: str | None) -> int:
 
 
 def test_a_request_through_the_proxy_leaves_one_priced_row_per_account_lane_and_run(sandbox, tmp_path):
-    env = {k: v for k, v in sandbox.env.items() if not k.startswith(("ANTHROPIC", "CLAUDE", "COX_PROXY"))}
+    env = listed_env(sandbox)
     accounts, tokens = tmp_path / "accounts.json", tmp_path / "tokens.json"
     account = {"id": "claude-a", "provider": "claude", "kind": "api_key", "api_key": "sk-fake-account-key-a"}
     accounts.write_text(json.dumps({"accounts": [account]}), encoding="utf-8")
     os.chmod(accounts, 0o600)
-    upserted = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "upsert", "host-a",
-                               "--ssh", "host-a", "--capacity", "1", "--by", "smoke")
-    assert upserted.returncode == 0, upserted.stdout + upserted.stderr
-    enrolled = subprocess.run(
-        [str(sandbox.install.cox), "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store",
-         sandbox.store_url], env=env, cwd=sandbox.home, capture_output=True, text=True, timeout=120, check=False)
-    assert enrolled.returncode == 0, enrolled.stderr
-    token = enrolled.stdout.strip()
+    token = _enroll(sandbox, env, tokens)
 
-    with _fake_upstream() as upstream, _serving(sandbox.install, env, accounts, tokens, upstream, cwd=sandbox.home) as port:
+    with usage_upstream() as (upstream, _), _serving(sandbox.install, env, accounts, tokens, upstream, cwd=sandbox.home) as port:
         url = f"http://127.0.0.1:{port}"
         assert _post(url, token, "lane-1/run-9") == 200
         assert _post(url, token, None) == 200
