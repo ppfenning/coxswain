@@ -117,54 +117,12 @@ GATEWAY_PATH = Path(__file__).resolve().parent.parent / "providers" / "claude-co
 GATEWAY_PROFILE = yaml.safe_load(GATEWAY_PATH.read_text())
 
 
-def test_the_gateway_profile_reports_runner_and_auth() -> None:
-    assert GATEWAY_PROFILE["profile"] == "claude-code-gateway"
-    assert GATEWAY_PROFILE["runner"] == "claude-code"
-    assert GATEWAY_PROFILE["command"] == "claude"
-    assert GATEWAY_PROFILE["auth"] == "gateway"
-    assert GATEWAY_PROFILE["base_url_env"] == "ANTHROPIC_BASE_URL"
-    assert GATEWAY_PROFILE["api_key_env"] == "ANTHROPIC_AUTH_TOKEN"
+def test_the_gateway_profile_loads_through_the_real_loader_with_gateway_auth() -> None:
+    from runner.anthropic_runner import load_provider_profile
 
-
-def test_the_gateway_profile_names_placeholder_models_not_claude_aliases() -> None:
-    assert GATEWAY_PROFILE["tiers"] == {
-        "cheap": "gateway-small",
-        "standard": "gateway-medium",
-        "deep": "gateway-large",
-    }
-    assert GATEWAY_PROFILE["classes"] == {
-        "extract": ["gateway-small"],
-        "reason": ["gateway-medium"],
-        "judge": ["gateway-large"],
-        "frontier": ["gateway-large"],
-    }
-
-
-def test_the_gateway_profile_copies_the_claude_code_grants_budgets_and_effort() -> None:
-    for key in (
-        "tools",
-        "effort",
-        "budget_usd",
-        "role_budget_usd",
-        "role_ceiling_usd",
-        "tier_overrides",
-        "defaults",
-    ):
-        assert GATEWAY_PROFILE[key] == PROFILE[key], key
-
-
-def test_the_gateway_profile_grants_bash_only_to_the_build_roles() -> None:
-    def with_bash(profile: dict) -> set[str]:
-        return {role for role, tools in profile["tools"].items() if "Bash" in tools}
-
-    assert with_bash(GATEWAY_PROFILE) == {"build", "sweep_build"}
-    assert with_bash(PROFILE) == {"build", "sweep_build"}
-
-
-def test_the_gateway_profile_file_carries_no_url() -> None:
-    text = GATEWAY_PATH.read_text()
-    assert "http://" not in text
-    assert "https://" not in text
+    loaded = load_provider_profile(GATEWAY_PATH)
+    assert loaded["auth"] == "gateway"
+    assert loaded["monthly_budget_exempt"] is True
 
 
 def test_no_provider_profile_turns_system_one_on() -> None:

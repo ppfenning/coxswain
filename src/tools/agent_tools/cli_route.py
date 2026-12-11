@@ -13,6 +13,7 @@ import socket
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 
+from agent_tools import budget
 from agent_tools.cli_common import (
     _export_board,
     _gather_context,
@@ -113,7 +114,7 @@ def _route_context(a: argparse.Namespace) -> int:
         _usage_assessment(
             Path(profile["workspace_dir"]).expanduser() / "runs",
             profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-            profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+            budget.profile_monthly_budget(profile), profile.get("budget_timezone"),
         ).reason
         if not reason and profile is not None else None
     )

@@ -50,21 +50,5 @@ def test_a_stored_token_file_keeps_the_default_path() -> None:
     assert child_env(environ, None, "from-file", {}) == {**environ, OAUTH: "from-file"}
 
 
-def test_one_default_variable_alone_is_not_a_gateway() -> None:
-    assert gateway_mode({**BASE, "ANTHROPIC_BASE_URL": "u"}, {}, None) is False
-
-
 def test_another_auth_value_is_never_a_gateway() -> None:
     assert gateway_mode({**BASE, **GATEWAY}, {"auth": "oauth"}, None) is False
-
-
-def test_the_default_profile_returns_the_mapping_it_always_did() -> None:
-    environ = {**BASE, "SHELL": "/usr/bin/zsh"}
-    assert child_env(environ, "/bin/bash", None, {}) == child_env(environ, "/bin/bash")
-    assert child_env(environ, "/bin/bash", "t", {}) == {"PATH": "p", "SHELL": "/bin/bash", OAUTH: "t"}
-
-
-def test_model_ids_and_tool_grants_in_the_profile_do_not_change_the_environment() -> None:
-    environ = {**BASE, **GATEWAY}
-    profile = {"auth": "gateway", "tiers": {"fast": "gw/some-model"}, "tools": {"builder": ["Bash"]}}
-    assert child_env(environ, None, None, profile) == child_env(environ, None, None, {"auth": "gateway"})

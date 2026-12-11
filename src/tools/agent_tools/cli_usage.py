@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path
 
+from agent_tools import budget
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_lazy import pacing, route, run_store, usage_meter, usage_window
 
@@ -139,7 +140,7 @@ def _month_for(
 def _profile_month(runs_dir, profile: dict, now: datetime.datetime, min_elapsed_fraction: float):
     """Edge. `_month_for` read from a parsed profile's three keys, for every caller that holds a profile."""
     return _month_for(
-        runs_dir, now, profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+        runs_dir, now, budget.profile_monthly_budget(profile), profile.get("budget_timezone"),
         profile.get("weekly_reset"), min_elapsed_fraction,
     )
 
@@ -231,7 +232,7 @@ def _usage_assess(a: argparse.Namespace) -> int:
         profile = {}
     result = _usage_assessment(
         a.runs_dir, profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-        profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+        budget.profile_monthly_budget(profile), profile.get("budget_timezone"),
     )
     if a.json:
         d = dataclasses.asdict(result)

@@ -6,18 +6,23 @@ import getpass
 import json
 import os
 import stat
+import urllib.error
+import urllib.request
 from collections.abc import Callable, Mapping
 
 from agent_tools import bounded_run
 from agent_tools.claude_token import (
     TOKEN_ENV,
     claude_env,
+    gateway_login_report,
+    gateway_probe_target,
     parse_token_text,
     status_report,
     write_token,
 )
 
 _TAIL = 200
+_GATEWAY_TIMEOUT_S = 10
 _AUTH_ARGV = ["claude", "auth", "status"]
 _PROBE_ARGV = ["claude", "-p", "ok", "--max-turns", "1", "--model", "haiku"]
 
@@ -93,6 +98,22 @@ def _attempt(
     return code, out.replace(token, "***")
 
 
+def probe_gateway(url: str, key: str) -> tuple[int, str]:
+    """Edge. GET `<url>/v1/models` with the gateway key; `(0, "")` on a 2xx reply, else `(1, why)`."""
+    if not url or not key:
+        return 1, "base URL or key variable is not set"
+    request = urllib.request.Request(
+        url.rstrip("/") + "/v1/models", headers={"Authorization": f"Bearer {key}", "x-api-key": key}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=_GATEWAY_TIMEOUT_S):
+            return 0, ""
+    except urllib.error.HTTPError as exc:
+        return 1, f"HTTP {exc.code} from {url}"
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return 1, f"{url}: {exc}".replace(key, "***")
+
+
 def _json_object(text: str) -> dict | None:
     try:
         data = json.loads(text)
@@ -108,9 +129,17 @@ def status(
     read_token: Callable[[str], str | None],
     run: Callable[[list[str], Mapping[str, str]], tuple[int, str]],
     environ: Mapping[str, str] | None = None,
+    profile: Mapping[str, object] | None = None,
+    gateway_probe: Callable[[str, str], tuple[int, str]] | None = None,
 ) -> int:
     environment = os.environ if environ is None else environ
     token = read_token(path)
+    target = gateway_probe_target(profile or {}, environment, token)
+    if target is not None:
+        # Gateway host: no claude-token and no `claude auth status`; the gateway answering is the login.
+        code, tail = (gateway_probe or probe_gateway)(*target)
+        print(json.dumps(gateway_login_report(code, tail.replace(target[1], "***") if target[1] else tail)))
+        return 0 if code == 0 else 1
     source = "file"
     if token is None:
         # A token the operator keeps in the environment (an env file the shell or the service unit loads) is a

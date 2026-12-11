@@ -86,6 +86,23 @@ def month_budget(
     )
 
 
+def effective_monthly_budget(budget: float | None, provider: Mapping[str, object]) -> float | None:
+    """The routing profile's `monthly_budget_usd`, or None when the provider profile sets `monthly_budget_exempt`.
+
+    A gateway bills tokens the OAuth seat budget does not meter, so pacing must not compare the two.
+    """
+    return None if provider.get("monthly_budget_exempt") is True else budget
+
+
+def profile_monthly_budget(profile: Mapping[str, object]) -> float | None:
+    """Edge. `effective_monthly_budget` for a parsed routing profile, reading the provider profile it names."""
+    from agent_tools import store_url  # lazy: keeps this pure module free of yaml at import
+
+    named = profile.get("provider_profile")
+    provider = store_url.read_provider_profile(str(named)) if named else {}
+    return effective_monthly_budget(profile.get("monthly_budget_usd"), provider)  # type: ignore[arg-type]
+
+
 def rolling_daily_avg(daily_costs: Mapping[date, float], today: date, days: int) -> float:
     """Sum of the `days` local dates ending with `today` over `days`; a missing date counts as 0."""
     window = (today - timedelta(days=offset) for offset in range(days))

@@ -230,6 +230,8 @@ def _claude_token_row(facts: Mapping) -> dict:
         # Passes on purpose: doctor stays green until the wiring task gathers the fact.
         return {"check": "claude token", "ok": True, "detail": _NOT_CHECKED}
     path, mode = token["path"], token["mode"]
+    if facts.get("claude_gateway") is True:
+        return {"check": "claude token", "ok": True, "detail": "gateway auth: no claude token needed"}
     if token.get("source"):
         return {"check": "claude token", "ok": True, "detail": f"token from {token['source']} in the environment"}
     if not token["present"]:

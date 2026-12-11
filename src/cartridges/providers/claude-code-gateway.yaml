@@ -5,8 +5,9 @@
 # vendor's own endpoint. The profile needs no claude-token: the gateway key
 # named by `api_key_env` is the only credential.
 #
-# Tools, effort and budgets are copied from claude-code.yaml by value. The
-# long measurement history behind those numbers stays in that file.
+# Tools, effort and budgets are copied from claude-code.yaml by value, because
+# the provider loader has no `extends`. Keep the blocks in step by hand; the
+# measurement history behind those numbers stays in that file.
 #
 # Changing anything here resets autonomy streaks (see base policy): a track
 # record earned on one runner is not a track record on another.
@@ -23,6 +24,9 @@ auth: gateway
 base_url_env: ANTHROPIC_BASE_URL
 # `api_key_env` names the environment variable that holds the gateway key.
 api_key_env: ANTHROPIC_AUTH_TOKEN
+# A gateway bills tokens the OAuth seat budget does not meter, so pacing leaves
+# the routing profile's `monthly_budget_usd` out of the verdict for this profile.
+monthly_budget_exempt: true
 
 # The model ids below are placeholders. Replace them with the model names your
 # own gateway serves. They are not Claude aliases.

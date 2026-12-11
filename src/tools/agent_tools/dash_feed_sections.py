@@ -222,7 +222,7 @@ def _profile_budget() -> tuple[float | None, str]:
         ZoneInfo(zone)
     except (ZoneInfoNotFoundError, ValueError, OSError):
         zone = "UTC"
-    return profile.get("monthly_budget_usd"), zone
+    return budget.profile_monthly_budget(profile), zone
 
 
 def _budget_v1(month: budget.MonthBudget, avg_7d: float, avg_14d: float) -> dict:

@@ -9,6 +9,7 @@ import contextlib
 import json
 import os
 from collections.abc import Mapping
+from typing import Any
 
 TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"
 TOKEN_FILE_NAME = "claude-token"
@@ -84,6 +85,39 @@ def status_report(
             "reason": "claude token: claude auth status does not report logged in",
         }
     return {"loggedIn": True, "tokenFile": True, "reason": None}
+
+
+def gateway_probe_target(
+    profile: Mapping[str, Any], environ: Mapping[str, str], token: str | None
+) -> tuple[str, str] | None:
+    """None when the host logs in the default way; else `(base_url, key)` read from the variables the profile names.
+
+    Either is "" when its variable is unset. The one detector is the lane's `gateway_mode`; the wrong belief was
+    that a gateway host needs a claude-token file, so a missing file must never decide this.
+    """
+    from runner.claude_scratch import (  # lazy: graphs sits beside agent_tools in one venv
+        GATEWAY_KEY_ENV,
+        GATEWAY_URL_ENV,
+        gateway_mode,
+    )
+
+    if not gateway_mode(environ, profile, token):
+        return None
+    url_name = str(profile.get("base_url_env") or GATEWAY_URL_ENV)
+    key_name = str(profile.get("api_key_env") or GATEWAY_KEY_ENV)
+    return environ.get(url_name, "").strip(), environ.get(key_name, "").strip()
+
+
+def gateway_login_report(probe_exit: int, probe_tail: str) -> dict:
+    """The token verb's reply for a gateway host. `tokenFile` is left out so a failed probe counts toward a block
+    like any other failure instead of blocking the host at once as a missing token file does."""
+    if probe_exit == 0:
+        return {"loggedIn": True, "mode": "gateway", "reason": None}
+    return {
+        "loggedIn": False,
+        "mode": "gateway",
+        "reason": f"claude gateway: probe failed: {probe_tail[:_REASON_TAIL]}",
+    }
 
 
 def read_token(path: str) -> str | None:

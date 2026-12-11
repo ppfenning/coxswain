@@ -374,7 +374,18 @@ def _setup_token_status(a: argparse.Namespace) -> int:
         path=claude_token.token_path(str(Path.home())),
         read_token=claude_token.read_token,
         run=setup_token.run_command,
+        profile=_provider_profile(a),
     )
+
+
+def _provider_profile(a: argparse.Namespace) -> Mapping[str, object]:
+    """Edge. The provider profile the routing profile names; `{}` when there is none or it cannot be read."""
+    text = _read_text_or_none(_profile_path(a))
+    try:
+        named = route.parse_profile(text).get("provider_profile") if text is not None else None
+    except route.ProfileError:
+        return {}
+    return store_url.read_provider_profile(named) if named else {}
 
 
 def _store_mode_and_runs(settings_path: Path) -> tuple[str, Path | None]:

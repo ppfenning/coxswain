@@ -364,7 +364,15 @@ def _gather_doctor_facts(profile_path: Path, repo: Path) -> dict:
     facts.update(_git_and_forge_facts(profile or {}))
     facts["plugins_tools"] = _tools_plugin_facts()
     facts.update(_chair_unit_facts())
-    facts["claude_token"] = setup_token.token_fact(claude_token.token_path(str(Path.home())))
+    token_file = claude_token.token_path(str(Path.home()))
+    facts["claude_token"] = setup_token.token_fact(token_file)
+    named = (profile or {}).get("provider_profile")
+    facts["claude_gateway"] = (
+        claude_token.gateway_probe_target(
+            store_url.read_provider_profile(named) if named else {}, os.environ, claude_token.read_token(token_file)
+        )
+        is not None
+    )
     if profile is None:
         return facts
     singles = [profile.get(k, "") for k in ("cartridges_dir", "provider_profile", "harness_dir", "workspace_dir", "umbrella_dir")]

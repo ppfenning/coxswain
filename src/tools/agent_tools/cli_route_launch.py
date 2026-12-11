@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from agent_tools import budget
 from agent_tools.cli_board import _launch_rows_then_export, _merge_initiative_tickets, _merging_into
 from agent_tools.cli_board import initiative_tickets as _initiative_tickets
 from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none, _stored_work_items
@@ -324,7 +325,7 @@ def _route_launch(a: argparse.Namespace) -> int:
     usage_code, usage_lines = route.launch_gate(
         _usage_assessment(
             runs_dir, profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-            profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+            budget.profile_monthly_budget(profile), profile.get("budget_timezone"),
         ), a.force
     )
     for line in usage_lines:
