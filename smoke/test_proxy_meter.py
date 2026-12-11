@@ -9,17 +9,15 @@ from __future__ import annotations
 
 import json
 import os
-import select
 import subprocess
 import threading
 import time
 import urllib.request
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
-READY_TIMEOUT_S = 60
-LISTENING = "proxy: listening on http://127.0.0.1:"
+from smoke.test_proxy_forward import READY_TIMEOUT_S, _serving
+
 USAGE = {"model": "claude-sonnet-4-5", "usage": {"input_tokens": 1000, "output_tokens": 500}}
 # 1000 input and 500 output tokens at the sonnet rates, 3.00 and 15.00 USD per million.
 PRICED = 0.0105
@@ -57,23 +55,6 @@ def _fake_upstream():
         server.server_close()
 
 
-@contextmanager
-def _serving(sandbox, env: dict[str, str], accounts: Path, tokens: Path, upstream: str):
-    proc = subprocess.Popen(
-        [str(sandbox.install.cox), "proxy", "serve", "--accounts", str(accounts), "--tokens", str(tokens),
-         "--port", "0", "--upstream", upstream],
-        env=env, cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    try:
-        ready, _, _ = select.select([proc.stdout], [], [], READY_TIMEOUT_S)
-        line = proc.stdout.readline() if ready else ""
-        assert line.startswith(LISTENING), f"no listening line: {line!r} {proc.poll()}"
-        yield f"http://127.0.0.1:{int(line.rsplit(':', 1)[1])}"
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
-
-
 def _post(url: str, token: str, run: str | None) -> int:
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     request = urllib.request.Request(f"{url}/claude/v1/messages", b'{"model": "claude-sonnet-4-5"}', headers)
@@ -99,7 +80,8 @@ def test_a_request_through_the_proxy_leaves_one_priced_row_per_account_lane_and_
     assert enrolled.returncode == 0, enrolled.stderr
     token = enrolled.stdout.strip()
 
-    with _fake_upstream() as upstream, _serving(sandbox, env, accounts, tokens, upstream) as url:
+    with _fake_upstream() as upstream, _serving(sandbox.install, env, accounts, tokens, upstream, cwd=sandbox.home) as port:
+        url = f"http://127.0.0.1:{port}"
         assert _post(url, token, "lane-1/run-9") == 200
         assert _post(url, token, None) == 200
         # The row is written after the stream ends, so the lane has its response a moment before the store has the row.

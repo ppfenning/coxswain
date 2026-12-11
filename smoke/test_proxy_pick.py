@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import select
 import subprocess
 import threading
 import time
@@ -21,10 +20,9 @@ import urllib.request
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
-READY_TIMEOUT_S = 60
-LISTENING = "proxy: listening on http://127.0.0.1:"
+from smoke.test_proxy_forward import READY_TIMEOUT_S, _serving
+
 USAGE = {"model": "claude-sonnet-4-5", "usage": {"input_tokens": 1000, "output_tokens": 500}}
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 SEED = """import json
@@ -71,23 +69,6 @@ def _fake_upstream():
         server.server_close()
 
 
-@contextmanager
-def _serving(sandbox, env: dict[str, str], accounts: Path, tokens: Path, upstream: str):
-    proc = subprocess.Popen(
-        [str(sandbox.install.cox), "proxy", "serve", "--accounts", str(accounts), "--tokens", str(tokens),
-         "--port", "0", "--upstream", upstream],
-        env=env, cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    try:
-        ready, _, _ = select.select([proc.stdout], [], [], READY_TIMEOUT_S)
-        line = proc.stdout.readline() if ready else ""
-        assert line.startswith(LISTENING), f"no listening line: {line!r} {proc.poll()}"
-        yield f"http://127.0.0.1:{int(line.rsplit(':', 1)[1])}"
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
-
-
 def _post(url: str, token: str) -> tuple[int, str]:
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     request = urllib.request.Request(f"{url}/claude/v1/messages", b'{"model": "claude-sonnet-4-5"}', headers)
@@ -123,7 +104,8 @@ def test_requests_go_to_the_account_with_headroom_and_stop_when_every_account_is
         sandbox.python_json(SEED.format(url=sandbox.store_url, seeds=list(seeds), used_at=used_at))
 
     seed(("s1", "claude-a", 4.0), ("s2", "claude-b", 1.0))
-    with _fake_upstream() as (upstream, hits), _serving(sandbox, env, accounts, tokens, upstream) as url:
+    with _fake_upstream() as (upstream, hits), _serving(sandbox.install, env, accounts, tokens, upstream, cwd=sandbox.home) as port:
+        url = f"http://127.0.0.1:{port}"
         status, _ = _post(url, token)
         assert status == 200 and hits == ["sk-fake-key-b"]
         deadline = time.monotonic() + READY_TIMEOUT_S

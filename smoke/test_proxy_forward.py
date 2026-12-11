@@ -99,13 +99,30 @@ def _accounts_file(tmp_path: Path, mode: int, *, oauth_first: bool = False) -> P
     return path
 
 
+def listed_env(sandbox) -> dict[str, str]:
+    """The sandbox's environment without any provider login, with host-a listed in its store's hosts table."""
+    listed = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "upsert", "host-a",
+                             "--ssh", "host-a", "--capacity", "1", "--by", "smoke")
+    assert listed.returncode == 0, listed.stdout + listed.stderr
+    return {k: v for k, v in sandbox.env.items() if not k.startswith(("ANTHROPIC", "CLAUDE"))}
+
+
+def _enroll(sandbox, env: dict[str, str], tokens: Path) -> str:
+    enrolled = _cox(sandbox.install, env, "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store", sandbox.store_url)
+    assert enrolled.returncode == 0, enrolled.stderr
+    return enrolled.stdout.strip()
+
+
 @contextmanager
-def _serving(install, env, accounts: Path, tokens: Path, upstream_url: str):
+def _serving(install, env, accounts: Path, tokens: Path, upstream_url: str | None = None, *, token_url: str | None = None,
+             cwd: Path | None = None):
     """`cox proxy serve` on a free loopback port; yields that port once the command says it is listening."""
+    upstream = ["--upstream", upstream_url] if upstream_url else []
+    refresh = ["--token-url", token_url] if token_url else []
     proc = subprocess.Popen(
         [str(install.cox), "proxy", "serve", "--accounts", str(accounts), "--tokens", str(tokens), "--port", "0",
-         "--upstream", upstream_url],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+         *upstream, *refresh],
+        env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     try:
         ready, _, _ = select.select([proc.stdout], [], [], READY_TIMEOUT_S)
@@ -185,20 +202,6 @@ def _raw(port: int, request: bytes) -> bytes:
         while part := conn.recv(65536):
             received += part
     return received
-
-
-def listed_env(sandbox) -> dict[str, str]:
-    """The sandbox's environment without any provider login, with host-a listed in its store's hosts table."""
-    listed = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "upsert", "host-a",
-                             "--ssh", "host-a", "--capacity", "1", "--by", "smoke")
-    assert listed.returncode == 0, listed.stdout + listed.stderr
-    return {k: v for k, v in sandbox.env.items() if not k.startswith(("ANTHROPIC", "CLAUDE"))}
-
-
-def _enroll(sandbox, env: dict[str, str], tokens: Path) -> str:
-    enrolled = _cox(sandbox.install, env, "proxy", "enroll", "host-a", "--tokens", str(tokens), "--host-store", sandbox.store_url)
-    assert enrolled.returncode == 0, enrolled.stderr
-    return enrolled.stdout.strip()
 
 
 def test_an_upstream_that_drops_mid_body_truncates_the_stream_and_a_chunked_request_is_a_411(sandbox, tmp_path):
