@@ -25,11 +25,12 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from agent_tools import proxy_hosts, proxy_meter, proxy_tokens
+from agent_tools import proxy_hosts, proxy_meter, proxy_pick, proxy_tokens
 from agent_tools.proxy_accounts import Account, AccountBook, accounts_for, credential_for_request
 from agent_tools.proxy_inject import inject
 from agent_tools.proxy_inject_gemini import CODE_ASSIST_PATH_PREFIX, accounts_for_path
 from agent_tools.proxy_probe import HEALTH_PATH
+from agent_tools.usage_window import DEFAULT_POLICY
 
 _HOP_BY_HOP = frozenset({
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding",
@@ -112,8 +113,11 @@ def route_request(
     upstream_override: str | None,
     rows: Sequence[Mapping[str, object]],
     resolve: Callable[[Account], Account | str] = lambda account: account,
+    choose: Callable[[tuple[Account, ...]], Account | Refusal] = lambda candidates: candidates[0],
 ) -> Forward | Refusal:
     """Authenticate the host token, require its host among the store's hosts `rows`, and say where the request goes.
+
+    `choose` picks one of the provider's accounts, or refuses the request (a 429 when every account is at its stop).
 
     `resolve` turns the chosen account into the credential to send: a refreshed login, or the reason it is invalid,
     which is a 503 and never a fall back to another account.
@@ -133,7 +137,10 @@ def route_request(
         if not candidates:
             style = "code-assist (/v1internal), which needs an oauth" if rest.startswith(CODE_ASSIST_PATH_PREFIX) else "API, which needs an api_key"
             return Refusal(400, f"gemini path is {style} account; this proxy holds none")
-    chosen = resolve(candidates[0])
+    picked = choose(candidates)
+    if isinstance(picked, Refusal):
+        return picked
+    chosen = resolve(picked)
     if isinstance(chosen, str):
         return Refusal(503, chosen)
     injected = inject(provider, chosen, headers)
@@ -150,10 +157,16 @@ class ProxyServer(ThreadingHTTPServer):
         self, address: tuple[str, int], book: AccountBook, tokens_path: Path, upstream_override: str | None,
         rows_source: Callable[[], list[dict[str, object]]], token_url_flag: str | None = None,
         recorder: Callable[[dict[str, str | int | float]], str | None] | None = None,
+        spend_reader: Callable[[str, str], float | None] | None = None,
     ) -> None:
-        """`recorder` writes one `proxy_usage` row after a response ends and returns the problem, or None."""
+        """`recorder` writes one `proxy_usage` row after a response ends and returns the problem, or None.
+
+        `spend_reader(account_id, since)` is the USD the meter holds for that account from `since` on, None when the
+        store cannot say.
+        """
         super().__init__(address, _Handler)
         self.recorder = recorder
+        self.spend_reader = spend_reader
         self.book = book
         self.token_url_flag = token_url_flag
         self.tokens_path = tokens_path
@@ -195,6 +208,24 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _spent(self, account: Account, now: datetime) -> float:
+        """Edge. What the meter holds for `account` in its current window. A meter that cannot answer counts as no
+        spend, and says so on stderr: a store outage must not stop every lane."""
+        bounds = proxy_pick.window_bounds(account, now)
+        reader = self.server.spend_reader
+        if bounds is None or reader is None:
+            return 0.0
+        spent = reader(account.id, proxy_pick.since_text(bounds[0]))
+        if spent is None:
+            print(f"proxy: usage of {account.id} not readable; counted as none", file=sys.stderr, flush=True)
+        return spent or 0.0
+
+    def _choose(self, candidates: tuple[Account, ...]) -> Account | Refusal:
+        """Edge. The candidate with the most headroom, or a 429 naming the accounts that are at their stop."""
+        now = datetime.now(UTC)
+        picked, reason = proxy_pick.pick_account(candidates, {a.id: self._spent(a, now) for a in candidates}, DEFAULT_POLICY, now)
+        return picked if picked is not None else Refusal(429, reason)
+
     def _handle(self) -> None:
         entries = proxy_tokens.load_tokens(self.server.tokens_path) or ()
         headers = dict(self.headers.items())
@@ -204,7 +235,7 @@ class _Handler(BaseHTTPRequestHandler):
         book = self.server.book
         decision = route_request(
             self.path, headers, entries, book.accounts(), self.server.upstream_override, self.server.host_rows(),
-            lambda account: credential_for_request(book, account, self.server.token_url_flag),
+            lambda account: credential_for_request(book, account, self.server.token_url_flag), self._choose,
         )
         length = request_body_length(headers)
         if isinstance(length, Refusal):
