@@ -42,6 +42,7 @@
 "smoke/test_forge_land.py": 0.0,
 "smoke/test_h10_gate.py": 6.0,
 "smoke/test_harness_launch.py": 10.3,
+"smoke/test_hotfix_intake_base.py": 16.4,
 "smoke/test_inbox.py": 1.3,
 "smoke/test_initiative_review.py": 38.6,
 "smoke/test_integrate_row_builds.py": 21.7,
@@ -86,6 +87,7 @@
 "smoke/test_smoke_required.py": 8.5,
 "smoke/test_smoke_timeout_host_fault.py": 20.0,
 "smoke/test_smoke_timeout_scale.py": 30.0,
+"smoke/test_stacked_phase_prs.py": 5.0,
 "smoke/test_store_additive_newer.py": 3.2,
 "smoke/test_store_backup_pg_dump.py": 1.3,
 "smoke/test_store_notify.py": 9.0,
@@ -98,8 +100,10 @@
 "smoke/test_worker_claims.py": 243.7,
 "smoke/test_worker_empty_workspace.py": 37.4,
 "smoke/test_worker_forge_outage.py": 135.2,
+"smoke/test_worker_restart_when_idle.py": 12.0,
 "smoke/test_worker_robustness.py": 110.3,
 "smoke/test_worker_role.py": 29.6,
 "smoke/test_worker_service.py": 5.0,
-"smoke/test_worker_standing.py": 7.1
+"smoke/test_worker_standing.py": 7.1,
+"smoke/test_worker_status_draining.py": 5.0
 }

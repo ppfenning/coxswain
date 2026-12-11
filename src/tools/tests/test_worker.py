@@ -3,7 +3,7 @@ The loop itself is glue, proven against a real store by smoke/test_worker_claims
 
 import pytest
 
-from agent_tools import machine_refusal, worker, worker_cli, worker_ports
+from agent_tools import machine_refusal, run_store, worker, worker_cli, worker_ports, worker_restart
 from harness import phase_pick
 
 NOW = "2026-11-20T10:00:00Z"
@@ -71,6 +71,47 @@ def test_status_says_who_holds_a_claim_and_when_one_has_lapsed():
         f"worker w1: up, 1 lane(s), [docker], beat {NOW} (0s ago)",
     ]
     assert worker_cli.status_lines([], [], NOW) == ["the phase queue is empty", "", "no worker has registered"]
+
+
+def test_status_shows_a_draining_worker_with_the_live_lanes_left_on_its_host():
+    workers = [
+        {"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": [], "beat_at": NOW},
+        {"name": "host-b", "state": "up", "lanes": 2, "capabilities_json": [], "beat_at": NOW},
+    ]
+    hosts = [{"name": "host-a", "state": "draining"}, {"name": "host-b", "state": "active"}]
+    lanes = [run_store.Lane("r1", "host-a", "t", "t"), run_store.Lane("r2", "host-a", "t", "t"), run_store.Lane("r3", "host-b", "t", "t")]
+    draining = worker_cli.draining_claims(workers, worker_restart.Reading(hosts, lanes, [], NOW), "host-c", "m-local")
+    assert draining == {"host-a": ["r1", "r2"]}
+    assert worker_cli.draining_claims(workers, None, "host-c", "m-local") == {}
+    assert worker_cli.status_lines([], workers, NOW, {"host-a": None})[-2].startswith("worker host-a: draining, claims unknown,")
+    assert worker_cli.status_lines([], workers, NOW, draining)[-2:] == [
+        f"worker host-a: draining, 2 claim(s) left: r1, r2, [], beat {NOW} (0s ago)",
+        f"worker host-b: up, 2 lane(s), [], beat {NOW} (0s ago)",
+    ]
+
+
+def test_status_reads_the_claims_only_when_a_worker_s_own_hosts_row_is_draining():
+    workers = [{"name": "host-a"}, {"name": "host-b"}]
+    assert worker_cli.any_draining(workers, [{"name": "host-a", "state": "active"}, {"name": "host-b", "state": "active"}]) is False
+    assert worker_cli.any_draining(workers, [{"name": "host-a", "state": "active"}, {"name": "host-b", "state": "draining"}]) is True
+    assert worker_cli.any_draining(workers, [{"name": "pi", "state": "draining"}]) is False  # a drained host with no worker
+    assert worker_cli.any_draining([], []) is False
+
+
+def test_status_shows_a_worker_started_with_a_name_as_draining_only_when_its_own_hosts_row_drains():
+    workers = [{"name": "custom", "state": "up", "lanes": 1, "capabilities_json": [], "beat_at": NOW, "machine_id": "m-local"}]
+    phases = [{"state": "claimed", "claimed_by": "custom", "lease_until": "2026-12-06T01:00:00Z", "run_id": ""}]
+    own = worker_restart.Reading([{"name": "custom", "state": "draining"}, {"name": "host-c", "state": "active"}], [], phases, NOW)
+    other = worker_restart.Reading([{"name": "custom", "state": "active"}, {"name": "host-c", "state": "draining"}], [], phases, NOW)
+    assert worker_cli.draining_claims(workers, own, "host-c", "m-local") == {"custom": [""]}
+    assert worker_cli.draining_claims(workers, other, "host-c", "m-local") == {}
+    assert worker_cli.status_lines([], workers, NOW, {"custom": [""]})[-1].startswith(
+        "worker custom: draining, 1 claim(s) left: not launched yet,")
+
+
+def test_a_draining_worker_with_no_claims_left_reads_drained():
+    workers = [{"name": "host-a", "state": "up", "lanes": 2, "capabilities_json": [], "beat_at": NOW}]
+    assert worker_cli.status_lines([], workers, NOW, {"host-a": []})[-1].startswith("worker host-a: drained, [], beat")
 
 
 def test_status_shows_the_cartridge_snapshot_each_worker_s_own_last_launch_built_with():

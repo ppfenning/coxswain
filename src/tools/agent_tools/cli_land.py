@@ -1399,8 +1399,8 @@ def _read_epics(ws: Path) -> tuple[dict[str, dict], dict[str, str], set[str]]:
 def _initiative_target_branch(
     profile: dict, repo: Path | None, ws: Path, initiative: str | None, *, work_dir: Path | None = None,
 ) -> tuple[str | None, str | None]:
-    """Edge. `(branch, refusal)`: the initiative's resolved target branch (its own `target_branch:`, else its epic's,
-    else the cartridge's `landing_areas.target_branch`), None when none is set. `refusal` is the message when the
+    """Edge. `(branch, refusal)`: the initiative's resolved target branch (its own `target_branch:`, else the cartridge's
+    `landing_areas.base_by_kind` entry for its `kind:`, else its epic's, else `landing_areas.target_branch`), None when none is set. `refusal` is the message when the
     cartridge does not resolve or a set target branch is invalid; every other gap falls back to None with a `note:`.
     `initiative.md` is read under `work_dir`, `ws/work` when not given (a worker's launch names its view of the store)."""
     from core.cartridge import OVERLAY_ALLOWED_KEYS  # lazy: core sits beside agent_tools in one venv
@@ -1419,12 +1419,16 @@ def _initiative_target_branch(
         if "epic" in fields and not isinstance(epic_id, str):
             print(f"note: work/{initiative}/initiative.md epic: is not a string; ignoring it", file=sys.stderr)
             epic_id = None
+        kind = fields.get("kind")
+        if "kind" in fields and not isinstance(kind, str):
+            print(f"note: work/{initiative}/initiative.md kind: is not a string; ignoring it", file=sys.stderr)
+            kind = None
         if epic_id in refusals:
             return None, refusals[epic_id]
         epic = definitions.get(epic_id) if epic_id else None
         if epic_id and epic is None and epic_id not in unread:
             print(f"note: epic {epic_id} has no file under epics/; using the repo default", file=sys.stderr)
-        resolved = resolve_target_branch(cartridge, epic["target_branch"] if epic else None, fields.get("target_branch"))
+        resolved = resolve_target_branch(cartridge, epic["target_branch"] if epic else None, fields.get("target_branch"), kind)
         if epic and initiative and not fields.get("target_branch") and resolve_epic_stack(cartridge, epic.get("epic_stack")):
             # A stacked epic: an initiative that needs an unlanded initiative of the same epic forks from its branch.
             from agent_tools import lander_ports

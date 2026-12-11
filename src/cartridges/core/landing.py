@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import TypedDict, cast
 
-from core.jsontypes import is_mapping
+from core.jsontypes import is_mapping, is_object_mapping
 
 # `land_at` answers one question: which level opens a pull request on origin. Everything below it completes locally.
 # `initiative` is the default; `ticket` is its permanent alias, so no cartridge or `initiative.md` needs editing.
@@ -87,16 +87,49 @@ def valid_branch(value: object, where: str) -> str:
     raise ValueError(f"{where} target_branch must be a valid branch name, got {value!r}")
 
 
+def _branch_ok(value: object) -> bool:
+    try:
+        valid_branch(value, "")
+    except ValueError:
+        return False
+    return True
+
+
+_KIND_WORD = re.compile(r"[a-z0-9-]+")
+
+
+def is_kind_word(value: object) -> bool:
+    """True for a lowercase word of letters, digits and hyphens: the `kind:` an intake carries and a `base_by_kind` key."""
+    return isinstance(value, str) and _KIND_WORD.fullmatch(value) is not None
+
+
+def base_by_kind_problems(value: object) -> list[str]:
+    """Problems with `landing_areas.base_by_kind`: it must map a lowercase word to a valid branch name; absent is fine."""
+    if value is None:
+        return []
+    if is_object_mapping(value) and all(is_kind_word(word) and _branch_ok(branch) for word, branch in value.items()):
+        return []
+    return ["landing_areas.base_by_kind must map a lowercase word to a valid branch name"]
+
+
 def resolve_target_branch(
-    cartridge: Mapping[str, object], epic_branch: str | None, initiative_branch: str | None
+    cartridge: Mapping[str, object], epic_branch: str | None, initiative_branch: str | None, kind: str | None = None
 ) -> str | None:
-    """The initiative value, else the epic, else `landing_areas.target_branch`, else None; every value given is validated."""
+    """The initiative value, else `landing_areas.base_by_kind[kind]`, else the epic, else `landing_areas.target_branch`,
+    else None; every value given, and every `base_by_kind` entry, is validated."""
     landing = cartridge.get("landing_areas")
     configured = landing.get("target_branch") if is_mapping(landing) else None
-    # Validate all three even when a higher one wins, so a bad lower value never hides.
+    by_kind = landing.get("base_by_kind") if is_mapping(landing) else None
+    entries = {word: valid_branch(branch, "base_by_kind") for word, branch in by_kind.items()} if is_mapping(by_kind) else {}
+    # Validate all of them even when a higher one wins, so a bad lower value never hides.
     checked = [
         None if value is None else valid_branch(value, where)
-        for value, where in ((initiative_branch, "initiative"), (epic_branch, "epic"), (configured, "cartridge"))
+        for value, where in (
+            (initiative_branch, "initiative"),
+            (entries.get(kind) if kind is not None else None, "base_by_kind"),
+            (epic_branch, "epic"),
+            (configured, "cartridge"),
+        )
     ]
     return next((value for value in checked if value is not None), None)
 
@@ -169,8 +202,10 @@ DEFAULT_BRANCH_KIND = "feature"
 TEMPLATE_FIELDS = ("id", "name", "title", "issue", "epic", "epic_issue", "target", "kind")
 ON_BLOCKED_VALUES = ("hold", "split")
 PUSH_INITIATIVE_VALUES = ("at_pr", "early")
+PHASE_PRS_VALUES = ("merge", "stacked")
 DEFAULT_ON_BLOCKED = "hold"
 DEFAULT_PUSH_INITIATIVE = "at_pr"
+DEFAULT_PHASE_PRS = "merge"
 DEFAULT_PHASE_CAP = 2
 DEFAULT_LAND_CAP = 1
 
@@ -347,6 +382,11 @@ def resolve_push_initiative(cartridge: Mapping[str, object]) -> str:
                    "landing_areas.push_initiative")
 
 
+def resolve_phase_prs(cartridge: Mapping[str, object]) -> str:
+    """`merge` or `stacked`: whether a phase lands by merging into the initiative branch (`merge`) or as a pull request stacked on the phase it needs (`stacked`)."""
+    return _one_of(_landing(cartridge).get("phase_prs"), PHASE_PRS_VALUES, DEFAULT_PHASE_PRS, "landing_areas.phase_prs")
+
+
 def resolve_epic_stack(cartridge: Mapping[str, object], epic_value: object = None) -> bool:
     """Whether an epic's initiatives land as a stack on an epic branch: the epic file's `epic_stack`, else the cartridge's, else off."""
     configured = _flag(_landing(cartridge).get("epic_stack"), False, "landing_areas.epic_stack")
@@ -401,6 +441,7 @@ class LandingSettings(TypedDict):
     land_at: str
     on_blocked: str
     push_initiative: str
+    phase_prs: str
     epic_stack: bool
     phase_cap: int
     land_cap: int
@@ -414,6 +455,7 @@ def landing_settings(cartridge: Mapping[str, object], initiative: Mapping[str, o
         land_at=resolve_land_at(cartridge, cast("str | None", own.get("land_at"))),
         on_blocked=resolve_on_blocked(cartridge, cast("str | None", own.get("on_blocked"))),
         push_initiative=resolve_push_initiative(cartridge),
+        phase_prs=resolve_phase_prs(cartridge),
         epic_stack=resolve_epic_stack(cartridge, cast("bool | None", (epic or {}).get("epic_stack"))),
         phase_cap=resolve_phase_cap(cartridge),
         land_cap=resolve_land_cap(cartridge),
@@ -423,11 +465,13 @@ def landing_settings(cartridge: Mapping[str, object], initiative: Mapping[str, o
 def landing_config_problems(landing: Mapping[str, object]) -> list[str]:
     """Every problem with the landing keys of one `landing_areas` block; empty when it can be used."""
     problems: list[str] = []
-    for resolve in (resolve_on_blocked, resolve_push_initiative, resolve_epic_stack, resolve_phase_cap, resolve_land_cap):
+    for resolve in (resolve_on_blocked, resolve_push_initiative, resolve_phase_prs, resolve_epic_stack, resolve_phase_cap,
+                    resolve_land_cap):
         try:
             resolve({"landing_areas": landing})
         except ValueError as exc:
             problems.append(str(exc))
+    problems += base_by_kind_problems(landing.get("base_by_kind"))
     block = landing.get("initiative_pr")
     if block is None:
         return problems

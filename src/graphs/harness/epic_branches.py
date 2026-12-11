@@ -655,17 +655,20 @@ def phase_branches_to_fetch(
     return list(dict.fromkeys([branch, *parent_branches, *required])), required, loose
 
 
-def open_review_pr(ctx: Ctx, *, title: str, body: str, head: str, base: str) -> tuple[bool, str]:
-    """Open a PR for `head` against `base`; the detail is its URL on success."""
+def open_review_pr(
+    ctx: Ctx, *, title: str, body: str, head: str, base: str, draft: bool = False
+) -> tuple[bool, str]:
+    """Open a PR for `head` against `base`, as a draft when asked; the detail is its URL on success."""
     # A hung gh is exit 124 with `gh pr timed out after 120 seconds` as stderr, reported as any failed create.
     proc = bounded_proc.completed(
-        ["gh", "pr", "create", "--title", title, "--body", body, "--head", head, "--base", base],
+        ["gh", "pr", "create", "--title", title, "--body", body, "--head", head, "--base", base,
+         *(["--draft"] if draft else [])],
         _GH_TIMEOUT_SECONDS, cwd=ctx.repo, capture_output=True, text=True,
     )
     return proc.returncode == 0, (proc.stdout if proc.returncode == 0 else proc.stderr or proc.stdout).strip()
 
 
-def _existing_pr(ctx: Ctx, head: str) -> tuple[bool, str]:
+def existing_pr(ctx: Ctx, head: str) -> tuple[bool, str]:
     """(known, url): known is False when the forge could not be asked, so "no PR" is never guessed from an error."""
     try:
         proc = bounded_proc.completed(
@@ -689,7 +692,7 @@ def open_grain_pr(
     if not ok:
         return False, f"review branch push failed: {detail}"
     # A restart meets the PR the first run opened: reuse it, and open the one a failed first attempt never made.
-    known, existing = _existing_pr(ctx, f"review/{ctx.initiative_id}/{name}")
+    known, existing = existing_pr(ctx, f"review/{ctx.initiative_id}/{name}")
     if not known:
         return False, f"could not check for an existing PR, so none was opened: {existing}"
     if existing:
