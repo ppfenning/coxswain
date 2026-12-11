@@ -121,8 +121,8 @@ class QueueLeasesReader:
     """Edge. `read_queue_leases` with what the tick needs to fail closed sensibly: whether a worker lease row has ever
     been seen (in this process, or by any earlier one on this machine: `SEEN_MARKER`), since when (on `clock`,
     monotonic seconds) the read has been failing, and the store's clock at its first answered read: when it began
-    watching, which `chair_kinds.unowned_kinds` times an absent holder from. The tick's facts, its pre-perform re-read and its per-action check
-    share one reader."""
+    watching, which `chair_kinds.unowned_kinds` times a kind with no lease row from. The tick's facts, its pre-perform
+    re-read and its per-action check share one reader."""
 
     def __init__(self, runs_dir: Path, clock: Callable[[], float]) -> None:
         self._runs_dir, self._clock = runs_dir, clock

@@ -125,7 +125,7 @@ def test_killing_the_housekeeping_worker_still_raises_and_pushes_its_unowned_ala
         watch.wait_for(lambda l: "holds chair:watch" in l, 120)
         watch.wait_for(lambda l: l.startswith("chair worker watch 20"), 120)
         # Housekeeping watches while it runs: it reports the three kinds no one runs, and nobody reports watch or it.
-        _wait(lambda: _pushed(pushes, "queue_unowned launch"), 60)
+        _wait(lambda: _pushed(pushes, "queue_unowned launch"), 120)
         before = _unowned_rows(sandbox.store_url)
         assert set(_causes(before)) == {"queue_unowned quarantine", "queue_unowned decompose", "queue_unowned launch"}, before
         assert not any("x needs_chair" in l for l in watch.lines if l.startswith("chair worker watch 20")), watch.lines

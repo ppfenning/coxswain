@@ -200,21 +200,22 @@ def test_a_listed_kind_with_no_live_worker_for_longer_than_the_ttl_is_reported_o
 
 def test_a_kind_is_unowned_only_after_the_watcher_has_looked_for_its_holder_for_longer_than_the_ttl():
     listed = {"chair_queues": ["housekeeping", "decompose"], "queue_lease_now": NOW}
-    # decompose's lease expired 2 s ago: within the ttl, whenever the watcher started
-    lapsed = _facts(**listed, queue_leases={"decompose": "2026-11-20T12:00:28Z"}, queue_watching_since=NOW)
-    assert chair_kinds.unowned_kinds(lapsed) == frozenset()
-    # the watcher began watching 2 s ago and has seen no holder yet: its sibling is starting, not missing
-    starting = _facts(**listed, queue_leases={}, queue_watching_since="2026-11-20T12:00:28Z")
+    up = {"housekeeping": "2026-11-20T12:00:40Z"}  # a worker is up, holding its lease
+    # decompose has no row and the watcher began 2 s ago: its holder is starting, not missing
+    starting = _facts(**listed, queue_leases=up, queue_watching_since="2026-11-20T12:00:28Z")
     assert chair_kinds.unowned_kinds(starting) == frozenset()
     assert chair_kinds.watcher_actions("housekeeping", starting) == []
-    # no holder seen for LEASE_TTL_SECONDS + 1 since the watcher began: unowned, and said once per kind
-    waited = _facts(**listed, queue_leases={}, queue_watching_since="2026-11-20T11:59:29Z")
-    assert chair_kinds.unowned_kinds(waited) == {"housekeeping", "decompose"}
+    # no holder for LEASE_TTL_SECONDS + 1 since the watcher began: unowned, and said once
+    waited = _facts(**listed, queue_leases=up, queue_watching_since="2026-11-20T11:59:29Z")
+    assert chair_kinds.unowned_kinds(waited) == {"decompose"}
     (action,) = chair_kinds.watcher_actions("housekeeping", waited)
     assert action["cause"] == "queue_unowned decompose"
-    # a lease that expired long before the watcher began is timed from the watcher's start, not from its expiry
-    stale = _facts(**listed, queue_leases={"decompose": "2026-11-19T08:00:00Z"}, queue_watching_since="2026-11-20T12:00:00Z")
-    assert chair_kinds.unowned_kinds(stale) == frozenset()
+    # a lease that expired a day ago is dead whenever the watcher began
+    stale = _facts(**listed, queue_leases={**up, "decompose": "2026-11-19T08:00:00Z"}, queue_watching_since=NOW)
+    assert chair_kinds.unowned_kinds(stale) == {"decompose"}
+    # no worker holds any lease: nothing is starting, so the kinds are unowned at once
+    nobody = _facts(**listed, queue_leases={}, queue_watching_since=NOW)
+    assert chair_kinds.unowned_kinds(nobody) == {"housekeeping", "decompose"}
 
 
 def test_the_unowned_notice_is_pushed_once_while_it_stands():
