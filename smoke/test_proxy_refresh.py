@@ -9,15 +9,13 @@ from __future__ import annotations
 
 import json
 import os
-import select
-import subprocess
 import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from smoke.test_proxy_forward import READY_TIMEOUT_S, _enroll, _fake_upstream, _post, listed_env
+from smoke.test_proxy_forward import _enroll, _fake_upstream, _post, _serving, listed_env
 
 OLD_ACCESS, NEW_ACCESS = "fake-old-access", "fake-new-access"
 OLD_REFRESH, NEW_REFRESH = "fake-old-refresh", "fake-new-refresh"
@@ -60,30 +58,13 @@ def _expiring_accounts(tmp_path: Path) -> Path:
     return path
 
 
-@contextmanager
-def _serving(install, env, accounts: Path, tokens: Path, upstream_url: str, token_url: str):
-    proc = subprocess.Popen(
-        [str(install.cox), "proxy", "serve", "--accounts", str(accounts), "--tokens", str(tokens), "--port", "0",
-         "--upstream", upstream_url, "--token-url", token_url],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    try:
-        ready, _, _ = select.select([proc.stdout], [], [], READY_TIMEOUT_S)
-        line = proc.stdout.readline() if ready else ""
-        assert line.startswith("proxy: listening on http://127.0.0.1:"), f"no listening line: {line!r} {proc.poll()}"
-        yield int(line.rsplit(":", 1)[1])
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
-
-
 def test_an_expiring_login_is_refreshed_before_the_request_goes_upstream(sandbox, tmp_path):
     env, tokens, accounts = listed_env(sandbox), tmp_path / "tokens.json", _expiring_accounts(tmp_path)
     token = _enroll(sandbox, env, tokens)
     answer = {"access_token": NEW_ACCESS, "refresh_token": NEW_REFRESH, "expires_in": 3600}
     with _token_endpoint(200, answer) as (token_url, posts), _fake_upstream() as upstream:
         upstream.release.set()
-        with _serving(sandbox.install, env, accounts, tokens, upstream.url, token_url) as port:
+        with _serving(sandbox.install, env, accounts, tokens, upstream.url, token_url=token_url) as port:
             response = _post(port, token)
             assert response.status == 200
             response.read()
@@ -99,7 +80,7 @@ def test_a_refused_refresh_is_a_503_with_its_reason_and_nothing_reaches_the_upst
     env, tokens, accounts = listed_env(sandbox), tmp_path / "tokens.json", _expiring_accounts(tmp_path)
     token = _enroll(sandbox, env, tokens)
     with _token_endpoint(400, {"error": "invalid_grant"}) as (token_url, posts), _fake_upstream() as upstream:
-        with _serving(sandbox.install, env, accounts, tokens, upstream.url, token_url) as port:
+        with _serving(sandbox.install, env, accounts, tokens, upstream.url, token_url=token_url) as port:
             for _ in range(2):
                 response = _post(port, token)
                 body = response.read().decode()

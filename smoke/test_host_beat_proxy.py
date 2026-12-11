@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import select
 import socket
 import subprocess
 from contextlib import contextmanager
@@ -20,8 +19,8 @@ from pathlib import Path
 
 import pytest
 
-READY_TIMEOUT_S = 60
-LISTENING = "proxy: listening on http://127.0.0.1:"
+from smoke.test_proxy_forward import _serving as serve_port
+
 # The chair's login pass for one host, run the way the chair loop runs it: the `check_login` edge `edge_deps` wires.
 CHECK_LOGIN = """import json
 from pathlib import Path
@@ -70,20 +69,9 @@ def _accounts_file(tmp_path: Path) -> Path:
 
 @contextmanager
 def _serving(sandbox, env: dict[str, str], accounts: Path, tokens: Path):
-    """`cox proxy serve` on a free loopback port; yields its URL once the command says it is listening."""
-    proc = subprocess.Popen(
-        [str(sandbox.install.cox), "proxy", "serve", "--accounts", str(accounts), "--tokens", str(tokens),
-         "--port", "0"],
-        env=env, cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-    )
-    try:
-        ready, _, _ = select.select([proc.stdout], [], [], READY_TIMEOUT_S)
-        line = proc.stdout.readline() if ready else ""
-        assert line.startswith(LISTENING), f"no listening line: {line!r} {proc.poll()}"
-        yield f"http://127.0.0.1:{int(line.rsplit(':', 1)[1])}"
-    finally:
-        proc.terminate()
-        proc.wait(timeout=10)
+    """The shared `cox proxy serve` helper, yielding the proxy's URL where it yields the port."""
+    with serve_port(sandbox.install, env, accounts, tokens, cwd=sandbox.home) as port:
+        yield f"http://127.0.0.1:{port}"
 
 
 def test_a_beat_records_the_proxy_live_and_then_the_host_login_lost_once_it_is_stopped(sandbox, tmp_path):

@@ -32,3 +32,19 @@ def test_a_usage_row_is_stored_once_per_key(store_url):
         ]
     finally:
         c.close()
+
+
+def test_spend_is_summed_per_account_from_the_start_on(store_url):
+    c = connect(store_url)
+    try:
+        migrate(c, NOW, default_modules())
+        for key, account, spend, used_at in (
+            ("1", "a", 1.5, "2026-12-09T23:59:59Z"), ("2", "a", 2.0, "2026-12-10T01:00:00Z"),
+            ("3", "a", 0.25, "2026-12-10T02:00:00Z"), ("4", "b", 7.0, "2026-12-10T02:00:00Z"),
+        ):
+            store_proxy_usage.record_usage_on(c, {**ROW, "key": key, "account_id": account, "spend_usd": spend, "used_at": used_at})
+        assert store_proxy_usage.account_spend_on(c, "a", "2026-12-10T00:00:00Z") == 2.25
+        assert store_proxy_usage.account_spend_on(c, "a", "2026-12-09T00:00:00Z") == 3.75
+        assert store_proxy_usage.account_spend_on(c, "none", "2026-12-09T00:00:00Z") == 0.0
+    finally:
+        c.close()
