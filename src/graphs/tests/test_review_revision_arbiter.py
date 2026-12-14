@@ -35,11 +35,11 @@ def test_the_arbiters_tasks_alone_make_the_initiative_revision_and_their_files_i
     assert f"- {FILE_B}: {EDIT_B}" in str(task["body"])
 
 
-def test_an_item_naming_a_file_in_prose_leaves_the_revision_unfenced_and_keeps_every_task():
-    reason = f"Revision tasks:\n- src/a.py (line 207): set X\n- {FILE_B}: {EDIT_B}\n- Lane: rerun it\n"
-    task = initiative_review.revision_task("ship", 1, _output(reason))
-    assert task["ordered"] == ["src/a.py (line 207): set X", f"{FILE_B}: {EDIT_B}", "Lane: rerun it"]
-    assert task["surfaces"] == []
+def test_a_lane_item_with_prose_or_a_file_does_not_remove_the_fence_of_the_named_files():
+    for lane in (f"Lane: rerun {FILE_B}", "Lane: rerun, e.g. the smoke", "Lane: use ctx.stacked, i.e. v1.x"):
+        task = initiative_review.revision_task("ship", 1, _output(SECTION + f"- {lane}\n"))
+        assert task["ordered"][-1] == lane
+        assert task["surfaces"] == [FILE_A, FILE_B]
 
 
 def test_a_reason_with_no_tasks_section_builds_the_revision_from_the_reviewers():
@@ -47,9 +47,10 @@ def test_a_reason_with_no_tasks_section_builds_the_revision_from_the_reviewers()
     assert task["ordered"] == ["lib/x.py: No other change is requested"] and task["surfaces"] == []
 
 
-def test_a_phase_revision_ignores_the_tasks_section_and_stays_unfenced():
+def test_a_phase_revision_carries_the_arbiters_tasks_too():
     task = review_loop.revision_task(1, _output(SECTION))
-    assert task["ordered"] == ["lib/x.py: No other change is requested"] and task["surfaces"] == []
+    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
+    assert task["surfaces"] == [FILE_A, FILE_B]
 
 
 def test_the_raw_reasoning_is_read_though_the_flattened_reason_holds_the_section_on_one_line():
@@ -57,3 +58,38 @@ def test_the_raw_reasoning_is_read_though_the_flattened_reason_holds_the_section
     assert "Revision tasks: - " in str(output["reason"])
     task = initiative_review.revision_task("ship", 1, output)
     assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
+
+
+def _edits(reasoning: str) -> list[str]:
+    return [edit for _, edit in review_loop.arbiter_tasks(reasoning)]
+
+
+def test_a_hard_wrapped_edit_is_one_item():
+    assert review_loop.arbiter_tasks(f"Revision tasks:\n- {FILE_A}: set it\n  to None\n- {FILE_B}: {EDIT_B}\n") == [
+        (FILE_A, "set it to None"), (FILE_B, EDIT_B)]
+
+
+def test_a_loose_list_with_blank_lines_keeps_every_item():
+    assert _edits("Revision tasks:\n\n- one\n\n- two\n\nThe rest is prose.\n") == ["one", "two"]
+
+
+def test_numbered_items_are_read_with_either_marker():
+    assert _edits("Revision tasks:\n1. one\n2) two\n") == ["one", "two"]
+
+
+def test_a_bold_or_markdown_header_opens_the_list():
+    assert _edits("**Revision tasks:**\n- one\n") == ["one"] and _edits("## Revision tasks\n- one\n") == ["one"]
+
+
+def test_a_prose_mention_of_the_words_is_not_a_header():
+    assert _edits("Revision tasks:\n- one\n\nThese revision tasks are minimal.\n") == ["one"]
+    assert _edits("The revision tasks: see below.\nRevision tasks:\n- one\n") == ["one"]
+    assert _edits("These revision tasks are minimal.\n- not a task\n") == []
+
+
+def test_a_later_section_does_not_extend_the_list():
+    assert _edits("Revision tasks:\n- one\n## Notes\n- not a task\n") == ["one"]
+
+
+def test_no_header_gives_no_tasks():
+    assert review_loop.arbiter_tasks("Held case is wrong.") == []

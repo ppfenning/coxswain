@@ -245,9 +245,9 @@ def _asks(output: Mapping[str, object]) -> list[str]:
 
 
 
-_SECTION = re.compile(r"revision tasks", re.IGNORECASE)
+_TASKS_HEADER = re.compile(r"[#*_`\s]*revision tasks[\s:*_`]*", re.IGNORECASE)
+_MARKER = re.compile(r"(?:[-*+]|\d+[.)])\s+(\S.*)")
 _SUFFIX = re.compile(r"\.\w+$")
-_PATHLIKE = re.compile(r"\S*/\S+|\w\.[A-Za-z]\w*")
 
 
 def _task_of(item: str) -> tuple[str | None, str]:
@@ -257,21 +257,40 @@ def _task_of(item: str) -> tuple[str | None, str]:
     return (path, edit.strip()) if named else (None, item)
 
 
+def _fold_lines(lines: Sequence[str]) -> list[str]:
+    """Pure. The list items in `lines`, markers stripped. A `-`, `*`, `+`, `1.` or `1)` line opens an item; a plain line
+    straight under one continues it; blank lines between items are allowed. The list ends at a heading, or at a plain
+    line after a blank. Plain lines before the first item are skipped."""
+    items: list[str] = []
+    continuing = False
+    # bends A2/A3: a single pass over a handful of lines, mutation local to this function
+    for line in (raw.strip() for raw in lines):
+        marker = _MARKER.fullmatch(line)
+        if marker:
+            items.append(marker[1])
+            continuing = True
+        elif not line:
+            continuing = False
+        elif items and (line.startswith("#") or not continuing):
+            break
+        elif items:
+            items[-1] = f"{items[-1]} {line}"
+    return items
+
+
 def arbiter_tasks(reasoning: str) -> list[tuple[str | None, str]]:
-    """Pure. The arbiter's own revision tasks, in order: the `-`, `*` or `+` lines after the last `Revision tasks:` in
-    its raw reasoning. A path is the token before the first colon when it has no space and holds a slash or a file
-    suffix, else None and the whole item is the edit. Empty when the reasoning has no such section."""
-    parts = _SECTION.split(reasoning)
-    lines = [line.strip() for line in parts[-1].partition(":")[2].splitlines()] if len(parts) > 1 else []
-    return [_task_of(line[2:].strip()) for line in lines if line.startswith(("- ", "* ", "+ ")) and line[2:].strip()]
+    """Pure. The arbiter's own revision tasks, in order: the list items under the last line that is only a `Revision
+    tasks` header (plain, bold or a markdown heading, colon optional) in its raw reasoning. A path is the token before
+    the first colon when it has no space and holds a slash or a file suffix, else None and the whole item is the edit.
+    Empty when the reasoning has no such header."""
+    lines = reasoning.splitlines()
+    headers = [i for i, line in enumerate(lines) if _TASKS_HEADER.fullmatch(line.strip())]
+    return [_task_of(item) for item in _fold_lines(lines[headers[-1] + 1:])] if headers else []
 
 
 def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
-    """The distinct paths the tasks name, in first-seen order. Empty when an item with no path of its own still names a
-    file in its prose ('src/a.py (line 7): ...'): a fence over only the other items would stop the builder, at its
-    first checkpoint, for a file the arbiter ordered."""
-    prose_names_a_file = any(_PATHLIKE.search(edit) for path, edit in tasks if path is None)
-    return [] if prose_names_a_file else list(dict.fromkeys(path for path, _ in tasks if path is not None))
+    """The distinct paths the tasks name, in first-seen order."""
+    return list(dict.fromkeys(path for path, _ in tasks if path is not None))
 
 
 def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, str]]:
@@ -280,19 +299,18 @@ def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, st
     return arbiter_tasks(str(_part(output, "arbitration").get("reasoning") or ""))
 
 
-def revision_task(number: int, reviewer_output: Mapping[str, object], own_tasks: bool = False) -> dict[str, object]:
+def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:
     """The one revision task review round `number` asks for, from the `phase-review` graph's result (its `phase`,
     `goal`, `reason`, and the reviewers' answers): a work item the lane builds like any task of the phase, whose
     roll-up is the round's revision commit (`Cox-Kind: revision`, `Cox-Round`). Its body carries what the reviewers
-    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. With `own_tasks` (the
-    initiative review passes it) and a `Revision tasks:` section in the arbiter's reasoning, those tasks are the asks
-    alone and the files they name are the surfaces. Otherwise it declares no surfaces, as every phase revision does:
-    the files the reviewers named are where they looked, not a fence, and a revision across the phase that touched
-    another file was stopped at its first build checkpoint ("outside the task's surfaces") with its checks passing.
-    The next review round judges whether it went beyond what was asked."""
+    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. When the arbiter's
+    reasoning carries a `Revision tasks:` section, those tasks are the asks alone and the files they name are the
+    surfaces. Otherwise it declares no surfaces: the files the reviewers named are where they looked, not a fence, and
+    a revision across the phase that touched another file was stopped at its first build checkpoint ("outside the
+    task's surfaces") with its checks passing. The next review round judges whether it went beyond what was asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
-    tasks = _arbiter_tasks_of(reviewer_output) if own_tasks else []
+    tasks = _arbiter_tasks_of(reviewer_output)
     asks = [f"{path}: {edit}" if path else edit for path, edit in tasks] \
         or _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
     body = "\n".join([
