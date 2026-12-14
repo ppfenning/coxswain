@@ -43,15 +43,6 @@ def test_path_value_drops_an_empty_venv_entry_and_keeps_the_first_duplicate() ->
     )
 
 
-def test_path_with_docker_appends_the_first_missing_docker_dir_on_darwin_only() -> None:
-    dirs = ["/usr/local/bin", "/opt/docker/bin"]
-    assert chair_service.path_with_docker("/a:/b", "darwin", dirs) == "/a:/b:/usr/local/bin"
-    assert chair_service.path_with_docker("/a:/usr/local/bin", "darwin", dirs) == "/a:/usr/local/bin:/opt/docker/bin"
-    assert chair_service.path_with_docker("/a:/usr/local/bin", "darwin", dirs[:1]) == "/a:/usr/local/bin"
-    assert chair_service.path_with_docker("/a:/b", "darwin", []) == "/a:/b"
-    assert chair_service.path_with_docker("/a:/b", "linux", dirs) == "/a:/b"
-
-
 def test_unit_text_renders_one_path_line_only_when_given_a_path() -> None:
     with_path = chair_service.unit_text("/usr/local/bin/cox", "/ws", "chair", 60, None, path="/a:/b")
     assert with_path.splitlines().count("Environment=PATH=/a:/b") == 1

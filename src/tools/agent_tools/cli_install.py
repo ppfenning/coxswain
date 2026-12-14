@@ -557,15 +557,20 @@ def _edge_added_migrations(checkout: Path, head: str, target: str) -> _AddedMigr
     return _AddedMigrations(added, additive, upgrade_edge.tolerates_additive(rule[1]))
 
 
-def _edge_units() -> list[str]:
-    """Edge. The chair and lander user units this machine has a file for, in that order, then the five queue workers'
-    instances while their template is installed (C6). The upgrade restarts the running ones, and the doctor's `units
-    start` row judges every one that was active before it: after the cutover, the five workers and the lander (the
-    tick's unit is disabled then, so it was not running and is not judged)."""
+def _edge_units(platform: str = "linux") -> list[str]:
+    """Edge. On darwin, the chair and lander launchd agent labels whose plists exist, in that order. Else, the chair
+    and lander systemd user units this machine has a file for, in that order, then the five queue workers' instances
+    while their template is installed (C6). The upgrade restarts the running ones, and the doctor's `units start` row
+    judges every one that was active before it: after the cutover on linux, the five workers and the lander (the tick's
+    unit is disabled then, so it was not running and is not judged)."""
     from agent_tools import lander_cli
     from agent_tools.cli_chair_units import queue_unit_names
 
     home = Path.home()
+    if upgrade_edge.service_manager(platform) == "launchd":
+        launch_agents = home / "Library" / "LaunchAgents"
+        present = [name for name, _ in upgrade_edge.LAUNCHD_AGENTS if (launch_agents / name).exists()]
+        return upgrade_edge.launchd_agents(present)
     files = [path.name for path in (chair_service.unit_path(home), lander_cli.unit_path(home)) if path.exists()]
     return [*files, *queue_unit_names(home)]
 
@@ -636,48 +641,39 @@ def _edge_reload_pending(units: list[str]) -> bool:
     return any(line.strip() == "NeedDaemonReload=yes" for line in out.splitlines())
 
 
-def _edge_restart(units: list[str], agent: list[str]) -> str | None:
-    """Edge. `try-restart` restarts only the units that are running, so a unit stopped on purpose stays stopped.
-    `agent` is the lander's `launchctl kickstart` argv (`_edge_lander_agent`), or [] for none.
-    None on success or with no unit, else why it failed.
+def _edge_restart(units: list[str], platform: str = "linux") -> str | None:
+    """Edge. Restart only running services (`try-restart` on systemd, `launchctl kickstart -k` for loaded launchd
+    agents), so anything stopped on purpose stays stopped. None on success or with no unit, else why it failed.
 
-    The unit files get `KillMode=process` first (`_edge_refresh_units`), so the restart leaves the lands in flight
-    running. When that fails nothing is restarted: a restart then would kill them."""
-    if not units and not agent:
+    On systemd, unit files get `KillMode=process` first (`_edge_refresh_units`), so the restart leaves the lands in
+    flight running. When that fails nothing is restarted: a restart then would kill them."""
+    if not units:
         return None
-    if units:
-        refused = _edge_refresh_units()
-        if refused is not None:
-            return f"not restarting {' '.join(units)}: {refused}"
-        code, out = _edge_run(["systemctl", "--user", "try-restart", *units])
-        if code != 0:
-            return f"systemctl --user try-restart {' '.join(units)} exited {code}: {out.strip()}"
-    if agent:
-        code, out = _edge_run(agent)
-        if code != 0:
-            return f"{' '.join(agent)} exited {code}: {out.strip()}"
-    return None
+    if upgrade_edge.service_manager(platform) == "launchd":
+        uid = os.getuid()
+        for label in units:
+            code, _ = _edge_run(upgrade_edge.launchd_print_argv(uid, label))
+            if code != 0:
+                continue
+            argv = upgrade_edge.launchd_kickstart_argv(uid, label)
+            code, out = _edge_run(argv)
+            if code != 0:
+                return f"{' '.join(argv)} exited {code}: {out.strip()}"
+        return None
+    refused = _edge_refresh_units()
+    if refused is not None:
+        return f"not restarting {' '.join(units)}: {refused}"
+    code, out = _edge_run(["systemctl", "--user", "try-restart", *units])
+    return None if code == 0 else f"systemctl --user try-restart {' '.join(units)} exited {code}: {out.strip()}"
 
 
 def _edge_service_platform(a: argparse.Namespace) -> str:
-    """Edge. The platform whose lander service file this machine has: the profile's `service_platform`, else this
+    """Edge. The platform whose service files this machine has: the profile's `service_platform`, else this
     machine's, as `cox lander service --install` and the doctor's `lander unit` row pick it."""
     from agent_tools import lander_cli
 
     profile = _doctor_profile(_read_text_or_none(_profile_path(a)))
     return lander_cli.service_platform(lander_cli.profile_platform(profile), sys.platform)
-
-
-def _edge_lander_agent(platform: str) -> list[str]:
-    """Edge. The `launchctl kickstart -k` argv that restarts the lander's launchd agent, or [] when `platform`
-    (`_edge_service_platform`) is not darwin, no agent file exists or launchd has not loaded it (a stopped agent stays
-    stopped, as with `try-restart`)."""
-    from agent_tools import lander_cli
-
-    if platform != "darwin" or not lander_cli.plist_path(Path.home()).exists():
-        return []
-    argv = lander_cli.kickstart_argv(os.getuid())
-    return argv if _edge_run(["launchctl", "print", argv[-1]])[0] == 0 else []
 
 
 _SYSTEMCTL_ACTIVE_CODES = frozenset({0, 3, 4})
@@ -686,11 +682,21 @@ _SYSTEMCTL_UNIT_STATES = frozenset({
 })
 
 
-def _edge_unit_states(units: list[str]) -> dict[str, str]:
-    """Edge. What `systemctl --user is-active` prints for each unit, in order; empty when systemctl fails, times out,
-    or its output does not contain exactly one valid unit state per requested unit (e.g., merged stderr warnings)."""
+def _edge_unit_states(units: list[str], platform: str = "linux") -> dict[str, str]:
+    """Edge. On darwin, probe each launchd label via `launchctl print`. On linux, what `systemctl --user is-active`
+    prints for each unit, in order; empty when systemctl fails, times out, or its output does not contain exactly one
+    valid unit state per requested unit (e.g., merged stderr warnings)."""
     if not units:
         return {}
+    if upgrade_edge.service_manager(platform) == "launchd":
+        uid = os.getuid()
+        states: dict[str, str] = {}
+        for label in units:
+            code, _ = _edge_run(upgrade_edge.launchd_print_argv(uid, label))
+            state = upgrade_edge.launchd_unit_state(code)
+            if state:
+                states[label] = state
+        return states
     code, out = _edge_run(["systemctl", "--user", "is-active", *units])
     if code not in _SYSTEMCTL_ACTIVE_CODES:
         return {}
@@ -706,12 +712,16 @@ def _edge_venv_check(checkout: Path) -> int:
     return _edge_run(argv)[0]
 
 
-def _edge_doctor(before: Mapping[str, str] | None = None, units: list[str] | None = None) -> str | None:
+def _edge_doctor(
+    before: Mapping[str, str] | None = None, units: list[str] | None = None, platform: str = "linux",
+) -> str | None:
     """Edge. Runs the moved install's doctor (`cox` on PATH is the checkout's own) and reads the units' states;
     `doctor.edge_verdict` judges them. None when the required tier passes; an advisory failure only prints a warning."""
     argv = [*remote_argv.doctor_argv(), "--json"]
     code, out = _edge_run(argv)
-    failure, warning = doctor.edge_verdict(argv, code, out, units or [], before or {}, _edge_unit_states(units or []))
+    failure, warning = doctor.edge_verdict(
+        argv, code, out, units or [], before or {}, _edge_unit_states(units or [], platform),
+    )
     if warning:
         print(warning)
     return failure
@@ -753,12 +763,14 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     head, target, first_parent = found
     record_path = root / upgrade_edge.RECORD_FILE
     last = _edge_record_read(record_path)
+    platform = _edge_service_platform(a)
+    manager = upgrade_edge.service_manager(platform)
     print(f"channel: edge; the newest green commit on main is {target[:12]}; this machine is at {head[:12]}")
     verdict = upgrade_edge.decide(head, target, first_parent, last)
     if verdict != upgrade_edge.MOVE:
         print(upgrade_edge.verdict_line(verdict, head, target, last))
         # Nothing restarts on this path, but the next stop of a unit would kill its lands without the setting.
-        refused = None if a.dry_run else _edge_refresh_units()
+        refused = None if (a.dry_run or manager != "systemd") else _edge_refresh_units()
         if refused is not None:
             print(f"edge: warning: {refused}")
         if upgrade_edge.needs_resync(verdict, _edge_venv_check(checkout)):
@@ -775,12 +787,13 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     elif added:
         print(f"edge: {target[:12]} adds additive store migrations {', '.join(added)}; {head[:12]} opens a store that "
               "has them, so a failed doctor can still roll back past them")
-    units = _edge_units()
-    before = _edge_unit_states(units)
+    units = _edge_units(platform)
+    before = _edge_unit_states(units, platform)
     unknown = doctor.unreadable_units(units, before)
     if unknown:
         # After the move there would be no telling whether the upgrade stopped these units, so do not move.
-        print(f"refusing: systemctl --user is-active gave no state for {', '.join(unknown)}")
+        probe = "launchctl print" if manager == "launchd" else "systemctl --user is-active"
+        print(f"refusing: {probe} gave no state for {', '.join(unknown)}")
         return 2
     if a.dry_run:
         print(f"would restart: {', '.join(units) or 'no chair or lander unit'}; would run cox setup doctor")
@@ -792,9 +805,8 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
         print(f"edge: nothing moved; cox upgrade --to {target} exited {code}")
         return 2
     failure = None if code == 0 else f"cox upgrade --to {target} exited {code}"
-    agent = _edge_lander_agent(_edge_service_platform(a)) if failure is None else []
-    restarted = failure is None and bool(units or agent)
-    failure = failure or _edge_restart(units, agent) or _edge_doctor(before, units)
+    restarted = failure is None and bool(units)
+    failure = failure or _edge_restart(units, platform) or _edge_doctor(before, units, platform)
     if failure is None:
         _edge_record_write(record_path, head, target, upgrade_edge.UPGRADED)
         print(f"edge: upgraded {head[:12]} -> {target[:12]}")
@@ -807,7 +819,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
         print(f"edge: {detail}")
         return 1
     back = _upgrade_move(argparse.Namespace(**{**vars(a), "to": head}))
-    again = ((_edge_restart(units, agent) if restarted else None) if back == 0
+    again = ((_edge_restart(units, platform) if restarted else None) if back == 0
              else f"cox upgrade --to {head} exited {back}")
     outcome = upgrade_edge.ROLLED_BACK if again is None else upgrade_edge.ROLLBACK_FAILED
     detail = failure if again is None else f"{failure}; rolling back failed: {again}"
@@ -824,11 +836,15 @@ def _edge_resync(a: argparse.Namespace, head: str) -> int:
     print(f"edge: the venv is not synced to {head[:12]}; syncing it")
     if a.dry_run:
         return 0
-    units = _edge_units()
-    before = _edge_unit_states(units)
+    platform = _edge_service_platform(a)
+    units = _edge_units(platform)
+    before = _edge_unit_states(units, platform)
     code = _upgrade_move(argparse.Namespace(**{**vars(a), "to": head}))
-    failure = (None if code == 0 else f"cox upgrade --to {head} exited {code}") or _edge_restart(
-        units, _edge_lander_agent(_edge_service_platform(a))) or _edge_doctor(before, units)
+    failure = (
+        (None if code == 0 else f"cox upgrade --to {head} exited {code}")
+        or _edge_restart(units, platform)
+        or _edge_doctor(before, units, platform)
+    )
     print(f"edge: resynced {head[:12]}" if failure is None else f"edge: resync of {head[:12]} failed: {failure}")
     return 0 if failure is None else 1
 

@@ -40,6 +40,12 @@ SERVICE_NAME = "coxswain-upgrade.service"
 TIMER_NAME = "coxswain-upgrade.timer"
 PLIST_LABEL = "coxswain-upgrade"
 PLIST_NAME = "coxswain-upgrade.plist"
+LANDER_PLIST_NAME = "coxswain-lander.plist"
+LANDER_PLIST_LABEL = "coxswain-lander"
+LAUNCHD_AGENTS = (
+    (chair_service.CHAIR_PLIST_NAME, chair_service.CHAIR_PLIST_LABEL),
+    (LANDER_PLIST_NAME, LANDER_PLIST_LABEL),
+)
 # systemd kills a scheduled upgrade still running after this long; each git and gh call inside has its own bound too.
 SERVICE_TIMEOUT = "30min"
 
@@ -273,3 +279,32 @@ def activation_lines(platform: str, first: PurePath) -> list[str]:
     if platform == "darwin":
         return [f"launchctl bootstrap gui/$(id -u) {first}"]
     return ["systemctl --user daemon-reload", f"systemctl --user enable --now {TIMER_NAME}"]
+
+
+def service_manager(platform: str) -> str:
+    """The service manager whose units `cox upgrade` restarts on `platform`: launchd on darwin, systemd elsewhere."""
+    return "launchd" if platform == "darwin" else "systemd"
+
+
+def launchd_agents(present_plists: Collection[str]) -> list[str]:
+    """Pure. The launchd agent labels this home holds a plist for, chair then lander."""
+    present = frozenset(present_plists)
+    return [label for filename, label in LAUNCHD_AGENTS if filename in present]
+
+
+def launchd_print_argv(uid: int, label: str) -> list[str]:
+    """Pure. The command that probes whether launchd has loaded `label` in the user's GUI domain."""
+    return ["launchctl", "print", f"gui/{uid}/{label}"]
+
+
+def launchd_kickstart_argv(uid: int, label: str) -> list[str]:
+    """Pure. The command that restarts a loaded launchd agent in place."""
+    return ["launchctl", "kickstart", "-k", f"gui/{uid}/{label}"]
+
+
+def launchd_unit_state(returncode: int) -> str:
+    """Pure. Map `launchctl print` exit code to the state `doctor.units_start_row` expects: `"active"` when loaded,
+    `"inactive"` when unloaded, or `""` when the probe timed out or could not start."""
+    if returncode in (124, 127):
+        return ""
+    return "active" if returncode == 0 else "inactive"

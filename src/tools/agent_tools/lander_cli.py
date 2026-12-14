@@ -15,7 +15,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TypedDict
 
 from agent_tools import (
@@ -39,7 +39,7 @@ PLIST_LABEL = "coxswain-lander"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
-def unit_path(home: Path) -> Path:
+def unit_path[Home: PurePath](home: Home) -> Home:
     return home / ".config/systemd/user" / UNIT_NAME
 
 
@@ -71,7 +71,7 @@ def systemctl_lines() -> list[str]:
     return ["systemctl --user daemon-reload", f"systemctl --user enable --now {UNIT_NAME}"]
 
 
-def plist_path(home: Path) -> Path:
+def plist_path[Home: PurePath](home: Home) -> Home:
     return home / "Library/LaunchAgents" / LANDER_PLIST_NAME
 
 
@@ -89,17 +89,12 @@ def profile_platform(profile: Mapping[str, object] | None) -> str | None:
     return value if value in ("linux", "darwin") else None
 
 
-def service_path(platform: str, home: Path) -> Path:
+def service_path[Home: PurePath](platform: str, home: Home) -> Home:
     return plist_path(home) if platform == "darwin" else unit_path(home)
 
 
-def launchctl_lines(path: Path) -> list[str]:
+def launchctl_lines(path: PurePath) -> list[str]:
     return [f"launchctl bootstrap gui/$(id -u) {path}"]
-
-
-def kickstart_argv(uid: int) -> list[str]:
-    """The command that restarts the loaded lander agent in place; the last item is its launchd service target."""
-    return ["launchctl", "kickstart", "-k", f"gui/{uid}/{PLIST_LABEL}"]
 
 
 def plist_text(cox: str, workspace_dir: str, interval: int, profile: str | None = None, path: str = "",
@@ -474,6 +469,8 @@ def cmd_service(a: argparse.Namespace) -> int:
         text = cli._lander_unit_text(a, ws, platform)
         if text is None:
             return 2
+        if platform == "darwin":
+            cli._make_agent_tmpdir(text)  # launchd has no ExecStartPre to make the lane TMPDIR
         write_unit_text(path, text)
         print(path)
         print("\n".join(launchctl_lines(path) if platform == "darwin" else systemctl_lines()))

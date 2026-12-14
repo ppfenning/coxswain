@@ -46,7 +46,7 @@ def test_install_status_and_uninstall_of_the_launchd_agent(sandbox):
     agent = _agent(sandbox)
     _service_platform(sandbox.home, "darwin")
     before = _lander_row(sandbox)
-    assert before["ok"] is True and before.get("warn") is True, before
+    assert before == {"check": "lander unit", "ok": True, "detail": "not installed"}
     assert "no unit at" in _cox(sandbox, "--platform", "darwin").stdout
 
     done = _cox(sandbox, "--platform", "darwin", "--install", "--interval", "45")
@@ -66,7 +66,7 @@ def test_install_status_and_uninstall_of_the_launchd_agent(sandbox):
     assert _cox(sandbox, "--platform", "darwin", "--status").stdout == agent.read_text(encoding="utf-8")
     assert _cox(sandbox, "--status").stdout == agent.read_text(encoding="utf-8")  # the profile's platform
     after = _lander_row(sandbox)
-    assert after["ok"] is True and "warn" not in after and after["detail"] == "lander unit installed", after
+    assert after == {"check": "lander unit", "ok": True, "detail": "coxswain-lander.plist installed"}
 
     gone = _cox(sandbox, "--platform", "darwin", "--uninstall")
     assert gone.returncode == 0 and f"removed {agent}" in gone.stdout and not agent.exists()
@@ -76,7 +76,7 @@ def test_install_status_and_uninstall_of_the_launchd_agent(sandbox):
 
 def test_a_linux_install_still_writes_the_systemd_unit(sandbox):
     _service_platform(sandbox.home, "linux")
-    assert _lander_row(sandbox).get("warn") is True
+    assert _lander_row(sandbox) == {"check": "lander unit", "ok": True, "detail": "not installed"}
     done = _cox(sandbox, "--platform", "linux", "--install")
     assert done.returncode == 0, done.stdout + done.stderr
     unit = sandbox.home / ".config/systemd/user/coxswain-lander.service"
@@ -84,7 +84,15 @@ def test_a_linux_install_still_writes_the_systemd_unit(sandbox):
     assert "systemctl --user enable --now coxswain-lander.service" in done.stdout
     assert not _agent(sandbox).exists()
     row = _lander_row(sandbox)
-    assert row["ok"] is True and "warn" not in row and row["detail"] == "lander unit installed", row
+    assert row == {"check": "lander unit", "ok": True, "detail": "coxswain-lander.service installed"}
+
+    profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8").replace("service_platform: linux", "service_platform: darwin"),
+                       encoding="utf-8")
+    mismatch = _lander_row(sandbox)
+    assert mismatch["ok"] is False
+    assert "coxswain-lander.service" in mismatch["detail"]
+    assert "cox lander service --install" in mismatch["detail"]
 
 
 @pytest.mark.forge
@@ -112,5 +120,9 @@ def test_an_edge_upgrade_restarts_the_loaded_launchd_agent(edge_machine, tmp_pat
     assert done.returncode == 0, output
     assert f"edge: upgraded {edge_machine.origin.base[:12]} -> {edge_machine.origin.newer[:12]}" in output
     target = f"gui/{os.getuid()}/coxswain-lander"
-    assert log.read_text(encoding="utf-8").splitlines() == [f"launchctl print {target}",
-                                                            f"launchctl kickstart -k {target}"]
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        f"launchctl print {target}",
+        f"launchctl print {target}",
+        f"launchctl kickstart -k {target}",
+        f"launchctl print {target}",
+    ]

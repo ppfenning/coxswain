@@ -20,7 +20,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from agent_tools import unit_tmpdir
+from agent_tools import docker_path, unit_tmpdir
 from agent_tools.cli import _CHAIR_RUN_INTERVAL, build_parser
 from agent_tools.cli_chair import _chair_once_exit, _chair_run_deps, _chair_unwired_sources
 from agent_tools.cli_common import _profile_path, _read_text_or_none
@@ -320,11 +320,6 @@ def _make_agent_tmpdir(plist_text: str) -> None:
             Path(found[0]).mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
-def _docker_dirs() -> list[str]:
-    """Edge. The Docker Desktop CLI directories that hold a `docker` file on this machine."""
-    return [d for d in chair_service.DOCKER_DESKTOP_DIRS if os.path.isfile(os.path.join(d, "docker"))]
-
-
 def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Path, unit: str = "chair service",
                        platform: str = sys.platform) -> _ChairUnitInputs | _ChairUnitRefusal:
     """Edge-light. Resolves cox, the profile, PATH, the env file and TMPDIR, or says why not; writes
@@ -352,7 +347,7 @@ def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Pa
         str(install_root.harness_python(harness_dir).parent) if harness_dir else "",
         os.environ.get("PATH", ""),
     )
-    unit_path_value = chair_service.path_with_docker(unit_path_value, platform, _docker_dirs())
+    unit_path_value = docker_path.path_with_docker(unit_path_value, platform, Path.home())
     # systemd does not expand `~/` in WorkingDirectory=, and the unit does not inherit this shell's
     # $AGENT_TOOLS_PROFILE, so every path is absolute and the profile is pinned in ExecStart.
     values = {

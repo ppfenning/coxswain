@@ -37,10 +37,6 @@ def test_an_environment_file_is_sourced_at_launch_not_copied():
     assert parsed["ProgramArguments"][-7:] == ["/opt/cox", "lander", "run", "--interval", "30", "--profile", "/srv/p.yaml"]
 
 
-def test_the_upgrade_restarts_the_loaded_agent_in_place():
-    assert lander_cli.kickstart_argv(501) == ["launchctl", "kickstart", "-k", "gui/501/coxswain-lander"]
-
-
 def test_the_platform_falls_back_to_linux():
     assert lander_cli.service_platform(None, "freebsd") == "linux"
     assert lander_cli.service_platform("linux", "darwin") == "linux"
