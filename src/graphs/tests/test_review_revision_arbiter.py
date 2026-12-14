@@ -98,3 +98,8 @@ def test_no_header_gives_no_tasks():
 def test_an_item_that_names_its_file_in_prose_still_fences_that_file():
     tasks = review_loop.arbiter_tasks("Revision tasks:\n- src/a.py: edit\n- In src/b.py, edit\n- Lane: rerun the suite\n")
     assert review_loop._surfaces_of(tasks) == ["src/a.py", "src/b.py"]
+
+
+def test_a_root_file_and_a_path_with_a_line_number_are_fenced():
+    tasks = review_loop.arbiter_tasks("Revision tasks:\n- README.md: edit\n- In src/a.py:207, edit\n- Lane: rerun the suite\n")
+    assert review_loop._surfaces_of(tasks) == ["README.md", "src/a.py"]

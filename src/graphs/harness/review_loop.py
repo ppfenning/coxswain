@@ -248,6 +248,7 @@ def _asks(output: Mapping[str, object]) -> list[str]:
 _TASKS_HEADER = re.compile(r"[#*_`\s]*revision tasks[\s:*_`]*", re.IGNORECASE)
 _MARKER = re.compile(r"(?:[-*+]|\d+[.)])\s+(\S.*)")
 _SUFFIX = re.compile(r"\.\w+$")
+_LOCATION = re.compile(r"(?::\d+|::\w+)$")
 
 
 def _task_of(item: str) -> tuple[str | None, str]:
@@ -289,15 +290,16 @@ def arbiter_tasks(reasoning: str) -> list[tuple[str | None, str]]:
 
 
 def _paths_in(text: str) -> list[str]:
-    """Pure. The tokens of `text` that are file paths: a slash and a file suffix, once backticks, quotes, brackets and
-    trailing punctuation are stripped."""
-    tokens = (token.strip("`*\"'()[]<>").rstrip(",.;:") for token in text.split())
+    """Pure. The tokens of `text` that are file paths: a slash and a file suffix, once backticks, quotes, brackets,
+    trailing punctuation and a trailing `:<line>` or `::<name>` are stripped."""
+    tokens = (_LOCATION.sub("", token.strip("`*\"'()[]<>").rstrip(",.;:")) for token in text.split())
     return [token for token in tokens if "/" in token and _SUFFIX.search(token) is not None]
 
 
 def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
-    """The distinct file paths the tasks name anywhere in their text, path or edit, in first-seen order."""
-    return list(dict.fromkeys(p for path, edit in tasks for p in _paths_in(f"{path or ''} {edit}")))
+    """The distinct file paths the tasks name, in first-seen order: each task's validated path (which may be a root
+    file with no slash), then the paths named anywhere in its text."""
+    return list(dict.fromkeys(p for path, edit in tasks for p in ([path] if path else []) + _paths_in(f"{path or ''} {edit}")))
 
 
 def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, str]]:
