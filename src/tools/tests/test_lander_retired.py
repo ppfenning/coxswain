@@ -59,6 +59,22 @@ def test_sweep_queues_nothing_and_applies_no_policy_to_a_retired_initiative(tmp_
     assert world.record("i")["state"] == "retired"
 
 
+def test_without_retired_leaves_the_items_of_every_initiative_but_a_retired_one() -> None:
+    items = [{"initiative": "i", "kind": "phase_merge"}, {"initiative": "j", "kind": "phase_merge"}]
+    records = [_record("retired", retired=RETIRED), {**_record("blocked"), "initiative": "j"}]
+    assert lander.without_retired(items, records) == [items[1]]
+    assert lander.without_retired(items, []) == items
+
+
+def test_a_pass_plans_no_lane_for_a_phase_merge_queued_after_a_retire(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    world.start("i", [task("a", "p1", "approved")])
+    ls.put_record(world.conn, {**world.record("i"), "state": "retired", "retired": RETIRED})
+    ls.enqueue(world.conn, ls.PHASE_MERGE, "i", repo="", now=NOW, phase="p1")
+    assert [i["initiative"] for i in ls.claimable(ls.list_items(world.conn), NOW)] == ["i"]
+    assert lander.plan_pass(world.ports) == []
+
+
 def test_status_lists_a_retired_initiative_apart_from_the_live_ones() -> None:
     records = [_record("retired", retired=RETIRED), {**_record("blocked"), "initiative": "j"}]
     status = lander_cli.status_rows(records, [], {"i": QUARANTINED, "j": QUARANTINED}, NOW)

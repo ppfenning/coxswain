@@ -162,3 +162,10 @@ def test_a_retired_record_gets_no_triage_revision_or_review_row():
     rounds = _rounds("quarantine")
     assert len(_changes([_record("p1", "p2", state="building")], stored=stored, rounds=rounds)) == 1
     assert _changes([_record("p1", "p2", state="retired")], stored=stored, rounds=rounds) == []
+
+
+def test_a_retired_record_gets_no_revision_phase_for_a_revise_round():
+    stored = [*PHASES, _review("finished", "revised")]
+    rounds = _rounds("revise", revision={"title": "Revise", "body": "b"})
+    assert len(_changes([_record("p1", "p2", state="building")], stored=stored, rounds=rounds)) == 1
+    assert _changes([_record("p1", "p2", state="retired")], stored=stored, rounds=rounds) == []
