@@ -683,6 +683,10 @@ class Facts(TypedDict):
     decompose_in_flight: NotRequired[dict[str, str]]
     # An intake path to the run that wrote its task items over SETTLE_S ago while the intake row stayed queued. Absent means {}.
     decompose_queued_after_rows: NotRequired[dict[str, str]]
+    # An intake path to why its recorded repo is unusable (`chair_decompose_repo`), reported or not. Absent means {}.
+    decompose_bad_repo: NotRequired[dict[str, str]]
+    # Intake paths whose decompose_bad_repo needs_chair is already in the action log. Absent means [].
+    decompose_bad_repo_reported: NotRequired[list[str]]
     # `<intake path>|<run>` of each decompose_queued_after_rows needs_chair already in the action log. Absent means [].
     decompose_queued_after_rows_reported: NotRequired[list[str]]
     # `<initiative>|<newest run id>` of each decompose_stalled needs_chair already in the action log. Absent means [].
