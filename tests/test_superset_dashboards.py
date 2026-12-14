@@ -419,11 +419,20 @@ CREATE TABLE chair_actions AS SELECT * FROM (VALUES
   ('2026-09-21T10:00:00Z', 3, 'me@box1:1', 'land', 'i/b', 'failed', 'merge', '{}')
 ) AS t(ts, epoch, holder, kind, target, status, reason, action_json);
 CREATE TABLE node_calls AS SELECT * FROM (VALUES
-  ('2026-09-14T11:00:00Z', 2.0),
-  ('2026-09-15T11:00:00Z', 3.0),
-  ('2026-09-21T11:00:00Z', 1.0)
+  ('@WEEK_A@T11:00:00Z', 2.0),
+  ('@WEEK_A_NEXT_DAY@T11:00:00Z', 3.0),
+  ('@WEEK_B@T11:00:00Z', 1.0)
 ) AS t(ts, cost_usd);
 """
+# The weekly spend dataset keeps only the trailing 12 weeks, so its rows sit at fixed offsets from today.
+_TODAY = datetime.datetime.combine(datetime.datetime.now(datetime.UTC).date(), datetime.time())
+_THIS_WEEK = _TODAY - datetime.timedelta(days=_TODAY.weekday())
+WEEK_A, WEEK_B = _THIS_WEEK - datetime.timedelta(weeks=2), _THIS_WEEK - datetime.timedelta(weeks=1)
+FLEET_STORE = (
+    FLEET_STORE.replace("@WEEK_A_NEXT_DAY@", (WEEK_A + datetime.timedelta(days=1)).date().isoformat())
+    .replace("@WEEK_A@", WEEK_A.date().isoformat())
+    .replace("@WEEK_B@", WEEK_B.date().isoformat())
+)
 
 
 def _fleet_rows(name):
@@ -444,8 +453,8 @@ def test_the_fleet_sql_runs_over_literal_rows_in_duckdb():
     assert [(r[0], r[1]) for r in _fleet_rows("fleet_needs_chair_by_cause")] == [("conflict", 1)]
     weekly = _fleet_rows("fleet_weekly_spend")
     assert [round(r[1], 2) for r in weekly] == [5.0, 1.0]
-    assert weekly[0][0] == datetime.datetime.fromisoformat("2026-09-14T00:00:00")
-    assert weekly[1][0] == datetime.datetime.fromisoformat("2026-09-21T00:00:00")
+    assert weekly[0][0] == WEEK_A
+    assert weekly[1][0] == WEEK_B
     assert not [d for d in SPECS["datasets"] if d["name"] == "fleet_drafts_waiting_approval"]
 
 

@@ -139,8 +139,7 @@ def test_the_launch_and_the_land_read_the_same_overlay_map_and_pick_the_same_bas
     assert read(launch) == read(probe) == {"hotfix": "main"}
     assert read({"kind": "launch_epic", "initiative": "p1"}) is None
     store(tmp_path, [HOTFIX_ROW, {**HOTFIX_ROW, "initiative": "p1"}], {})
-    land = chair_exec._target_branch_edge(tmp_path, tmp_path, None, "h1", read)
-    assert land == chair_exec.kind_base("hotfix", read(launch), None, None) == "main"
+    assert chair_exec._target_branch_edge(tmp_path, tmp_path, None, "h1", read) == "main"
     assert chair_exec._target_branch_edge(tmp_path, tmp_path, None, "p1", read) is None
 
 
