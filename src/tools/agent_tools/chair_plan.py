@@ -1291,7 +1291,12 @@ def plan_decompose_kind(basis: TickBasis) -> DecomposePlan:
     missed_intake, miss_needs_chair = _decompose_miss_gate(basis.facts, basis.now)
     return DecomposePlan(
         empty_needs_chair=_empty_decompose_needs_chair_actions(basis.facts),
-        stalled_needs_chair=[*streak_needs_chair, *miss_needs_chair, *_queued_after_rows_needs_chair(basis.facts), *_bad_repo_needs_chair(basis.facts)],
+        stalled_needs_chair=[
+            *streak_needs_chair,
+            *miss_needs_chair,
+            *_queued_after_rows_needs_chair(basis.facts),
+            *_bad_repo_needs_chair(basis.facts),
+        ],
         stalled_intake=streak_stalled | missed_intake | frozenset(basis.facts.get("decompose_bad_repo", {})),
         in_flight_intake=frozenset(basis.facts.get("decompose_in_flight", {})),
     )

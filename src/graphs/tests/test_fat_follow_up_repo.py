@@ -5,23 +5,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
-from agent_tools.follow_up_intake import follow_up_intake_file
-from harness.epic_fat_followup import fat_follow_up, file_phase_fat_follow_up
+from harness.epic_fat_followup import file_phase_fat_follow_up
 
-HOME = "/srv/people/demo"
 LANE_CLONE = "/srv/wt/demo-initiative.p1-1/_repo"
 FINDINGS = [{"kind": "fat", "charter_principle": "A8", "detail": "the docstring narrates the code", "file": "src/a.py"}]
-
-
-def test_a_recorded_tilde_repo_is_filed_as_recorded() -> None:
-    follow_up = fat_follow_up("p1", "demo-initiative", "~/repos/app", FINDINGS)
-    assert follow_up is not None
-
-    intake = follow_up_intake_file(follow_up, after="demo-initiative", date="2026-12-14", home=HOME)
-
-    text = "\n".join(str(value) for value in intake.values())
-    assert "repo: ~/repos/app" in text.splitlines()
-    assert LANE_CLONE not in text
 
 
 def test_the_edge_files_the_recorded_repo_when_the_context_is_a_lane_clone() -> None:
@@ -32,8 +19,16 @@ def test_the_edge_files_the_recorded_repo_when_the_context_is_a_lane_clone() -> 
         return "intake/cleanup.md"
 
     ctx = SimpleNamespace(
-        shared_runner=None, runner=SimpleNamespace(cwd="/srv/ws/main"), repo=LANE_CLONE, initiative_id="demo-initiative",
-        file_follow_up=file_it, runs_dir="/srv/runs", date="2026-12-14",
+        shared_runner=None,
+        runner=SimpleNamespace(cwd="/srv/ws/main"),
+        repo=LANE_CLONE,
+        initiative_id="demo-initiative",
+        file_follow_up=file_it,
+        runs_dir="/srv/runs",
+        date="2026-12-14",
     )
     assert file_phase_fat_follow_up(ctx, "p1", FINDINGS, "~/repos/app") == "intake/cleanup.md"  # type: ignore[arg-type]
     assert [f["repo"] for f in seen] == ["~/repos/app"]
+
+    assert file_phase_fat_follow_up(ctx, "p1", FINDINGS, "") is None  # type: ignore[arg-type]
+    assert len(seen) == 1

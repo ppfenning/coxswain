@@ -45,21 +45,24 @@ def fat_follow_up(phase: str, initiative_id: str, repo: str, deferred_fat: objec
     }
 
 
-def file_phase_fat_follow_up(ctx: Ctx, phase: str, deferred_fat: object, repo: str = "") -> str | None:
+def file_phase_fat_follow_up(ctx: Ctx, phase: str, deferred_fat: object, repo: str) -> str | None:
     """Edge. File a cap approval's `deferred_fat` as an intake waiting on the initiative; its relative path, or None.
 
-    `repo` is the repository the initiative recorded, passed on as given; a lane that recorded none files under the
-    context's checkout. None after one printed line when the filing failed or the run was given no filing function.
-    The phase's approval is never read or changed here."""
-    # The shared runner is the run's own; a phase's runner view points at its worktree, not the workspace.
-    runner = ctx.shared_runner if ctx.shared_runner is not None else ctx.runner
-    workspace = Path(getattr(runner, "cwd", None) or Path.cwd())
-    follow_up = fat_follow_up(phase, ctx.initiative_id, repo or str(ctx.repo), deferred_fat)
+    `repo` is the repository the initiative recorded, passed on as given; the context's checkout is never filed.
+    None after one printed line when the initiative recorded no repo, the filing failed or the run was given no
+    filing function. The phase's approval is never read or changed here."""
+    follow_up = fat_follow_up(phase, ctx.initiative_id, repo, deferred_fat)
     if follow_up is None:
+        return None
+    if not repo:
+        print(f"fat follow-up: {follow_up['title']!r} not filed: the initiative recorded no repo")
         return None
     if ctx.file_follow_up is None:
         print(f"fat follow-up: {follow_up['title']!r} was not filed: this run has no filing function")
         return None
+    # The shared runner is the run's own; a phase's runner view points at its worktree, not the workspace.
+    runner = ctx.shared_runner if ctx.shared_runner is not None else ctx.runner
+    workspace = Path(getattr(runner, "cwd", None) or Path.cwd())
     try:
         filed: str | None = ctx.file_follow_up(
             ctx.runs_dir, workspace, follow_up, after=ctx.initiative_id, date=ctx.date, home=str(Path.home())
