@@ -162,3 +162,51 @@ def test_shell_registers_review_diff_with_no_flag_collision() -> None:
     assert "review-diff" in specs
     parser = _build_parser(specs)
     assert parser.prog == "shell.py"
+
+
+def test_verify_evidence_cleans_up_worktree_and_branch_on_success_and_apply_failure(tmp_path: Path) -> None:
+    """BUG-085: `_verify_evidence` leaves no orphaned `review-diff-*` branch or worktree registration."""
+    _seed_repo(tmp_path)
+    good_diff = _diff_adding(tmp_path, "new.txt", "hello\n")
+
+    passed, _ = review_entry._verify_evidence(
+        str(tmp_path), "HEAD", good_diff, [{"name": "exists", "cmd": "test -f new.txt"}]
+    )
+    assert passed
+
+    bad_diff = "--- a/seed.txt\n+++ b/seed.txt\n@@ -1 +1 @@\n-nonexistent\n+replacement\n"
+    bad_passed, bad_evidence = review_entry._verify_evidence(
+        str(tmp_path), "HEAD", bad_diff, [{"name": "exists", "cmd": "test -f new.txt"}]
+    )
+    assert not bad_passed
+    assert bad_evidence[0]["check"] == "checks:apply"
+
+    branches = subprocess.run(
+        ["git", "-C", str(tmp_path), "branch", "--list", "review-diff-*"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    assert branches == ""
+
+    worktrees = subprocess.run(
+        ["git", "-C", str(tmp_path), "worktree", "list", "--porcelain"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    assert "review-diff-" not in worktrees
+    assert "prunable" not in worktrees
+
+
+def test_verify_evidence_links_repo_venv_so_checks_can_use_repo_tools(tmp_path: Path) -> None:
+    """BUG-085: `_verify_evidence` calls `link_venv` before running checks in the fresh worktree."""
+    _seed_repo(tmp_path)
+    venv_bin = tmp_path / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    tool = venv_bin / "repo-check-tool"
+    tool.write_text("#!/bin/sh\necho venv-ok\n", encoding="utf-8")
+    tool.chmod(0o755)
+    diff = _diff_adding(tmp_path, "new.txt", "hello\n")
+
+    passed, evidence = review_entry._verify_evidence(
+        str(tmp_path), "HEAD", diff, [{"name": "venv-tool", "cmd": "test -L .venv && repo-check-tool"}]
+    )
+    assert passed, evidence
+    assert evidence == [{"check": "checks:venv-tool", "output": "pass — (exit 0)"}]
