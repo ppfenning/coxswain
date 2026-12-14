@@ -30,6 +30,8 @@ runs dispatch.
 - **Your plugins** — the integrations that name a vendor (a tracker, a
   forge, a hosted decider, a runner), installed beside `cox` or the
   harness and chosen by name. See [Plugins](plugins.md).
+- **Your provider proxy** — the provider logins held on one always-on host,
+  so lane hosts hold none. See [Provider proxy](proxy.md).
 
 ## What isn't
 

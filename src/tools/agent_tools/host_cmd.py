@@ -98,6 +98,12 @@ def cartridge_snapshot_of(row: Row | None) -> dict[str, str | None]:
     return {key: held[key] if isinstance(held.get(key), str) else None for key in ("on_disk", "local")}
 
 
+def proxy_of(row: Row | None) -> dict | None:
+    """The proxy record a host's beat stored under `proxy`; None when the row or the record is absent."""
+    raw = _versions(row).get("proxy") if row is not None else None
+    return dict(raw) if isinstance(raw, Mapping) else None
+
+
 def snapshot_label(row: Row | None) -> str:
     """The first 12 characters of the snapshot the host last built with, `none recorded` when its beat has no record."""
     held = cartridge_snapshot_of(row)["on_disk"]
@@ -272,6 +278,31 @@ def removed_line(row: Row) -> str:
 
 def beat_argv(name: str, versions: Mapping[str, object]) -> list[str]:
     return ["host", "beat", name, "--versions", json.dumps(versions, sort_keys=True)]
+
+
+def proxy_login_status(record: Mapping[str, object]) -> tuple[bool, str]:
+    """(login ok, reason) for a proxy record: not ok when the host names only half a proxy, the proxy did not answer,
+    or it refused this host's token."""
+    if record.get("configured") is False:
+        return False, "proxy half-configured"
+    if not record.get("reachable"):
+        return False, "proxy unreachable"
+    if not record.get("enrolled"):
+        return False, "proxy not enrolled"
+    return True, ""
+
+
+def with_proxy(versions: Mapping[str, object], record: Mapping[str, object] | None) -> dict[str, object]:
+    """The beat's versions with the proxy record under `proxy`. A proxy that is down or refuses this host also sets
+    `login_ok` False and its `reason`, the keys that hold a host's claims. No record leaves the versions as they were.
+
+    The chair's login pass reads this record and probes nothing, so a proxy that dies between beats leaves the host
+    claimable until the next beat: the window is one beat interval."""
+    if record is None:
+        return dict(versions)
+    stored = {**versions, "proxy": dict(record)}
+    ok, reason = proxy_login_status(record)
+    return stored if ok else {**stored, "login_ok": False, "reason": reason}
 
 
 def beat_name_refusal(name: str | None, hostname: str) -> str | None:
