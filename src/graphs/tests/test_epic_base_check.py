@@ -28,16 +28,21 @@ MISSING = "0" * 40
 
 
 class Watching(Runner):
-    """Records the phase branch head at each build call, and the build calls themselves."""
+    """Records the phase branch head and the phase view's scratch base at each build call, and the build calls themselves.
+
+    `scratch_base` is declared so the phase view holds its own value of it, as a runner that cuts scratches does."""
 
     def __init__(self, repo, patches) -> None:
         super().__init__(patches)
         self.repo = repo
         self.heads: list[str] = []
+        self.bases: list[str | None] = []
+        self.scratch_base: str | None = None
 
     def run(self, *, role, **kw):
         if role == "build":
             self.heads.append(git("rev-parse", PHASE_BRANCH, cwd=self.repo))
+            self.bases.append(self.scratch_base)
         return super().run(role=role, **kw)
 
     def builds(self) -> list[dict]:
@@ -109,6 +114,8 @@ def test_a_base_missing_a_needed_commit_is_rebuilt_and_the_build_runs(repo, cart
     assert phase["base_rebuilt"] == [NEED]
     assert len(runner.builds()) == 1
     assert is_ancestor(repo, commit, runner.heads[0])
+    assert runner.bases[0] is not None
+    assert is_ancestor(repo, commit, runner.bases[0])
     assert phase["status"] == "complete"
     assert {t["id"]: t["state"] for t in result["tasks"]}[DEPENDENT] == "approved"
     assert result["quarantined"] == []
