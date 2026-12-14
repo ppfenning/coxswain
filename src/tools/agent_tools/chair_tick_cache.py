@@ -16,6 +16,7 @@ The decisions are pure functions; `ReaderCache` is the caller-owned state, with 
 from __future__ import annotations
 
 import copy
+import threading
 from collections import Counter
 from collections.abc import Callable, Collection, Hashable, Mapping
 from dataclasses import dataclass
@@ -62,30 +63,34 @@ class ReaderCache:
         self._entries: dict[tuple[str, Hashable], _Entry] = {}
         self.full_reads: Counter[str] = Counter()
         self.reuses: Counter[str] = Counter()
+        self._lock = threading.RLock()
 
     def get[T](
         self, name: str, tables: Collection[str], counters: TableCounters | None, read: Callable[[], T], key: Hashable = ()
     ) -> T:
         """`read()`'s value, reused while the counters of `tables` stand. A read that raises stores nothing."""
         stamp, now = table_stamp(tables, counters), self._clock()
-        entry = self._entries.get((name, key))
-        if entry is not None and is_fresh(entry.stamp, entry.at, stamp, now, self._max_age_s):
-            self.reuses[name] += 1
-            return cast(T, copy.deepcopy(entry.value))  # the name keys one reader, so its entry holds that reader's T; a copy, as a fresh read is: a caller that edits its rows edits only its own
-        self.full_reads[name] += 1
+        with self._lock:
+            entry = self._entries.get((name, key))
+            if entry is not None and is_fresh(entry.stamp, entry.at, stamp, now, self._max_age_s):
+                self.reuses[name] += 1
+                return cast(T, copy.deepcopy(entry.value))  # the name keys one reader, so its entry holds that reader's T; a copy, as a fresh read is: a caller that edits its rows edits only its own
+            self.full_reads[name] += 1
         value = read()
-        if stamp is None:
-            self._entries.pop((name, key), None)
-        else:
-            # One entry per name: a new key (another initiative set, say) replaces the old one, so the cache stays small.
-            for old in [k for k in self._entries if k[0] == name and k != (name, key)]:
-                del self._entries[old]
-            self._entries[(name, key)] = _Entry(stamp, now, copy.deepcopy(value))  # the caller's value stays the caller's
+        with self._lock:
+            if stamp is None:
+                self._entries.pop((name, key), None)
+            else:
+                # One entry per name: a new key (another initiative set, say) replaces the old one, so the cache stays small.
+                for old in [k for k in self._entries if k[0] == name and k != (name, key)]:
+                    del self._entries[old]
+                self._entries[(name, key)] = _Entry(stamp, now, copy.deepcopy(value))  # the caller's value stays the caller's
         return value
 
     def tick_counts(self) -> tuple[dict[str, int], dict[str, int]]:
         """(full reads, reuses) by reader name so far; the caller diffs two of them for one tick."""
-        return dict(self.full_reads), dict(self.reuses)
+        with self._lock:
+            return dict(self.full_reads), dict(self.reuses)
 
 
 def merged_counts(*counts: tuple[Mapping[str, int], Mapping[str, int]]) -> tuple[dict[str, int], dict[str, int]]:

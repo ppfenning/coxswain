@@ -78,7 +78,11 @@ def connect(runs_dir: Path) -> Connection:
     from harness.store_migrate import default_modules, migrate
 
     conn = open_url(run_store.store_url_for(runs_dir))
-    migrate(conn, now_stamp(), default_modules())
+    try:
+        migrate(conn, now_stamp(), default_modules())
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
