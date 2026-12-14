@@ -91,23 +91,21 @@ def test_a_starting_lane_removes_dead_runs_clones_of_any_phase_and_never_a_live_
 def test_review_files_fat_follow_up_with_persistent_shared_repo_not_ephemeral_clone(shared, tmp_path, monkeypatch):
     from types import SimpleNamespace
 
+    from agent_tools.follow_up_intake import file_follow_up
     from harness import review_loop
 
-    recorded_repos: list[Path] = []
-
-    def _fake_file(follow_ctx, phase, deferred_fat, repo=""):
-        recorded_repos.append(follow_ctx.repo)
-        return "intake/cleanup.md"
-
+    workspace = tmp_path / "workspace"
     shared_ctx = _ctx(shared, tmp_path)
     clone_ctx = phase_lane._own_clone(shared_ctx, lambda _: None)
     assert clone_ctx.repo != shared_ctx.repo
+    shared_ctx = phase_lane.replace(
+        shared_ctx, shared_runner=SimpleNamespace(cwd=str(workspace)), file_follow_up=file_follow_up
+    )
 
     monkeypatch.setattr(phase_lane, "review_diff", lambda *args: (True, "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"))
     monkeypatch.setattr(phase_lane, "_smoke_at", lambda *args: {"verdict": "pass", "checks": []})
     monkeypatch.setattr(phase_lane, "builder_runner", lambda runner, tree: runner)
     monkeypatch.setattr(phase_lane, "_cost", lambda lane, tasks: 0.0)
-    monkeypatch.setattr(phase_lane, "file_phase_fat_follow_up", _fake_file)
     monkeypatch.setattr(
         review_loop, "recorded",
         lambda *args, **kwargs: ("approve", "FAT_LEFT: unused helper", [{"kind": "fat", "file": "a.py", "detail": "unused"}]),
@@ -135,4 +133,7 @@ def test_review_files_fat_follow_up_with_persistent_shared_repo_not_ephemeral_cl
     )
 
     assert phase_lane._review(lane, (), 1, "1" * 40, review_loop.Progress(), 0.0) is True
-    assert recorded_repos == [shared_ctx.repo]
+    (filed,) = (workspace / "intake").rglob("*.md")
+    text = filed.read_text(encoding="utf-8")
+    assert "repo: ~/repos/ship" in text
+    assert str(clone_ctx.repo) not in text
