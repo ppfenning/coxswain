@@ -234,7 +234,7 @@ class OpenAICompatibleRunner:
         self._store_seq = itertools.count(1)
         self._delegate_factory = delegate_factory
         self._delegate: Any = None
-        self.scratch_base: str | None = None  # forwarded to the delegate beside `repo_dir`; the epic driver sets both
+        self.scratch_base: str | None = None  # forwarded to the delegate beside `repo_dir`; the phase lane's `PhaseRunner` view sets both
 
     def close(self) -> None:
         """Close the delegate if one was built and has a `close`; AnthropicRunner has none. A second call does nothing."""

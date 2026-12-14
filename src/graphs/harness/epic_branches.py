@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 import types
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import gettempdir
@@ -784,20 +784,41 @@ def _defines(obj: object, name: str) -> bool:
     return (hasattr(obj, "__dict__") and name in vars(obj)) or any(name in cls.__dict__ for cls in type(obj).__mro__)
 
 
+def _routing_views(shared: object, make: Callable[[object], PhaseRunner]) -> dict[str, object]:
+    """A `RoleRunner`'s `_default`, `_routed` and `_all` with each runner replaced by its view, else {}.
+
+    A routed role's `run` picks its runner from `self._routed`. Left as the shared runners, that call reads the
+    `repo_dir` the harness set once on the team checkout, not the phase's: the build's scratch is then cut from
+    whatever the checkout has checked out (E1, 2026-12-14)."""
+    held = vars(shared) if hasattr(shared, "__dict__") else {}
+    if not {"_default", "_routed", "_all"} <= held.keys():
+        return {}
+    views = {id(r): make(r) for r in held["_all"]}
+    return {
+        "_default": views[id(held["_default"])],
+        "_routed": {role: views[id(r)] for role, r in held["_routed"].items()},
+        "_all": list(views.values()),
+    }
+
+
 class PhaseRunner:
-    """One phase's view of the shared runner: its own repo_dir, repo_digest and check_commands, nothing assigned to the shared one.
+    """One phase's view of the shared runner: its own repo_dir, repo_digest, check_commands and scratch_base, nothing assigned to the shared one.
 
     Every other attribute and call forwards to the shared runner, and its methods run with this view as `self`,
-    so the three values read per phase while counters and flags stay shared. A runner that delegates through
+    so the values read per phase while counters and flags stay shared. A runner that delegates through
     `_inner` gets a view of the inner runner too: names defined on the wrapper itself (like `run` and `consult`)
     bind onto this view so `self._inner` resolves to the inner view, while public names delegated through to
-    `_inner` go to that inner view. A name the shared runner lacks stays absent, as the duck-typed `hasattr`
-    checks expect.
+    `_inner` go to that inner view. A `RoleRunner` gets a view of its default and of each routed runner, so a
+    routed call reads the phase's values too. A name the shared runner lacks stays absent, as the duck-typed
+    `hasattr` checks expect.
+
+    `scratch_base` is the commit a patch-returning node's scratch is cut at (None: the runner's HEAD).
     """
 
     _shared: object
     _own: dict[str, object]
     _view: PhaseRunner | None
+    _routing: dict[str, object]
 
     def __init__(
         self,
@@ -806,19 +827,26 @@ class PhaseRunner:
         repo_digest: str | None,
         check_commands: list[str],
         gate_check_commands: dict[str, list[str]] | None = None,
+        scratch_base: str | None = None,
     ) -> None:
         values = {
             "repo_dir": repo_dir,
             "repo_digest": repo_digest,
             "check_commands": check_commands,
             "gate_check_commands": gate_check_commands or {},
+            "scratch_base": scratch_base,
         }
+
+        def make(runner: object) -> PhaseRunner:
+            return PhaseRunner(runner, repo_dir, repo_digest, check_commands, gate_check_commands, scratch_base)
+
         inner = vars(shared).get("_inner") if hasattr(shared, "__dict__") else None
-        view = None if inner is None else PhaseRunner(inner, repo_dir, repo_digest, check_commands, gate_check_commands)
+        view = None if inner is None else make(inner)
         own = {} if inner is not None else {n: v for n, v in values.items() if hasattr(shared, n)}
         object.__setattr__(self, "_shared", shared)
         object.__setattr__(self, "_own", own)
         object.__setattr__(self, "_view", view)
+        object.__setattr__(self, "_routing", _routing_views(shared, make))
 
     @property
     def __class__(self) -> type[object]:  # so `super()` and `isinstance` inside the shared runner's methods accept this view
@@ -831,10 +859,12 @@ class PhaseRunner:
         raise TypeError(f"a PhaseRunner view's __class__ is read-only (asked to become {value.__name__})")
 
     def __getattr__(self, name: str) -> object:
-        if name in ("_shared", "_own", "_view"):
+        if name in ("_shared", "_own", "_view", "_routing"):
             raise AttributeError(name)
         if name == "_inner" and self._view is not None:
             return self._view
+        if name in self._routing:
+            return self._routing[name]
         if name in self._own:
             return self._own[name]
         if self._view is not None and not name.startswith("_") and not _defines(self._shared, name):

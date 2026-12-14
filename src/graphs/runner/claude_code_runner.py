@@ -23,9 +23,9 @@ Two things it does NOT change:
 `repo_dir` is a plain attribute on purpose. The epic driver points it at the
 phase worktree before each phase runs, so a node reads the branch it is about
 to change rather than whatever the repository happens to have checked out.
-`scratch_base` is likewise a plain attribute the epic driver sets per phase (its
-`PhaseRunner` view carries the commit the phase worktree is on): the full sha a
-scratch is cut at, or None for HEAD. A scratch that lands on any other commit is
+`scratch_base` is likewise a plain attribute, set by the view the phase lane hands a build
+(`phase_lane.builder_runner`, through `PhaseRunner`, which reaches a `RoleRunner`'s routed runners too): the
+full sha a scratch is cut at, or None for HEAD. A scratch that lands on any other commit is
 refused with `ScratchBaseMismatch`, so a wrong tree never reaches a builder.
 """
 

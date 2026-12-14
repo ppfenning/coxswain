@@ -8,7 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from harness import phase_lane
 from harness.lane_feedback import refusal_feedback
+from harness.role_runner import RoleRunner
 from runner.anthropic_runner import AnthropicRunner
 from runner.claude_code_runner import ClaudeCodeRunner, ScratchBaseMismatch, scratch_base_fault
 from runner.openai_compatible_runner import OpenAICompatibleRunner
@@ -125,7 +127,37 @@ class _Client:
         return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text='{"ok": true}')])
 
 
-def test_an_openai_compatible_runner_forwards_scratch_base_to_its_real_delegate(tmp_path: Path) -> None:
+def _tree_at_side(repo: Path, tmp_path: Path) -> tuple[Path, str]:
+    """A worktree detached at the side branch's commit, as the lane cuts a builder's tree, and that commit."""
+    side = _git(repo, "rev-parse", "side")
+    tree = tmp_path / "tree"
+    _git(repo, "worktree", "add", "-q", "--detach", str(tree), side)
+    return tree, side
+
+
+def test_a_role_runner_view_cuts_every_routed_and_default_scratch_at_the_phase_tree_not_the_team_checkout(
+    repo: Path, tmp_path: Path
+) -> None:
+    """E1, 2026-12-14: with `host_providers` the run's runner is a RoleRunner, whose routed `run` read the shared
+    runner's `repo_dir` (the team checkout, on main) instead of the phase tree's, so the build never saw the phase's files."""
+    default, routed = ClaudeCodeRunner(PROFILE, repo_dir=repo), ClaudeCodeRunner(PROFILE, repo_dir=repo)
+    shared = RoleRunner(default, {"build": routed})
+    tree, side = _tree_at_side(repo, tmp_path)
+    view = phase_lane.builder_runner(shared, tree)
+    opened = [(runner, runner._thread("t1", "build")) for runner in (view._default, view._routed["build"])]
+    try:
+        for _, state in opened:
+            assert _git(state["scratch"], "rev-parse", "HEAD") == side
+            assert (state["scratch"] / "side.txt").is_file()
+        assert (default.repo_dir, default.scratch_base, routed.repo_dir) == (repo, None, repo)
+    finally:
+        for runner, state in opened:
+            runner._drop_scratch(state["parent"], state["scratch"])
+
+
+def test_an_openai_compatible_runner_forwards_the_views_repo_dir_and_scratch_base_to_its_real_delegate(
+    repo: Path, tmp_path: Path
+) -> None:
     profile = {
         "endpoint_env": "SCRATCH_BASE_TEST_URL",
         "capabilities": {"structured_output": False},
@@ -137,10 +169,11 @@ def test_an_openai_compatible_runner_forwards_scratch_base_to_its_real_delegate(
         env={"SCRATCH_BASE_TEST_URL": "http://127.0.0.1:9"},
         delegate_factory=lambda p, **kw: AnthropicRunner(p, client=_Client(), **kw),
     )
-    assert runner.scratch_base is None
-    runner.repo_dir = tmp_path / "tree"
-    runner.scratch_base = BASE
+    runner.repo_dir = repo
+    tree, side = _tree_at_side(repo, tmp_path)
+    view = phase_lane.builder_runner(runner, tree)
     schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
-    runner.run(role="build", tier="standard", schema=schema, prompt="go")
+    view.run(role="build", tier="standard", schema=schema, prompt="go")
     assert isinstance(runner._delegate, AnthropicRunner)
-    assert (runner._delegate.repo_dir, runner._delegate.scratch_base) == (tmp_path / "tree", BASE)
+    assert (runner._delegate.repo_dir, runner._delegate.scratch_base) == (tree, side)
+    assert (runner.repo_dir, runner.scratch_base) == (repo, None)  # the shared runner is never assigned
