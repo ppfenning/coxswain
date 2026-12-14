@@ -918,7 +918,7 @@ def land_initiative(ports: Ports, initiative: str, *, merge: bool = True, refres
         return close("waiting", held_note(record), events)
     record, stack_events, below, unknown = _restack(ports, record)
     if unknown is not None:
-        return close("waiting", unknown)
+        return close("waiting", unknown, [*events, *stack_events])
     first = _other_land_on_parent(ports, ls.get_item(ports.conn, ident) or {})
     if first is not None:
         return close("waiting", f"{first} is landing on {record.get('parent')} first")
@@ -1068,16 +1068,23 @@ def _restack(ports: Ports, record: lr.LandingRecord) -> tuple[lr.LandingRecord, 
     if below.get("state") != "landed":
         return record, [], record_text(below, "initiative"), None
     new_parent, initiative = str(below.get("parent") or ""), record_text(record, "initiative")
+    retargeted = False
+    if (record.get("pr") or {}).get("url"):
+        repo, branch = ports_repo(ports, record), record_text(record, "branch")
+        if not ports.forge.pr_merged(repo, branch)[0]:
+            ok, why = ports.forge.retarget(repo, branch, new_parent)
+            if not ok:
+                note = f"{initiative}: pull request not retargeted to {new_parent}: {why}"
+                return record, [note], None, note
+            retargeted = True
     updated: lr.LandingRecord = {**record, "parent": new_parent, "updated_at": ports.now()}
     pr = updated.get("pr")
     if pr is not None:
         updated["pr"] = {**pr, "base": new_parent}
     ls.put_record(ports.conn, updated)
     events = [f"{initiative}: {record_text(below, 'initiative')} landed; its parent is now {new_parent}"]
-    if (record.get("pr") or {}).get("url"):
-        ok, why = ports.forge.retarget(ports_repo(ports, record), record_text(record, "branch"), new_parent)
-        events.append(f"{initiative}: pull request retargeted to {new_parent}" if ok
-                      else f"{initiative}: pull request not retargeted to {new_parent}: {why}")
+    if retargeted:
+        events.append(f"{initiative}: pull request retargeted to {new_parent}")
     return updated, events, None, None
 
 

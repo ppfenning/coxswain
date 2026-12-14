@@ -8,6 +8,7 @@ are thin: the logic is in `lander.py`, the effects in `lander_ports.py`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -253,26 +254,35 @@ def cmd_run(a: argparse.Namespace) -> int:
         return 2
     ws, profile = found
     ports = lander_ports.build(ws, profile)
-    print(f"lander: {ports.worker} on {ws}, every {a.interval:g}s")
-    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker), lambda: _caps(profile), wait=False)
+    worker = ports.worker
+    print(f"lander: {worker} on {ws}, every {a.interval:g}s")
+    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=worker), lambda: _caps(profile), wait=False)
     told: str | None = None
+    reconnect = False
     try:
         while True:
             failure: str | None = None
             try:
+                if reconnect or getattr(ports.conn, "broken", False):
+                    with contextlib.suppress(Exception):
+                        ports.conn.close()
+                    ports = lander_ports.build(ws, profile, worker=worker)
+                    reconnect = False
                 lander.run_once(ports, run_lanes=lanes)
             except KeyboardInterrupt:
                 raise
             except Exception as exc:  # one bad pass must not end the loop: the next pass reads everything again
                 failure = f"pass failed: {type(exc).__name__}: {exc}"
                 print(f"lander: {failure}")
+                reconnect = True
             told = tell_pass_failure(ports, told, failure)
             time.sleep(a.interval)
     except KeyboardInterrupt:
         return 0
     finally:
         lanes.close()
-        ports.conn.close()
+        with contextlib.suppress(Exception):
+            ports.conn.close()
 
 
 def tell_pass_failure(ports: lander.Ports, told: str | None, failure: str | None) -> str | None:

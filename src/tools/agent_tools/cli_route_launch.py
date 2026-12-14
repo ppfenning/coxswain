@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from agent_tools import file_modes
 from agent_tools.cli_board import _launch_rows_then_export, _merge_initiative_tickets, _merging_into
 from agent_tools.cli_board import initiative_tickets as _initiative_tickets
 from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none, _stored_work_items
@@ -585,7 +586,7 @@ def _route_launch(a: argparse.Namespace) -> int:
     env = route.child_env({**os.environ, "PATH": lane.path}, **child_env_args)
 
     if overlaid_path is not None:
-        overlaid_path.write_text(yaml.safe_dump(overlaid_provider_profile, sort_keys=True), encoding="utf-8")
+        file_modes.write_owner_only(overlaid_path, yaml.safe_dump(overlaid_provider_profile, sort_keys=True))
         (runs_dir / f"{run_id}.ceiling.json").write_text(
             json.dumps({
                 "requested": {"tier": a.tier_ceiling, "effort": a.effort_ceiling},

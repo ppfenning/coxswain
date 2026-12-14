@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType
@@ -199,8 +200,16 @@ class FastPathRunner:
         self._settings = settings
         self._specs = specs
         self._backend = backend
-        self._consulted: dict[str, Answer] = {}
+        # Holds consulted pre-screen answers per thread: `invoke_graphs` shares this runner across a thread pool.
+        self._local = threading.local()
         self._warned_unpersisted = False
+
+    def _consulted_map(self) -> dict[str, Answer]:
+        consulted: dict[str, Answer] | None = getattr(self._local, "consulted", None)
+        if consulted is None:
+            consulted = {}
+            self._local.consulted = consulted
+        return consulted
 
     def consult(self, role: str, request: Mapping[str, Any]) -> tuple[Answer, RoleSetting] | None:
         """Ask the decider ahead of the call, and remember the answer for that role's next `run`.
@@ -215,7 +224,7 @@ class FastPathRunner:
         answer = self._ask(spec, MappingProxyType(dict(request)))
         if answer is None:
             return None
-        self._consulted[role] = answer
+        self._consulted_map()[role] = answer
         return answer, setting
 
     def _ask(self, spec: RoleSpec, request: Mapping[str, Any]) -> Answer | None:
@@ -296,7 +305,7 @@ class FastPathRunner:
         setting, spec = self._settings.get(role), self._specs.get(role)
         if setting is None or spec is None or setting.mode not in ("shadow", "on"):
             return self._inner.run(**passed)
-        consulted = self._consulted.pop(role, None)
+        consulted = self._consulted_map().pop(role, None)
         answer = consulted if consulted is not None else self._ask(spec, MappingProxyType(kwargs))
         if answer is None:
             return self._inner.run(**passed)

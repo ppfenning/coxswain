@@ -108,10 +108,14 @@ def snapshot_dir(runs_dir: Path, sha: str) -> Path:
     return Path(runs_dir) / _SNAPSHOTS / sha[:12]
 
 
+def _bus_path(runs_dir: Path) -> Path:
+    return Path(runs_dir).parent / "courier.jsonl"
+
+
 def _conn(runs_dir: Path) -> Any:
     from agent_tools import courier_bus  # one migrated connection per store for the life of the process
 
-    return courier_bus._conn(Path(runs_dir).parent / "courier.jsonl")
+    return courier_bus._conn(_bus_path(runs_dir))
 
 
 def publish(runs_dir: Path, root: Path, by: str | None = None) -> str:
@@ -119,30 +123,35 @@ def publish(runs_dir: Path, root: Path, by: str | None = None) -> str:
     again makes them the latest. The publish time is now, to the microsecond, so that two publishes in one second
     keep their order.
     Raises when the directory holds no file or the store cannot take the snapshot."""
+    from agent_tools import courier_bus
     from harness import store_cartridges
 
     files = read_tree(root)
     if not files:
         raise ValueError(f"{root} holds no cartridge files")
     sha = sha_of(files)
-    conn = _conn(runs_dir)
     # `at` is compared as text. Rows written before the microsecond format hold `...:05Z`; new rows hold `...:05.123456Z`.
     # '.' sorts before 'Z', so an old row sorts after a new one stamped in the same second. The window is one second per
     # old row, and the column keeps both formats.
     when = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-    if store_cartridges.has(conn, sha):
-        store_cartridges.touch(conn, sha, when)
-    else:
-        store_cartridges.put(conn, sha, when, by or socket.gethostname(), json.dumps(files, sort_keys=True))
+
+    def _write(conn: Any) -> None:
+        if store_cartridges.has(conn, sha):
+            store_cartridges.touch(conn, sha, when)
+        else:
+            store_cartridges.put(conn, sha, when, by or socket.gethostname(), json.dumps(files, sort_keys=True))
+
+    courier_bus._call(_bus_path(runs_dir), "write", _write)
     return sha
 
 
 def latest_sha(runs_dir: Path) -> str | None:
     """Edge: the sha of the snapshot the chair published last. None when none was published or the store does not answer."""
+    from agent_tools import courier_bus
     from harness import store_cartridges
 
     try:
-        return store_cartridges.latest(_conn(runs_dir))
+        return courier_bus._call(_bus_path(runs_dir), "write", store_cartridges.latest)
     except Exception:
         return None
 
@@ -152,10 +161,11 @@ def fetch(runs_dir: Path, sha: str, root: Path, replace: bool = False) -> tuple[
     directory already matches. Raises LookupError when the store has no such snapshot, ValueError when the
     stored files do not give the sha they are stored under or the directory does not match after the write, and
     PermissionError when `root` holds files no fetch put there and `replace` is not set (`may_replace`)."""
+    from agent_tools import courier_bus
     from harness import store_cartridges
 
     root = Path(root)
-    stored = store_cartridges.get(_conn(runs_dir), sha)
+    stored = courier_bus._call(_bus_path(runs_dir), "write", lambda conn: store_cartridges.get(conn, sha))
     if stored is None:
         raise LookupError(f"the store holds no cartridge snapshot {sha}")
     files: Files = json.loads(stored)

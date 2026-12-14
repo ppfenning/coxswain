@@ -27,13 +27,27 @@ class FakeForgejo:
         self._server: ThreadingHTTPServer | None = None
         self.base_url = ""
 
-    def add_pull(self, number: int, head: str, base: str, sha: str, mergeable: bool = True) -> None:
+    def add_pull(
+        self,
+        number: int,
+        head: str,
+        base: str,
+        sha: str,
+        mergeable: bool = True,
+        *,
+        state: str = "open",
+        merged: bool = False,
+        merged_at: str | None = None,
+    ) -> None:
         pull = {
             "number": number,
             "html_url": f"{self.base_url}/o/r/pulls/{number}",
             "head": {"ref": head, "sha": sha},
             "base": {"ref": base},
             "mergeable": mergeable,
+            "state": state,
+            "merged": merged,
+            "merged_at": merged_at,
         }
         with self._lock:
             self._pulls[number] = pull
@@ -67,10 +81,28 @@ class FakeForgejo:
                 self._pulls[number] = created
                 return 201, created
             if method == "GET" and _PULLS.match(path):
-                return 200, list(self._pulls.values())
+                query = urlsplit(target).query
+                pulls = list(self._pulls.values())
+                if "state=open" in query:
+                    pulls = [p for p in pulls if p.get("state", "open") == "open" and not p.get("merged")]
+                return 200, pulls
             if method == "GET" and (m := _PULL.match(path)):
                 pull = self._pulls.get(int(m.group(1)))
                 return (200, pull) if pull else (404, {"message": "not found"})
+            if method == "PATCH" and (m := _PULL.match(path)):
+                pull = self._pulls.get(int(m.group(1)))
+                if not pull:
+                    return 404, {"message": "not found"}
+                data = body if isinstance(body, dict) else {}
+                updated = dict(pull)
+                if "base" in data:
+                    updated["base"] = {"ref": data["base"]}
+                if "title" in data:
+                    updated["title"] = data["title"]
+                if "body" in data:
+                    updated["body"] = data["body"]
+                self._pulls[int(m.group(1))] = updated
+                return 200, updated
             if method == "GET" and (m := _STATUS.match(path)):
                 state = self._statuses.get(m.group(1))
                 return 200, {"state": state or "pending", "statuses": [{"status": state}] if state else []}

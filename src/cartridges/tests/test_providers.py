@@ -113,11 +113,24 @@ def test_local_oss_defaults_record_the_graph_roles_at_todays_classes() -> None:
     assert defaults["triage"] == "judge"
 
 
+ANTIGRAVITY = yaml.safe_load((Path(__file__).resolve().parent.parent / "providers" / "antigravity.yaml").read_text())
+
+
 def test_no_provider_profile_turns_system_one_on() -> None:
-    for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE):
+    for profile in (PROFILE, LOCAL_PROFILE, ANTHROPIC_PROFILE, ANTIGRAVITY):
         assert "system_one" not in profile
 
 
 def test_a_build_has_a_6_dollar_runaway_ceiling_above_its_guide():
     assert PROFILE["role_ceiling_usd"] == {"build": 6.0}
     assert PROFILE["role_ceiling_usd"]["build"] > PROFILE["role_budget_usd"]["build"]
+
+
+REVIEW_ROLES = {"review_phase", "review_charter", "review_adversary", "validate_phase", "validate_chunk"}
+
+
+def test_the_shipped_profile_routes_no_role_and_antigravity_still_grants_every_review_role() -> None:
+    """Gemini review is opt-in per host (owner ruling 2026-12-09): a host's own profile names antigravity.yaml."""
+    assert "role_providers" not in PROFILE
+    assert "host_providers" not in PROFILE
+    assert set(ANTIGRAVITY["tools"]) >= REVIEW_ROLES
