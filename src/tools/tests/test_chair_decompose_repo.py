@@ -2,51 +2,43 @@
 
 from pathlib import Path
 
-from agent_tools.chair_decompose_repo import bad_repo_facts, bad_repo_reason
+from agent_tools.chair_decompose_repo import bad_repo_reason, worktrees_root_setting
 from agent_tools.chair_facts_derive import decompose_bad_repo_edge
 
 ROOT = "/wt/root"
 
 
 def test_a_repo_under_the_worktrees_root_is_bad_and_named() -> None:
-    reason = bad_repo_reason("/wt/root/p1/tree", ROOT, True)
+    reason = bad_repo_reason("/wt/root/p1/tree", ROOT)
     assert reason is not None and "/wt/root/p1/tree" in reason
 
 
 def test_the_worktrees_root_itself_is_bad() -> None:
-    assert bad_repo_reason(ROOT, ROOT, True) is not None
+    assert bad_repo_reason(ROOT, ROOT) is not None
 
 
 def test_a_sibling_sharing_the_roots_prefix_is_not_under_it() -> None:
-    assert bad_repo_reason("/wt/root-other/repo", ROOT, True) is None
+    assert bad_repo_reason("/wt/root-other/repo", ROOT) is None
 
 
-def test_a_repo_missing_on_the_host_is_bad_and_named() -> None:
-    reason = bad_repo_reason("/srv/gone", ROOT, False)
-    assert reason is not None and "/srv/gone" in reason
+def test_a_repo_that_may_exist_only_on_another_host_is_not_bad() -> None:
+    assert bad_repo_reason("/srv/elsewhere", ROOT) is None
+    assert bad_repo_reason("", ROOT) is None
 
 
-def test_a_good_repo_and_an_empty_repo_are_not_bad() -> None:
-    assert bad_repo_reason("/srv/repo", ROOT, True) is None
-    assert bad_repo_reason("", ROOT, False) is None
-
-
-def test_facts_keep_only_the_bad_intakes() -> None:
-    repos = {"intake/a.md": "/wt/root/x", "intake/b.md": "/srv/repo", "intake/c.md": "/srv/gone"}
-    facts = bad_repo_facts(repos, ROOT, {"intake/c.md": False})
-    assert sorted(facts) == ["intake/a.md", "intake/c.md"]
+def test_the_root_is_the_cartridges_worktree_root_or_the_default() -> None:
+    assert worktrees_root_setting({"landing_areas": {"worktree_root": "~/wt"}}) == "~/wt"
+    assert worktrees_root_setting({}) == "~/worktrees"
 
 
 def _row(task_id: str, repo: str) -> dict:
     return {"task_id": task_id, "extra": {"repo": repo}}
 
 
-def test_the_edge_reads_the_filesystem_and_the_recorded_reported_paths(tmp_path: Path) -> None:
-    good, missing, inside = tmp_path / "good", tmp_path / "missing", tmp_path / "worktrees" / "p1"
-    good.mkdir()
-    inside.mkdir(parents=True)
-    rows = [_row("a", str(inside)), _row("b", str(good)), _row("c", str(missing))]
+def test_the_edge_flags_a_repo_under_the_root_and_reads_the_reported_paths(tmp_path: Path) -> None:
+    home = str(tmp_path)
+    rows = [_row("a", "~/worktrees/p1/_repo"), _row("b", "~/repos/app"), _row("c", "~/repos/not-here-but-fine")]
     docs = [{"kind": "needs_chair", "cause": "decompose_bad_repo", "intake": "intake/a.md"}]
-    bad, reported = decompose_bad_repo_edge(rows, ["intake/a.md", "intake/b.md", "intake/c.md"], docs, str(tmp_path))  # type: ignore[arg-type]
-    assert sorted(bad) == ["intake/a.md", "intake/c.md"]
+    bad, reported = decompose_bad_repo_edge(rows, ["intake/a.md", "intake/b.md", "intake/c.md"], docs, home, {})  # type: ignore[arg-type]
+    assert list(bad) == ["intake/a.md"]
     assert reported == ["intake/a.md"]

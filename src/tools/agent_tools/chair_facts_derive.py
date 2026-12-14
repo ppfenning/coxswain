@@ -21,7 +21,7 @@ from agent_tools.chair_decompose_flight import (
     queued_after_rows_keys,
 )
 from agent_tools.chair_decompose_miss import DecomposeMiss, next_miss
-from agent_tools.chair_decompose_repo import BAD_REPO_CAUSE, bad_repo_facts
+from agent_tools.chair_decompose_repo import BAD_REPO_CAUSE, bad_repo_reason, worktrees_root_setting
 from agent_tools.chair_decompose_streak import DecomposeRun, DecomposeStreak, at_limit, streak
 from agent_tools.chair_facts_read import (
     LAUNCH_KINDS,
@@ -983,23 +983,35 @@ def intake_paths_from_rows(rows: Sequence[Row], current: str | None = None) -> l
     return [intake_path_of_row(row) for row in intake_from_rows(rows, current)]
 
 
+def _recorded_repo(row: Row) -> str:
+    extra = row["extra"]
+    repo = extra.get("repo") if is_mapping(extra) else None
+    return repo if isinstance(repo, str) else ""
+
+
 def decompose_bad_repo_edge(
-    rows: Sequence[Row], intake: Sequence[str], reported_docs: Sequence[Mapping[str, object]], home: str
+    rows: Sequence[Row],
+    intake: Sequence[str],
+    reported_docs: Sequence[Mapping[str, object]],
+    home: str,
+    cartridge: Mapping[str, object],
 ) -> tuple[dict[str, str], list[str]]:
-    """Edge. The queued intakes whose recorded `extra.repo` is under `<home>/worktrees` or not a directory here, and the
-    intake paths already reported. File mode carries no rows, so it checks nothing. unknown: a repo that exists only on
-    a lane host reads as missing here."""
-    extras = {intake_path_of_row(r): r["extra"] for r in rows if is_mapping(r["extra"])}
-    repos = {
-        path: repo_path.expand(repo, home)
-        for path in intake
-        if isinstance(repo := extras.get(path, {}).get("repo"), str) and repo
+    """Edge. The queued intakes whose recorded `extra.repo` is under the cartridge's worktrees root, with the reason, and
+    the intake paths already reported. File mode carries no rows, so it checks nothing. Whether a repo exists is not
+    checked: that depends on the routed host, which this fact cannot see."""
+    root = repo_path.expand(worktrees_root_setting(cartridge), home)
+    queued = frozenset(intake)
+    reasons = {
+        path: bad_repo_reason(repo_path.expand(repo, home), root)
+        for row in rows
+        if (path := intake_path_of_row(row)) in queued and (repo := _recorded_repo(row))
     }
-    bad = bad_repo_facts(repos, f"{home}/worktrees", {path: Path(repo).is_dir() for path, repo in repos.items()})
     reported = [
-        str(d["intake"]) for d in reported_docs if d.get("kind") == "needs_chair" and d.get("cause") == BAD_REPO_CAUSE and d.get("intake")
+        str(doc["intake"])
+        for doc in reported_docs
+        if doc.get("kind") == "needs_chair" and doc.get("cause") == BAD_REPO_CAUSE and doc.get("intake")
     ]
-    return bad, reported
+    return {path: reason for path, reason in reasons.items() if reason is not None}, reported
 
 
 DEFAULT_HOUSEKEEPING_HOURS = 24.0
@@ -1421,7 +1433,8 @@ def gather_facts(
         [action_doc(r) for r in selected(index, ("needs_chair", QUEUED_AFTER_ROWS_CAUSE))]
     )
     facts["decompose_bad_repo"], facts["decompose_bad_repo_reported"] = decompose_bad_repo_edge(
-        rows, intake, [action_doc(r) for r in selected(index, ("needs_chair", BAD_REPO_CAUSE))], str(Path.home())
+        rows, intake, [action_doc(r) for r in selected(index, ("needs_chair", BAD_REPO_CAUSE))], str(Path.home()),
+        deps.cartridge(),
     )
     if (freeze := land_freeze_fact(deps.runs_dir(), now)) is not None:
         facts["land_freeze"] = freeze

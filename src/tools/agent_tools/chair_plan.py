@@ -733,7 +733,12 @@ def _bad_repo_needs_chair(facts: Facts) -> list[Action]:
     """One needs_chair per intake whose recorded repo is unusable and not yet reported; the reason names the repo."""
     reported = set(facts.get("decompose_bad_repo_reported", []))
     return [
-        {"kind": ActionKind.NEEDS_CHAIR, "intake": path, "cause": BAD_REPO_CAUSE, "reason": f"decompose of {path} skipped: {reason}"}
+        {
+            "kind": ActionKind.NEEDS_CHAIR,
+            "intake": path,
+            "cause": BAD_REPO_CAUSE,
+            "reason": f"decompose of {path} skipped: {reason}",
+        }
         for path, reason in sorted(facts.get("decompose_bad_repo", {}).items())
         if path not in reported
     ]

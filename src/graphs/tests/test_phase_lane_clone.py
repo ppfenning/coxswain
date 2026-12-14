@@ -95,7 +95,7 @@ def test_review_files_fat_follow_up_with_persistent_shared_repo_not_ephemeral_cl
 
     recorded_repos: list[Path] = []
 
-    def _fake_file(follow_ctx, phase, deferred_fat):
+    def _fake_file(follow_ctx, phase, deferred_fat, repo=""):
         recorded_repos.append(follow_ctx.repo)
         return "intake/cleanup.md"
 
@@ -120,6 +120,7 @@ def test_review_files_fat_follow_up_with_persistent_shared_repo_not_ephemeral_cl
         ctx=clone_ctx,
         shared=shared_ctx,
         phase_worktree=clone_ctx.repo,
+        repo="~/repos/ship",
         base_sha="0" * 40,
         items={},
         goal="goal",
