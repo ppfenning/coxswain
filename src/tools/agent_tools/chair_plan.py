@@ -23,6 +23,7 @@ from agent_tools import (
 from agent_tools.chair_carry import plan_carry
 from agent_tools.chair_decompose_flight import QUEUED_AFTER_ROWS_CAUSE
 from agent_tools.chair_decompose_miss import DecomposeMiss, escalation_reason, is_skipped, needs_escalation
+from agent_tools.chair_decompose_repo import BAD_REPO_CAUSE
 from agent_tools.chair_decompose_streak import stalled_reason
 from agent_tools.chair_idle_ready import plan_idle_ready
 from agent_tools.chair_idle_stall import diagnose, is_stalled
@@ -728,6 +729,16 @@ def _queued_after_rows_needs_chair(facts: Facts) -> list[Action]:
     ]
 
 
+def _bad_repo_needs_chair(facts: Facts) -> list[Action]:
+    """One needs_chair per intake whose recorded repo is unusable and not yet reported; the reason names the repo."""
+    reported = set(facts.get("decompose_bad_repo_reported", []))
+    return [
+        {"kind": ActionKind.NEEDS_CHAIR, "intake": path, "cause": BAD_REPO_CAUSE, "reason": f"decompose of {path} skipped: {reason}"}
+        for path, reason in sorted(facts.get("decompose_bad_repo", {}).items())
+        if path not in reported
+    ]
+
+
 # The tick length the miss backoff counts in: chair_run.DEFAULT_INTERVAL, the service's default. A longer real interval
 # only makes the backoff shorter in ticks; it never makes a skipped intake launch more often than once per window.
 MISS_TICK_SECONDS = 60
@@ -1275,8 +1286,8 @@ def plan_decompose_kind(basis: TickBasis) -> DecomposePlan:
     missed_intake, miss_needs_chair = _decompose_miss_gate(basis.facts, basis.now)
     return DecomposePlan(
         empty_needs_chair=_empty_decompose_needs_chair_actions(basis.facts),
-        stalled_needs_chair=[*streak_needs_chair, *miss_needs_chair, *_queued_after_rows_needs_chair(basis.facts)],
-        stalled_intake=streak_stalled | missed_intake,
+        stalled_needs_chair=[*streak_needs_chair, *miss_needs_chair, *_queued_after_rows_needs_chair(basis.facts), *_bad_repo_needs_chair(basis.facts)],
+        stalled_intake=streak_stalled | missed_intake | frozenset(basis.facts.get("decompose_bad_repo", {})),
         in_flight_intake=frozenset(basis.facts.get("decompose_in_flight", {})),
     )
 
