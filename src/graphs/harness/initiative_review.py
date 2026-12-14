@@ -117,7 +117,7 @@ def revision_task(initiative: str, number: int, reviewer_output: Mapping[str, ob
     """Pure. The revision a `revise` round of the initiative asks for, from the `phase-review` graph's result: L6's
     revision task (`review_loop.revision_task`: what the reviewers asked for, line by line, and the goal) as the one
     task of its own phase, `revision_phase(number)`, which the chair writes and a lane builds."""
-    task = review_loop.revision_task(number, reviewer_output)
+    task = review_loop.revision_task(number, reviewer_output, own_tasks=True)
     lines = str(task.get("body") or "").splitlines()
     head = f"Initiative review round {number} of {initiative} asked for one revision of the initiative branch."
     phase = revision_phase(number)

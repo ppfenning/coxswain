@@ -35,7 +35,6 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import reduce
 from typing import Literal, cast
 
 from graphs.delivery.review_fat import deferred_fat, deferred_fat_text
@@ -246,61 +245,33 @@ def _asks(output: Mapping[str, object]) -> list[str]:
 
 
 
-_TASKS_HEADER = re.compile(r"[#*_\s]*revision tasks\b[^:]*:[*_\s]*", re.IGNORECASE)
-_BULLET = re.compile(r"(?:[-*+]|\d+[.)])(?:\s+(.*))?")
-_FILE_SUFFIX = re.compile(r"\.\w+$")
+_SECTION = re.compile(r"revision tasks", re.IGNORECASE)
+_SUFFIX = re.compile(r"\.\w+$")
+_PATHLIKE = re.compile(r"\S*/\S+|\w\.[A-Za-z]\w*")
 
 
 def _task_of(item: str) -> tuple[str | None, str]:
     head, sep, edit = item.partition(":")
     path = head.strip().strip("`*\"' ")
-    named = bool(sep) and " " not in path and ("/" in path or _FILE_SUFFIX.search(path) is not None)
+    named = bool(sep) and " " not in path and ("/" in path or _SUFFIX.search(path) is not None)
     return (path, edit.strip()) if named else (None, item)
 
 
-def _bullet_text(line: str) -> str | None:
-    """The text of a `-`, `*`, `+` or numbered (`1.`, `1)`) list line; None for any other line."""
-    found = _BULLET.fullmatch(line)
-    return None if found is None else (found.group(1) or "").strip()
-
-
-def _fold_line(state: tuple[list[str], bool, bool], raw: str) -> tuple[list[str], bool, bool]:
-    """One more line of the section, the state being (items, the line before was blank, the list has ended). A list
-    line opens an item and a blank line is remembered. Any other line continues the item above it, unless it is
-    unindented and follows a blank line: that ends the list. Lines before the first item are skipped."""
-    items, after_blank, ended = state
-    line = raw.strip()
-    text = _bullet_text(line)
-    if ended or (not line and not items):
-        return state
-    if not line:
-        return items, True, False
-    if text is not None:
-        return [*items, text], False, False
-    if not items:
-        return state
-    if after_blank and not raw[:1].isspace():
-        return items, False, True
-    return [*items[:-1], f"{items[-1]} {line}"], False, False
-
-
-def arbiter_tasks(reason: str) -> list[tuple[str | None, str]]:
-    """Pure. The arbiter's own revision tasks, in order, from the list that follows the last `Revision tasks:` line of
-    its reason (any case, markdown around it, or a qualifier before the colon). Blank lines before the first item are
-    skipped, and a blank line between two items keeps a loose list going. A line that is not a list item continues the
-    item above it when it is indented or directly follows an item line, so a hard-wrapped edit stays whole. An
-    unindented line that is not a list item and follows a blank line ends the list. A path is the token before the
-    first colon when it holds a slash or a file suffix, else None and the whole item is the edit. Empty when the
-    reason has no such section."""
-    lines = [line.rstrip() for line in reason.splitlines()]
-    starts = [i for i, line in enumerate(lines) if _TASKS_HEADER.fullmatch(line.strip())]
-    items, _, _ = reduce(_fold_line, lines[starts[-1] + 1:] if starts else [], ([], False, False))
-    return [_task_of(item) for item in items if item]
+def arbiter_tasks(reasoning: str) -> list[tuple[str | None, str]]:
+    """Pure. The arbiter's own revision tasks, in order: the `-`, `*` or `+` lines after the last `Revision tasks:` in
+    its raw reasoning. A path is the token before the first colon when it has no space and holds a slash or a file
+    suffix, else None and the whole item is the edit. Empty when the reasoning has no such section."""
+    parts = _SECTION.split(reasoning)
+    lines = [line.strip() for line in parts[-1].partition(":")[2].splitlines()] if len(parts) > 1 else []
+    return [_task_of(line[2:].strip()) for line in lines if line.startswith(("- ", "* ", "+ ")) and line[2:].strip()]
 
 
 def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
-    """The distinct paths the tasks name, in first-seen order."""
-    return list(dict.fromkeys(path for path, _ in tasks if path is not None))
+    """The distinct paths the tasks name, in first-seen order. Empty when an item with no path of its own still names a
+    file in its prose ('src/a.py (line 7): ...'): a fence over only the other items would stop the builder, at its
+    first checkpoint, for a file the arbiter ordered."""
+    prose_names_a_file = any(_PATHLIKE.search(edit) for path, edit in tasks if path is None)
+    return [] if prose_names_a_file else list(dict.fromkeys(path for path, _ in tasks if path is not None))
 
 
 def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, str]]:
@@ -309,19 +280,19 @@ def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, st
     return arbiter_tasks(str(_part(output, "arbitration").get("reasoning") or ""))
 
 
-def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:
+def revision_task(number: int, reviewer_output: Mapping[str, object], own_tasks: bool = False) -> dict[str, object]:
     """The one revision task review round `number` asks for, from the `phase-review` graph's result (its `phase`,
     `goal`, `reason`, and the reviewers' answers): a work item the lane builds like any task of the phase, whose
     roll-up is the round's revision commit (`Cox-Kind: revision`, `Cox-Round`). Its body carries what the reviewers
-    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. When the arbiter's
-    reason ends in a `Revision tasks:` section, those tasks are the asks alone and the files they name are the
-    surfaces. Otherwise it declares no surfaces: the files the reviewers named are where they looked, not a fence,
-    and a revision across the phase that touched another file was stopped at its first build checkpoint ("outside
-    the task's surfaces") with its checks passing. The next review round judges whether it went beyond what was
-    asked."""
+    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. With `own_tasks` (the
+    initiative review passes it) and a `Revision tasks:` section in the arbiter's reasoning, those tasks are the asks
+    alone and the files they name are the surfaces. Otherwise it declares no surfaces, as every phase revision does:
+    the files the reviewers named are where they looked, not a fence, and a revision across the phase that touched
+    another file was stopped at its first build checkpoint ("outside the task's surfaces") with its checks passing.
+    The next review round judges whether it went beyond what was asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
-    tasks = _arbiter_tasks_of(reviewer_output)
+    tasks = _arbiter_tasks_of(reviewer_output) if own_tasks else []
     asks = [f"{path}: {edit}" if path else edit for path, edit in tasks] \
         or _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
     body = "\n".join([
