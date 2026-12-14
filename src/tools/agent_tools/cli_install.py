@@ -770,7 +770,7 @@ def _upgrade_edge(a: argparse.Namespace) -> int:
     if verdict != upgrade_edge.MOVE:
         print(upgrade_edge.verdict_line(verdict, head, target, last))
         # Nothing restarts on this path, but the next stop of a unit would kill its lands without the setting.
-        refused = None if (a.dry_run or manager != "systemd") else _edge_refresh_units()
+        refused = None if a.dry_run else _edge_refresh_units()
         if refused is not None:
             print(f"edge: warning: {refused}")
         if upgrade_edge.needs_resync(verdict, _edge_venv_check(checkout)):
