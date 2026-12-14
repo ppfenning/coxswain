@@ -72,6 +72,7 @@
 "smoke/test_phase_missing_target.py": 30.0,
 "smoke/test_phase_reopen.py": 22.6,
 "smoke/test_phase_review.py": 37.6,
+"smoke/test_phase_scratch_base.py": 5.0,
 "smoke/test_phase_settle_empty.py": 20.0,
 "smoke/test_phase_smoke_record.py": 20.0,
 "smoke/test_rectify_markers.py": 20.0,

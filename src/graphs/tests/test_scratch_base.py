@@ -12,7 +12,8 @@ from harness import phase_lane
 from harness.lane_feedback import refusal_feedback
 from harness.role_runner import RoleRunner
 from runner.anthropic_runner import AnthropicRunner
-from runner.claude_code_runner import ClaudeCodeRunner, ScratchBaseMismatch, scratch_base_fault
+from runner.claude_code_runner import ClaudeCodeRunner
+from runner.claude_scratch import ScratchBaseMismatch, scratch_base_fault
 from runner.openai_compatible_runner import OpenAICompatibleRunner
 from runner.protocol import RunnerError
 

@@ -40,6 +40,7 @@ from harness.epic_branches import (
     attempt_tree,
     carry_forward,
     fetch_or_stop,
+    head_commit,
     invoke_from_attempt,
     missing_branch_phase,
     open_grain_pr,
@@ -469,6 +470,7 @@ def run_phase_tasks(
             build_digest(worktree) or None,
             [str(c.get("cmd")) for c in ctx.checks if c.get("cmd")],
             ctx.gate_commands,
+            scratch_base=head_commit(worktree),
         ),
     )
 
@@ -881,6 +883,19 @@ def run_phase_tasks(
                 return record
             record["base_rebuilt"] = sorted({g.task for g in missing})
             print(f"  base check: {phase} base rebuilt with {', '.join(record['base_rebuilt'])}")
+            # The merge moved the worktree's HEAD, so the view built before the check holds the old base. Builds cut
+            # their scratch from the view's base, so the view is built again on the rebuilt commit.
+            ctx = replace(
+                ctx,
+                runner=PhaseRunner(
+                    ctx.shared_runner,
+                    worktree,
+                    build_digest(worktree) or None,
+                    [str(c.get("cmd")) for c in ctx.checks if c.get("cmd")],
+                    ctx.gate_commands,
+                    scratch_base=head_commit(worktree),
+                ),
+            )
 
     # A ticket that says an earlier phase left a function or file on the base is checked against the phase base itself,
     # after the rebuild above. A build on a base without it ends patch_empty and spends every attempt, so the task is

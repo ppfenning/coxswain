@@ -193,28 +193,51 @@ def agent_env(scratch: Path | None) -> dict[str, str]:
     return shared_venv_env(env, linked_venv_bin(scratch) if scratch is not None else None, os.path.realpath)
 
 
+class ScratchBaseMismatch(RunnerError):
+    """A scratch was cut somewhere other than its stated base: the harness's fault, not the builder's. Still a
+    `RunnerError`, so every caller that handles one handles this; a caller that tells harness faults apart catches it
+    by name."""
+
+
+def scratch_base_fault(base: str | None, head: str) -> str | None:
+    """Pure. None when no base is stated or the scratch is at it, else the one-line refusal naming both commits
+    (`head` "" when git could not read it)."""
+    if base is None or base == head:
+        return None
+    return f"scratch_base_mismatch: the scratch is at {head or 'an unreadable commit'}, the phase base is {base}"
+
+
 def make_scratch(
     repo_dir: Path, role: str, timeout: float = SCRATCH_GIT_TIMEOUT_S, base: str | None = None
 ) -> tuple[Path, Path]:
-    """Edge. A detached worktree of `repo_dir` at `base`, or at HEAD when None, for `role`, its venv linked: (the temp
-    parent, the tree).
+    """Edge. A detached worktree of `repo_dir` at `base` (HEAD when None) for `role`, its venv linked: (the temp parent, the tree).
 
     The `worktree add` is bounded by `timeout`: a git stuck on a stale lock fails this scratch and releases the
-    registry lock rather than holding every other scratch on the machine.
+    registry lock rather than holding every other scratch on the machine. A tree whose HEAD does not read back as
+    `base` is removed and refused with `ScratchBaseMismatch` (`scratch_base_fault`), so a wrong tree never reaches a
+    builder.
     """
     parent = Path(tempfile.mkdtemp(prefix="agent-graphs-build-"))
     scratch = parent / "tree"
     from harness.worktree import link_venv, registry_lock  # here, not at the top: harness imports this module
 
+    fault: str | None = None
     with registry_lock(repo_dir):
         proc = completed_in_group(
             ["git", "-C", str(repo_dir), "worktree", "add", "--detach", str(scratch), base or "HEAD"],
             timeout=timeout, capture_output=True, text=True,
         )
-        if proc.returncode != 0:
+        if proc.returncode == 0 and base:
+            head = completed_in_group(
+                ["git", "-C", str(scratch), "rev-parse", "HEAD"], timeout=timeout, capture_output=True, text=True
+            )
+            fault = scratch_base_fault(base, (head.stdout or "").strip() if head.returncode == 0 else "")
+        if proc.returncode != 0 or fault:
             # Still under the lock: a failed or killed add can leave its registration behind, locked "initializing",
             # and `prune` skips a locked entry for good.
             _forget_worktree(repo_dir, parent, scratch, timeout)
+    if fault:
+        raise ScratchBaseMismatch(f"{fault} (scratch worktree for '{role}' refused)")
     if proc.returncode != 0:
         raise RunnerError(f"could not create a scratch worktree for '{role}': {(proc.stderr or '').strip()[:300]}")
 

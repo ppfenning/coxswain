@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import threading
 import uuid
 from collections.abc import Mapping
@@ -299,3 +300,39 @@ def at_task(cart, monkeypatch):
     monkeypatch.setattr(epic, "existing_pr", lambda ctx, head: (True, ""))
     monkeypatch.setattr(epic, "open_review_pr", lambda ctx, *, title, body, head, base: (True, f"pr:{head}"))
     return cart
+
+
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "PATH": "/usr/bin:/bin:/usr/local/bin",
+}
+
+
+@pytest.fixture
+def repo_git():
+    """`repo_git(repo, *args)` runs git in `repo` under a fixed identity and no user config, and returns its stdout."""
+
+    def run(repo: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(repo), *args], env=GIT_ENV, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    return run
+
+
+@pytest.fixture
+def repo_commit(repo_git):
+    """`repo_commit(repo, name, message=None)` commits a new file `name` in `repo` and returns the commit."""
+
+    def commit(repo: Path, name: str, message: str | None = None) -> str:
+        (repo / name).write_text(f"{name}\n", encoding="utf-8")
+        repo_git(repo, "add", "-A")
+        repo_git(repo, "commit", "-q", "-m", message or name)
+        return repo_git(repo, "rev-parse", "HEAD")
+
+    return commit
