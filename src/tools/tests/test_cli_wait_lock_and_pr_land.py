@@ -81,7 +81,11 @@ class Forge:
         monkeypatch.setattr(forge_github, "read_pr", lambda _repo, number: pr)
         monkeypatch.setattr(forge_github, "required_for_pr", lambda _repo, number: ("test",))
         monkeypatch.setattr(forge_github, "pr_check_rows", lambda _repo, sha: rows)
-        monkeypatch.setattr(forge_github, "merge_pr", lambda _repo, number: (self.merges.append(number), (True, "merged"))[1])
+        monkeypatch.setattr(
+            forge_github,
+            "merge_pr",
+            lambda _repo, number, head_sha=None: (self.merges.append(number), (True, "merged"))[1],
+        )
 
 
 def _pr_land(tmp_path):

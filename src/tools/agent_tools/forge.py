@@ -146,8 +146,9 @@ def list_open_prs_by_prefix(module, repo, prefix: str) -> list[dict] | str:
 
 def branch_prs(module: object, repo: Path | str, branch: str) -> list[dict[str, object]] | str:
     """`module.find_branch_prs(repo, branch)`, or a reason for a forge that has no such function."""
-    fn = getattr(module, "find_branch_prs", None)
-    return fn(repo, branch) if fn else NOT_SUPPORTED
+    if callable(fn := getattr(module, "find_branch_prs", None)):
+        return cast("list[dict[str, object]] | str", fn(repo, branch))
+    return NOT_SUPPORTED
 
 
 def close_pr(module, repo, number: int, comment: str) -> tuple[bool, str]:

@@ -302,7 +302,10 @@ def existing(run, repo_names: list[str], project: str | None):
     """`(True, (issues, project_items, item_node_ids))` on success, `(False,
     detail)` on the first failed `gh` call. `project` may be `None` — a
     dry-run preview before any project exists — in which case the item
-    listing is skipped rather than run against a project that isn't there."""
+    listing is skipped rather than run against a project that isn't there.
+    When multiple repositories are listed, keys are repo-qualified (`repo#number`)
+    so identical issue numbers across repos never collide."""
+    qualified = len(repo_names) > 1
     issues: dict[str, dict] = {}
     for repo in repo_names:
         result = run(["gh", "issue", "list", "--repo", repo, "--label", _LABEL, "--state", "all",
@@ -310,8 +313,10 @@ def existing(run, repo_names: list[str], project: str | None):
         if result.returncode != 0:
             return False, result.stderr.strip() or result.stdout.strip()
         for row in json.loads(result.stdout or "[]"):
-            issues[str(row["number"])] = {"title": row.get("title", ""), "body": row.get("body", ""),
-                                          "state": row.get("state", "")}
+            num = str(row["number"])
+            key = f"{repo}#{num}" if qualified else num
+            issues[key] = {"title": row.get("title", ""), "body": row.get("body", ""),
+                           "state": row.get("state", "")}
     project_items: dict[str, dict] = {}
     item_node_ids: dict[str, str] = {}
     if project is not None:
@@ -323,9 +328,19 @@ def existing(run, repo_names: list[str], project: str | None):
         # `gh project item-list --format json` keys field values by the
         # lowercased field title ("state"); plan compares by title ("State").
         for row in json.loads(result.stdout or "{}").get("items", []):
-            key = str((row.get("content") or {}).get("number", ""))
-            if not key:
+            content = row.get("content") or {}
+            num = str(content.get("number", ""))
+            if not num:
                 continue
+            card_repo = str(content.get("repository", "")).removeprefix("https://github.com/")
+            if qualified:
+                if not card_repo:
+                    continue
+                key = f"{card_repo}#{num}"
+            else:
+                if card_repo and repo_names and card_repo != repo_names[0]:
+                    continue
+                key = num
             project_items[key] = {_FIELD_TITLES[k]: v for k, v in row.items() if k in _FIELD_TITLES}
             if row.get("id"):
                 item_node_ids[key] = row["id"]
@@ -531,17 +546,58 @@ def _writeback(root: Path, item_id: str, issue: str, key: str | None = None) -> 
         queue_export.record_written_paths(root, [path])
 
 
+def _split_issue(issue: str | None) -> tuple[str, str]:
+    """Split a possibly repo-qualified issue ref (`repo#number` or `number`) into `(repo, number)`."""
+    if not issue:
+        return "", ""
+    if "#" in issue:
+        repo, _, number = issue.rpartition("#")
+        return repo, number
+    return "", issue
+
+
 def _resolved_issue(step: dict, ctx: dict):
     if step["issue"] is not None:
-        return step["issue"]
+        return _split_issue(step["issue"])[1]
     return ctx["just_created"]["issue"] if ctx["just_created"] else None
 
 
 def _step_repo(issue, ctx: dict) -> str:
+    ref_repo, number = _split_issue(issue)
+    if ref_repo:
+        return ref_repo
     just_created = ctx["just_created"]
-    if just_created and just_created["issue"] == issue:
+    if just_created and just_created["issue"] == number:
         return just_created["repo"]
-    return ctx["repo_by_issue"].get(issue, "")
+    return ctx["repo_by_issue"].get(number, "")
+
+
+def _resolved_ref(step: dict, ctx: dict) -> tuple[str, str]:
+    """`(repo, bare_issue_number)` for a step carrying `issue` (bare, `repo#number`, or `None` after `issue_create`)."""
+    raw = step["issue"]
+    if raw is None:
+        just = ctx["just_created"]
+        return (just["repo"], just["issue"]) if just else ("", "")
+    ref_repo, number = _split_issue(raw)
+    repo = step.get("repo") or ref_repo or _step_repo(number, ctx)
+    return repo, number
+
+
+def _item_id_get(ctx: dict, repo: str, number: str) -> str:
+    ids = ctx["item_ids"]
+    if repo and f"{repo}#{number}" in ids:
+        return ids[f"{repo}#{number}"]
+    if not ctx["qualified_ids"]:
+        return ids.get(number, "")
+    return ""
+
+
+def _item_id_set(ctx: dict, repo: str, number: str, node_id: str) -> None:
+    ids = ctx["item_ids"]
+    if repo:
+        ids[f"{repo}#{number}"] = node_id
+    if not repo or not ctx["qualified_ids"]:
+        ids[number] = node_id
 
 
 def _issue_node_id(run, repo: str, issue: str) -> tuple[bool, str]:
@@ -572,11 +628,12 @@ def _graphql(run, query: str, **variables: str) -> tuple[bool, dict | str]:
 def _link_sub_issue(step: dict, run, ctx: dict) -> tuple[bool, str]:
     """`addSubIssue` of the child's issue under the initiative's, skipped when the
     child already has that parent so a rerun is a no-op."""
-    parent = step["parent_issue"] or ctx["issue_by_item"].get(step["parent_item"])
+    raw_parent = step["parent_issue"] or ctx["issue_by_item"].get(step["parent_item"])
+    parent = _split_issue(raw_parent)[1]
     child = _resolved_issue({"issue": step["child_issue"]}, ctx)
     if not parent or not child:
         return False, f"no issue known for {step['child_item'] if parent else step['parent_item']}"
-    repo = step["repo"] or _step_repo(child, ctx)
+    repo = step["repo"] or _step_repo(step["child_issue"] or child, ctx)
     ok, parent_node = _issue_node_id(run, repo, parent)
     if not ok:
         return False, parent_node
@@ -681,12 +738,13 @@ def _execute_step(step: dict, run, ctx: dict) -> tuple[bool, str]:
         _writeback(ctx["root"], step["item_id"], issue, step.get("marker") or None)
         return True, issue
     if kind == "issue_edit":
-        repo = _step_repo(step["issue"], ctx)
-        result = run(["gh", "issue", "edit", step["issue"], "--repo", repo, "--title", step["title"],
+        repo, issue = _resolved_ref(step, ctx)
+        result = run(["gh", "issue", "edit", issue, "--repo", repo, "--title", step["title"],
                       "--body", step["body"]], capture_output=True, text=True)
         return result.returncode == 0, (result.stdout.strip() or result.stderr.strip())
     if kind == "issue_close":
-        result = run(["gh", "issue", "close", step["issue"], "--repo", _step_repo(step["issue"], ctx)],
+        repo, issue = _resolved_ref(step, ctx)
+        result = run(["gh", "issue", "close", issue, "--repo", repo],
                      capture_output=True, text=True)
         return result.returncode == 0, (result.stdout.strip() or result.stderr.strip())
     if kind == "issue_prune":
@@ -700,8 +758,7 @@ def _execute_step(step: dict, run, ctx: dict) -> tuple[bool, str]:
                      capture_output=True, text=True)
         return result.returncode == 0, (result.stdout.strip() or result.stderr.strip())
     if kind == "project_add":
-        issue = _resolved_issue(step, ctx)
-        repo = _step_repo(issue, ctx)
+        repo, issue = _resolved_ref(step, ctx)
         owner, _, number = ctx["project"].partition("/")
         result = run(["gh", "project", "item-add", number, "--owner", owner, "--url",
                       f"https://github.com/{repo}/issues/{issue}", "--format", "json"],
@@ -710,11 +767,11 @@ def _execute_step(step: dict, run, ctx: dict) -> tuple[bool, str]:
             return False, result.stderr.strip() or result.stdout.strip()
         node_id = json.loads(result.stdout or "{}").get("id", "")
         if node_id:
-            ctx["item_ids"][issue] = node_id
+            _item_id_set(ctx, repo, issue, node_id)
         return True, issue
     if kind == "project_set":
-        issue = _resolved_issue(step, ctx)
-        item_id = ctx["item_ids"].get(issue, "")
+        repo, issue = _resolved_ref(step, ctx)
+        item_id = _item_id_get(ctx, repo, issue)
         field_id = ctx["field_ids"].get(step["field"], "")
         if not item_id or not field_id:
             return False, f"no project item/field id known for {step['field']!r} on issue {issue}"
@@ -734,10 +791,9 @@ def _execute_step(step: dict, run, ctx: dict) -> tuple[bool, str]:
                          capture_output=True, text=True)
         return result.returncode == 0, (result.stdout.strip() or result.stderr.strip())
     if kind == "milestone_set":
-        issue = _resolved_issue(step, ctx)
+        repo, issue = _resolved_ref(step, ctx)
         if not issue:
             return False, "no issue to set the milestone on"
-        repo = step["repo"] or _step_repo(issue, ctx)
         ok, detail = _ensure_milestone(run, repo, step["title"])
         if not ok:
             return False, detail
@@ -803,11 +859,19 @@ def execute(steps: list[dict], run, project: str, workspace, items=(), item_node
         project_node_id, field_ids, option_ids = meta
     else:
         project_node_id, field_ids, option_ids = "", {}, {}
+    repos_by_issue: dict[str, set[str]] = {}
+    for item in items:
+        if item.issue and item.repo:
+            _, bare = _split_issue(item.issue)
+            repos_by_issue.setdefault(bare, set()).add(item.repo)
+    raw_item_ids = dict(item_node_ids or {})
+    qualified_ids = any("#" in k for k in raw_item_ids) or len({item.repo for item in items if item.repo}) > 1
     ctx = {
         "project": project,
         "root": Path(workspace),
-        "repo_by_issue": {item.issue: item.repo for item in items if item.issue},
-        "item_ids": dict(item_node_ids or {}),
+        "repo_by_issue": {num: next(iter(repos)) for num, repos in repos_by_issue.items() if len(repos) == 1},
+        "item_ids": raw_item_ids,
+        "qualified_ids": qualified_ids,
         "issue_by_item": {item.id: item.issue for item in items if item.issue},
         "just_created": None,
         "project_node_id": project_node_id,

@@ -403,3 +403,25 @@ def test_the_pid_of_a_finished_process_on_this_host_is_not_alive_and_a_running_o
     assert lander_ports.worker_alive(f"lander:host-a:{finished.pid}", "host-a", lander_ports.pid_exists) is False
     assert lander_ports.worker_alive(f"lander:host-b:{finished.pid}", "host-a", lander_ports.pid_exists) is True
     assert lander_ports.worker_alive(f"lander:host-a:{os.getpid()}", "host-a", lander_ports.pid_exists) is True
+
+
+def test_forge_wrapper_pr_state_falls_back_to_unknown_without_crashing() -> None:
+    from agent_tools import forge_local
+
+    assert lander_ports.Forge(forge_local).pr_state("https://github.com/o/r/pull/1") == {"state": "unknown", "merged_at": None}
+    assert lander_ports.Forge(object()).pr_state("https://github.com/o/r/pull/1") == {"state": "unknown", "merged_at": None}
+    assert lander_ports.Forge(None).pr_state("https://github.com/o/r/pull/1") == {"state": "unknown", "merged_at": None}
+
+
+def test_forge_wrapper_retargets_through_public_retarget_before_private_helper() -> None:
+    class PublicModule:
+        def __init__(self) -> None:
+            self.calls: list = []
+
+        def retarget(self, repo, branch, base):
+            self.calls.append((repo, branch, base))
+            return True, "ok"
+
+    mod = PublicModule()
+    assert lander_ports.Forge(mod).retarget(Path("/srv/r"), "init/b", "epic-x") == (True, "ok")
+    assert mod.calls == [(Path("/srv/r"), "init/b", "epic-x")]
