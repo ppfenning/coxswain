@@ -316,3 +316,30 @@ def test_an_overlapping_initiative_stays_behind_a_placeable_phase():
     placed = _by_key(schedule)
     assert [p.key for p in schedule.launches] == [("x", "p1")]
     assert placed[("y", "q")].start == placed[("x", "p2")].finish
+
+
+def test_naive_target_and_running_finish_do_not_crash_with_utc_aware_now():
+    from agent_tools import route_schedule
+    from agent_tools.chair_schedule import remaining_seconds
+
+    naive_target = datetime(2026, 11, 5, 13, 0, tzinfo=UTC).replace(tzinfo=None)
+    schedule = _plan(WAVE, WAVE_HOURS, TWO_HOSTS, target=naive_target)
+    assert schedule.misses_target is True
+    feed = schedule_feed(schedule, AT)
+    assert feed["schedule"]["advice"][0]["kind"] == "miss"
+
+    assert remaining_seconds(NOW.replace(tzinfo=None) + timedelta(minutes=30), NOW) == 1800.0
+
+    inputs = {
+        "initiatives": [{"id": "a", "priority": 0, "repo": "r", "phases": [
+            {"id": "p1", "status": "ready", "parents": [], "size": "S", "mix": "plain", "surfaces": []},
+        ]}],
+        "records": [],
+        "hosts": [{"name": "chair", "lanes": ["chair-1"], "local": True, "repos": []}],
+        "mode": "building",
+        "load": {"chair": 0},
+        "target": "2026-11-05",
+        "running": [],
+    }
+    sched, _ = route_schedule.plan_from_inputs(inputs, NOW)
+    assert sched.misses_target is True

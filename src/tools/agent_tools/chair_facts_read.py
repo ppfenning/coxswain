@@ -985,7 +985,33 @@ def running_lanes(
 
 
 def _int(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return 0
+    return 0
+
+
+def _row_priority(row: Row) -> int:
+    top = _int(row.get("priority"))
+    return top if top != 0 else _int(extra_value(row, "priority"))
+
+
+def _task_priorities(rows: Sequence[Row]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in rows:
+        if row.get("state") in SCHEDULE_TERMINAL:
+            continue
+        value = _row_priority(row)
+        if value:
+            initiative = str(row["initiative"])
+            out[initiative] = max(value, out[initiative]) if initiative in out else value
+    return out
 
 
 def extra_value(row: Row, key: str) -> object:
@@ -1028,10 +1054,12 @@ def schedule_inputs_from_rows(
     own = {i: [r for r in items if str(r["initiative"]) == i] for i in ids}
     # Every task of the store, so a need on another initiative reads as the queue reads it.
     task_states = states_by_id(items)
+    work_task_priority = _task_priorities([r for r in work if r.get("kind") == "task"])
+    item_task_priority = _task_priorities(items)
+    init_priority = {str(r["initiative"]): _row_priority(r) for r in work if r.get("kind") == "initiative"}
     priority = {
-        str(r["initiative"]): _int(r.get("priority", extra_value(r, "priority")))
-        for r in work
-        if r.get("kind") == "initiative"
+        i: work_task_priority.get(i) or item_task_priority.get(i) or init_priority.get(i, 0)
+        for i in ids
     }
     initiatives: list[ScheduleInitiative] = [
         {"id": i, "priority": priority.get(i, 0), "repo": repos.get(i, ""), "phases": phases}
