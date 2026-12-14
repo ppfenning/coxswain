@@ -127,7 +127,7 @@ from harness.check_gate import repo_gate_lock, tree_gate_checks
 from harness.checks import run_checks
 from harness.conflict_markers import rectify_note
 from harness.digest import build_digest
-from harness.epic_branches import LIFECYCLE, PhaseRunner, checks_env
+from harness.epic_branches import LIFECYCLE, PhaseRunner, checks_env, head_commit
 from harness.epic_build import (
     LANE_BASE_VAR,
     build_task,
@@ -602,7 +602,7 @@ def builder_runner(runner: object, tree: Path) -> PhaseRunner:
     see the phase's own files (E1, 2026-11-21: `patch_outside_scratch`, then `patch_empty`). A view, never an
     assignment, since the lane's tasks build in parallel on one runner; its check commands are the runner's own."""
     return PhaseRunner(runner, tree, build_digest(tree) or None, list(getattr(runner, "check_commands", None) or []),
-                       dict(getattr(runner, "gate_check_commands", None) or {}))
+                       dict(getattr(runner, "gate_check_commands", None) or {}), scratch_base=head_commit(tree))
 
 
 def builder_threads(task: str) -> tuple[str, ...]:

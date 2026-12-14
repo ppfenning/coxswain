@@ -176,7 +176,7 @@ def invoke_from_attempt(
     attempt. A change that does not apply to the tree it was written against is left as the builder returned it."""
     view = PhaseRunner(
         ctx.shared_runner if ctx.shared_runner is not None else ctx.runner, tree, build_digest(tree) or None,
-        [str(c.get("cmd")) for c in ctx.checks if c.get("cmd")], ctx.gate_commands,
+        [str(c.get("cmd")) for c in ctx.checks if c.get("cmd")], ctx.gate_commands, scratch_base=head_commit(tree),
     )
     results, _, failures = invoke_graphs([inv], specs=ctx.specs, runner=view, run_id=run_id, max_parallel=1)
     for result in results:
@@ -810,7 +810,7 @@ def held_runners(attrs: Mapping[str, object]) -> dict[str, object]:
     return held
 
 
-def _head_commit(repo_dir: Path) -> str | None:
+def head_commit(repo_dir: Path) -> str | None:
     """Edge. The commit `repo_dir` is on, None when git cannot read it."""
     ok, out = git_raw("-C", str(repo_dir), "rev-parse", "HEAD")
     return (out.strip() or None) if ok else None
@@ -844,12 +844,23 @@ class PhaseRunner:
         gate_check_commands: dict[str, list[str]] | None = None,
         *,
         scratch_base: str | None = None,
-        views: dict[int, PhaseRunner] | None = None,
     ) -> None:
-        """`scratch_base` and `views` are for the views this one builds over the runners it reaches: the commit read
-        once at the top, and every view built so far by the id of its runner, so one runner held twice is one view."""
-        base = _head_commit(repo_dir) if views is None else scratch_base
-        views = {} if views is None else views
+        """`scratch_base` is the commit a scratch is cut from (`head_commit` of `repo_dir`, read by the caller); None
+        cuts from HEAD."""
+        self._cover(shared, repo_dir, repo_digest, check_commands, gate_check_commands, scratch_base, {})
+
+    def _cover(
+        self,
+        shared: object,
+        repo_dir: Path,
+        repo_digest: str | None,
+        check_commands: list[str],
+        gate_check_commands: dict[str, list[str]] | None,
+        base: str | None,
+        views: dict[int, PhaseRunner],
+    ) -> None:
+        """Make this the view of `shared`, and a view of each runner it reaches. `views` holds every view built so far
+        by the id of its runner, so one runner held twice is one view."""
         values = {
             "repo_dir": repo_dir,
             "repo_digest": repo_digest,
@@ -866,8 +877,8 @@ class PhaseRunner:
 
         def view_of(obj: object) -> PhaseRunner:
             if id(obj) not in views:
-                PhaseRunner(
-                    obj, repo_dir, repo_digest, check_commands, gate_check_commands, scratch_base=base, views=views
+                PhaseRunner.__new__(PhaseRunner)._cover(
+                    obj, repo_dir, repo_digest, check_commands, gate_check_commands, base, views
                 )
             return views[id(obj)]
 

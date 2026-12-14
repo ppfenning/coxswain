@@ -40,6 +40,7 @@ from harness.epic_branches import (
     attempt_tree,
     carry_forward,
     fetch_or_stop,
+    head_commit,
     invoke_from_attempt,
     missing_branch_phase,
     open_grain_pr,
@@ -469,6 +470,7 @@ def run_phase_tasks(
             build_digest(worktree) or None,
             [str(c.get("cmd")) for c in ctx.checks if c.get("cmd")],
             ctx.gate_commands,
+            scratch_base=head_commit(worktree),
         ),
     )
 
