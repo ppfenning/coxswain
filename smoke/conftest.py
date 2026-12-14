@@ -977,7 +977,7 @@ def _edge_origin(forge: Forge, tmp_path_factory: pytest.TempPathFactory, label: 
     return EdgeOrigin(name=name, base=base, newer=newer)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def edge_origin(forge: Forge, tmp_path_factory: pytest.TempPathFactory) -> EdgeOrigin:
     """A coxswain repository on the forge: this tree, then one commit more that changes one file."""
     return _edge_origin(forge, tmp_path_factory, "edge", {"smoke-edge.txt": "one commit newer\n"})
