@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from agent_tools.chair_decompose_repo import bad_repo_reason, worktrees_root_setting
 from agent_tools.chair_facts_derive import decompose_bad_repo_edge
 
@@ -13,17 +15,12 @@ def test_a_repo_under_the_worktrees_root_is_bad_and_named() -> None:
     assert reason is not None and "/wt/root/p1/tree" in reason
 
 
-def test_the_worktrees_root_itself_is_bad() -> None:
-    assert bad_repo_reason(ROOT, ROOT) is not None
-
-
-def test_a_sibling_sharing_the_roots_prefix_is_not_under_it() -> None:
-    assert bad_repo_reason("/wt/root-other/repo", ROOT) is None
-
-
-def test_a_repo_that_may_exist_only_on_another_host_is_not_bad() -> None:
-    assert bad_repo_reason("/srv/elsewhere", ROOT) is None
-    assert bad_repo_reason("", ROOT) is None
+@pytest.mark.parametrize(
+    ("repo", "bad"),
+    [(ROOT, True), ("/wt/root-other/repo", False), ("/srv/elsewhere", False), ("", False)],
+)
+def test_only_the_root_and_paths_beneath_it_are_bad(repo: str, bad: bool) -> None:
+    assert (bad_repo_reason(repo, ROOT) is not None) is bad
 
 
 def test_the_root_is_the_cartridges_worktree_root_or_the_default() -> None:

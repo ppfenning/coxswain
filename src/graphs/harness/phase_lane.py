@@ -1119,6 +1119,9 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
         path := file_phase_fat_follow_up(lane.shared or ctx, c.phase, not_carried(left, carried), lane.repo)
     ):
         lane.log(f"lane: filed the fat the review left at the cap: {path}")
+    elif written and left is not None and not lane.repo:
+        # Unmeasured whether a phase row reaches here with no repo; a missing one drops the cleanup intake, so say so.
+        lane.log(f"lane: phase {c.phase} is at its cap and the initiative recorded no repo: no cleanup intake was filed")
     return written
 
 
