@@ -792,7 +792,9 @@ class PhaseRunner:
     `_inner` gets a view of the inner runner too: names defined on the wrapper itself (like `run` and `consult`)
     bind onto this view so `self._inner` resolves to the inner view, while public names delegated through to
     `_inner` go to that inner view. A name the shared runner lacks stays absent, as the duck-typed `hasattr`
-    checks expect.
+    checks expect. A `RoleRunner` (a profile that routes roles) dispatches through `_default` and `_routed`, so its
+    view holds a view of each of those runners: a routed role's call reads the phase's `repo_dir` and
+    `scratch_base`, not the team checkout its own runner was built with.
     """
 
     _shared: object
@@ -806,16 +808,25 @@ class PhaseRunner:
         repo_digest: str | None,
         check_commands: list[str],
         gate_check_commands: dict[str, list[str]] | None = None,
+        scratch_base: str | None = None,
     ) -> None:
         values = {
             "repo_dir": repo_dir,
             "repo_digest": repo_digest,
             "check_commands": check_commands,
             "gate_check_commands": gate_check_commands or {},
+            "scratch_base": scratch_base,
         }
-        inner = vars(shared).get("_inner") if hasattr(shared, "__dict__") else None
-        view = None if inner is None else PhaseRunner(inner, repo_dir, repo_digest, check_commands, gate_check_commands)
+        state = vars(shared) if hasattr(shared, "__dict__") else {}
+        inner = state.get("_inner")
+        view = None if inner is None else PhaseRunner(inner, repo_dir, repo_digest, check_commands, gate_check_commands, scratch_base)
         own = {} if inner is not None else {n: v for n, v in values.items() if hasattr(shared, n)}
+        if "_default" in state and "_routed" in state:  # a RoleRunner: every runner it dispatches to gets a view
+            views = {id(r): PhaseRunner(r, repo_dir, repo_digest, check_commands, gate_check_commands, scratch_base)
+                     for r in (state["_default"], *state["_routed"].values())}
+            own = {**own, "_default": views[id(state["_default"])],
+                   "_routed": {role: views[id(r)] for role, r in state["_routed"].items()},
+                   "_all": [views[id(r)] for r in state["_all"]]}
         object.__setattr__(self, "_shared", shared)
         object.__setattr__(self, "_own", own)
         object.__setattr__(self, "_view", view)

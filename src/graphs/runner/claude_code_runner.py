@@ -23,8 +23,9 @@ Two things it does NOT change:
 `repo_dir` is a plain attribute on purpose. The epic driver points it at the
 phase worktree before each phase runs, so a node reads the branch it is about
 to change rather than whatever the repository happens to have checked out.
-`scratch_base` is likewise a plain attribute the driver sets per phase: the commit
-a scratch is cut at, or None for HEAD. A scratch that lands elsewhere is refused.
+`scratch_base` is likewise a plain attribute, set per build by the phase lane's
+`builder_runner`: the full sha a scratch is cut at, or None for HEAD. The lane resolves
+it with rev-parse; a scratch that lands elsewhere is refused.
 """
 
 from __future__ import annotations
@@ -493,7 +494,7 @@ class ClaudeCodeRunner:
         self.role_skills = dict(role_skills or {})
         self.cwd = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
         self.repo_dir: Path | None = Path(repo_dir).expanduser().resolve() if repo_dir else None
-        self.scratch_base: str | None = None  # a plain attribute the epic driver sets per phase; None cuts at HEAD
+        self.scratch_base: str | None = None  # a full sha, set per build by phase_lane.builder_runner; None cuts at HEAD
         self.claude_bin = claude_bin or str(self.profile.get("command") or "claude")
         self.timeout = timeout
         self.first_output_s = first_output_s(self.profile.get("first_output_s"))  # `node_timeout`: 0 for no bound

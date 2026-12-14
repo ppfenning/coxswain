@@ -583,7 +583,7 @@ def _build(lane: Lane, task: str, base: str, ident: str = "") -> tuple[Mapping[s
         why = why or f"no tree at the task's base {base[:12]} for its builder to read: {' '.join(said.split())[:300]}"
         lane.put([lane.row(task, "build", False, "failed", {"error": why[:500]}, started, ident=ident)])
         return None, why, started, tctx
-    runner = builder_runner(lane.ctx.runner, tree)
+    runner = builder_runner(lane.ctx.runner, tree, base)
     try:
         link_venv(home.repo, tree)
         return _run_build(lane, task, ident, started, tctx, runner, tree)
@@ -595,14 +595,17 @@ def _build(lane: Lane, task: str, base: str, ident: str = "") -> tuple[Mapping[s
 BUILDER_TREE = "@tree-"  # the builder's tree's prefix: `@` keeps it apart from every task id (`epic_branches.scratch_dir`)
 
 
-def builder_runner(runner: object, tree: Path) -> PhaseRunner:
+def builder_runner(runner: object, tree: Path, base: str | None = None) -> PhaseRunner:
     """Edge. The run's runner as one task's builder sees it: reading `tree`, a worktree at the task's base, the tip its
     change is applied to. A patch-returning node cuts its scratch at its runner's `repo_dir` HEAD, so a runner left at
     the shared checkout builds on whatever that checkout has checked out, not on the phase tip, and a revision cannot
     see the phase's own files (E1, 2026-11-21: `patch_outside_scratch`, then `patch_empty`). A view, never an
-    assignment, since the lane's tasks build in parallel on one runner; its check commands are the runner's own."""
+    assignment, since the lane's tasks build in parallel on one runner; its check commands are the runner's own.
+    `base` is the commit the lane logged as `building <task> on <sha>`. It is resolved to a full sha here and becomes
+    the view's `scratch_base`: the build's scratch is cut at it and refused anywhere else. None cuts at the tree's HEAD."""
+    ok, full = git_in("rev-parse", "--verify", f"{base}^{{commit}}", cwd=tree) if base else (False, "")
     return PhaseRunner(runner, tree, build_digest(tree) or None, list(getattr(runner, "check_commands", None) or []),
-                       dict(getattr(runner, "gate_check_commands", None) or {}))
+                       dict(getattr(runner, "gate_check_commands", None) or {}), (full if ok else base) or None)
 
 
 def builder_threads(task: str) -> tuple[str, ...]:
