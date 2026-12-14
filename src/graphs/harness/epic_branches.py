@@ -784,20 +784,56 @@ def _defines(obj: object, name: str) -> bool:
     return (hasattr(obj, "__dict__") and name in vars(obj)) or any(name in cls.__dict__ for cls in type(obj).__mro__)
 
 
+def _is_runner(obj: object) -> bool:
+    """Pure. True for an object that carries `repo_dir` and a callable `run`: a runner a view must reach."""
+    return hasattr(obj, "repo_dir") and callable(getattr(obj, "run", None))
+
+
+def _members(value: object) -> list[object]:
+    """Pure. What a held value holds: a list's or tuple's items, a mapping's values, else the value itself."""
+    if isinstance(value, Mapping):
+        return list(cast(Mapping[object, object], value).values())
+    if isinstance(value, list | tuple):
+        return list(cast(Sequence[object], value))
+    return [value]
+
+
+def held_runners(attrs: Mapping[str, object]) -> dict[str, object]:
+    """Pure. The private attributes of a runner's `vars` that hold runners (see `_is_runner`): a runner itself, or a
+    list, tuple or mapping with at least one among its values. `_inner` is left out, it has its own path."""
+    held: dict[str, object] = {}
+    for name, value in attrs.items():
+        if not name.startswith("_") or name == "_inner":
+            continue
+        if any(_is_runner(item) for item in _members(value)):
+            held[name] = value
+    return held
+
+
+def _head_commit(repo_dir: Path) -> str | None:
+    """Edge. The commit `repo_dir` is on, None when git cannot read it."""
+    ok, out = git_raw("-C", str(repo_dir), "rev-parse", "HEAD")
+    return (out.strip() or None) if ok else None
+
+
 class PhaseRunner:
-    """One phase's view of the shared runner: its own repo_dir, repo_digest and check_commands, nothing assigned to the shared one.
+    """One phase's view of the shared runner: its own repo_dir, repo_digest, check_commands, gate_check_commands and
+    scratch_base (the commit the phase worktree is on), nothing assigned to the shared one.
 
     Every other attribute and call forwards to the shared runner, and its methods run with this view as `self`,
-    so the three values read per phase while counters and flags stay shared. A runner that delegates through
+    so those values read per phase while counters and flags stay shared. A runner that delegates through
     `_inner` gets a view of the inner runner too: names defined on the wrapper itself (like `run` and `consult`)
     bind onto this view so `self._inner` resolves to the inner view, while public names delegated through to
-    `_inner` go to that inner view. A name the shared runner lacks stays absent, as the duck-typed `hasattr`
-    checks expect.
+    `_inner` go to that inner view. A runner that holds runners under other private names (`held_runners`, as a
+    role-routing runner's `_default`, `_routed` and `_all`) reads each of them as a view, one per held runner, so
+    the runner that cuts a scratch sees the phase worktree. A name the shared runner lacks stays absent, as the
+    duck-typed `hasattr` checks expect.
     """
 
     _shared: object
     _own: dict[str, object]
     _view: PhaseRunner | None
+    _held: dict[str, object]
 
     def __init__(
         self,
@@ -806,19 +842,47 @@ class PhaseRunner:
         repo_digest: str | None,
         check_commands: list[str],
         gate_check_commands: dict[str, list[str]] | None = None,
+        *,
+        scratch_base: str | None = None,
+        views: dict[int, PhaseRunner] | None = None,
     ) -> None:
+        """`scratch_base` and `views` are for the views this one builds over the runners it reaches: the commit read
+        once at the top, and every view built so far by the id of its runner, so one runner held twice is one view."""
+        base = _head_commit(repo_dir) if views is None else scratch_base
+        views = {} if views is None else views
         values = {
             "repo_dir": repo_dir,
             "repo_digest": repo_digest,
             "check_commands": check_commands,
             "gate_check_commands": gate_check_commands or {},
+            "scratch_base": base,
         }
-        inner = vars(shared).get("_inner") if hasattr(shared, "__dict__") else None
-        view = None if inner is None else PhaseRunner(inner, repo_dir, repo_digest, check_commands, gate_check_commands)
-        own = {} if inner is not None else {n: v for n, v in values.items() if hasattr(shared, n)}
+        attrs = vars(shared) if hasattr(shared, "__dict__") else {}
+        inner = attrs.get("_inner")
         object.__setattr__(self, "_shared", shared)
-        object.__setattr__(self, "_own", own)
-        object.__setattr__(self, "_view", view)
+        object.__setattr__(self, "_own", {} if inner is not None else {n: v for n, v in values.items() if hasattr(shared, n)})
+        object.__setattr__(self, "_held", {})
+        views[id(shared)] = self
+
+        def view_of(obj: object) -> PhaseRunner:
+            if id(obj) not in views:
+                PhaseRunner(
+                    obj, repo_dir, repo_digest, check_commands, gate_check_commands, scratch_base=base, views=views
+                )
+            return views[id(obj)]
+
+        def reach(obj: object) -> object:
+            return view_of(obj) if _is_runner(obj) else obj
+
+        object.__setattr__(self, "_view", None if inner is None else view_of(inner))
+        for name, value in held_runners(attrs).items():
+            reached = [reach(v) for v in _members(value)]
+            if isinstance(value, Mapping):
+                self._held[name] = dict(zip(cast(Mapping[object, object], value), reached, strict=True))
+            elif isinstance(value, tuple):
+                self._held[name] = tuple(reached)
+            else:
+                self._held[name] = reached if isinstance(value, list) else reached[0]
 
     @property
     def __class__(self) -> type[object]:  # so `super()` and `isinstance` inside the shared runner's methods accept this view
@@ -831,10 +895,12 @@ class PhaseRunner:
         raise TypeError(f"a PhaseRunner view's __class__ is read-only (asked to become {value.__name__})")
 
     def __getattr__(self, name: str) -> object:
-        if name in ("_shared", "_own", "_view"):
+        if name in ("_shared", "_own", "_view", "_held"):
             raise AttributeError(name)
         if name == "_inner" and self._view is not None:
             return self._view
+        if name in self._held:
+            return self._held[name]
         if name in self._own:
             return self._own[name]
         if self._view is not None and not name.startswith("_") and not _defines(self._shared, name):
