@@ -401,7 +401,14 @@ def test_check_timeout_is_the_checks_own_positive_int_else_the_default() -> None
 def test_run_checks_output_tail_is_bounded(tmp_path) -> None:
     checks = [{"name": "noisy", "cmd": _py("print('x' * 5000)")}]
     [result] = run_checks(tmp_path, checks)
-    assert len(result["output_tail"]) <= 2000
+    assert len(result["output_tail"]) <= 4000
+
+
+def test_run_checks_output_tail_keeps_forty_pytest_lines(tmp_path) -> None:
+    line = "FAILED tests/test_x.py::test_case_with_a_long_name - AssertionError: " + "y" * 20
+    checks = [{"name": "noisy", "cmd": _py(f"print('\\n'.join({line!r} + str(i) for i in range(100)))")}]
+    [result] = run_checks(tmp_path, checks)
+    assert len(result["output_tail"].splitlines()) >= 40
 
 
 # ---------------------------------------------------------------------------
@@ -1175,6 +1182,19 @@ _CONFIGURED = [{"name": "lint", "cmd": "ruff check ."}, {"name": "pytest", "cmd"
 
 def test_check_feedback_quotes_the_failing_output_and_skips_a_passing_check() -> None:
     assert check_feedback([_LINT_FAIL, _TEST_OK]) == f"lint: ruff check .\nexit 1\n{_B023}"
+
+
+def test_check_feedback_keeps_the_last_forty_lines_of_a_hundred() -> None:
+    tail = "\n".join(f"line {i}" for i in range(1, 101))
+    failing = {**_TEST_FAIL, "output_tail": tail}
+    expected_tail = "\n".join(f"line {i}" for i in range(61, 101))
+    assert check_feedback([failing]) == f"pytest: pytest -q\nexit 1\n... [truncated to last 40 lines]\n{expected_tail}"
+
+
+def test_check_feedback_returns_thirty_lines_unchanged() -> None:
+    tail = "\n".join(f"line {i}" for i in range(1, 31))
+    failing = {**_TEST_FAIL, "output_tail": tail}
+    assert check_feedback([failing]) == f"pytest: pytest -q\nexit 1\n{tail}"
 
 
 def test_a_lint_only_failure_with_attempts_left_goes_to_style_pass() -> None:

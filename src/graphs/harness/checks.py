@@ -74,9 +74,10 @@ _SUMMARY_HEADER = "short test summary info"
 # pytest, go test, jest, and every other framework's own vocabulary.
 _COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|error|errors|skipped)\b", re.IGNORECASE)
 
-_TAIL_CHARS = 2000
+_TAIL_CHARS = 4000  # room for the last 40 pytest lines of 80 to 100 characters
 _REAP_SECONDS = 5  # how long a killed check's pipes get to drain before they are abandoned
 _TAIL_LINES = 20
+_FEEDBACK_TAIL_LINES = 40
 _EXCERPT_LINES = 40
 _PYTEST_FAILURE_RE = re.compile(r"^(FAILED|ERROR) ", re.MULTILINE)
 _PYTEST_NODE_RE = re.compile(r"^(FAILED|ERROR) \S+::", re.MULTILINE)
@@ -87,7 +88,6 @@ _SECTION_RE = re.compile(r"^(?:_+|=+) (.+?) (?:_+|=+)$", re.MULTILINE)
 _ERROR_TITLE_RE = re.compile(r"ERROR (?:at (?:setup|teardown) of|collecting)\b")
 # A pytest progress line: dots and letters with an optional file name and percentage, or the percentage alone.
 _PROGRESS_RE = re.compile(r"^(\S+\.py\s+)?[.FEsxXR]+\s*(\[\s*\d+%\])?$|^\[\s*\d+%\]$")
-_TRUNCATION_MARKER = f"... [truncated to last {_TAIL_LINES} lines]"
 _LINT_NAMES = frozenset({"lint", "ruff"})
 
 # pytest's own exit code for "the command ran, but collected zero tests" —
@@ -138,11 +138,15 @@ def _parse_counts(output: str) -> dict[str, int]:
     return counts
 
 
+def _truncation_marker(n: int) -> str:
+    return f"... [truncated to last {n} lines]"
+
+
 def tail_lines(text: str, n: int = _TAIL_LINES) -> str:
     lines = text.splitlines()
     if len(lines) <= n:
         return text
-    return "\n".join([_TRUNCATION_MARKER, *lines[-n:]])
+    return "\n".join([_truncation_marker(n), *lines[-n:]])
 
 
 def _is_pytest_output(text: str) -> bool:
@@ -707,7 +711,7 @@ def check_feedback(results: Sequence[Mapping[str, Any]]) -> str:
     """
     return "\n\n".join(
         f"{r.get('name')}: {r.get('cmd')}\nexit {r.get('exit_code')}\n"
-        f"{_clean_refusal_of(r) or tail_lines(str(r.get('output_tail') or ''))}"
+        f"{_clean_refusal_of(r) or tail_lines(str(r.get('output_tail') or ''), _FEEDBACK_TAIL_LINES)}"
         for r in results
         if not r.get("passed")
     )

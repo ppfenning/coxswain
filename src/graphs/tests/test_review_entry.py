@@ -209,4 +209,7 @@ def test_verify_evidence_links_repo_venv_so_checks_can_use_repo_tools(tmp_path: 
         str(tmp_path), "HEAD", diff, [{"name": "venv-tool", "cmd": "test -L .venv && repo-check-tool"}]
     )
     assert passed, evidence
-    assert evidence == [{"check": "checks:venv-tool", "output": "pass — (exit 0)"}]
+    [row] = evidence
+    assert row["check"] == "checks:venv-tool"
+    # The lane sets a worker count, which `checks_evidence` echoes as a trailing `workers: N` line.
+    assert row["output"].split("\nworkers: ")[0] == "pass — (exit 0)"
