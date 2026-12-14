@@ -55,20 +55,28 @@ def test_a_lane_item_with_no_path_is_kept_as_an_ask_and_adds_no_surface():
     assert "No other change is requested" not in str(only["body"])
 
 
-def test_a_surface_is_the_token_before_the_first_colon_with_markdown_stripped_and_a_list_ends_at_a_blank_line():
+def test_a_surface_is_the_token_before_the_first_colon_with_markdown_stripped():
     reason = ("why\nRevision tasks:\n- a/b: dir edit\n- setup.cfg: suffix edit\n- fix the thing: not a path\n"
-              "- Lane: x\n- `src/a.py`: one\n- **docs/y.md**: two\n- src/a.py: three\n\nnot a task\n- late: ignored")
+              "- Lane: x\n- `src/a.py`: one\n- **docs/y.md**: two\n- src/a.py: three\n")
     task = review_loop.revision_task(1, _output(reason))
     assert task["ordered"] == ["a/b: dir edit", "setup.cfg: suffix edit", "fix the thing: not a path", "Lane: x",
                                "src/a.py: one", "docs/y.md: two", "src/a.py: three"]
     assert task["surfaces"] == ["a/b", "setup.cfg", "src/a.py", "docs/y.md"]
 
 
-def test_a_blank_line_between_the_header_and_the_first_item_does_not_lose_the_tasks():
-    task = review_loop.revision_task(1, _output("Why.\n\nRevision tasks:\n\n" + SECTION.split("\n", 1)[1]))
-    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
+def test_a_loose_list_with_blank_lines_between_its_items_keeps_every_task_and_surface():
+    reason = f"Why.\n\nRevision tasks:\n\n- {FILE_A}: {EDIT_A}\n\n- {FILE_B}: {EDIT_B}\n\n- Lane: rerun it\n"
+    task = review_loop.revision_task(1, _output(reason))
+    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}", "Lane: rerun it"]
     assert task["surfaces"] == [FILE_A, FILE_B]
     assert "No other change is requested" not in str(task["body"])
+
+
+def test_a_closing_sentence_under_the_last_item_is_not_part_of_its_edit():
+    reason = f"Revision tasks:\n- {FILE_A}: {EDIT_A}\n- {FILE_B}: {EDIT_B}\n\nThat is all the arbiter asks.\n"
+    task = review_loop.revision_task(1, _output(reason))
+    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}", f"{FILE_B}: {EDIT_B}"]
+    assert "That is all" not in str(task["body"])
 
 
 def test_the_header_and_the_list_marker_may_be_written_in_the_other_markdown_forms():
@@ -83,6 +91,13 @@ def test_the_header_and_the_list_marker_may_be_written_in_the_other_markdown_for
 
 def test_an_edit_that_wraps_onto_a_continuation_line_is_kept_whole():
     reason = f"Revision tasks:\n- {FILE_A}: {EDIT_A},\n  then rerun it\n- {FILE_B}: {EDIT_B}\n"
+    task = review_loop.revision_task(1, _output(reason))
+    assert task["ordered"] == [f"{FILE_A}: {EDIT_A}, then rerun it", f"{FILE_B}: {EDIT_B}"]
+    assert task["surfaces"] == [FILE_A, FILE_B]
+
+
+def test_an_edit_that_wraps_onto_an_unindented_line_is_kept_whole_and_the_next_item_survives():
+    reason = f"Revision tasks:\n- {FILE_A}: {EDIT_A},\nthen rerun it\n- {FILE_B}: {EDIT_B}\n"
     task = review_loop.revision_task(1, _output(reason))
     assert task["ordered"] == [f"{FILE_A}: {EDIT_A}, then rerun it", f"{FILE_B}: {EDIT_B}"]
     assert task["surfaces"] == [FILE_A, FILE_B]
