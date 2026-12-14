@@ -834,3 +834,62 @@ def test_a_phase_merge_whose_phase_has_no_tasks_is_not_dead() -> None:
 def test_an_initiative_land_is_never_a_dead_phase() -> None:
     land = {"id": "initiative_land:ship", "kind": "initiative_land", "initiative": "ship", "phase": ""}
     assert lander.dead_phase(land, [{"id": "t1", "phase": "", "state": "dropped"}]) is False
+
+
+def test_failed_retarget_keeps_local_parent_unchanged_so_next_pass_retries(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    run(world.repo, "branch", "epic-x", "main")
+    stack = {"epic_stack": True, "epic_branch": "epic-x", "epic_parent": "main", "epic_title": "Epic X"}
+    real_meta = world.ports.meta
+    world.ports.meta = lambda initiative: {**real_meta(initiative), **stack}
+
+    for initiative, parent in (("a", "epic-x"), ("b", "init/a")):
+        world.rows[initiative] = [task(f"{initiative}-t", "p1")]
+        record, why = ops.start_record(world.conn, world.repo, initiative=initiative, branch=f"init/{initiative}",
+                                       parent=parent, parent_ref=parent, now=world.now(), epic="x")
+        assert record is not None, why
+        world.build(initiative, "p1")
+        assert lander.merge_phase(world.ports, initiative, "p1").status == "done"
+
+    assert lander.land_initiative(world.ports, "b").status == "waiting"
+    assert lander.land_initiative(world.ports, "a").status == "done"
+
+    real_retarget = world.forge.retarget
+    world.forge.retarget = lambda repo, branch, base: (False, "temporary forge outage")
+    waiting = lander.land_initiative(world.ports, "b")
+    assert waiting.status == "waiting"
+    assert "pull request not retargeted to epic-x: temporary forge outage" in waiting.detail
+    assert world.record("b")["parent"] == "init/a"
+    assert world.record("b")["pr"]["base"] == "init/a"
+
+    world.forge.retarget = real_retarget
+    landed = lander.land_initiative(world.ports, "b")
+    assert landed.status == "done"
+    assert world.record("b")["parent"] == "epic-x"
+    assert ("retarget", "init/b", "epic-x") in world.forge.calls
+
+
+def test_adopting_existing_open_pr_number_resolves_canonical_url(world: World) -> None:
+    world.rows["i"] = [task("t1", "p1")]
+    record, why = ops.start_record(world.conn, world.repo, initiative="i", branch="init/i",
+                                   parent="main", parent_ref="main", now=world.now())
+    assert record is not None, why
+    world.build("i", "p1")
+    assert lander.merge_phase(world.ports, "i", "p1").status == "done"
+
+    world.forge.find_open_prs = lambda repo, branch: [42]
+    world.forge.pr_url = lambda repo, number: f"https://github.com/acme/widgets/pull/{number}"
+    world.forge.prs["init/i"] = {"url": "https://github.com/acme/widgets/pull/42", "state": "open", "base": "main"}
+    world.forge.checks = ("pending", "running")
+
+    outcome = lander.land_initiative(world.ports, "i")
+    assert outcome.status == "waiting"
+    assert world.record("i")["pr"]["url"] == "https://github.com/acme/widgets/pull/42"
+
+    # When URL resolution fails, do not persist a bare PR number string.
+    ls.put_record(world.conn, {**world.record("i"), "state": "assembled", "pr": None})
+    world.forge.pr_url = lambda repo, number: None
+    waiting = lander.land_initiative(world.ports, "i")
+    assert waiting.status == "waiting"
+    assert "could not resolve URL for open pull request #42" in waiting.detail
+    assert world.record("i").get("pr") is None

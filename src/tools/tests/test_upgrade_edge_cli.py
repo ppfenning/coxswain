@@ -449,3 +449,37 @@ def test_install_timer_takes_an_environment_file_in_name_value_form(unit_home: P
     assert cli.main(["upgrade", "--install-timer", "--profile", profile, "--environment-file", str(plain)]) == 0
     service = unit_home / ".config" / "systemd" / "user" / upgrade_edge.SERVICE_NAME
     assert f"EnvironmentFile=-{plain}" in service.read_text().splitlines()
+
+
+@pytest.mark.parametrize(
+    ("code", "output"),
+    [
+        (124, "systemctl --user timed out after 30 seconds\n"),
+        (127, "systemctl --user exited with code 127: No such file\n"),
+        (1, "Failed to connect to bus: No medium found\n"),
+        (0, "Warning: unit file changed on disk\nactive\ninactive\n"),
+        (3, "active\n"),
+        (3, "not-a-systemd-state\ninactive\n"),
+    ],
+)
+def test_edge_unit_states_returns_empty_on_failure_timeout_or_stderr_pollution(monkeypatch, code, output):
+    from agent_tools import cli_install
+
+    monkeypatch.setattr(cli_install, "_edge_run", lambda argv: (code, output))
+    assert cli_install._edge_unit_states(["coxswain-chair.service", "coxswain-lander.service"]) == {}
+
+
+def test_edge_upgrade_refuses_when_is_active_times_out_for_single_unit(world: World, tmp_path: Path, capsys, monkeypatch):
+    # Remove one unit so only 1 unit is checked — timeout output must not map onto units[0].
+    (tmp_path / "home" / ".config" / "systemd" / "user" / "coxswain-lander.service").unlink()
+    real_run = world.run
+
+    def run_with_timeout(argv: list, cwd: str | None = None) -> tuple[int, str]:
+        if argv[:3] == ["systemctl", "--user", "is-active"]:
+            return 124, "systemctl --user timed out after 30 seconds"
+        return real_run(argv, cwd)
+
+    monkeypatch.setattr(cli, "_edge_run", run_with_timeout)
+    assert _upgrade(tmp_path) == 2
+    assert "refusing: systemctl --user is-active gave no state for coxswain-chair.service" in capsys.readouterr().out
+    assert world.moves == []

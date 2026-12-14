@@ -218,3 +218,40 @@ def test_a_store_missing_a_table_reads_as_empty(sqlite_dir):
     conn.commit()
     conn.close()
     assert run_store.phase_names(sqlite_dir, "r1") == []
+
+
+@pytest.mark.parametrize("exc", [RuntimeError("missing psycopg"), sqlite3.OperationalError("connection refused")])
+def test_fail_safe_readers_degrade_gracefully_when_open_store_fails(tmp_path, monkeypatch, exc):
+    run_store.lease_table_for.cache_clear()
+    run_store._lease_rows.cache_clear()
+    run_store._store_ids_by_trace.cache_clear()
+
+    def boom(_runs_dir):
+        raise exc
+
+    monkeypatch.setattr(run_store, "open_store", boom)
+    assert run_store.run_started_at(tmp_path, "r1") is None
+    assert run_store.lease(tmp_path, "r1") is None
+    assert run_store.lease_row(tmp_path, "r1") is None
+    assert run_store.live_lanes(tmp_path, "2026-12-01T00:00:00Z") == []
+    assert run_store.newest_run_hosts(tmp_path, ["i1"]) == {}
+    assert run_store.hosts(tmp_path) == []
+    assert run_store.run_ids(tmp_path) == set()
+    assert run_store.cost_since(tmp_path, "2026-12-01T00:00:00Z") is None
+    assert run_store.latest_chair_meter(tmp_path) is None
+    assert run_store.latest_chair_status(tmp_path) is None
+    assert run_store.last_call_at(tmp_path, ["r1"]) == {}
+    assert run_store.build_counts(tmp_path, ["t1"]) == {}
+    assert run_store.attempt_causes(tmp_path, "2026-12-01") == []
+    assert run_store.attempt_causes_for(tmp_path, ["r1"]) == []
+    assert run_store.rescue_failures(tmp_path) == []
+    assert run_store.run_spans(tmp_path, "2026-12-01") == []
+    assert run_store.usage(tmp_path, "r1") is None
+    assert run_store.store_usages(tmp_path) == {}
+    assert run_store.phase_manifests(tmp_path, "r1") == []
+    assert run_store.phase_names(tmp_path, "r1") == []
+    assert run_store.task_merge_row(tmp_path, "i1", "t1") is None
+    assert run_store.landed_tasks(tmp_path, "2026-12-01", "2026-12-02").rows == ()
+    assert run_store._store_ids_by_trace(str(tmp_path), "r1") == {}
+    assert run_store.runs_started(tmp_path) == {}
+    assert run_store.run_started(tmp_path, "r1") is None

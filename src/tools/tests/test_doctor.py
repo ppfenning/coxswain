@@ -255,6 +255,15 @@ def test_provider_not_on_path_fails_with_the_command_named():
     assert "claude" in rows["provider"]["detail"]
 
 
+def test_a_routed_cli_off_path_fails_the_provider_row_naming_it():
+    facts = {**_good_facts(), "provider_routed_on_path": {"agy": False}}
+    assert _rows_by_check(doctor.checks(facts))["provider"] == {
+        "check": "provider", "ok": False, "detail": "not on PATH: agy"}
+    facts["provider_routed_on_path"] = {"agy": True}
+    assert _rows_by_check(doctor.checks(facts))["provider"] == {
+        "check": "provider", "ok": True, "detail": "claude 1.2.3; also on PATH: agy"}
+
+
 def test_provider_command_unreadable_fails_without_blaming_path():
     facts = _good_facts()
     facts["provider_command"] = None

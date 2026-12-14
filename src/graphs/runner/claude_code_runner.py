@@ -490,6 +490,7 @@ class ClaudeCodeRunner:
         # One row per node: what it cost and how many turns it took. Read by
         # whoever wants to know what a run spent; never by a graph.
         self.calls: list[dict[str, Any]] = []
+        self._calls_lock = threading.Lock()
         # Called as on_node(kind, info, event) while a node runs: kind is "started", "event" or "finished",
         # info names role, attempt, task, tier and cwd. event is the parsed stream object. Stream objects
         # exist only when trace_dir is set (json mode prints one blob), so without it a node reports
@@ -942,8 +943,9 @@ class ClaudeCodeRunner:
         """Reserve the next trace file of `role`: past the files of calls that stood and of nodes still running."""
         assert self.trace_dir is not None
         with self._trace_lock:
-            stood = {c.get("trace") for c in self.calls}
-            n = sum(1 for c in self.calls if c["role"] == role) + 1
+            with self._calls_lock:
+                stood = {c.get("trace") for c in self.calls}
+                n = sum(1 for c in self.calls if c["role"] == role) + 1
             while (path := _trace_path(self.trace_dir, role, n)) in self._live_traces or str(path) in stood:
                 n += 1
             self._live_traces.add(path)
@@ -954,7 +956,11 @@ class ClaudeCodeRunner:
         """The file this thread's node streamed to; `_payload` and `_ledger_timeout` must name the same one."""
         assert self.trace_dir is not None
         path, self._local.trace = getattr(self._local, "trace", None), None
-        return path or _trace_path(self.trace_dir, role, sum(1 for c in self.calls if c["role"] == role) + 1)
+        if path is not None:
+            return path
+        with self._calls_lock:
+            n = sum(1 for c in self.calls if c["role"] == role) + 1
+        return _trace_path(self.trace_dir, role, n)
 
     def _notify(self, kind: str, info: dict[str, Any], event: dict[str, Any] | None = None) -> None:
         """Tell `on_node` what the node is doing. A callback that raises never fails the node."""
@@ -1461,7 +1467,9 @@ class ClaudeCodeRunner:
         # trace file is numbered from this count (`_payload`), and a call that
         # fails the patch_empty gate must still hold its slot or the retry
         # overwrites the failed attempt's own trace file.
-        self.calls.append(call)
+        with self._calls_lock:
+            call_idx = len(self.calls)
+            self.calls.append(call)
         reported_commands = self_reported_commands(data)
         if thread and role in _PATCH_ROLES and has_scratch:
             # After the retry loop, so only the attempt that stands is verified. The unthreaded
@@ -1502,14 +1510,16 @@ class ClaudeCodeRunner:
             budget_usd=budget_usd,
             **_router_fields(self.router_mode, router_decision),
         ), data)
-        self.calls[-1] = {
+        final_call = {
             **call,
             **({"patch_source": patch_source} if has_scratch and role in _PATCH_ROLES else {}),
             "files_touched": files_touched_from_patch(str(data.get("patch") or "")),
             "commands_run": call.get("commands_run", reported_commands),
             "decision": to_row(decision),
         }
-        self._append_call_ledger(self.calls[-1], ok=True)
+        with self._calls_lock:
+            self.calls[call_idx] = final_call
+        self._append_call_ledger(final_call, ok=True)
         result = NodeResult(data)
         result.decision = decision
         return result

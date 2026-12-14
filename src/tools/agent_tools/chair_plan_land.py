@@ -280,19 +280,27 @@ def plan_lands(facts: Facts, now: datetime | None = None) -> list[Action]:
             "kind": ActionKind.LAND_PHASE, "initiative": initiative, "phase": phase, "repo": repo, "run": run, "epoch": None,
             "task_runs": task_runs,
         })
-    return actions + _partial_lands(facts, frozenset(_land_groups(facts)), now)
+    return actions + _partial_lands(facts, frozenset(_land_groups(facts)), now, frozen=frozen, fetched=fetched)
 
 
-def _partial_lands(facts: Facts, whole: frozenset[tuple[str, str]], now: datetime | None = None) -> list[Action]:
+def _partial_lands(
+    facts: Facts,
+    whole: frozenset[tuple[str, str]],
+    now: datetime | None = None,
+    *,
+    frozen: bool = False,
+    fetched: set[str] | None = None,
+) -> list[Action]:
     """A partial_land per phase with approved and quarantined tasks and nothing unfinished; awaiting phases and whole-phase lands are skipped.
 
     Each gains the repo, `task_runs` (approved task id -> the run holding its record, from `approved`) and `run`, the
     newest of those runs; a fetch leads it when one of its runs is remote and unfetched. A phase inside its
-    `land_refusals` backoff, or with a standing `land_conflicts` entry for its run, plans nothing, as a land_phase would."""
+    `land_refusals` backoff, or with a standing `land_conflicts` entry for its run, plans nothing, as a land_phase would.
+    Under an active `land_freeze` (`frozen`), needed fetches are still planned, and partial_land itself is skipped."""
     skip = whole | awaiting_phases(facts) | manual_phases(facts) | lander_owned(facts) | parent_held(facts)
     approved = {(t["initiative"], t["phase"], t["id"]): t for t in facts["approved"]}
     actions: list[Action] = []
-    fetched: set[str] = set()
+    seen_fetched: set[str] = fetched if fetched is not None else set()
     for p in facts.get("phase_tasks", []):
         action = None if (p["initiative"], p["phase"]) in skip else partial_land_action(p["initiative"], p["phase"], p["tasks"])
         if action is None:
@@ -305,9 +313,11 @@ def _partial_lands(facts: Facts, whole: frozenset[tuple[str, str]], now: datetim
         if _land_skipped(facts, p["initiative"], p["phase"], run, now):
             continue
         for t in rows:
-            if t["needs_fetch"] and t["run"] and t["run"] not in fetched:
+            if t["needs_fetch"] and t["run"] and t["run"] not in seen_fetched:
                 actions.append(fetch_action(t["run"], t["repo"], p["initiative"]))
-                fetched.add(t["run"])
+                seen_fetched.add(t["run"])
+        if frozen:
+            continue
         repo = rows[0]["repo"] if rows else ""
         actions.append({**action, "repo": repo, "run": run, "task_runs": {t: task_runs.get(t, "") for t in action["task_ids"]}})
     return actions
