@@ -266,13 +266,6 @@ def _miss_step(misses: Mapping[str, DecomposeMiss], doc: Row) -> dict[str, Decom
     path = str_items(paths)[0]
     if doc.get("idea_missing") and not doc.get("fingerprint"):
         return dict(misses)  # recorded while the intake could not be read: the backoff stays as it was
-    if doc.get("sync_failed"):
-        if not doc.get("fingerprint"):
-            return dict(misses)
-        stuck = next_miss(
-            misses.get(path), Path(path).stem, "", str(doc["fingerprint"]), str(doc.get("ts") or ""), str(doc["sync_failed"])
-        )
-        return {**misses, path: stuck}
     if doc.get("idea_missing"):
         missed = next_miss(misses.get(path), Path(path).stem, str(doc["idea_missing"]), str(doc.get("fingerprint") or ""), str(doc.get("ts") or ""))
         return {**misses, path: missed}

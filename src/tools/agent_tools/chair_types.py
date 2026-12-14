@@ -905,7 +905,6 @@ class Action(TypedDict, total=False):
     intake_ids: list[str]
     intake: str  # a decompose_missing_idea needs_chair names the intake path it skips
     idea_missing: str  # a failed launch_decompose names the idea path the launch found no file at
-    sync_failed: str  # a failed launch_decompose names the line in which the host reported the repo failed at sync
     fingerprint: str  # that launch, and a decompose_missing_idea needs_chair, name the intake's fingerprint then
     holder: str
     host: str

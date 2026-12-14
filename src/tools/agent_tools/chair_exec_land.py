@@ -998,23 +998,7 @@ def perform_launch(action: Action, deps: Deps) -> Result:
         if fingerprint is not None:
             missed["fingerprint"] = fingerprint
         return make_result(missed, "failed", output)
-    synced = sync_failure_line(output) if action.get("kind") == "launch_decompose" and intake_ids else None
-    if synced is not None and intake_ids:
-        # A launch that fails at sync would fail the same way next tick: the row carries the failure into the backoff.
-        fingerprint = deps.intake_fingerprint(intake_ids[0])
-        stuck: Action = {**action, "sync_failed": synced}
-        if fingerprint is not None:
-            stuck["fingerprint"] = fingerprint
-        return make_result(stuck, "failed", output)
     return make_result(action, "failed", output)
-
-
-SYNC_FAILURE_MARKER = "failed at sync"  # the words `cox route launch` prints when the host cannot sync the repo
-
-
-def sync_failure_line(output: str) -> str | None:
-    """Pure. The first line of a launch's output that reports a failed sync; None when it reports none."""
-    return next((line.strip() for line in output.splitlines() if SYNC_FAILURE_MARKER in line), None)
 
 
 IDEA_MISS_PREFIX = "routing: no idea file at "  # the line `cox route launch decompose` prints when --idea names no file
