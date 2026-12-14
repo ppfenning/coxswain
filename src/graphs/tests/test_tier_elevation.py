@@ -111,3 +111,73 @@ def test_an_escalated_build_that_hits_its_budget_resumes_at_the_escalated_tier(
     assert build_tiers(runner) == ["standard", "deep", "deep"]
     assert result["fix_loop"] == {"attempts": 2, "stopped": None, "continuations": 1, "rounds": ANY}
     assert escalation_rows(result) == [{"check": "tier escalation", "output": ESCALATED}]
+
+
+def test_elevated_wrapper_forwards_permitted_prefixes_to_handoff(
+    cartridge, plan_response, build_response, review_response
+) -> None:
+    """BUG-082: `_Elevated` must forward `permitted_prefixes` so handoff discharges impossible commands."""
+    class _Permitting(ScriptedRunner):
+        def permitted_prefixes(self) -> list[str]:
+            return ["pytest"]
+
+    cartridge["skills"]["handoff"] = "acme-skills:handoff"
+    runner = _Permitting(
+        {
+            "plan": plan_response,
+            "build": build_response,
+            "handoff": {"complete": False, "blocking": False, "missing": ["attach `uv run pytest -q` output"], "brief": "b"},
+            "review_charter": review_response,
+        }
+    )
+    result = lifecycle_propose.run(args(cartridge, tier={"build": "deep"}), runner)
+    assert result["handoff"]["complete"] is True
+    assert result["handoff"]["missing"] == []
+    assert result["fix_loop"]["attempts"] == 1
+    assert build_tiers(runner) == ["deep"]
+
+
+def test_elevated_wrapper_forwards_consult_to_review_prescreen(
+    cartridge, plan_response, build_response, review_response
+) -> None:
+    """BUG-082: `_Elevated` must forward `consult` so System One pre-screening still runs with a ticket tier map."""
+    from runner.system_one import Answer, RoleSetting
+
+    consulted: list[str] = []
+
+    class _Consulting(ScriptedRunner):
+        def consult(self, role: str, request):
+            consulted.append(role)
+            return Answer("choice", "approve", {"approve": 0.95}, 0.95), RoleSetting("on", 0.8)
+
+    runner = _Consulting({"plan": plan_response, "build": build_response, "review_charter": review_response})
+    lifecycle_propose.run(args(cartridge, tier={"build": "deep"}), runner)
+    assert consulted == ["review_charter"]
+    review_call = next(c for c in runner.calls if c["role"] == "review_charter")
+    assert review_call["hints"].judgment == "low"
+
+
+def test_elevated_wrapper_forwards_role_ceiling_usd_to_resume_build(
+    cartridge, plan_response, build_response, review_response
+) -> None:
+    """BUG-082: `_Elevated` must forward `role_ceiling_usd` so `_resume_build` uses the runaway ceiling."""
+    class _Ceiled(ScriptedRunner):
+        def __init__(self, responses) -> None:
+            super().__init__(responses)
+            self.role_ceiling_usd = {"build": 5.0}
+
+    # Three non-checkpoint stops under the $5 ceiling exceed CONTINUATIONS_MAX=2 and only resume when
+    # `role_ceiling_usd["build"]` is visible through `_Elevated`.
+    stops = [
+        BudgetStop(
+            role="build", thread="TICKET-1", session="s1", spent_usd=float(i + 1),
+            partial_patch=build_response["patch"], detail="error_max_budget_usd",
+        )
+        for i in range(3)
+    ]
+    runner = _Ceiled(
+        {"plan": plan_response, "build": [*stops, build_response], "review_charter": review_response}
+    )
+    result = lifecycle_propose.run(args(cartridge, tier={"build": "deep"}, surfaces=["src/a.py"]), runner)
+    assert result["fix_loop"]["continuations"] == 3
+    assert result["proposals"] and result["proposals"][0]["kind"] == "draft_pr_create"

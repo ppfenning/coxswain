@@ -189,6 +189,7 @@ ROUTE_COMMANDS = [
             commands.Arg(("--profile",)),
             commands.Arg(("--source",), {"default": None, "help": "one source; default every source in the profile"}),
             commands.Arg(("--dry-run",), {"action": "store_true"}),
+            commands.Arg(("--label",), {"default": "", "metavar": "NAME", "help": "only pull issues carrying this label, filed as drafts"}),
         ),
         "agent_tools.cli:_route_pull", False, (),
     ),

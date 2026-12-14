@@ -25,7 +25,8 @@ from pathlib import Path
 import pytest
 
 from smoke import plan
-from smoke.test_chair_launch_queue import _cartridge, _decompose_ready, _launches, _profile, _queue, _until
+from smoke.conftest import decompose_ready
+from smoke.test_chair_launch_queue import _cartridge, _launches, _profile, _queue, _until
 
 psycopg = pytest.importorskip("psycopg")
 
@@ -88,7 +89,7 @@ def _intake_rows(sandbox, name: str) -> list[dict]:
 
 def test_an_intake_pulled_from_the_workspace_remote_is_decomposed_by_the_workers_with_no_tick(launchable, tmp_path):
     sandbox = launchable.sandbox
-    _decompose_ready(launchable)
+    decompose_ready(launchable)
     # The lane host's prerequisites (docker and the smoke images) are not what this test is about, and a docker that
     # does not answer the sandbox's home would refuse the launch for a reason of its own.
     _cartridge(launchable, lane_prereqs=False)

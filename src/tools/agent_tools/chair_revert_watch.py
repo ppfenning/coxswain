@@ -38,14 +38,19 @@ def _doc(row: Row) -> Row:
     return row_view(row, _columns_over_doc)
 
 
+def _row_kind(row: Row) -> object:
+    """Top-level `kind` column without building a `row_view`, falling back to `_doc(row)` only when absent."""
+    return row["kind"] if "kind" in row else _doc(row).get("kind")
+
+
 def watch_rows(rows: Sequence[Row]) -> list[Row]:
     """Pure. The watch and verdict rows among `rows`, in their order: every reader here gives the same answer from
     them as from all the rows, and a tick's window holds some 180,000 rows to their thousand."""
-    return [row for row in rows if _doc(row).get("kind") in (WATCH_KIND, RESOLVED_KIND)]
+    return [row for row in rows if _row_kind(row) in (WATCH_KIND, RESOLVED_KIND)]
 
 
 def _docs(read: Read, kind: str) -> list[Row]:
-    return [d for d in map(_doc, read()) if d.get("kind") == kind]
+    return [doc for row in read() if _row_kind(row) == kind and (doc := _doc(row)).get("kind") == kind]
 
 
 def _str(doc: Row, key: str) -> str:

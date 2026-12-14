@@ -7,17 +7,26 @@ from datetime import UTC, datetime, timedelta
 
 from agent_tools.chair_action_rows import FrozenRow
 from agent_tools.chair_actions_cache import ActionsCache, kept_from, tail_bound, topped_up
-from agent_tools.chair_read_stale import _KEPT_KINDS, actions_cutoff
+from agent_tools.chair_kept_causes import KEPT_CAUSES
+from agent_tools.chair_read_stale import _EXCLUDED_WINDOW_KINDS, _KEPT_KINDS, actions_cutoff, actions_query
 
 NOW = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
 
 
-def row(ts: str, kind: str = "status", target: str = "i1", holder: str = "chair") -> dict[str, object]:
-    return {"ts": ts, "holder": holder, "kind": kind, "target": target, "status": "done", "action_json": {"kind": kind}}
+def row(ts: str, kind: str = "status", target: str = "i1", holder: str = "chair", cause: str | None = None) -> dict[str, object]:
+    doc: dict[str, object] = {"kind": kind}
+    if cause is not None:
+        doc["cause"] = cause
+    return {"ts": ts, "holder": holder, "kind": kind, "target": target, "status": "done", "action_json": doc}
 
 
 def in_window(r: dict[str, object], cutoff: str) -> bool:
-    return str(r["ts"]) >= cutoff or r["kind"] in _KEPT_KINDS
+    doc = r["action_json"] if isinstance(r["action_json"], dict) else {}
+    return (
+        (str(r["ts"]) >= cutoff and r["kind"] not in _EXCLUDED_WINDOW_KINDS)
+        or r["kind"] in _KEPT_KINDS
+        or (r["kind"] == "needs_chair" and doc.get("cause") in KEPT_CAUSES)
+    )
 
 
 class Store:
@@ -49,7 +58,11 @@ def as_set(rows) -> list[tuple]:
     return sorted((r["ts"], r["holder"], r["kind"], r["target"]) for r in rows)
 
 
-BASE = [row("2026-11-17T09:00:00Z"), row("2026-11-18T11:00:00Z", target="i2"), row("2026-09-01T00:00:00Z", "needs_chair")]
+BASE = [
+    row("2026-11-17T09:00:00Z"),
+    row("2026-11-18T11:00:00Z", target="i2"),
+    row("2026-09-01T00:00:00Z", "needs_chair", cause="idle_stall"),
+]
 
 
 def test_the_first_read_is_the_whole_window_and_a_quiet_tick_only_tails_it():
@@ -175,3 +188,22 @@ def test_an_empty_tail_still_carries_the_count():
     conn = Counted(_sqlite_store(BASE))
     assert count_and_tail_on(conn, "?", actions_cutoff(NOW, 7), "2026-11-19T00:00:00") == (3, [])
     assert count_and_tail_on(Counted(_sqlite_store([])), "?", actions_cutoff(NOW, 7), "") == (0, [])
+
+
+def test_window_excludes_schedule_updated_and_old_non_kept_needs_chair():
+    from agent_tools.chair_read_stale import count_and_tail_on
+
+    rows = [
+        row("2026-11-18T11:00:00Z", "schedule_updated", "schedule"),
+        row("2026-09-01T00:00:00Z", "needs_chair", "old-drop", cause="unlaunched"),
+        row("2026-09-01T00:00:00Z", "needs_chair", "old-keep", cause="decompose_stalled"),
+        row("2026-11-18T11:05:00Z", "needs_chair", "fresh-keep", cause="unlaunched"),
+    ]
+    conn = _sqlite_store(rows)
+    sql, params = actions_query("?", NOW, 7)
+    full_targets = [r["target"] for r in conn.execute(sql, params).fetchall()]
+    assert full_targets == ["old-keep", "fresh-keep"]
+
+    count, tail = count_and_tail_on(conn, "?", actions_cutoff(NOW, 7), "2026-11-18T10:50:00")
+    assert count == 2
+    assert [r["target"] for r in tail] == ["fresh-keep"]

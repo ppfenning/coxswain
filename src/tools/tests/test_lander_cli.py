@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from agent_tools import cli, lander_cli
 
 NOW = "2026-11-12T12:00:00Z"
@@ -55,6 +57,34 @@ def test_status_shows_live_initiatives_by_derived_state_and_the_open_queue_with_
         "phase_merge:demo:p2: queued, waiting 2h05m, 2 attempt(s): conflict in shared.txt",
     ]
     assert lander_cli.status_lines({"initiatives": [], "unreadable": [], "queue": []}) == ["no initiative is in flight", "", "the land queue is empty"]
+
+
+def _land_item(state: str, kind: str = "initiative_land", error: str = "") -> dict:
+    return {"id": f"{kind}:demo", "kind": kind, "state": state, "queued_at": "2026-11-12T09:55:00Z", "attempts": 1,
+            "claimed_by": "lander-a" if state == "claimed" else "", "last_error": error, "reason": ""}
+
+
+def test_a_failed_land_row_shows_its_error_and_how_it_is_retried() -> None:
+    conflict = "merging main into init/demo conflicted in README.md"
+    status = lander_cli.status_rows([], [_land_item("failed", error=conflict)], {}, NOW)
+    [row] = status["queue"]
+    assert row["last_error"] == conflict and row["retry"]
+    lines = lander_cli.status_lines(status)
+    assert lines[-2] == f"initiative_land:demo: failed, waiting 2h05m, 1 attempt(s): {conflict}"
+    assert lines[-1] == f"  {row['retry']}"
+
+
+@pytest.mark.parametrize("item", [
+    _land_item("failed", error="checks failed: pytest"),
+    _land_item("queued"),
+    _land_item("claimed"),
+    _land_item("failed", kind="phase_merge", error="conflict"),
+], ids=["failed without a conflict", "queued", "claimed", "failed phase merge"])
+def test_a_land_row_that_no_conflict_ended_shows_no_retry_line(item: dict) -> None:
+    status = lander_cli.status_rows([], [item], {}, NOW)
+    [row] = status["queue"]
+    assert row["retry"] is None
+    assert not [line for line in lander_cli.status_lines(status) if line.startswith("  ")]
 
 
 def test_the_lander_group_is_in_the_command_table_with_its_commands() -> None:

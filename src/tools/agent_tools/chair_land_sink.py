@@ -141,8 +141,10 @@ class ProcessLands:
         `start` records the pid after the spawn, so a crash in that window leaves a running land with pid 0; it is
         not dead yet, and pid 0 must never reach `alive` (`os.kill(0, 0)` always succeeds).
         """
+        if self._now() - spec.started_at > spec.timeout_s:
+            return True
         if spec.pid <= 0:
-            return self._now() - spec.started_at > spec.timeout_s
+            return False
         return spec.host == self._host and not self._alive(spec.pid)
 
     def _settled(self, spec: LandSpec) -> LandOutcome | None:

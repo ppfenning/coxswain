@@ -41,3 +41,16 @@ def test_the_row_carries_the_owning_run_and_its_host_from_the_store_row(tmp_path
 
 def test_a_url_absent_from_states_yields_state_unknown() -> None:
     assert awaiting_reviews([_rec(review_pr=_URL)], {})[0]["state"] == "unknown"
+
+
+def test_store_run_hosts_returns_empty_when_open_store_fails(tmp_path, monkeypatch):
+    import sqlite3
+
+    from agent_tools import chair_read_review_prs
+
+    for exc in (RuntimeError("missing psycopg"), sqlite3.OperationalError("unreachable")):
+        def boom(_runs_dir, _exc=exc):
+            raise _exc
+
+        monkeypatch.setattr(chair_read_review_prs.run_store, "open_store", boom)
+        assert chair_read_review_prs.store_run_hosts(tmp_path, ["r1"]) == {}

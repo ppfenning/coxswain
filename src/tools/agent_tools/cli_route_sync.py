@@ -703,8 +703,10 @@ def _pull_source(a: argparse.Namespace, profile: dict, source: str, *, named: bo
     date = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%d")
     repo_map = profile.get("repo_map", {})
     held = _held_issues(ws, repo_map)
+    only = getattr(a, "label", "") or ""
+    considered = route.labelled_only(tuple(found.values()), only)
     plan, reviews, refusals = route.pull_plan(
-        tuple(found.values()),
+        considered,
         taken,
         repo_map,
         date=date,
@@ -715,14 +717,15 @@ def _pull_source(a: argparse.Namespace, profile: dict, source: str, *, named: bo
         known_epics=_known_epic_ids(rows),
         # A pulled issue is ready unless labelled a draft; the profile's `intake_stage` changes that default.
         default_stage=profile.get("intake_stage") or "ready",
+        only_label=only,
     )
     problems = [*unreadable, *refusals]
     for line in problems:
         print(line)
-    for line in route.pull_notes([c for c in found.values() if c.link not in taken], pull_map) if pull_map else ():
+    for line in route.pull_notes([c for c in considered if c.link not in taken], pull_map) if pull_map else ():
         print(line)
     if a.dry_run:
-        for candidate, label in route.held_candidates(tuple(found.values()), held):
+        for candidate, label in route.held_candidates(considered, held):
             print(f"routing: would skip {candidate.link}: already held by {label}")
     if not plan and not reviews:
         print(f"routing: pull wrote nothing{f' from {source}' if named else ''}: no eligible candidates")
@@ -730,7 +733,7 @@ def _pull_source(a: argparse.Namespace, profile: dict, source: str, *, named: bo
     failed += [_review_one(adapter, found[link], str(_profile_path(a)), a.dry_run) for link in reviews]
     if work_state.work_state_mode(_lake_provider(a)[0]) == "store":
         # The store is the board, so an edit at the source reaches it here; with the files as the board there is no row to sync.
-        failed.append(_sync_source(adapter, config, ws, [c for c in found.values() if c.kind != "pr"], a.dry_run))
+        failed.append(_sync_source(adapter, config, ws, [c for c in considered if c.kind != "pr"], a.dry_run))
     return 2 if problems or any(failed) else 0
 
 

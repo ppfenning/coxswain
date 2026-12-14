@@ -132,6 +132,46 @@ def test_squash_merge_argv():
     argv = forge_github.squash_merge_argv(7)
     assert argv[:4] == ["gh", "pr", "merge", "7"]
     assert "--squash" in argv and "--delete-branch" in argv
+    assert "--match-head-commit" not in argv
+    pinned = forge_github.squash_merge_argv(7, "deadbeef")
+    assert pinned[-2:] == ["--match-head-commit", "deadbeef"]
+
+
+def test_merge_pr_forwards_head_sha(monkeypatch, tmp_path):
+    seen = []
+
+    def run(argv, *, timeout, cwd=None):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "merged\n", "")
+
+    monkeypatch.setattr(forge_github, "_run", run)
+    assert forge_github.merge_pr(tmp_path, 7, "deadbeef") == (True, "merged")
+    assert seen == [["gh", "pr", "merge", "7", "--squash", "--delete-branch", "--match-head-commit", "deadbeef"]]
+
+
+def test_pr_url_reads_canonical_url(monkeypatch, tmp_path):
+    seen = []
+
+    def run(argv, *, timeout, cwd=None):
+        seen.append((argv, cwd))
+        return subprocess.CompletedProcess(argv, 0, '{"url":"https://github.com/o/r/pull/42"}\n', "")
+
+    monkeypatch.setattr(forge_github, "_run", run)
+    assert forge_github.pr_url(tmp_path, 42) == "https://github.com/o/r/pull/42"
+    assert seen == [(["gh", "pr", "view", "42", "--json", "url"], tmp_path)]
+
+
+def test_retarget_edits_open_pr_base(monkeypatch, tmp_path):
+    seen = []
+    monkeypatch.setattr(forge_github, "find_open_prs", lambda repo, branch: [42])
+
+    def run(argv, *, timeout, cwd=None):
+        seen.append((argv, cwd))
+        return subprocess.CompletedProcess(argv, 0, "ok\n", "")
+
+    monkeypatch.setattr(forge_github, "_run", run)
+    assert forge_github.retarget(tmp_path, "init/b", "epic-x") == (True, "ok")
+    assert seen == [(["gh", "pr", "edit", "42", "--base", "epic-x"], tmp_path)]
 
 
 def _merge(monkeypatch, returncode, *, stdout="", stderr="", pr_state=None, error=None):

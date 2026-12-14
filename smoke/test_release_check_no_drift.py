@@ -6,19 +6,23 @@ reads only this repository.
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 from devtools import release_check
+from devtools.tree_imports import source_paths
 
 REPO = Path(__file__).resolve().parents[1]
 
 
 def test_release_check_on_this_repository_reports_no_drift_outside_notes_citation():
+    # The child imports `agent_tools` from this tree, not from whatever the python's editable install maps.
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(source_paths(REPO))}
     done = subprocess.run(
         [sys.executable, "-m", "devtools", "release-check", "--json", "--manifest", str(REPO / "manifest.toml")],
-        cwd=REPO, capture_output=True, text=True, timeout=300,
+        cwd=REPO, capture_output=True, text=True, timeout=300, env=env,
     )
     # A run that prints no JSON fails here with its exit code and stderr, not as a bare JSONDecodeError.
     assert done.stdout.strip(), f"release-check printed no JSON (exit {done.returncode}):\n{done.stderr}"

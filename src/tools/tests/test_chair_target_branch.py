@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent_tools import chair_exec
+from agent_tools import chair_exec, run_store
 
 INITIATIVE_ROW = {"kind": "initiative", "initiative": "i1", "extra": {"epic": "e1", "target_branch": "release/1"}}
 EPIC_ONLY_ROW = {"kind": "initiative", "initiative": "i2", "extra": {"epic": "e1"}}
@@ -32,49 +32,128 @@ def test_target_for_reads_the_row_then_the_epic() -> None:
     assert chair_exec.target_for("missing", rows, EPICS, None) is None
 
 
-def store(tmp_path: Path, monkeypatch, rows: list[dict], epics: dict[str, str]) -> None:
+HOTFIX_ROW = {"kind": "initiative", "initiative": "h1", "extra": {"kind": "hotfix"}}
+BY_KIND = {"hotfix": "main"}
+
+
+def test_a_kind_picks_its_base_between_the_initiative_and_the_epic() -> None:
+    assert chair_exec.resolved_target("cart", "epic", None, "hotfix", BY_KIND) == "main"
+    assert chair_exec.resolved_target("cart", "epic", "init", "hotfix", BY_KIND) == "init"
+    assert chair_exec.resolved_target("cart", "epic", None, "feature", BY_KIND) == "epic"
+    assert chair_exec.resolved_target(None, None, None, "hotfix", None) is None
+
+
+def test_target_for_reads_the_kind_of_the_row() -> None:
+    assert chair_exec.target_for("h1", [HOTFIX_ROW], {}, None, BY_KIND) == "main"
+    assert chair_exec.target_for("h1", [HOTFIX_ROW], {}, None) is None
+    assert chair_exec.target_for("i3", [BARE_ROW], {}, None, BY_KIND) is None
+
+
+def store(tmp_path: Path, rows: list[dict], epics: dict[str, str]) -> None:
+    """Seed the real store at `tmp_path` with the rows, and the work store's epic files."""
     (tmp_path / "epics").mkdir()
     for name, text in epics.items():
         (tmp_path / "epics" / f"{name}.md").write_text(text, encoding="utf-8")
-    monkeypatch.setattr(chair_exec.run_store, "read_queue", lambda runs_dir, initiative=None, kind=None: rows)
+    for row in rows:
+        whole = {"task_id": row["initiative"], "phase": "", "state": "todo", "needs": [], "surfaces": [], "title": row["initiative"], "body": "", **row}
+        assert run_store.upsert_row(tmp_path, whole)
 
 
-def edge(tmp_path: Path, initiative: str, cartridge: str | None = None) -> str | None:
-    return chair_exec._target_branch_edge(tmp_path, tmp_path, cartridge, initiative)
+def edge(tmp_path: Path, initiative: str, cartridge: str | None = None, base_by_kind=None) -> str | None:
+    return chair_exec._target_branch_edge(tmp_path, tmp_path, cartridge, initiative, base_by_kind)
 
 
-def test_the_edge_reads_an_epic_override_from_the_work_store(tmp_path: Path, monkeypatch) -> None:
-    store(tmp_path, monkeypatch, [EPIC_ONLY_ROW], {"e1": "---\nid: e1\ntarget_branch: epic-line\n---\n"})
+def test_the_edge_lands_a_hotfix_on_its_kind_base_and_a_plain_row_on_the_cartridge(tmp_path: Path) -> None:
+    store(tmp_path, [HOTFIX_ROW], {})
+    assert edge(tmp_path, "h1", "cart", lambda action: BY_KIND) == "main"
+    assert edge(tmp_path, "h1", "cart") == "cart"
+    assert edge(tmp_path, "h1", None, lambda action: None) is None
+
+
+def test_the_edge_reads_an_epic_override_from_the_work_store(tmp_path: Path) -> None:
+    store(tmp_path, [EPIC_ONLY_ROW], {"e1": "---\nid: e1\ntarget_branch: epic-line\n---\n"})
     assert edge(tmp_path, "i2") == "epic-line"
 
 
-def test_an_unrelated_bad_epic_file_does_not_hide_a_valid_target(tmp_path: Path, monkeypatch) -> None:
+def test_an_unrelated_bad_epic_file_does_not_hide_a_valid_target(tmp_path: Path) -> None:
     rows = [INITIATIVE_ROW, EPIC_ONLY_ROW]
-    store(tmp_path, monkeypatch, rows, {"e1": "---\nid: e1\ntarget_branch: epic-line\n---\n", "other": BAD_EPIC})
+    store(tmp_path, rows, {"e1": "---\nid: e1\ntarget_branch: epic-line\n---\n", "other": BAD_EPIC})
     assert edge(tmp_path, "i1") == "release/1"
     assert edge(tmp_path, "i2") == "epic-line"
 
 
-def test_a_bad_file_for_the_initiatives_own_epic_refuses_rather_than_defaults(tmp_path: Path, monkeypatch) -> None:
-    store(tmp_path, monkeypatch, [EPIC_ONLY_ROW], {"e1": BAD_EPIC.replace("other", "e1")})
+def test_a_bad_file_for_the_initiatives_own_epic_refuses_rather_than_defaults(tmp_path: Path) -> None:
+    store(tmp_path, [EPIC_ONLY_ROW], {"e1": BAD_EPIC.replace("other", "e1")})
     with pytest.raises(chair_exec.TargetUnreadable):
         edge(tmp_path, "i2")
 
 
-def test_a_bad_cartridge_value_refuses(tmp_path: Path, monkeypatch) -> None:
-    store(tmp_path, monkeypatch, [BARE_ROW], {})
+def test_a_bad_cartridge_value_refuses(tmp_path: Path) -> None:
+    store(tmp_path, [BARE_ROW], {})
     with pytest.raises(chair_exec.TargetUnreadable):
         edge(tmp_path, "i3", "bad branch..")
 
 
-def test_an_initiative_file_with_no_row_refuses_but_no_file_means_no_target(tmp_path: Path, monkeypatch) -> None:
-    store(tmp_path, monkeypatch, [], {})
+def test_an_initiative_file_with_no_row_refuses_but_no_file_means_no_target(tmp_path: Path) -> None:
+    store(tmp_path, [], {})
     assert edge(tmp_path, "i4") is None
     assert edge(tmp_path, "i4", "cart") == "cart"
     (tmp_path / "work" / "i4").mkdir(parents=True)
     (tmp_path / "work" / "i4" / "initiative.md").write_text("---\n---\n", encoding="utf-8")
     with pytest.raises(chair_exec.TargetUnreadable):
         edge(tmp_path, "i4")
+
+
+def test_kind_base_maps_a_hotfix_to_main() -> None:
+    assert chair_exec.kind_base("hotfix", BY_KIND, None, None) == "main"
+
+
+def test_kind_base_of_no_kind_is_empty() -> None:
+    assert chair_exec.kind_base(None, BY_KIND, None, None) == ""
+
+
+def test_kind_base_of_an_initiative_with_its_own_target_is_empty() -> None:
+    assert chair_exec.kind_base("hotfix", BY_KIND, "release/1", None) == ""
+
+
+def test_kind_base_of_an_initiative_in_an_epic_is_empty() -> None:
+    assert chair_exec.kind_base("hotfix", BY_KIND, None, "e1") == ""
+
+
+def test_the_launch_and_the_land_read_the_same_overlay_map_and_pick_the_same_base(tmp_path: Path) -> None:
+    from agent_tools import cli_chair
+
+    cartridges = tmp_path / "cartridges"
+    (cartridges / "t").mkdir(parents=True)
+    (cartridges / "t" / "cartridge.yaml").write_text("name: t\n", encoding="utf-8")
+    overlaid, plain = tmp_path / "overlaid", tmp_path / "plain"
+    (overlaid / ".agent").mkdir(parents=True)
+    plain.mkdir()
+    (overlaid / ".agent" / "cartridge.yaml").write_text("landing_areas:\n  base_by_kind:\n    hotfix: main\n", encoding="utf-8")
+    profile = {"team": "t", "cartridges_dir": str(cartridges)}
+    # The repo comes from the initiative alone, as for the land's probe action, which has no `repo` field.
+    repos = {"h1": overlaid, "p1": plain}
+    read = cli_chair._base_by_kind_for(profile, lambda action: str(repos[action["initiative"]]))
+    launch = {"kind": "launch_epic", "initiative": "h1", "repo": "app"}
+    probe = {"kind": "launch_epic", "initiative": "h1"}  # what `_target_branch_edge` passes
+    assert read(launch) == read(probe) == {"hotfix": "main"}
+    assert read({"kind": "launch_epic", "initiative": "p1"}) is None
+    store(tmp_path, [HOTFIX_ROW, {**HOTFIX_ROW, "initiative": "p1"}], {})
+    land = chair_exec._target_branch_edge(tmp_path, tmp_path, None, "h1", read)
+    assert land == chair_exec.kind_base("hotfix", read(launch), None, None) == "main"
+    assert chair_exec._target_branch_edge(tmp_path, tmp_path, None, "p1", read) is None
+
+
+def test_the_chair_says_once_why_a_cartridge_that_cannot_resolve_gives_no_base_map(tmp_path: Path) -> None:
+    from agent_tools import cli_chair
+
+    heard: list[str] = []
+    profile = {"team": "t", "cartridges_dir": str(tmp_path / "no-cartridges")}
+    read = cli_chair._base_by_kind_for(profile, lambda action: "", heard.append)
+    assert read({"initiative": "h1"}) is None
+    assert read({"initiative": "h1"}) is None
+    assert len(heard) == 1
+    assert "launching with no --base" in heard[0] and "cartridge t cannot be resolved" in heard[0]
 
 
 def test_a_stub_with_no_target_branch_has_none() -> None:
@@ -106,7 +185,7 @@ def test_an_initiative_without_a_target_lands_on_the_old_default(tmp_path: Path,
 
 
 def test_edge_deps_carry_ports_land_pr_merge_and_ancestry_on_the_epic_target(tmp_path: Path, monkeypatch) -> None:
-    store(tmp_path, monkeypatch, [EPIC_ONLY_ROW, BARE_ROW], {"e1": "---\nid: e1\ntarget_branch: epic-line\n---\n"})
+    store(tmp_path, [EPIC_ONLY_ROW, BARE_ROW], {"e1": "---\nid: e1\ntarget_branch: epic-line\n---\n"})
     deps = chair_exec.edge_deps(
         tmp_path, tmp_path, "s", 1, lambda a: "r", lambda a: str(tmp_path), lambda a: None, "h", "python"
     )
@@ -123,6 +202,18 @@ def test_edge_deps_carry_ports_land_pr_merge_and_ancestry_on_the_epic_target(tmp
     assert argvs[-1][-1] == "origin/epic-line"
     plain, _, _ = deps.carry_ports({"initiative": "i3", "repo": str(tmp_path)})
     assert plain.landing_branch() == "main"
+
+
+def test_edge_deps_land_a_hotfix_on_the_base_its_kind_map_names(tmp_path: Path) -> None:
+    store(tmp_path, [HOTFIX_ROW], {})
+
+    def deps_with(base_by_kind):
+        return chair_exec.edge_deps(
+            tmp_path, tmp_path, "s", 1, lambda a: "r", lambda a: str(tmp_path), lambda a: None, "h", "python", base_by_kind=base_by_kind
+        )
+
+    assert deps_with(lambda action: BY_KIND).target_branch("h1") == "main"
+    assert deps_with(None).target_branch("h1") is None
 
 
 def test_carry_phase_refuses_when_the_target_is_unreadable() -> None:
