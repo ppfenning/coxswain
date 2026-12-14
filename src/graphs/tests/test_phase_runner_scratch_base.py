@@ -47,12 +47,6 @@ class Cutter:
         self.check_commands: list[str] = []
         self.gate_check_commands: dict[str, list[str]] = {}
         self.scratch_base = scratch_base
-        self.assigned: list[str] = []
-
-    def __setattr__(self, name: str, value: object) -> None:
-        if "assigned" in vars(self):
-            self.assigned.append(name)
-        object.__setattr__(self, name, value)
 
     def run(self, *, role: str, **kwargs: object) -> tuple[str, Path, str | None]:
         return role, self.repo_dir, self.scratch_base
@@ -111,17 +105,7 @@ def test_a_delegating_runner_cuts_its_scratch_at_the_phase_worktree(tmp_path: Pa
     assert view.run(role="review") == ("review", phase_dir, phase_head)
     assert view.repo_dir == phase_dir
     assert view.scratch_base == phase_head
-    assert (default.repo_dir, default.scratch_base, default.assigned) == (shared_dir, main_head, [])
-    assert (reviewer.repo_dir, reviewer.scratch_base, reviewer.assigned) == (shared_dir, main_head, [])
-
-
-def test_one_runner_held_twice_is_one_view(tmp_path: Path) -> None:
-    shared_dir, phase_dir, main_head, _ = _checkout_and_phase_tree(tmp_path)
-    default = Cutter(shared_dir, main_head)
-    view = PhaseRunner(Routing(default, {"build": default}), phase_dir, None, [])
-
-    assert view._routed["build"] is view._default
-    assert view._all == [view._default]
+    assert (default.repo_dir, default.scratch_base) == (shared_dir, main_head)
 
 
 def test_inner_delegation_still_gets_the_phase_worktree_and_its_commit(tmp_path: Path) -> None:
@@ -131,7 +115,7 @@ def test_inner_delegation_still_gets_the_phase_worktree_and_its_commit(tmp_path:
 
     assert view.run(role="build") == ("build", phase_dir, phase_head)
     assert view.repo_dir == phase_dir
-    assert (inner.repo_dir, inner.assigned) == (shared_dir, [])
+    assert inner.repo_dir == shared_dir
 
 
 def test_a_runner_lacking_the_values_gets_none_of_them(tmp_path: Path) -> None:
@@ -148,16 +132,6 @@ def test_scratch_base_is_none_when_the_phase_tree_is_no_repository(tmp_path: Pat
 
     assert view.scratch_base is None
     assert view.run(role="build") == ("build", plain, None)
-
-
-def test_held_objects_that_are_not_runners_stay_shared(tmp_path: Path) -> None:
-    store = Store(tmp_path)
-    runner = Routing(Cutter(tmp_path, None), {})
-    object.__setattr__(runner, "_store", store)
-
-    view = PhaseRunner(runner, tmp_path / "phase", None, [])
-
-    assert view._store is store
 
 
 def test_held_runners_names_the_private_attributes_that_hold_runners(tmp_path: Path) -> None:

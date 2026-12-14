@@ -483,6 +483,7 @@ class ClaudeCodeRunner:
         self.role_skills = dict(role_skills or {})
         self.cwd = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
         self.repo_dir: Path | None = Path(repo_dir).expanduser().resolve() if repo_dir else None
+        self.scratch_base: str | None = None  # the commit a scratch is cut from; a phase view sets it, None cuts from HEAD
         self.claude_bin = claude_bin or str(self.profile.get("command") or "claude")
         self.timeout = timeout
         self.first_output_s = first_output_s(self.profile.get("first_output_s"))  # `node_timeout`: 0 for no bound
@@ -669,7 +670,7 @@ class ClaudeCodeRunner:
         return agent_env(scratch)
 
     def _make_scratch(self, role: str) -> tuple[Path, Path]:
-        return make_scratch(self.repo_dir, role)
+        return make_scratch(self.repo_dir, role, base=self.scratch_base)
 
     def _drop_scratch(self, parent: Path, scratch: Path) -> None:
         drop_scratch(self.repo_dir, parent, scratch)
