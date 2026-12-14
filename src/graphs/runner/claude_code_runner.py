@@ -23,6 +23,10 @@ Two things it does NOT change:
 `repo_dir` is a plain attribute on purpose. The epic driver points it at the
 phase worktree before each phase runs, so a node reads the branch it is about
 to change rather than whatever the repository happens to have checked out.
+`scratch_base` is likewise a plain attribute, set by the view the phase lane hands a build
+(`phase_lane.builder_runner`, through `PhaseRunner`, which reaches a `RoleRunner`'s routed runners too): the
+full sha a scratch is cut at, or None for HEAD. A scratch that lands on any other commit is
+refused with `ScratchBaseMismatch`, so a wrong tree never reaches a builder.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from core.bounded_proc import GIT_TIMEOUT_SECONDS, completed_in_group
 from runner.claude_cost import (
     _call_fields,
     _checkpoint_target,
@@ -160,6 +165,19 @@ _EXCERPT_CUT_MARKERS: tuple[str, ...] = (
     "worktree",
 )
 _EXCERPT_CUT = re.compile("|".join(re.escape(marker) for marker in _EXCERPT_CUT_MARKERS), re.IGNORECASE)
+
+
+class ScratchBaseMismatch(RunnerError):
+    """A scratch was cut somewhere other than its stated base: the harness's fault, not the builder's. Still a
+    `RunnerError`, so every caller that handles one handles this; a caller that tells harness faults apart catches it
+    by name."""
+
+
+def scratch_base_fault(base: str | None, head: str) -> str | None:
+    """Pure. None when no base is stated or the scratch is at it, else the one-line refusal naming both commits."""
+    if base is None or base == head:
+        return None
+    return f"scratch_base_mismatch: scratch is at {head} but the stated base is {base}"
 
 
 def builder_reason_excerpt(text: str) -> str:
@@ -483,6 +501,7 @@ class ClaudeCodeRunner:
         self.role_skills = dict(role_skills or {})
         self.cwd = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
         self.repo_dir: Path | None = Path(repo_dir).expanduser().resolve() if repo_dir else None
+        self.scratch_base: str | None = None  # a full sha set per phase, as repo_dir is; None is HEAD
         self.claude_bin = claude_bin or str(self.profile.get("command") or "claude")
         self.timeout = timeout
         self.first_output_s = first_output_s(self.profile.get("first_output_s"))  # `node_timeout`: 0 for no bound
@@ -669,7 +688,19 @@ class ClaudeCodeRunner:
         return agent_env(scratch)
 
     def _make_scratch(self, role: str) -> tuple[Path, Path]:
-        return make_scratch(self.repo_dir, role)
+        """A scratch for `role` at `scratch_base`, or at HEAD when it is None; one whose HEAD reads back as any other
+        commit is removed and refused (`scratch_base_fault`)."""
+        parent, scratch = make_scratch(self.repo_dir, role, base=self.scratch_base)
+        if self.scratch_base is None:
+            return parent, scratch
+        proc = completed_in_group(
+            ["git", "-C", str(scratch), "rev-parse", "HEAD"], timeout=GIT_TIMEOUT_SECONDS, capture_output=True, text=True
+        )
+        fault = scratch_base_fault(self.scratch_base, proc.stdout.strip() if proc.returncode == 0 else "unreadable")
+        if fault is not None:
+            drop_scratch(self.repo_dir, parent, scratch)
+            raise ScratchBaseMismatch(fault)
+        return parent, scratch
 
     def _drop_scratch(self, parent: Path, scratch: Path) -> None:
         drop_scratch(self.repo_dir, parent, scratch)
