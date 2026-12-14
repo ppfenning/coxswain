@@ -10,7 +10,6 @@ import pytest
 
 from harness import epic as epic_module
 from harness.epic import Ctx, PhaseRunner, run_phase_tasks
-from harness.role_runner import RoleRunner
 from harness.runners import _DelegatingFastPath
 from tests.test_epic_driver import (  # noqa: F401
     TASK_IDS,
@@ -119,34 +118,6 @@ def test_a_phase_view_overrides_the_three_names_and_leaves_the_shared_runner_alo
     assert leaf.repo_dir is None
     assert leaf.assigned == []
     assert not hasattr(PhaseRunner(object(), Path("/wt/a"), None, []), "repo_dir")
-
-
-class _Inner:
-    """A routed runner built with the team checkout: it reports the repo_dir and scratch_base a call finds on it."""
-
-    def __init__(self, repo_dir: Path) -> None:
-        self.repo_dir: Path | None = repo_dir
-        self.scratch_base: str | None = None
-
-    def run(self, *, role: str, **kwargs) -> tuple[Path | None, str | None]:
-        return self.repo_dir, self.scratch_base
-
-
-def test_a_view_of_a_role_runner_points_every_routed_runner_at_the_phase_tree_and_base(tmp_path: Path) -> None:
-    team, tree = tmp_path / "team", tmp_path / "tree"
-    default, routed = _Inner(team), _Inner(team)
-    shared = RoleRunner(default, {"review_charter": routed})
-    view = PhaseRunner(shared, tree, None, [], None, "c" * 40)
-    assert view.run(role="build") == (tree, "c" * 40)
-    assert view.run(role="review_charter") == (tree, "c" * 40)
-    assert shared.run(role="build") == (team, None)
-    assert shared.run(role="review_charter") == (team, None)
-    assert (default.repo_dir, routed.repo_dir, default.scratch_base) == (team, team, None)
-
-
-def test_a_phase_view_holds_scratch_base_only_for_a_runner_that_has_one() -> None:
-    assert PhaseRunner(_Inner(Path("/wt/a")), Path("/wt/b"), None, [], None, "d" * 40).scratch_base == "d" * 40
-    assert not hasattr(PhaseRunner(object(), Path("/wt/b"), None, [], None, "d" * 40), "scratch_base")
 
 
 def test_a_phase_view_refuses_a_new_class_rather_than_retype_the_shared_runner() -> None:

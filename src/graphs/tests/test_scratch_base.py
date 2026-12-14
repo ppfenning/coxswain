@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from runner.claude_code_runner import ClaudeCodeRunner, scratch_base_fault
+from harness.lane_feedback import refusal_feedback
+from runner.anthropic_runner import AnthropicRunner
+from runner.claude_code_runner import ClaudeCodeRunner, ScratchBaseMismatch, scratch_base_fault
+from runner.openai_compatible_runner import OpenAICompatibleRunner
 from runner.protocol import RunnerError
 
 PROFILE = {"tiers": {"cheap": "m-cheap", "standard": "m-std", "deep": "m-deep"}}
@@ -18,7 +22,9 @@ OTHER = "b" * 40
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
-        check=True, capture_output=True, text=True,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
@@ -84,10 +90,57 @@ def test_a_scratch_whose_head_differs_from_the_stated_base_is_refused_and_remove
     short = side[:10]
     runner = ClaudeCodeRunner(PROFILE, repo_dir=repo)
     runner.scratch_base = short
-    with pytest.raises(RunnerError) as err:
+    with pytest.raises(ScratchBaseMismatch) as err:
         runner._make_scratch("build")
+    assert isinstance(err.value, RunnerError)
     text = str(err.value)
     assert text.startswith("scratch_base_mismatch")
     assert short in text
     assert side in text
     assert _git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def test_a_mismatch_written_as_a_failed_build_row_is_never_fed_back_to_the_builder() -> None:
+    """The lane writes a raised RunnerError as the task's failed `build` row; the next build's feedback reads only
+    verdicts on a change (handoff, checks), so a harness fault in that row is not handed to the builder as its own."""
+    error = scratch_base_fault(BASE, OTHER)
+    row = {
+        "run_id": "r1",
+        "step": "t/build",
+        "kind": "build",
+        "ok": False,
+        "result_json": {"error": error},
+        "finished_at": "2026-12-14T00:00:00",
+    }
+    assert refusal_feedback([row]) == ""
+
+
+class _Client:
+    """Stands in for the anthropic SDK client the real AnthropicRunner calls: the network is the only seam replaced."""
+
+    def __init__(self) -> None:
+        self.messages = SimpleNamespace(create=self._create)
+
+    def _create(self, **kwargs: object) -> object:
+        return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text='{"ok": true}')])
+
+
+def test_an_openai_compatible_runner_forwards_scratch_base_to_its_real_delegate(tmp_path: Path) -> None:
+    profile = {
+        "endpoint_env": "SCRATCH_BASE_TEST_URL",
+        "capabilities": {"structured_output": False},
+        "tiers": {"cheap": "local/m-small", "standard": "anthropic/claude-m", "deep": "remote/m-big"},
+    }
+    runner = OpenAICompatibleRunner(
+        profile,
+        role_skills={},
+        env={"SCRATCH_BASE_TEST_URL": "http://127.0.0.1:9"},
+        delegate_factory=lambda p, **kw: AnthropicRunner(p, client=_Client(), **kw),
+    )
+    assert runner.scratch_base is None
+    runner.repo_dir = tmp_path / "tree"
+    runner.scratch_base = BASE
+    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+    runner.run(role="build", tier="standard", schema=schema, prompt="go")
+    assert isinstance(runner._delegate, AnthropicRunner)
+    assert (runner._delegate.repo_dir, runner._delegate.scratch_base) == (tmp_path / "tree", BASE)

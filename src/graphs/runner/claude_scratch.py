@@ -196,7 +196,8 @@ def agent_env(scratch: Path | None) -> dict[str, str]:
 def make_scratch(
     repo_dir: Path, role: str, timeout: float = SCRATCH_GIT_TIMEOUT_S, base: str | None = None
 ) -> tuple[Path, Path]:
-    """Edge. A detached worktree of `repo_dir` at `base`, or at HEAD when None, for `role`, its venv linked: (the temp parent, the tree).
+    """Edge. A detached worktree of `repo_dir` at `base`, or at HEAD when None, for `role`, its venv linked: (the temp
+    parent, the tree).
 
     The `worktree add` is bounded by `timeout`: a git stuck on a stale lock fails this scratch and releases the
     registry lock rather than holding every other scratch on the machine.
