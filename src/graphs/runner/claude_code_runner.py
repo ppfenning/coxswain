@@ -23,6 +23,9 @@ Two things it does NOT change:
 `repo_dir` is a plain attribute on purpose. The epic driver points it at the
 phase worktree before each phase runs, so a node reads the branch it is about
 to change rather than whatever the repository happens to have checked out.
+`scratch_base` is likewise a plain attribute, set by the phase's `PhaseRunner` view (which reaches a `RoleRunner`'s
+default and routed runners too): the full sha a scratch is cut at, or None for HEAD. `make_scratch` refuses a scratch
+that lands on any other commit with `ScratchBaseMismatch`, so a wrong tree never reaches a builder.
 """
 
 from __future__ import annotations
@@ -670,6 +673,7 @@ class ClaudeCodeRunner:
         return agent_env(scratch)
 
     def _make_scratch(self, role: str) -> tuple[Path, Path]:
+        """A scratch for `role` at `scratch_base`, or at HEAD when it is None; `make_scratch` refuses any other commit."""
         return make_scratch(self.repo_dir, role, base=self.scratch_base)
 
     def _drop_scratch(self, parent: Path, scratch: Path) -> None:

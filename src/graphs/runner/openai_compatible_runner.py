@@ -234,6 +234,7 @@ class OpenAICompatibleRunner:
         self._store_seq = itertools.count(1)
         self._delegate_factory = delegate_factory
         self._delegate: Any = None
+        self.scratch_base: str | None = None  # forwarded to the delegate beside `repo_dir`; the phase lane's `PhaseRunner` view sets both
 
     def close(self) -> None:
         """Close the delegate if one was built and has a `close`; AnthropicRunner has none. A second call does nothing."""
@@ -253,6 +254,9 @@ class OpenAICompatibleRunner:
         repo_dir = getattr(self, "repo_dir", None)
         if repo_dir is not None:
             self._delegate.repo_dir = repo_dir
+        scratch_base = getattr(self, "scratch_base", None)
+        if scratch_base is not None:
+            self._delegate.scratch_base = scratch_base
         try:
             result = self._delegate.run(**kwargs)
         except Exception:

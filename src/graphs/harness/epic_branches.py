@@ -826,7 +826,8 @@ class PhaseRunner:
     bind onto this view so `self._inner` resolves to the inner view, while public names delegated through to
     `_inner` go to that inner view. A runner that holds runners under other private names (`held_runners`, as a
     role-routing runner's `_default`, `_routed` and `_all`) reads each of them as a view, one per held runner, so
-    the runner that cuts a scratch sees the phase worktree. A name the shared runner lacks stays absent, as the
+    the runner that cuts a scratch sees the phase worktree (E1, 2026-12-14: a `host_providers` lane's routed and
+    default runners kept the shared checkout and built on main). A name the shared runner lacks stays absent, as the
     duck-typed `hasattr` checks expect.
     """
 

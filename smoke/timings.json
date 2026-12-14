@@ -68,6 +68,7 @@
 "smoke/test_operator_commands.py": 6.1,
 "smoke/test_phase_check_no_forge.py": 0.0,
 "smoke/test_phase_lane.py": 214.8,
+"smoke/test_phase_lane_routed_builds_on_the_phase_tip.py": 30.0,
 "smoke/test_phase_missing_target.py": 30.0,
 "smoke/test_phase_reopen.py": 22.6,
 "smoke/test_phase_review.py": 37.6,

@@ -600,7 +600,10 @@ def builder_runner(runner: object, tree: Path) -> PhaseRunner:
     change is applied to. A patch-returning node cuts its scratch at its runner's `repo_dir` HEAD, so a runner left at
     the shared checkout builds on whatever that checkout has checked out, not on the phase tip, and a revision cannot
     see the phase's own files (E1, 2026-11-21: `patch_outside_scratch`, then `patch_empty`). A view, never an
-    assignment, since the lane's tasks build in parallel on one runner; its check commands are the runner's own."""
+    assignment, since the lane's tasks build in parallel on one runner; its check commands are the runner's own.
+    The view also states `tree`'s HEAD as the scratch base, so a scratch cut anywhere else is refused as a harness
+    fault (`ScratchBaseMismatch`). A `RoleRunner` routes a call to a runner of its own; the view reaches those too
+    (`PhaseRunner`), where before they kept the shared checkout (E1, 2026-12-14: a `host_providers` lane built on main)."""
     return PhaseRunner(runner, tree, build_digest(tree) or None, list(getattr(runner, "check_commands", None) or []),
                        dict(getattr(runner, "gate_check_commands", None) or {}), scratch_base=head_commit(tree))
 
