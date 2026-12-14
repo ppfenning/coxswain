@@ -288,9 +288,16 @@ def arbiter_tasks(reasoning: str) -> list[tuple[str | None, str]]:
     return [_task_of(item) for item in _fold_lines(lines[headers[-1] + 1:])] if headers else []
 
 
+def _paths_in(text: str) -> list[str]:
+    """Pure. The tokens of `text` that are file paths: a slash and a file suffix, once backticks, quotes, brackets and
+    trailing punctuation are stripped."""
+    tokens = (token.strip("`*\"'()[]<>").rstrip(",.;:") for token in text.split())
+    return [token for token in tokens if "/" in token and _SUFFIX.search(token) is not None]
+
+
 def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
-    """The distinct paths the tasks name, in first-seen order."""
-    return list(dict.fromkeys(path for path, _ in tasks if path is not None))
+    """The distinct file paths the tasks name anywhere in their text, path or edit, in first-seen order."""
+    return list(dict.fromkeys(p for path, edit in tasks for p in _paths_in(f"{path or ''} {edit}")))
 
 
 def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, str]]:
@@ -304,10 +311,10 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
     `goal`, `reason`, and the reviewers' answers): a work item the lane builds like any task of the phase, whose
     roll-up is the round's revision commit (`Cox-Kind: revision`, `Cox-Round`). Its body carries what the reviewers
     asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. When the arbiter's
-    reasoning carries a `Revision tasks:` section, those tasks are the asks alone and the files they name are the
-    surfaces. Otherwise it declares no surfaces: the files the reviewers named are where they looked, not a fence, and
-    a revision across the phase that touched another file was stopped at its first build checkpoint ("outside the
-    task's surfaces") with its checks passing. The next review round judges whether it went beyond what was asked."""
+    reasoning carries a `Revision tasks:` section, those tasks are the asks alone and every file path they name,
+    anywhere in an item's text, is a surface, in first-seen order. Otherwise it declares no surfaces: the files the
+    reviewers named are where they looked, not a fence, and a revision across the phase that touched another file was
+    stopped at its first build checkpoint ("outside the task's surfaces") with its checks passing. The next review round judges whether it went beyond what was asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
     tasks = _arbiter_tasks_of(reviewer_output)
