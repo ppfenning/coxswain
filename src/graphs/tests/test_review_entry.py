@@ -6,6 +6,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from graphs.delivery import review_entry
 from harness import check_reuse
 from harness.cli import _build_parser
@@ -195,8 +197,10 @@ def test_verify_evidence_cleans_up_worktree_and_branch_on_success_and_apply_fail
     assert "prunable" not in worktrees
 
 
-def test_verify_evidence_links_repo_venv_so_checks_can_use_repo_tools(tmp_path: Path) -> None:
+def test_verify_evidence_links_repo_venv_so_checks_can_use_repo_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """BUG-085: `_verify_evidence` calls `link_venv` before running checks in the fresh worktree."""
+    # A lane runs this suite with PYTEST_XDIST_AUTO_NUM_WORKERS set, and the check's evidence then gains a workers line.
+    monkeypatch.delenv("PYTEST_XDIST_AUTO_NUM_WORKERS", raising=False)
     _seed_repo(tmp_path)
     venv_bin = tmp_path / ".venv" / "bin"
     venv_bin.mkdir(parents=True)
