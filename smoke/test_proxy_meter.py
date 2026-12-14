@@ -1,8 +1,9 @@
 """`cox proxy serve` meters what it forwards: one `proxy_usage` row per request, in the sandbox store.
 
 A fake upstream reports Claude usage; the proxy is the installed command, serving with `--upstream` at the fake. One
-request carries `x-cox-run: <lane>/<run id>` and one does not. The rows hold the account, host, lane, run, token counts
-and priced spend, and the spend summed over the window is the priced tokens.
+request carries the `x-cox-run` header the runner's own environment builds for run id `run-9:phase-a:t1`, and one
+carries none. The rows hold the account, host, lane, run, token counts and priced spend, and the spend summed over the
+window is the priced tokens.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from smoke.test_proxy_forward import (
     _post,
     _serving,
     listed_env,
+    runner_env,
     usage_upstream,
     write_accounts,
 )
@@ -58,12 +60,14 @@ def test_a_request_through_the_proxy_leaves_one_priced_row_per_account_lane_and_
     token = _enroll(sandbox, env, tokens)
 
     with usage_upstream() as (upstream, _), _serving(sandbox.install, env, accounts, tokens, upstream, cwd=sandbox.home) as port:
-        assert _status(port, token, "lane-1/run-9") == 200
+        headers = runner_env(sandbox, port, token)["ANTHROPIC_CUSTOM_HEADERS"]
+        assert headers.startswith("x-cox-run: "), headers
+        assert _status(port, token, headers.removeprefix("x-cox-run: ")) == 200
         assert _status(port, token, None) == 200
         rows = _rows(sandbox, 2)
 
     assert rows == [
-        ["claude-a", "host-a", "lane-1", "run-9", "claude-sonnet-4-5", 1000, 500, 200, PRICED],
+        ["claude-a", "host-a", "phase-a", "run-9", "claude-sonnet-4-5", 1000, 500, 200, PRICED],
         ["claude-a", "host-a", "unknown", "unknown", "claude-sonnet-4-5", 1000, 500, 200, PRICED],
     ]
     assert round(sum(r[-1] for r in rows), 6) == round(2 * PRICED, 6)
