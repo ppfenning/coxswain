@@ -67,6 +67,4 @@ def test_path_with_docker_checks_executable_docker_on_disk(tmp_path: Path):
     binary.chmod(0o755)
     assert docker_path.path_with_docker(base_path, "darwin", home) == expected
     assert docker_path.path_with_docker(base_path, "linux", home) == base_path
-    assert docker_path.path_with_docker(f"{base_path}:{docker_bin}", "darwin", home) == (
-        f"{base_path}:{docker_bin}" if expected.endswith(str(docker_bin)) else f"{base_path}:{docker_bin}:{docker_path.DOCKER_APP_BIN}"
-    )
+    assert docker_path.path_with_docker(f"{base_path}:{docker_bin}", "darwin", home) == f"{base_path}:{docker_bin}"
