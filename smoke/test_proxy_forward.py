@@ -220,16 +220,24 @@ def test_a_enrolled_host_reaches_the_upstream_with_the_account_credential_and_a_
         assert len(upstream.requests) == 1
 
 
-# The runner's own environment for a lane's Claude Code, built the way `ClaudeCodeRunner` builds it, with stale logins set.
+# The runner's own environment for a lane's Claude Code, built the way `ClaudeCodeRunner` builds it for a run id, with stale
+# logins set.
 RUNNER_ENV = """import json, os
 from runner.claude_code_runner import ClaudeCodeRunner
 from runner.claude_token import TOKEN_ENV
 
 os.environ.update({{"COX_PROXY_URL": {url!r}, "COX_PROXY_TOKEN": {token!r}, "ANTHROPIC_API_KEY": "fake-stale-key",
                     TOKEN_ENV: "fake-stale-oauth", "ANTHROPIC_BASE_URL": "http://stale.invalid"}})
-env = ClaudeCodeRunner({{"tiers": {{"standard": "sonnet"}}}})._agent_env(None)
+env = ClaudeCodeRunner({{"tiers": {{"standard": "sonnet"}}}}, run_id={run_id!r})._agent_env(None)
 print(json.dumps({{k: v for k, v in env.items() if k.startswith(("ANTHROPIC", "CLAUDE", "COX_PROXY"))}}))
 """
+RUN_ID = "run-9:phase-a:t1"
+RUN_HEADER = "x-cox-run: phase-a/run-9"
+
+
+def runner_env(sandbox, port: int, token: str, run_id: str = RUN_ID) -> dict[str, str]:
+    """The provider variables `ClaudeCodeRunner` with `run_id` gives its Claude Code child, pointed at the proxy on `port`."""
+    return sandbox.python_json(RUNNER_ENV.format(url=f"http://127.0.0.1:{port}", token=token, run_id=run_id))
 
 
 def test_a_lane_host_with_no_login_reaches_the_upstream_through_the_environment_the_runner_builds(sandbox, tmp_path):
@@ -237,8 +245,9 @@ def test_a_lane_host_with_no_login_reaches_the_upstream_through_the_environment_
     token = _enroll(sandbox, env, tokens)
     with _fake_upstream() as upstream, _serving(install, env, _accounts_file(tmp_path, 0o600), tokens, upstream.url) as port:
         upstream.release.set()
-        child = sandbox.python_json(RUNNER_ENV.format(url=f"http://127.0.0.1:{port}", token=token))
-        assert child == {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}/claude", "ANTHROPIC_AUTH_TOKEN": token}
+        child = runner_env(sandbox, port, token)
+        assert child == {"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}/claude", "ANTHROPIC_AUTH_TOKEN": token,
+                         "ANTHROPIC_CUSTOM_HEADERS": RUN_HEADER}
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
         conn.request("POST", "/claude/v1/messages", BODY, {"Authorization": f"Bearer {child['ANTHROPIC_AUTH_TOKEN']}"})
         response = conn.getresponse()
