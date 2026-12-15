@@ -833,14 +833,14 @@ def _doctor_pacing_rows(profile: dict | None) -> list[dict]:
     over the declared mapping, `policy.pacing.json` and the weekly stop the verdict enforces. Nothing without a profile
     or a cartridge named in it."""
     from agent_tools import chair_cap, chair_capacity
-    from agent_tools.cli_usage import _resolved_pacing_policy
+    from agent_tools.cli_usage import resolve_pacing
 
     if profile is None or chair_capacity.cartridge_target(profile) is None:
         return []
-    declared = chair_capacity.declared_pacing(profile)
     runs_dir, _ = _dash_dirs(None, None, profile)
-    enforced = _resolved_pacing_policy(runs_dir, profile).weekly_hard_stop_fraction
-    notes = chair_cap.pacing_notes(declared, chair_capacity.pacing_file(runs_dir), enforced)
+    read = resolve_pacing(runs_dir, profile)
+    declared = read.declared
+    notes = chair_cap.pacing_notes(declared, read.file, read.policy.weekly_hard_stop_fraction)
     if notes:
         return [{"check": "pacing", "ok": True, "warn": True,
                  "detail": f"the pacing policy in effect is not the cartridge's ({'; '.join(notes)}); declare a readable value in the cartridge, then update or delete policy.pacing.json"}]

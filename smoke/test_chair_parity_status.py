@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import socket
 import socketserver
 import subprocess
@@ -162,6 +163,17 @@ def test_a_stale_file_disagreeing_with_the_cartridge_loses_warns_and_is_never_re
     assert "Traceback" not in assess.stdout + assess.stderr, assess.stdout + assess.stderr
     assert not (other / "policy.pacing.json").exists()
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+def test_a_chair_run_tick_enforces_the_cartridge_weekly_stop_with_no_file(sandbox):
+    """The verdict path of the 2026-12-01 incident: the tick's own limits line carries the cartridge's 98%, not 93%."""
+    _declare_weekly_stop(sandbox, 0.98)
+    done = sandbox.cox("chair", "run", "--once", "--dry-run", timeout=180)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert re.search(r"weekly \d+%/98%", out), out
+    assert not re.search(r"weekly \d+%/93%", out), out
+    assert not (sandbox.workspace / "runs" / "policy.pacing.json").exists()
 
 
 def test_a_file_alone_holding_the_weekly_stop_is_named_as_the_file_and_warned_about(sandbox):

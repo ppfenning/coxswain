@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from agent_tools import chair_cap, chair_capacity, cli_chair, dash_feed_sections, usage_window
-from agent_tools.cli_usage import _resolved_pacing_policy
+from agent_tools.cli_usage import _resolved_pacing_policy, pacing_from, resolve_pacing
 
 DEFAULT = usage_window.DEFAULT_POLICY
 WEEKLY_98 = "policy:\n  pacing:\n    weekly_hard_stop_fraction: 0.98\n"
@@ -209,3 +209,22 @@ def test_the_dash_feed_reads_the_cartridge_weekly_stop_with_no_file(tmp_path: Pa
     assert dash_feed_sections._hard_stop_fraction(runs) == 0.98
     assert dash_feed_sections._pacing_policy(runs).weekly_hard_stop_fraction == 0.98
     assert not runs.exists()
+
+
+def test_pacing_from_builds_a_policy_from_literals_and_keeps_defaults_for_the_rest() -> None:
+    policy = pacing_from({"weekly_hard_stop_fraction": 0.98, "hard_stop_fraction": "bad"})
+    assert policy.weekly_hard_stop_fraction == 0.98
+    assert policy.hard_stop_fraction == DEFAULT.hard_stop_fraction
+    assert pacing_from({}) == DEFAULT
+
+
+def test_resolve_pacing_reads_the_cartridge_and_the_file_once_and_names_the_source(tmp_path: Path) -> None:
+    cartridges, runs = tmp_path / "cartridges", tmp_path / "runs"
+    _cartridge(cartridges, "team", WEEKLY_98)
+    _write_file(runs, {"weekly_hard_stop_fraction": 0.93})
+    read = resolve_pacing(runs, _profile(cartridges))
+    assert (read.policy.weekly_hard_stop_fraction, read.source, read.ignored) == (0.98, "cartridge", [])
+    assert read.declared == {"weekly_hard_stop_fraction": 0.98}
+    assert read.file == {"weekly_hard_stop_fraction": 0.93}
+    none = resolve_pacing(runs, None)
+    assert (none.policy.weekly_hard_stop_fraction, none.source, none.declared) == (0.93, "file", {})

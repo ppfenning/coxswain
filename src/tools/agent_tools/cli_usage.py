@@ -8,7 +8,7 @@ import datetime
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from agent_tools import chair_cap
 from agent_tools.cli_common import _profile_path, _read_text_or_none
@@ -44,7 +44,27 @@ def _weekly_pace_lanes(
     return tuple((float(a), float(b)) for a, b in raw) if ok else default
 
 
-def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object]) -> pacing.Policy:
+class PacingRead(NamedTuple):
+    """One read of the pacing inputs: the policy, where the weekly stop came from, the layers' ignored values, and the
+    cartridge and file mappings the policy was merged from."""
+
+    policy: pacing.Policy
+    source: str
+    ignored: list[str]
+    declared: dict[str, object]
+    file: dict[str, object]
+
+
+def resolve_pacing(runs_dir: Path, profile: Mapping[str, object] | None) -> PacingRead:
+    """Edge. Reads the team cartridge in `profile` (None: no profile, the file alone) and `<runs_dir>/policy.pacing.json`
+    once, and merges them once, so every surface that narrates the weekly stop sees the same on-disk state."""
+    declared = chair_capacity.declared_pacing(profile) if profile is not None else {}
+    file = chair_capacity.pacing_file(runs_dir)
+    merged, source, ignored = chair_cap.merge_pacing(declared, file)
+    return PacingRead(pacing_from(merged), source, ignored, declared, file)
+
+
+def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object] | None) -> pacing.Policy:
     """The cartridge's resolved `policy.pacing`: the team cartridge and its `extends` chain in `profile` win key by key
     over `<runs_dir>/policy.pacing.json`; nothing is written. A profile naming no cartridge reads the file alone.
     The unmeasured-and-uncapped `usage_window.DEFAULT_POLICY` stands when neither holds a key, or the file is absent,
@@ -52,9 +72,12 @@ def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object]) -> pa
     A key omitted or malformed falls back to the matching `DEFAULT_POLICY` field; a malformed ladder falls back whole.
     The file's `max_in_flight` is not a `Policy` field: `chair run` reads it as its lane cap after the team
     cartridge's (`chair_max_in_flight`, 3 when absent)."""
+    return resolve_pacing(runs_dir, profile).policy
+
+
+def pacing_from(raw: Mapping[str, Any]) -> pacing.Policy:
+    """Pure. The `Policy` a merged pacing mapping gives; a missing or malformed key keeps its `DEFAULT_POLICY` field."""
     default = usage_window.DEFAULT_POLICY
-    raw: dict[str, Any]  # values stay as the file or cartridge gave them; `_number_or` falls back on a malformed one
-    raw, _, _ = chair_cap.merge_pacing(chair_capacity.declared_pacing(profile), chair_capacity.pacing_file(runs_dir))
     return pacing.Policy(
         pace_thresholds=tuple(raw.get("pace_thresholds", default.pace_thresholds)),
         tier_ladder=tuple(raw.get("tier_ladder", default.tier_ladder)),
@@ -145,7 +168,7 @@ def _usage_assessment(
     reset = usage_window.parse_weekly_reset(weekly_reset)
     meter, source = _chair_meter(usage_meter.read(), now, runs_dir)
     _reconcile_ceilings(meter, source, runs_dir)
-    policy = _resolved_pacing_policy(Path(runs_dir), profile or {})
+    policy = _resolved_pacing_policy(Path(runs_dir), profile)
     month = _month_for(runs_dir, now, monthly_budget_usd, budget_timezone, weekly_reset, policy.min_elapsed_fraction)
     if (
         monthly_budget_usd is not None and meter is None

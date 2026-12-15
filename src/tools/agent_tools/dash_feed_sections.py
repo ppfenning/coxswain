@@ -212,9 +212,8 @@ def _profile_ceilings() -> tuple[float | None, float | None]:
 def _profile_budget() -> tuple[float | None, str]:
     """Edge. `(monthly_budget_usd, zone)` from the routing profile. The zone is `budget_timezone`, else the
     `weekly_reset` zone, else UTC; the limit is None and the zone UTC when the profile is missing or unparseable."""
-    try:
-        profile = route.parse_profile(_profile_path().read_text(encoding="utf-8"))
-    except (OSError, route.ProfileError):
+    profile = _routing_profile()
+    if profile is None:
         return None, "UTC"
     reset = usage_window.parse_weekly_reset(profile.get("weekly_reset"))
     zone = profile.get("budget_timezone") or (reset.tz if reset else "UTC")
@@ -278,9 +277,10 @@ def _budget_edge(runs_dir: Path, at: datetime) -> dict:
 
 
 def _routing_profile() -> dict | None:
-    """Edge. The parsed routing profile; None when the file is missing, unreadable or unparseable."""
+    """Edge. The parsed routing profile from `_profile_path()`, the one read of it the feed and the detail boards share;
+    None when the file is missing, unreadable or unparseable."""
     try:
-        return route.parse_profile(_profile_path().read_text(encoding="utf-8"))
+        return dict(route.parse_profile(_profile_path().read_text(encoding="utf-8")))
     except (OSError, route.ProfileError):
         return None
 
@@ -291,7 +291,7 @@ def _pacing_policy(runs_dir: Path) -> pacing.Policy:
     # Deferred: cli.py imports this module, so a top-level import of cli is circular.
     from agent_tools import cli
 
-    return cli._resolved_pacing_policy(Path(runs_dir), _routing_profile() or {})
+    return cli._resolved_pacing_policy(Path(runs_dir), _routing_profile())
 
 
 def _hard_stop_fraction(runs_dir: Path) -> float:
@@ -312,11 +312,8 @@ def _weekly_pace_keys(weekly: pacing.Window | None, policy: pacing.Policy, at: d
 def _profile_weekly_reset() -> usage_window.WeeklyReset | None:
     """Edge. The routing profile's `weekly_reset`, parsed as the chair parses it; None when the profile is
     missing, unreadable or unparseable, or sets no reset."""
-    try:
-        profile = route.parse_profile(_profile_path().read_text(encoding="utf-8"))
-    except (OSError, route.ProfileError):
-        return None
-    return usage_window.parse_weekly_reset(profile.get("weekly_reset"))
+    profile = _routing_profile()
+    return None if profile is None else usage_window.parse_weekly_reset(profile.get("weekly_reset"))
 
 
 def _store_meter(read_store, runs_dir: Path) -> usage_meter.Meter | None:
