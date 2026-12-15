@@ -415,17 +415,24 @@ def test_bug_002_worker_beat_stops_expiring_first_and_runs_due_concurrently() ->
 
     stopped_order: list[str] = []
 
-    def slow_heartbeat(_claim: Claim) -> bool:
-        assert "p-exp" in stopped_order  # expiring slot MUST already be stopped before any slow RPC runs!
-        time.sleep(0.15)
+    # Both heartbeats meet at one barrier. A beat that ran them in sequence would leave the first waiting for the
+    # second until the timeout; `beat` logs that failure and the first name is never recorded below.
+    barrier = threading.Barrier(2)
+    barrier_timeout_s = 10.0
+    stopped_before: dict[str, bool] = {}
+    passed: list[str] = []
+
+    def barrier_heartbeat(claim: Claim) -> bool:
+        stopped_before[claim.phase] = "p-exp" in stopped_order  # asserted outside: beat swallows a raise here
+        barrier.wait(timeout=barrier_timeout_s)
+        passed.append(claim.phase)
         return True
 
-    started = time.monotonic()
     with ThreadPoolExecutor(max_workers=4) as pool:
-        worker.beat(leases, slow_heartbeat, lambda c, _r: stopped_order.append(c.phase), lambda: t[0], lambda _l: None, pool=pool)
-    elapsed = time.monotonic() - started
-    assert "p-exp" in stopped_order
-    assert elapsed < 0.25  # 2 slow heartbeats ran concurrently, not sequentially
+        worker.beat(leases, barrier_heartbeat, lambda c, _r: stopped_order.append(c.phase), lambda: t[0], lambda _l: None, pool=pool)
+    assert stopped_order == ["p-exp"]
+    assert sorted(passed) == ["p-h1", "p-h2"]  # both passed the barrier, so each was running while the other waited
+    assert stopped_before == {"p-h1": True, "p-h2": True}  # expiring slot was stopped before any heartbeat ran
 
 
 def test_bug_010_worker_fill_settles_claim_on_launch_exception_and_handles_corrupt_chair_json(
