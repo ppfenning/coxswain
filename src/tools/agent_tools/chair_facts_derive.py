@@ -1468,7 +1468,7 @@ def gather_facts(
         facts["live_phases"] = [LivePhase(initiative=i, phase=p) for i, p in live_phase_pairs]
     if deps.tickets is not None:
         facts["schedule_inputs"] = schedule_inputs_from_rows(
-            items, work, selected(index, "launch_epic", "relaunch", "land_phase"), dispatch,
+            chair_read_docket.without_dropped_needs(items), work, selected(index, "launch_epic", "relaunch", "land_phase"), dispatch,
             local=deps.host, repos=repos,
             land_at=land_at_facts(deps.cartridge(), deps.land_at_values(), sorted({str(i["initiative"]) for i in items})),
             live_phases=live_phase_pairs,

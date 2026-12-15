@@ -1,7 +1,11 @@
 """A need on a dropped task no longer blocks; the chair hears once, per initiative and need, why it went."""
+from datetime import UTC, datetime
+
 from agent_tools.chair_facts_derive import docket_by_land_at, dropped_need_keys, initiative_facts
-from agent_tools.chair_plan import plan_dropped_needs
-from agent_tools.chair_read_docket import docket_from_rows
+from agent_tools.chair_facts_read import schedule_inputs_from_rows
+from agent_tools.chair_plan import plan_dropped_needs, plan_tick
+from agent_tools.chair_read_docket import docket_from_rows, without_dropped_needs
+from tests.test_chair_plan_withhold import _facts
 
 NOW = "2026-12-15T00:00:00Z"
 
@@ -52,6 +56,40 @@ def test_the_file_docket_and_the_facts_carry_the_dropped_needs_and_a_clean_initi
     facts = {f["id"]: f for f in initiative_facts(docket_by_land_at(items, 0, 4, {}), live=())}
     assert facts["a"]["dropped_needs"] == ["d"]
     assert "dropped_needs" not in facts["c"]
+
+
+def _planned(items: list[dict]) -> list[dict]:
+    initiatives = [{**f, "repo": "r1"} for f in initiative_facts(docket_by_land_at(items, 0, 4, {}), live=())]
+    return plan_tick(_facts(initiatives=initiatives), datetime(2026, 12, 15, 12, 0, tzinfo=UTC))
+
+
+def _launched(actions: list[dict]) -> list[str]:
+    return [a["initiative"] for a in actions if a["kind"] in {"launch_epic", "relaunch"}]
+
+
+def test_a_ready_task_whose_only_need_is_dropped_is_planned_for_launch():
+    actions = _planned([_item("t", "ready", ("d",)), _item("d", "dropped", initiative="b")])
+    assert _launched(actions) == ["a"]
+    assert [a["need"] for a in actions if a.get("cause") == "need_dropped"] == ["d"]
+
+
+def test_a_ready_task_with_a_dropped_need_and_an_open_need_is_not_launched():
+    items = [_item("t", "ready", ("d", "o")), _item("o", "ready", initiative="b"), _item("d", "dropped", initiative="b")]
+    assert "a" not in _launched(_planned(items))
+
+
+def test_the_schedule_reads_a_phase_whose_only_need_is_dropped_as_ready_once_the_need_is_dropped():
+    rows = [_item("t", "ready", ("d",)), _item("d", "dropped", initiative="b")]
+    dispatch = {"max_in_flight": 5, "live_runs": 0, "hosts": []}
+
+    def placed(items: list[dict]) -> list[str]:
+        inputs = schedule_inputs_from_rows(
+            items, [], [], dispatch, local="host-a", repos={}, land_at={}, live_phases=()  # type: ignore[arg-type]
+        )
+        return [p["status"] for i in inputs["initiatives"] for p in i["phases"]]
+
+    assert placed(without_dropped_needs(rows)) == ["ready"]
+    assert placed(rows) == ["blocked"]  # why the schedule must be given the rows without the dropped need
 
 
 def test_the_reported_keys_come_from_the_need_dropped_rows_only():
