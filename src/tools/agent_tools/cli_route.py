@@ -512,6 +512,12 @@ def _waiting_by_entry_id(queue: Sequence[Mapping], waiting: Mapping[str, Sequenc
     return {ids.get(task_id, task_id): names for task_id, names in waiting.items()}
 
 
+def _build_budget_cap(a: argparse.Namespace) -> object:
+    """Edge. The profile's team cartridge's `policy.build_budget_usd_max`; None when the profile or the cartridge names none."""
+    profile, reason, *_ = _gather_context(_profile_path(a))
+    return None if reason else chair_capacity.chair_build_budget_cap(dict(profile))
+
+
 def _route_edit(a: argparse.Namespace) -> int:
     runs_dir, reason = _runs_dir_for_land(a)
     if runs_dir is None:
@@ -519,6 +525,7 @@ def _route_edit(a: argparse.Namespace) -> int:
         return 2
     texts = (a.title, a.body, a.body_file, getattr(a, "note", None))
     deny = _deny_pattern() if any(text is not None for text in texts) else ""  # no text to check, so no notice
+    budget_usd = getattr(a, "budget_usd", None)
     now = _now_iso()
     live = _live_runs(runs_dir, now)
     target_id = _initiative_token(runs_dir, a.id)
@@ -530,6 +537,7 @@ def _route_edit(a: argparse.Namespace) -> int:
         link=getattr(a, "link", None), after=_after_ids(getattr(a, "after", None)), epic=getattr(a, "epic", None),
         note=getattr(a, "note", None), initiative_live=live, initiative=getattr(a, "initiative", None),
         deny=deny, placeholder_names=getattr(a, "placeholder_names", False),
+        budget_usd=budget_usd, budget_cap=None if budget_usd is None else _build_budget_cap(a),
     )
     if result.code != route_edit.DONE:
         print(f"edit: {'refused' if result.code == route_edit.REFUSED else 'failed'}: {result.text}")

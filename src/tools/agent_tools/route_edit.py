@@ -37,6 +37,7 @@ note, before any target is resolved: a hit is refused with nothing written, or r
 from __future__ import annotations
 
 import difflib
+import math
 import os
 from collections.abc import Collection, Mapping, Sequence
 from functools import reduce
@@ -72,10 +73,12 @@ def check_options(
     title: str | None, body: str | None, body_file: str | None, repo: str | None,
     surfaces: str | None = None, state: str | None = None, rebuild: bool = False, force: bool = False, pr: str | None = None,
     after: Sequence[str] | None = None, link: str | None = None, epic: str | None = None, note: str | None = None,
+    budget_usd: str | None = None,
 ) -> str | None:
     """The reason the options cannot be applied, or None. Body and body-file are mutually exclusive.
-    `surfaces`, `state`, `after`, `link`, `epic` or `note` alone counts as a change, an empty `after` or `link` included;
-    whether they are valid is `check_task_options` and `apply_edit`. An `epic` must be an epic id or `none`.
+    `surfaces`, `state`, `after`, `link`, `epic`, `note` or `budget_usd` alone counts as a change, an empty `after` or
+    `link` included; whether they are valid is `check_task_options` and `apply_edit`. An `epic` must be an epic id or
+    `none`; a `budget_usd` must be a positive number (its cartridge cap is `apply_edit`'s).
     `--rebuild` goes with `--state ready`, `--force` with `--rebuild` and `--pr` with `--state done`.
     A `note` is not empty and does not go with `--body` or `--body-file`."""
     if body is not None and body_file is not None:
@@ -90,12 +93,15 @@ def check_options(
         return "--rebuild applies only with --state ready"
     if force and not rebuild:
         return "--force applies only with --rebuild"
-    unchanged = (surfaces, state, title, body, body_file, repo, after, link, epic, note)
+    unchanged = (surfaces, state, title, body, body_file, repo, after, link, epic, note, budget_usd)
     if all(option is None for option in unchanged):
-        return "nothing to change: give --title, --body, --body-file, --note, --repo, --epic, --surfaces, --state or --link"
+        return (
+            "nothing to change: give --title, --body, --body-file, --note, --repo, --epic, --surfaces, --budget-usd, "
+            "--state or --link"
+        )
     if title == "" or repo == "":
         return "--title and --repo must not be empty"
-    return _epic_problem(epic)
+    return _epic_problem(epic) or budget_problem(budget_usd, None)
 
 
 def _epic_problem(epic: str | None) -> str | None:
@@ -123,6 +129,40 @@ def check_task_options(state: str | None, surfaces: str | None) -> str | None:
     if surfaces is not None and not _split_surfaces(surfaces):
         return "--surfaces must name at least one path"
     return None
+
+
+def parse_budget(value: str) -> float | None:
+    """Pure: `value` as a finite number above zero, or None when it is anything else (text, nan, inf, zero, negative)."""
+    try:
+        number = float(value)
+    except ValueError:
+        return None
+    return number if math.isfinite(number) and number > 0 else None
+
+
+def budget_problem(value: str | None, cap: object) -> str | None:
+    """Pure: the reason `--budget-usd value` is refused, or None. It must be a positive number; and, when `cap` is not
+    None, not above `policy.build_budget_usd_max`, by the check the epic driver enforces (`over_build_cap`). A cap that is
+    not a number is a refusal, as it is a TypeError there: a cap never fails open."""
+    if value is None:
+        return None
+    budget = parse_budget(value)
+    if budget is None:
+        return f"--budget-usd must be a positive number, not {value!r}"
+    if cap is None:
+        return None
+    from harness.epic_phase import over_build_cap  # lazy: harness sits beside agent_tools in one venv
+
+    try:
+        over = over_build_cap(budget, cap)
+    except TypeError as exc:
+        return str(exc)
+    return f"--budget-usd {budget:g} is above the cartridge cap policy.build_budget_usd_max {cap:g}" if over else None
+
+
+def budget_extra(extra: dict | None, budget: float, by: str) -> dict:
+    """Pure: a copy of `extra` with `budget_usd` set to `budget` and `budget_usd_by` to `by`; every other key stays."""
+    return {**(extra or {}), BUDGET_KEY: budget, BUDGET_BY_KEY: by}
 
 
 def plan_task_row(
@@ -264,6 +304,8 @@ _CONTENT_FIELDS = ("title", "body", "needs", "surfaces", "extra")  # needs chang
 EDITED_BY = "cox route edit"
 _REBUILD_HINT = "; --rebuild needs a recorded land conflict, or --force"
 REBUILT_FROM_KEY = "rebuilt_from"  # `extra` key: every run id a rebuild superseded, kept across rebuilds
+BUDGET_KEY = "budget_usd"  # `extra` key: the task's own build budget, which the epic driver reads in place of its estimate
+BUDGET_BY_KEY = "budget_usd_by"  # `extra` key: who set it
 
 
 def rebuild_allowed(state: str | None, extra: dict | None, *, rebuild: bool, force: bool) -> bool:
@@ -473,12 +515,15 @@ def _edit_task(
     runs_dir: Path, ws: Path, row: dict, *, title: str | None, body: str | None,
     surfaces: str | None, state: str | None, dry_run: bool, now: str | None, rebuild: bool = False, force: bool = False,
     pr: str | None = None, user_note: str | None = None, initiative_live: Collection[str] = (),
+    budget_usd: float | None = None,
 ) -> EditResult:
     """Edge: a state move first, through `store_cli.set_state` with a compare-and-set on the state read; then the changed
     content fields only, as a partial row `upsert_row_detail` merges (never `state`); then the store's row as it now stands,
     through `export_file(force=True)`. The diff is the file on disk against the text the planned row renders.
     On a requeue (`_requeues`) the file on disk is read first: a body or needs that differ from the row are adopted into the
-    planned row, or refused with a diff when `body` also names a body. `user_note` is appended to the body once."""
+    planned row, or refused with a diff when `body` also names a body. `user_note` is appended to the body once.
+    `budget_usd` is merged into the row's `extra` with who set it (`budget_extra`), after the rebuild and fresh-start
+    marks, so those stay; the report says so, a dry run included."""
     new_row = plan_task_row(row, title=title, body=body, surfaces=surfaces, state=state)
     moves = new_row.get("state") != row.get("state")
     allowed = rebuild_allowed(row.get("state"), row.get("extra"), rebuild=rebuild, force=force)
@@ -525,6 +570,9 @@ def _edit_task(
                 "so attempts from earlier runs still count"
             )
         new_row = {**new_row, "extra": fresh_start_extra(new_row.get("extra"), mark)}
+    if budget_usd is not None:
+        new_row = {**new_row, "extra": budget_extra(new_row.get("extra"), budget_usd, EDITED_BY)}
+        report.append(f"{BUDGET_KEY} set to {budget_usd:g} by {EDITED_BY}")
     if user_note is not None:
         text = user_note.strip()
         noted = append_note(new_row.get("body") or "", text)
@@ -639,6 +687,8 @@ def apply_edit(
     initiative: str | None = None,
     deny: str = "",
     placeholder_names: bool = False,
+    budget_usd: str | None = None,
+    budget_cap: object = None,
 ) -> EditResult:
     """Edge: edit the queued intake, the initiative or the task ticket named `id`. Exit 0 returns the diff; exit 2 returns the
     reason and writes nothing, whether the options are wrong, the id is unknown, or the guard refuses. With
@@ -654,8 +704,11 @@ def apply_edit(
     `epic` sets an initiative's epic to an id, or removes it with `none`, in the store row and in initiative.md; it is
     refused on an intake and a task ticket. Given alone it skips the initiative guard; see the module docstring.
     `note` is appended once to a task ticket's body, with or without a state move; it is refused on an intake and an initiative.
-    `initiative` makes `id` a task ticket of that initiative (`pick_ticket`), never an intake or an initiative."""
-    problem = check_options(title, body, body_file, repo, surfaces, state, rebuild, force, pr, after, link, epic, note)
+    `initiative` makes `id` a task ticket of that initiative (`pick_ticket`), never an intake or an initiative.
+    `budget_usd` sets a task ticket's own build budget in its `extra` (`budget_extra`); it must be a positive number and,
+    when `budget_cap` (the cartridge's `policy.build_budget_usd_max`) is not None, not above it. It is refused on an
+    intake and an initiative, and on a refusal the row is left as it was."""
+    problem = check_options(title, body, body_file, repo, surfaces, state, rebuild, force, pr, after, link, epic, note, budget_usd)
     if problem is not None:
         return EditResult(problem, REFUSED)
     rows: Sequence[dict] = run_store.read_queue(runs_dir)
@@ -672,7 +725,7 @@ def apply_edit(
             return EditResult("--link applies to a queued intake, not a task ticket", REFUSED)
         if epic is not None:
             return EditResult("--epic applies to an initiative, not a task ticket", REFUSED)
-        problem = check_task_options(state, surfaces)
+        problem = check_task_options(state, surfaces) or budget_problem(budget_usd, budget_cap)
         if problem is not None:
             return EditResult(problem, REFUSED)
         gated = _read_gate(body, body_file, deny, placeholder_names, title, note)
@@ -682,9 +735,12 @@ def apply_edit(
         return _with_names(_edit_task(
             runs_dir, ws, dict(ticket), title=texts.get("title"), body=texts.get("body"), surfaces=surfaces, state=state,
             dry_run=dry_run, now=now, rebuild=rebuild, force=force, pr=pr, user_note=texts.get("note"), initiative_live=initiative_live,
+            budget_usd=None if budget_usd is None else parse_budget(budget_usd),
         ), pairs)
     if note is not None:
         return EditResult("--note applies to a task ticket, not an intake or an initiative", REFUSED)
+    if budget_usd is not None:
+        return EditResult("--budget-usd applies to a task ticket, not an intake or an initiative", REFUSED)
     if surfaces is not None or state is not None:
         return EditResult("--surfaces and --state apply to a task ticket only", REFUSED)
     if after is not None and not isinstance(target, route_guard.QueuedIntake):

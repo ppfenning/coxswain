@@ -288,6 +288,7 @@ ROUTE_COMMANDS = [
             commands.Arg(("--initiative",), {"default": None, "help": "task ticket only: the initiative holding the task, so an id repeated across initiatives picks this one"}),
             commands.Arg(("--surfaces",), {"help": "task ticket only: comma-separated paths that replace the list"}),
             commands.Arg(("--state",), {"help": "task ticket only: ready, approved, done or dropped; never backward"}),
+            commands.Arg(("--budget-usd",), {"default": None, "help": "task ticket only: the build budget in USD, a positive number not above the cartridge's policy.build_budget_usd_max; recorded in the task's extra as budget_usd, with who set it as budget_usd_by"}),
             commands.Arg(("--pr",), {"help": "with --state done: the merged PR url to record on the task, also on a task that is already done; without it the merged PR is looked up with gh"}),
             commands.Arg(("--rebuild",), {"action": "store_true", "help": "with --state ready: send an approved task back to build on current main; needs a recorded land conflict or --force"}),
             commands.Arg(("--force",), {"action": "store_true", "help": "with --rebuild: allow it with no recorded land conflict"}),
