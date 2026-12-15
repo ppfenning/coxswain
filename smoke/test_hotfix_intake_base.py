@@ -10,10 +10,8 @@ Two ways in. `cox route launch epic` with no `--base`: its dry run names the bas
 `cox chair run --once`, which launches the epic itself. The chair's launch argv is not recorded anywhere, so the tick
 runs with a `cox` ahead of the installed one on PATH that appends its arguments to a file and then execs the installed
 command. The case reads the `route launch epic` line the chair sent: `--base` for the hotfix, none for the plain intake.
-
-A real run cuts the initiative branch and starts its landing record, whose parent is the branch the initiative's pull
-request targets. The record is read once the run has exited; the run's tasks are not the point here. For the chair's
-hotfix its `base_sha` is `main`'s tip, the base the epic's harness was handed.
+It then reads the landing record the run started, once the run has exited, whose parent is the branch the initiative's
+pull request targets. For the hotfix its `base_sha` is `main`'s tip, though `develop` is a commit ahead.
 """
 
 from __future__ import annotations
