@@ -102,16 +102,10 @@ def _landing_record(launchable, name: str) -> dict:
     _epic_scripted(launchable)
     done = _launch(launchable.sandbox, name)
     assert done.returncode == 0, done.stdout + done.stderr
-    return _record_of_run(launchable, name, done.stdout)
-
-
-def _record_of_run(launchable, name: str, launched: str) -> dict:
-    """The landing record of the run a launch's output names (`run <id>`), read once that run has exited."""
-    sandbox = launchable.sandbox
     # The decompose took the initiative's first run id; the launch names its own.
-    run_id = next((line.removeprefix("run ") for line in launched.splitlines() if line.startswith("run ")), None)
-    assert run_id, launched
-    return _read_record(sandbox, run_id, name)
+    run_id = next((line.removeprefix("run ") for line in done.stdout.splitlines() if line.startswith("run ")), None)
+    assert run_id, done.stdout
+    return _read_record(launchable.sandbox, run_id, name)
 
 
 def _read_record(sandbox, run_id: str, name: str) -> dict:
@@ -137,7 +131,7 @@ def _chair_tick(launchable, name: str, **intake: str) -> tuple[list[str], str]:
     """Decompose `name`, run one chair tick that launches its epic; the `route launch epic` line the chair sent, and the run id."""
     sandbox = launchable.sandbox
     _decomposed(launchable, name, **{"repo": "~/src/app", **intake})  # the repo as the chair's launch reads it from the initiative's row
-    launchable.scripted(plan.scripted_epic_responses(plan.new_file_patch(plan.SMOKE_NOTE, "ok"), [plan.SMOKE_NOTE]))
+    _epic_scripted(launchable)
     shim_dir = sandbox.home / "shim"
     shim_dir.mkdir(exist_ok=True)
     log, shim = shim_dir / "cox.log", shim_dir / "cox"
