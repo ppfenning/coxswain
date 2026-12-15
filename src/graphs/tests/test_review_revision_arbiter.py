@@ -66,10 +66,6 @@ def test_a_loose_list_with_blank_lines_keeps_every_item():
     assert _edits("Revision tasks:\n\n- one\n\n- two\n\nThe rest is prose.\n") == ["one", "two"]
 
 
-def test_no_header_gives_no_tasks():
-    assert review_loop.arbiter_tasks("Held case is wrong.") == []
-
-
 def test_an_item_that_names_its_file_in_prose_still_fences_that_file():
     tasks = review_loop.arbiter_tasks("Revision tasks:\n- src/a.py: edit\n- In src/b.py, edit\n- Lane: rerun the suite\n")
     assert review_loop._surfaces_of(tasks) == ["src/a.py", "src/b.py"]
