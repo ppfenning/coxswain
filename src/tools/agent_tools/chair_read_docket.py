@@ -40,6 +40,7 @@ class DocketInitiative(TypedDict):
     held_tasks: list[HeldRef]
     landed: set[str]
     lane_model: NotRequired[str]  # `phase` when the initiative row was stamped so at decompose; absent means `task`
+    dropped_needs: NotRequired[list[str]]  # sorted dropped task ids some ready task of the initiative named; absent means none
 
 
 class Docket(TypedDict):
@@ -79,8 +80,21 @@ def _land_at_of(land_at: Mapping[str, str] | None, initiative: str) -> str:
     return route.DEFAULT_LAND_AT if land_at is None else land_at.get(initiative, "initiative")
 
 
+def _dropped_ids(items: Sequence[Row]) -> set[str]:
+    """Ids of every dropped item, in any initiative: a need may name a task of another one."""
+    return {str(i["id"]) for i in items if i["state"] == "dropped"}
+
+
+def _without_dropped(item: Row, dropped: set[str]) -> dict[str, object]:
+    """A copy of `item` whose needs lack the `dropped` ids; the other needs keep their order."""
+    return {**item, "needs": [n for n in str_items(item["needs"]) if n not in dropped]}
+
+
 def _initiative_row(summary: Row, items: Sequence[Row], land_at: str = route.DEFAULT_LAND_AT) -> DocketInitiative:
-    own = [i for i in items if i["initiative"] == summary["id"]]
+    dropped = _dropped_ids(items)
+    raw = [i for i in items if i["initiative"] == summary["id"]]
+    named = sorted({n for i in raw if i["state"] == "ready" for n in str_items(i["needs"]) if n in dropped})
+    own = [_without_dropped(i, dropped) for i in raw]
     landed = {str(i["id"]) for i in own if route.is_met_need(i, land_at=land_at)}
     held = [i for i in own if i["state"] == "ready" and _held_needs(i, own)]
     held_ids = {i["id"] for i in held}
@@ -93,7 +107,7 @@ def _initiative_row(summary: Row, items: Sequence[Row], land_at: str = route.DEF
     # A held task stays here only while its approved need is unlanded (land_at task). At ticket or level the need
     # is landed, so the task shows in `held_tasks` alone.
     waiting = [i for i in own if i["state"] == "ready" and not set(str_items(i["needs"])) <= landed]
-    return {
+    row: DocketInitiative = {
         "id": str(summary["id"]),
         "started": any(i["state"] in _BEGUN for i in own),
         "ready_tasks": [_task(i) for i in ready],
@@ -101,6 +115,7 @@ def _initiative_row(summary: Row, items: Sequence[Row], land_at: str = route.DEF
         "held_tasks": [_held_task(i, own) for i in held],
         "landed": landed,
     }
+    return {**row, "dropped_needs": named} if named else row
 
 
 def _priority(item: Row) -> int:
@@ -251,7 +266,11 @@ def docket_from_rows(
         None if land_at is None
         else {str(i["initiative"]): land_at.get(str(i["initiative"]), route.DEFAULT_LAND_AT) for i in items}
     )
-    summaries = route.initiative_summaries(items) if judged is None else _summaries_by_land_at(items, judged)
+    # The builder counts a need on a task of another initiative as unmet even when that task is dropped, so
+    # it is given the items with dropped ids already removed from needs. `_initiative_rows` keeps the raw items.
+    dropped = _dropped_ids(items)
+    unblocked = [_without_dropped(i, dropped) for i in items]
+    summaries = route.initiative_summaries(unblocked) if judged is None else _summaries_by_land_at(unblocked, judged)
     unclaimed: list[DocketInitiative] = [
         {
             **i,
