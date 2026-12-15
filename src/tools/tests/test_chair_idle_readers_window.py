@@ -6,6 +6,7 @@ from pathlib import Path
 
 from agent_tools.chair_read_idle_backlog import read_idle_backlog
 from agent_tools.chair_read_idle_open import read_idle_open
+from agent_tools.chair_read_stale import read_stale_candidates
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 OLD = (NOW - timedelta(days=30)).isoformat()
@@ -53,3 +54,36 @@ def test_the_backlog_reader_counts_no_land_older_than_the_window(tmp_path):
 def test_the_backlog_reader_counts_a_land_inside_the_window(tmp_path):
     _store(tmp_path, [(OLD, "land", "done", {"initiative": "a"}), (RECENT, "land", "done", {"initiative": "a"})])
     assert read_idle_backlog(tmp_path, "files", 4, NOW)["last_progress_at"] == "2026-12-15T11:00:00Z"
+
+
+def _task_file(ws: Path) -> None:
+    path = ws / "work" / "ship" / "p1" / "t1.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("---\nid: t1\ntitle: T1\nstate: ready\nneeds: []\n---\nbody\n", encoding="utf-8")
+
+
+def _targeted(ws: Path, rows: list[tuple[str, dict]]) -> None:
+    """Needs_chair rows of (ts, action_json) aimed at task t1, in a real sqlite store."""
+    (ws / "runs").mkdir(parents=True)
+    conn = sqlite3.connect(ws / "runs" / "cox.db")
+    with conn:
+        conn.execute("CREATE TABLE chair_actions (ts TEXT, kind TEXT, target TEXT, status TEXT, action_json TEXT)")
+        conn.executemany(
+            "INSERT INTO chair_actions VALUES (?, 'needs_chair', 't1', 'recorded', ?)",
+            [(ts, json.dumps({"kind": "needs_chair", "initiative": "ship", "task": "t1", **doc})) for ts, doc in rows],
+        )
+    conn.close()
+
+
+def test_the_stale_reader_counts_only_the_windowed_row_when_handed_no_actions(tmp_path):
+    _task_file(tmp_path)
+    _targeted(tmp_path, [(OLD, {"cause": "stalled"}), (RECENT, {"cause": "stalled"})])
+    [candidate] = read_stale_candidates(tmp_path, NOW)
+    assert candidate["last_chair_action"] == RECENT
+
+
+def test_the_stale_reader_does_not_read_an_old_unkept_row_when_handed_no_actions(tmp_path):
+    _task_file(tmp_path)
+    _targeted(tmp_path, [(OLD, {"cause": "stalled"})])
+    [candidate] = read_stale_candidates(tmp_path, NOW)
+    assert candidate["last_chair_action"] is None
