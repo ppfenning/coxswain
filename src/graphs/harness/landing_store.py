@@ -209,26 +209,18 @@ def fail(conn: Connection, ident: str, worker: str, *, now: str, error: str) -> 
     return _close(conn, ident, worker, "failed", error, now)
 
 
-def drop_queued(conn: Connection, ident: str, *, now: str, reason: str) -> bool:
-    """Close an item nobody holds as `done`, with `reason`, so no worker takes it: only while it is still `queued`.
-    False when it is not (claimed meanwhile, or already closed). `cox route retire` drops its initiative's land so."""
+def finish_removed(
+    conn: Connection, ident: str, *, now: str, reason: str, end: str = "removed", take_lapsed: bool = True,
+) -> bool:
+    """Finish an item nobody holds as `end`, keeping why: a `queued` one, or (with `take_lapsed`) a `claimed` one whose
+    lease has lapsed. False when there was none: a live claim is its worker's to close, and a closed item stays as it is.
+    `cox route retire` drops its initiative's land as `done`, taking only a `queued` one."""
     p = conn.dialect.placeholder
+    lapsed = f" OR (state = 'claimed' AND lease_until < {p})" if take_lapsed else ""
     changed = conn.execute(
-        f"UPDATE land_queue SET state = 'done', reason = {p}, lease_until = '', updated_at = {p} "
-        f"WHERE id = {p} AND state = 'queued'",
-        (reason, now, ident),
-    )
-    return changed == 1
-
-
-def finish_removed(conn: Connection, ident: str, *, now: str, reason: str) -> bool:
-    """Finish an item nobody holds as `removed`, keeping why: a `queued` one, or a `claimed` one whose lease has lapsed.
-    False when there was none: a live claim is its worker's to close, and a closed item stays as it is."""
-    p = conn.dialect.placeholder
-    changed = conn.execute(
-        f"UPDATE land_queue SET state = 'removed', reason = {p}, lease_until = '', updated_at = {p} "
-        f"WHERE id = {p} AND (state = 'queued' OR (state = 'claimed' AND lease_until < {p}))",
-        (reason, now, ident, now),
+        f"UPDATE land_queue SET state = {p}, reason = {p}, lease_until = '', updated_at = {p} "
+        f"WHERE id = {p} AND (state = 'queued'{lapsed})",
+        (end, reason, now, ident, *((now,) if take_lapsed else ())),
     )
     return changed == 1
 

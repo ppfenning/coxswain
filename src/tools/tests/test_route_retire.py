@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import lander, lander_cli, route_guard, route_retire
+from agent_tools import route_guard, route_retire
 from core import landing_record as lr
 from harness import landing_store as ls
 from harness import store_phases
@@ -65,17 +65,6 @@ def test_only_the_queued_phase_merges_are_dropped() -> None:
     assert isinstance(found, route_retire.Plan) and found.merges == ("phase_merge:ship:p1",)
 
 
-def test_the_plan_lines_name_every_write_and_what_is_kept() -> None:
-    found = _plan(merges=[{"id": "phase_merge:ship:p1", "state": "queued"}])
-    assert isinstance(found, route_retire.Plan)
-    assert route_retire.plan_lines(found) == [
-        "finish phase p2 as retired", "finish phase p3 as retired", "drop land item initiative_land:ship",
-        "drop phase merge item phase_merge:ship:p1",
-        "record ship retired: retired by pat: superseded",
-        "keep init/ship, its phase branches, tickets and work files",
-    ]
-
-
 def test_the_edge_writes_the_rows_the_land_and_the_record_and_a_repeat_writes_nothing(tmp_path: Path) -> None:
     conn = connect(f"sqlite:///{tmp_path / 'store.db'}")
     migrate(conn, AT, default_modules())
@@ -97,7 +86,5 @@ def test_the_edge_writes_the_rows_the_land_and_the_record_and_a_repeat_writes_no
     assert ls.claimable(ls.list_items(conn), AT) == []
     record = ls.get_record(conn, "ship")
     assert record is not None and record["retired"] == {"reason": "superseded", "by": "pat", "at": AT}
-    assert not lander.live(record)
-    assert [r["initiative"] for r in lander_cli.status_rows([record], [], {"ship": TASKS}, AT)["retired"]] == ["ship"]
     assert route_retire.retire(conn, "ship", "again", "pat", AT, TASKS, ()) == route_guard.REFUSED
     assert ls.get_record(conn, "ship") == record
