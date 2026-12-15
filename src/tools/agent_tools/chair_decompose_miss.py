@@ -67,7 +67,8 @@ def escalation_reason(miss: DecomposeMiss) -> str:
     if miss.sync_failed:
         return (
             f"Intake {miss.intake_id} could not sync its repo ({miss.idea_path}) "
-            f"{miss.count} times in a row; decompose is skipped until the intake changes."
+            f"{miss.count} times in a row; decompose retries it after a backoff, and a fix to the host or repo "
+            f"is what makes it land."
         )
     return (
         f"Intake {miss.intake_id} missed its idea file {miss.idea_path} "
