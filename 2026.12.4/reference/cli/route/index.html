@@ -4413,6 +4413,17 @@ Coxswain is in beta — versions may change between releases
 </li>
       
         <li class="md-nav__item">
+  <a href="#retire" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        retire
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hold" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7371,6 +7382,17 @@ Coxswain is in beta — versions may change between releases
 </li>
       
         <li class="md-nav__item">
+  <a href="#retire" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        retire
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#hold" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7497,12 +7519,12 @@ Coxswain is in beta — versions may change between releases
 
 <h1 id="route">route</h1>
 <div class="highlight"><pre><span></span><code>usage: cox route [-h]
-                 {context,status,file,priority,schedule,pull,lint,groups,cartridges,export,drift,import,paths,store-fill,approve,decline,edit,epic,remove,hold,release,ready,draft,requeue,leader,chair,sync,launch} ...
+                 {context,status,file,priority,schedule,pull,lint,groups,cartridges,export,drift,import,paths,store-fill,approve,decline,edit,epic,remove,retire,hold,release,ready,draft,requeue,leader,chair,sync,launch} ...
 
 File work for the harness, and see what is queued or running.
 
 positional arguments:
-  {context,status,file,priority,schedule,pull,lint,groups,cartridges,export,drift,import,paths,store-fill,approve,decline,edit,epic,remove,hold,release,ready,draft,requeue,leader,chair,sync,launch}
+  {context,status,file,priority,schedule,pull,lint,groups,cartridges,export,drift,import,paths,store-fill,approve,decline,edit,epic,remove,retire,hold,release,ready,draft,requeue,leader,chair,sync,launch}
     context             the routing profile's resolved context
     status              what is queued or running for this profile
     file                file a new ticket for the harness
@@ -7532,6 +7554,8 @@ positional arguments:
     epic                create an epic definition file: `route epic new &lt;id&gt;`
     remove              remove queued intakes or initiatives that have no live
                         run
+    retire              retire a launched initiative: close its queued phases
+                        and land, keep its branches
     hold                hold a queued intake or an initiative so the chair
                         skips it until released; for an intake, an alias for
                         draft with a reason
@@ -7845,6 +7869,24 @@ options:
                      matches
   --reason REASON
   --by BY            who removes; default the OS user
+  --dry-run          print the plan and write nothing
+  --profile PROFILE
+</code></pre></div>
+<h2 id="retire">retire</h2>
+<div class="highlight"><pre><span></span><code>usage: cox route retire [-h] --reason REASON [--by BY] [--dry-run]
+                        [--profile PROFILE]
+                        initiative
+
+Ends an initiative that was launched and cannot go on, such as one blocked by a quarantined task. Its waiting and ready phases finish as retired, its queued land is dropped, and its landing record is marked retired with the reason, who and when, so `cox lander status` lists it apart from blocked.
+Its init/ and epic/ branches, task tickets and work files are kept. It refuses while a run is live on it or a phase is claimed, and when it has no landing record (use `cox route remove`) or is already retired or landed.
+
+positional arguments:
+  initiative         a launched initiative
+
+options:
+  -h, --help         show this help message and exit
+  --reason REASON
+  --by BY            who retires; default the OS user
   --dry-run          print the plan and write nothing
   --profile PROFILE
 </code></pre></div>
