@@ -217,8 +217,8 @@ def read_idle_backlog(
     stored = stored_initiatives(_safe(lambda: _store_rows(runs_dir, mode, store_rows), []))
     # A stub has no work items, so its id comes from its file; probing only item initiatives never sees it live.
     probe = sorted({str(i["initiative"]) for i in work} | set(with_file))
-    # None is the caller that has not been wired to the shared rows yet; it still reads its own.
-    rows = actions if actions is not None else _safe(lambda: read_chair_actions(runs_dir), [])
+    # Without the shared rows it reads its own, under the window that opens before `now`.
+    rows = actions if actions is not None else _safe(lambda: read_chair_actions(runs_dir, now), [])
     # `last_call_at` needs run ids; the runs a local pidfile names are the ones this machine can list.
     run_ids = sorted(_safe(lambda: local_runs(runs_dir, now_text)[1], set()))
     calls = _safe(lambda: list(run_store.last_call_at(runs_dir, run_ids).values()), [])
