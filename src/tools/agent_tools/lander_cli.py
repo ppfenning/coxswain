@@ -258,8 +258,9 @@ def cmd_once(a: argparse.Namespace) -> int:
     if found is None:
         return 2
     ws, profile = found
-    ports = lander_ports.build(ws, profile)
-    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker), lambda: _caps(profile), wait=True)
+    path = a.profile  # `once` and `run` both declare `--profile` with a None default
+    ports = lander_ports.build(ws, profile, profile_path=path)
+    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker, profile_path=path), lambda: _caps(profile), wait=True)
     try:
         outcomes = lander.run_once(ports, run_lanes=lanes)
     finally:
@@ -275,10 +276,11 @@ def cmd_run(a: argparse.Namespace) -> int:
     if found is None:
         return 2
     ws, profile = found
-    ports = lander_ports.build(ws, profile)
+    path = a.profile  # `once` and `run` both declare `--profile` with a None default
+    ports = lander_ports.build(ws, profile, profile_path=path)
     worker = ports.worker
     print(f"lander: {worker} on {ws}, every {a.interval:g}s")
-    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=worker), lambda: _caps(profile), wait=False)
+    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=worker, profile_path=path), lambda: _caps(profile), wait=False)
     told: str | None = None
     reconnect = False
     try:
@@ -288,7 +290,7 @@ def cmd_run(a: argparse.Namespace) -> int:
                 if reconnect or getattr(ports.conn, "broken", False):
                     with contextlib.suppress(Exception):
                         ports.conn.close()
-                    ports = lander_ports.build(ws, profile, worker=worker)
+                    ports = lander_ports.build(ws, profile, worker=worker, profile_path=path)
                     reconnect = False
                 lander.run_once(ports, run_lanes=lanes)
             except KeyboardInterrupt:

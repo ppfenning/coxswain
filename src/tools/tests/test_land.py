@@ -864,6 +864,28 @@ def test_phase_pr_body_ends_with_the_footer_naming_its_run():
     assert body.endswith("\n\n🚣 Built with [coxswain](https://github.com/ppfenning/coxswain) · run epic-x-5")
 
 
+def test_phase_pr_body_puts_the_reference_line_before_the_footer_and_none_changes_nothing():
+    phase_record = {"phase": "seams", "run": "epic-x-5", "phase_verdict": {"reasoning": "ok"}}
+    body = land.phase_pr_body(phase_record, [], "Part of #41")
+    assert body.endswith("\n\nPart of #41\n\n🚣 Built with [coxswain](https://github.com/ppfenning/coxswain) · run epic-x-5")
+    assert land.phase_pr_body(phase_record, [], None) == land.phase_pr_body(phase_record, [])
+
+
+def test_phase_plan_carries_the_reference_in_its_pr_body_only_when_given():
+    phase_record = {"run": "epic-x-5", "phase": "seams", "initiative": "x"}
+    task_records = [{"task": "seams-task", "run": "epic-x-5", "phase": "seams", "status": "done",
+                     "review": {"verdict": "approve"}, "arbitration": {"verdict": "approve"},
+                     "change_facts": {"fix_loop_attempts": 0, "files_touched": ["a.py"]}}]
+    items = [{"id": "seams-task", "status": "done"}]
+
+    def body(**kw) -> str:
+        steps = land.land_plan(phase_record, {}, "main", items=items, task_records=task_records, **kw)
+        return next(s for s in steps if s["kind"] == "pr_create")["body"]
+
+    assert "\n\nCloses #41\n\n" in body(reference="Closes #41")
+    assert "#41" not in body()
+
+
 def test_phase_pr_body_two_tickets_one_arbitrated_one_unanimous():
     phase_record = {"phase": "seams", "phase_verdict": {"reasoning": "Both tickets landed cleanly."}}
     task_records = [
