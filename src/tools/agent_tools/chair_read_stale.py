@@ -236,17 +236,14 @@ def read_stale_candidates(
     files: WorkFiles | None = None,
     attempts: Sequence[Row] | None = None,
     actions: Sequence[Row] | None = None,
-    *,
-    window_days: int = ACTIONS_WINDOW_DAYS,
 ) -> list[StaleCandidate]:
     """Edge. One row per board task not done, dropped or draft. `now` computes no age; `chair_stale.stale_reason` does.
 
     `files`, `attempts` and `actions` stand in for the work-file, attempts and `chair_actions` reads when a tick already
     holds them. Given `actions`, the caller owns the window; it must reach back at least `stale_days`. Without them the
-    reader reads its own under the window of `window_days` before `now`, never the whole table; a caller whose
-    `stale_days` is longer than `ACTIONS_WINDOW_DAYS` passes it here."""
+    reader reads its own under the actions window before `now`, never the whole table."""
     attempts = attempts if attempts is not None else read_attempts(workspace_dir, files)
-    actions = actions if actions is not None else read_chair_actions(workspace_dir / "runs", now, window_days)
+    actions = actions if actions is not None else read_chair_actions(workspace_dir / "runs", now)
     candidates = [(p, text, item) for p, text, item in read_work_items(workspace_dir, "files", files) if item["state"] not in _EXCLUDED_STATES]
     changes = read_file_changes(workspace_dir) if candidates else None
     actions_by_target = _index_actions_by_target(actions) if candidates else {}
