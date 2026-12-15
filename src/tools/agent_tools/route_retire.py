@@ -54,6 +54,7 @@ def plan(
     if record is None:
         return route_guard.Refusal("no_record", initiative, f"{initiative} has no landing record: nothing launched it; use cox route remove")
     stored = str(record.get("state") or "building")
+    # `initiative_move_allowed` accepts a move to the same state, so a retired record needs its own refusal.
     if stored == "retired" or not lr.initiative_move_allowed(stored, "retired"):
         return route_guard.Refusal("state", initiative, f"{initiative} is {stored}, which cannot be retired")
     said = " ".join(reason.split())
@@ -103,9 +104,9 @@ def retire(
             conn, [{"op": "retire", "initiative": initiative, "phase": phase, "reason": planned.reason} for phase in planned.phases], by,
         )
         if planned.land is not None:
-            landing_store.drop_queued(conn, planned.land, now=at, reason=planned.reason)
+            landing_store.finish_removed(conn, planned.land, now=at, reason=planned.reason, end="done", take_lapsed=False)
         for item in planned.merges:
-            landing_store.drop_queued(conn, item, now=at, reason=planned.reason)
+            landing_store.finish_removed(conn, item, now=at, reason=planned.reason, end="done", take_lapsed=False)
         landing_store.put_record(conn, planned.record)
     print(f"retire: {initiative} retired")
     return route_guard.DONE

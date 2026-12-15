@@ -41,17 +41,21 @@ def test_retire_finishes_waiting_and_ready_rows_leaves_a_claimed_one_and_a_repea
     assert store_api.phase_changes_on(conn, [_retire("p1"), _retire("p2")], "pat") == 0
 
 
-def test_drop_queued_closes_only_a_queued_land_item(conn):
+def _drop(conn, ident: str, reason: str) -> bool:
+    return landing_store.finish_removed(conn, ident, now=AT, reason=reason, end="done", take_lapsed=False)
+
+
+def test_a_drop_closes_only_a_queued_land_item(conn):
     ident = landing_store.item_id(landing_store.INITIATIVE_LAND, "ship")
     landing_store.enqueue(conn, landing_store.INITIATIVE_LAND, "ship", repo="", now=AT)
-    assert landing_store.drop_queued(conn, ident, now=AT, reason="retired by pat: superseded")
+    assert _drop(conn, ident, "retired by pat: superseded")
     item = landing_store.get_item(conn, ident)
     assert item is not None and (item["state"], item["reason"]) == ("done", "retired by pat: superseded")
-    assert not landing_store.drop_queued(conn, ident, now=AT, reason="again")
+    assert not _drop(conn, ident, "again")
     assert landing_store.claimable(landing_store.list_items(conn), AT) == []
 
     landing_store.enqueue(conn, landing_store.INITIATIVE_LAND, "other", repo="", now=AT)
     other = landing_store.item_id(landing_store.INITIATIVE_LAND, "other")
     assert landing_store.claim(conn, other, "lander-1", now=AT, lease_until="2026-12-07T13:00:00Z")
-    assert not landing_store.drop_queued(conn, other, now=AT, reason="retired")
+    assert not _drop(conn, other, "retired")
     assert landing_store.get_item(conn, other)["state"] == "claimed"
