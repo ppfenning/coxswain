@@ -306,3 +306,75 @@ def test_a_pass_through_profile_sends_an_unrecognized_prefix_model_id_unchanged(
         out = runner.run(role="r", tier="deep", schema=None, prompt="hi")
     assert out["text"] == "hello"
     assert server.requests[0]["body"]["model"] == "remote/opus"
+
+
+def test_delegate_receives_cwd_repo_dir_and_checks_including_after_post_construction_updates(tmp_path) -> None:
+    factory = _Factory()
+    wt1, wt2, repo_dir = tmp_path / "wt1", tmp_path / "wt2", tmp_path / "repo"
+    with FakeOpenAIServer([]) as server:
+        runner = _hybrid(server, factory, cwd=wt1)
+        runner.repo_dir = repo_dir
+        runner.run(role="build", tier="standard", schema=SCHEMA, prompt="go", checks=["pytest -q"])
+        assert factory.built[0][1]["cwd"] == wt1
+        assert factory.delegate.cwd == wt1
+        assert factory.delegate.repo_dir == repo_dir
+        assert factory.delegate.runs[0]["checks"] == ["pytest -q"]
+
+        # Post-construction update (as harness.runners._with_workdir does) propagates on subsequent calls too.
+        runner.cwd = wt2
+        runner.run(role="build", tier="standard", schema=SCHEMA, prompt="again", checks=["ruff check ."])
+        assert factory.delegate.cwd == wt2
+        assert factory.delegate.runs[1]["checks"] == ["ruff check ."]
+
+
+def test_post_raises_budget_stop_before_request_when_thread_budget_exhausted_and_clamps_max_tokens() -> None:
+    # FakeOpenAIServer reports 3 prompt + 2 completion tokens -> at $200_000/1M each, 1 call costs $1.00.
+    budgeted = {
+        **PROFILE,
+        "prices": {"qwen-small": {"input": 200_000, "output": 200_000}},
+        "budget_usd": 1.0,
+    }
+    with FakeOpenAIServer(["first", "should-not-run"]) as server:
+        runner = OpenAICompatibleRunner(budgeted, role_skills={}, env={ENV_VAR: server.base_url})
+        runner.run(role="r", tier="cheap", schema=None, prompt="one", thread="t1")
+        assert len(server.requests) == 1  # exact equality ($1.00 == $1.00) spent the budget
+
+        with pytest.raises(BudgetStop) as excinfo:
+            runner.run(role="r", tier="cheap", schema=None, prompt="two", thread="t1")
+        assert excinfo.value.spent_usd == pytest.approx(1.0)
+        assert len(server.requests) == 1  # stopped before issuing a second HTTP call with max_tokens <= 0
+
+    # Positive budget_left smaller than the price of 1 output token clamps max_tokens to 1.
+    tiny = {
+        **PROFILE,
+        "prices": {"qwen-small": {"input": 1_000_000, "output": 1_000_000}},
+        "budget_usd": 0.5,
+    }
+    with FakeOpenAIServer(["ok"]) as server:
+        runner = OpenAICompatibleRunner(tiny, role_skills={}, env={ENV_VAR: server.base_url})
+        with pytest.raises(BudgetStop):
+            runner.run(role="r", tier="cheap", schema=None, prompt="tiny", thread="t2")
+        assert server.requests[0]["body"]["max_tokens"] == 1
+
+
+def test_unthreaded_calls_do_not_leak_budget_through_none_key() -> None:
+    # Each call costs $0.50 (3 prompt + 2 completion at $100_000/1M), budget is $0.75.
+    budgeted = {
+        **PROFILE,
+        "prices": {"qwen-small": {"input": 100_000, "output": 100_000}},
+        "budget_usd": 0.75,
+    }
+    with FakeOpenAIServer(["one", "two", "three"]) as server:
+        runner = OpenAICompatibleRunner(budgeted, role_skills={}, env={ENV_VAR: server.base_url})
+        runner.run(role="review_charter", tier="cheap", schema=None, prompt="a", thread=None)
+        runner.run(role="review_adversary", tier="cheap", schema=None, prompt="b", thread=None)
+        runner.run(role="arbitrate", tier="cheap", schema=None, prompt="c", thread=None)
+        assert len(server.requests) == 3
+        assert None not in runner._spent
+
+    # A single unthreaded call that itself exceeds budget_usd still raises BudgetStop.
+    tight = {**budgeted, "budget_usd": 0.25}
+    with FakeOpenAIServer(["too-much"]) as server, pytest.raises(BudgetStop):
+        runner = OpenAICompatibleRunner(tight, role_skills={}, env={ENV_VAR: server.base_url})
+        runner.run(role="review_charter", tier="cheap", schema=None, prompt="a", thread=None)
+        assert None not in runner._spent

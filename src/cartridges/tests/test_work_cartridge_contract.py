@@ -44,6 +44,7 @@ def test_a_work_cartridge_with_no_new_keys_resolves_to_the_work_behaviour(cartri
         "land_at": "initiative",  # one pull request per initiative; phases complete locally
         "on_blocked": "hold",  # a partial pull request against a ticket is a person's call
         "push_initiative": "at_pr",  # nothing of the initiative reaches origin before its pull request
+        "phase_prs": "merge",  # phases merge into the initiative branch unless the team opts into stacked pull requests
         "epic_stack": False,  # no stacked pull requests unless the team opts in
         "phase_cap": 2,
         "land_cap": 1,

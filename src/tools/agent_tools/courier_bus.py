@@ -14,10 +14,12 @@ Migrations run on a write path or in `cox setup migrate`, never because somethin
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import sys
+import threading
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +28,7 @@ from typing import Any, Literal
 _CONNECTIONS: dict[str, Any] = {}  # migrated, for writes
 _READERS: dict[str, Any] = {}  # read-only and never migrated, for reads
 _IMPORTED: set[str] = set()
+_LOCK = threading.RLock()
 
 Purpose = Literal["read", "write"]
 
@@ -84,25 +87,72 @@ def _read_conn(path: Path) -> Any:
     return _open(path, "read")
 
 
+def _is_dead(conn: Any) -> bool:
+    """Edge. True when a cached wrapper or its underlying DB-API connection is already closed, broken or expired."""
+    raw = getattr(conn, "raw", None)
+    return bool(
+        getattr(conn, "_closed", False)
+        or getattr(conn, "expired", "")
+        or getattr(conn, "closed", False)
+        or getattr(raw, "closed", False)
+        or getattr(raw, "broken", False)
+    )
+
+
+def _evict(url: str, purpose: Purpose, conn: Any) -> None:
+    """Edge. Drop a broken cached connection and close it quietly so the next call opens a fresh socket."""
+    with _LOCK:
+        cache = _CONNECTIONS if purpose == "write" else _READERS
+        if cache.get(url) is conn:
+            cache.pop(url, None)
+        prefix = f"{id(conn)}:"
+        for key in [k for k in _IMPORTED if k.startswith(prefix)]:
+            _IMPORTED.discard(key)
+        with contextlib.suppress(Exception):
+            conn.close()
+
+
 def _open(path: Path, purpose: Purpose) -> Any:
     from harness.store_dialect import connect
     from harness.store_migrate import default_modules, migrate
 
     how = opening(purpose)
-    cache = _CONNECTIONS if purpose == "write" else _READERS
-    url = store_url(path)
-    if url not in cache:
-        conn = connect(url)
+    with _LOCK:
+        cache = _CONNECTIONS if purpose == "write" else _READERS
+        url = store_url(path)
+        existing = cache.get(url)
+        if existing is not None and _is_dead(existing):
+            _evict(url, purpose, existing)
+        if url not in cache:
+            conn = connect(url)
+            try:
+                if how.read_only:
+                    conn.execute(_READ_ONLY[conn.dialect.name])
+                if how.migrate:
+                    migrate(conn, _stamp(), default_modules())
+            except BaseException:
+                conn.close()
+                raise
+            cache[url] = conn
+        return cache[url]
+
+
+def _call[T](path: Path, purpose: Purpose, fn: Callable[[Any], T]) -> T:
+    """Edge. Run `fn` on the cached connection for `(path, purpose)`. If a reused connection fails (for example after a
+    Postgres restart drops the socket), evict it and retry once on a fresh connection."""
+    with _LOCK:
+        url = store_url(path)
+        cache = _CONNECTIONS if purpose == "write" else _READERS
+        existing = cache.get(url)
+        reused = existing is not None and not _is_dead(existing)
+        conn = _open(path, purpose)
         try:
-            if how.read_only:
-                conn.execute(_READ_ONLY[conn.dialect.name])
-            if how.migrate:
-                migrate(conn, _stamp(), default_modules())
-        except BaseException:
-            conn.close()
-            raise
-        cache[url] = conn
-    return cache[url]
+            return fn(conn)
+        except Exception:
+            _evict(url, purpose, conn)
+            if not reused:
+                raise
+            return fn(_open(path, purpose))
 
 
 def _stamp() -> str:
@@ -124,14 +174,16 @@ def _import_file(conn: Any, path: Path) -> int:
     key = f"{id(conn)}:{path}"
     if key in _IMPORTED:
         return 0
-    _IMPORTED.add(key)
     if store_courier.count(conn) > 0 or not Path(path).is_file():
+        _IMPORTED.add(key)
         return 0
     rows = [
         (f"file:{n:09d}:{hashlib.sha256(line.encode('utf-8')).hexdigest()[:16]}", f"0000-file-{n:09d}", line)
         for n, line in enumerate(_file_lines(path))
     ]
-    return store_courier.append_many(conn, rows)
+    written = store_courier.append_many(conn, rows)
+    _IMPORTED.add(key)
+    return written
 
 
 def read_text(path: Path) -> str:
@@ -140,8 +192,11 @@ def read_text(path: Path) -> str:
     from harness import store_courier
 
     try:
-        conn = _read_conn(path)
-        lines = readable(store_courier.lines(conn) if store_courier.exists(conn) else None, _file_lines(path))
+        lines = _call(
+            path,
+            "read",
+            lambda conn: readable(store_courier.lines(conn) if store_courier.exists(conn) else None, _file_lines(path)),
+        )
     except Exception as exc:
         print(f"note: courier not read from the store ({type(exc).__name__}: {exc})", file=sys.stderr)
         return ""
@@ -152,9 +207,11 @@ def append_line(path: Path, line: str) -> None:
     """Edge. Add one line to the bus. A failure raises: a message is never dropped quietly."""
     from harness import store_courier
 
-    conn = _conn(path)
-    _import_file(conn, path)
-    store_courier.append(conn, uuid.uuid4().hex, _stamp(), line)
+    def _write(conn: Any) -> None:
+        _import_file(conn, path)
+        store_courier.append(conn, uuid.uuid4().hex, _stamp(), line)
+
+    _call(path, "write", _write)
 
 
 def line_count(path: Path) -> int | None:
@@ -162,7 +219,10 @@ def line_count(path: Path) -> int | None:
     from harness import store_courier
 
     try:
-        conn = _read_conn(path)
-        return readable_count(store_courier.count(conn) if store_courier.exists(conn) else None, len(_file_lines(path)))
+        return _call(
+            path,
+            "read",
+            lambda conn: readable_count(store_courier.count(conn) if store_courier.exists(conn) else None, len(_file_lines(path))),
+        )
     except Exception:
         return None

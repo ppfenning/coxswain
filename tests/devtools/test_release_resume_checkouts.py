@@ -47,7 +47,7 @@ class Resume(Edge):
             return (0, f"{'cd' * 20}\t{_BRANCH}\n") if listed else (0, "")
         if argv[3:4] == ["ls-remote"] and any(part == _TAG for part in argv):
             return (0, f"{'cd' * 20}\t{_TAG}\n") if self.tag else (0, "")
-        if argv[3:4] == ["show"] and argv[4].partition(":")[0] == self.source:
+        if argv[3:4] == ["show"] and argv[4].partition(":")[0] == self.source and argv[2].endswith("/coxswain"):
             self.calls.append(argv)
             path = argv[4].partition(":")[2]
             return (0, self.files[path]) if path in self.files else (1, "fatal: path not in the tree")
@@ -90,7 +90,7 @@ def resume(tmp_path, monkeypatch, capsys):
             merged=state == "merge-back",
             files=files,
             runs=_runs(umbrella),
-            record=_record(umbrella, sha=_RECORDED) if recorded else None,
+            record=_record(umbrella, sha=_RECORDED, dash=_RECORDED) if recorded else None,
         )
         handed: dict = {}
         monkeypatch.setattr(cli, "_real_run", edge)
@@ -194,3 +194,57 @@ def test_a_component_with_the_tag_and_no_branch_is_resuming_only_while_the_umbre
     args = (manifest, V0, {"dash": 3}, str(tmp_path / "coxswain"), str(tmp_path), {})
     assert cli._resuming(*args, origin(True), tags) == ({"coxswain", "dash"}, set())
     assert cli._resuming(*args, origin(False), tags) == (set(), set())
+
+
+def test_resuming_after_umbrella_bump_reads_component_cargo_from_release_branch_and_keeps_merge_back(
+    tmp_path, monkeypatch, capsys
+):
+    """BUG-103: once umbrella bump_version updated manifest.toml on origin/release/<version> (so dash.tag == v<version>)
+    while dash/main still has old Cargo.toml and rev-list v<version>..origin/main == 0, resuming must not emit
+    versions drift and must keep dash's wait_workflows, github_release, and merge_back."""
+    monkeypatch.setattr(cli, "_maintainer_remote_url", lambda directory: "git@github.com:ppfenning/coxswain.git")
+    monkeypatch.setattr(cli, "_tap_state", lambda directory: "clean")
+    monkeypatch.setattr(cli, "_repository_url", lambda: "https://github.com/ppfenning/coxswain")
+    monkeypatch.setattr(cli, "_component_declares_tag_trigger", lambda directory: True)
+    monkeypatch.setattr(cli, "_rehearsal_steps", _REAL_REHEARSAL_STEPS)
+    monkeypatch.setattr(cli, "_remote_tags", lambda repo: [f"v{V0}"] if repo == "org/dash" else [])
+
+    bumped_manifest = f'[coxswain]\nversion = "{V0}"\n\n[components]\ndash = {{ repo = "org/dash", tag = "v{V0}", flag = "dash", provides = "towpath" }}\n'
+    umbrella = _checkout(tmp_path, _manifest_toml_at(_PREVIOUS), notes="notes\n", version=V0)
+    (umbrella / "pyproject.toml").write_text(_PYPROJECT)
+    dash = tmp_path / "dash"
+    dash.mkdir()
+    (dash / "Cargo.toml").write_text('[package]\nname = "dash"\nversion = "0.42.0"\n')
+
+    class AfterUmbrellaBump(Edge):
+        def __call__(self, argv, cwd):
+            if argv[3:4] == ["ls-remote"] and any(part == _BRANCH for part in argv):
+                return 0, f"{'cd' * 20}\t{_BRANCH}\n"
+            if argv[3:4] == ["ls-remote"] and any(part == _TAG for part in argv):
+                return (0, f"{'cd' * 20}\t{_TAG}\n") if argv[2].endswith("/dash") else (0, "")
+            if argv[3:4] == ["rev-list"] and "--count" in argv and "--left-right" not in argv:
+                return 0, "0\n"
+            if argv[3:4] == ["show"] and argv[4].partition(":")[0] == f"origin/release/{V0}":
+                path = argv[4].partition(":")[2]
+                if argv[2].endswith("/dash"):
+                    if path == "Cargo.toml":
+                        return 0, f'[package]\nname = "dash"\nversion = "{V0}"\n'
+                    return 1, "fatal: path not in the tree"
+                files = {
+                    "manifest.toml": bumped_manifest,
+                    f"docs/releases/{V0}.md": "notes\n",
+                    "pyproject.toml": f'[project]\nname = "coxswain"\nversion = "{V0}"\n',
+                    "docs/releases/index.md": "",
+                }
+                return (0, files[path]) if path in files else (1, "fatal: path not in the tree")
+            return super().__call__(argv, cwd)
+
+    edge = AfterUmbrellaBump(runs=_runs(umbrella), record=_record(umbrella, sha=_RECORDED, dash=_RECORDED))
+    monkeypatch.setattr(cli, "_real_run", edge)
+    monkeypatch.setattr(cli, "_stdout_run", edge)
+    rc = cli.main(["release", V0, "--dry-run", "--manifest", str(umbrella / "manifest.toml")])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "refuse" not in out
+    assert "pinned dash" not in out
+    assert {"wait_workflows dash", "github_release dash", "merge_back dash"} <= _planned(out)

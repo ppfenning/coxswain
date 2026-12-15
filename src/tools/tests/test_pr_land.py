@@ -34,8 +34,9 @@ class Fakes:
         self.sleeps.append(seconds)
         self.clock[0] += seconds
 
-    def _merge(self, repo, number):
+    def _merge(self, repo, number, head_sha=""):
         self.merges.append(number)
+        self.merge_shas = [*getattr(self, "merge_shas", []), head_sha]
         return self.merge_result
 
     def _mark(self, task, url):
@@ -93,6 +94,7 @@ def test_ready_merges_and_marks_carried_tasks_with_the_url() -> None:
     assert (result.event, result.url, result.tasks_marked) == (LEVEL_MERGED, URL, ("t-one",))
     assert result.text == f"merged {URL}; marked 1 task(s) done"
     assert (fakes.merges, fakes.marked) == ([7], [("t-one", URL)])
+    assert fakes.merge_shas == ["abc"]
 
 
 def test_checks_that_turn_green_while_waiting_merge() -> None:

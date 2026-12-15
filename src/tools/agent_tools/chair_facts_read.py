@@ -54,6 +54,7 @@ from agent_tools.chair_types import (
     StallCandidate,
     WronglyReleased,
 )
+from agent_tools.intake_pull_policy import ON, PullPolicy
 from agent_tools.land_batch_settings import merge_queue_setting
 from core.jsontypes import is_list, is_mapping
 from core.landing_record import LandingRecord
@@ -299,6 +300,7 @@ class FactsDeps:
     held_files: Callable[[], Sequence[HeldFile]] = lambda: []  # `queue_export.read_held_record` bound to the workspace; absent means []
     current_version: Callable[[], str] = _package_version  # the umbrella's current version, read once per tick; gates target_release
     rev_parse: Callable[[str, str], str | None] = rev_parse_commit  # (repo, ref) to the commit sha or None; read by `read_land_heads` for refused phases only
+    pull_policy: Callable[[], PullPolicy] = lambda: ON  # the team cartridge's pull policy; absent means on
     cartridge: Callable[[], Mapping[str, object]] = lambda: {}  # the resolved team cartridge; {} when unreadable, so land_at reads the default
     land_at_values: Callable[[], Mapping[str, str | None]] = lambda: {}  # initiative to its initiative.md `land_at:`; absent means {}
     approved_branch_merged: Callable[[ApprovedTask], bool] = lambda row: False  # approved row to whether its commit is on a phase or pr branch
@@ -983,7 +985,33 @@ def running_lanes(
 
 
 def _int(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return 0
+    return 0
+
+
+def _row_priority(row: Row) -> int:
+    top = _int(row.get("priority"))
+    return top if top != 0 else _int(extra_value(row, "priority"))
+
+
+def _task_priorities(rows: Sequence[Row]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in rows:
+        if row.get("state") in SCHEDULE_TERMINAL:
+            continue
+        value = _row_priority(row)
+        if value:
+            initiative = str(row["initiative"])
+            out[initiative] = max(value, out[initiative]) if initiative in out else value
+    return out
 
 
 def extra_value(row: Row, key: str) -> object:
@@ -1026,10 +1054,12 @@ def schedule_inputs_from_rows(
     own = {i: [r for r in items if str(r["initiative"]) == i] for i in ids}
     # Every task of the store, so a need on another initiative reads as the queue reads it.
     task_states = states_by_id(items)
+    work_task_priority = _task_priorities([r for r in work if r.get("kind") == "task"])
+    item_task_priority = _task_priorities(items)
+    init_priority = {str(r["initiative"]): _row_priority(r) for r in work if r.get("kind") == "initiative"}
     priority = {
-        str(r["initiative"]): _int(r.get("priority", extra_value(r, "priority")))
-        for r in work
-        if r.get("kind") == "initiative"
+        i: work_task_priority.get(i) or item_task_priority.get(i) or init_priority.get(i, 0)
+        for i in ids
     }
     initiatives: list[ScheduleInitiative] = [
         {"id": i, "priority": priority.get(i, 0), "repo": repos.get(i, ""), "phases": phases}

@@ -49,6 +49,7 @@ from agent_tools.route_profile import harness_argv as harness_argv
 from agent_tools.route_profile import initiative_files as initiative_files
 from agent_tools.route_profile import intake_file as intake_file
 from agent_tools.route_profile import is_git_checkout as is_git_checkout
+from agent_tools.route_profile import labelled_only as labelled_only
 from agent_tools.route_profile import next_run_id as next_run_id
 from agent_tools.route_profile import parse_profile as parse_profile
 from agent_tools.route_profile import pull_plan as pull_plan
@@ -101,6 +102,7 @@ __all__ = [
     "intake_file",
     "intake_priority_rows",
     "is_chair_machine",
+    "labelled_only",
     "latest_groups_file",
     "launch_blockers",
     "launch_claim",

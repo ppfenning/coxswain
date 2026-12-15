@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_tools import (  # noqa: F401  (cli: its import loads the command table)
+from agent_tools import (
     chair,
     chair_kinds,
     chair_read_queues,
@@ -192,3 +192,13 @@ def test_a_launch_that_hangs_is_bounded_and_its_timeout_is_a_failed_launch():
         [result] = perform([{"kind": kind, "epoch": 1, **extra}], deps, lambda: 1, False)  # type: ignore[list-item]
         assert result["status"] == "failed" and "timed out" in result["reason"], result
         assert local_timeout(argvs[0]) == LOCAL_ARGV_TIMEOUT_S
+
+
+@pytest.mark.parametrize("graph", sorted(chair_kinds.LAUNCH_LEASES))
+def test_every_graph_a_worker_launches_under_a_lease_takes_the_proof_flags(graph: str):
+    """A launch command that did not declare the three flags refused the worker's argv before it started (`cox: error:
+    unrecognized arguments: --queue-lease ...`), and the failed launch held the launch slot every tick."""
+    required = {"epic": ["--initiative", "ship"], "decompose": ["--idea", "i.md", "--initiative-id", "ship"],
+                "rescue": ["--initiative", "ship", "--task", "t1"]}[graph]
+    parsed = cli.build_parser().parse_args(["route", "launch", graph, *required, *chair_kinds.proof_argv(PROOF)])
+    assert (parsed.queue_lease, parsed.queue_holder, parsed.queue_epoch) == (PROOF.lease, PROOF.holder, PROOF.epoch)
