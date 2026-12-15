@@ -20,6 +20,16 @@ def _needs(item: Row) -> list[object]:
     return list(cast(Iterable[object], raw))
 
 
+def _without_dropped(items: Sequence[Row], foreign_states: Mapping[str, str] | None) -> list[dict[str, object]]:
+    """Copies of `items` whose needs lack every dropped task, in `items` or in `foreign_states`; other needs keep order.
+
+    A dropped task never lands, so a need on it could never be met."""
+    dropped = {str(item["id"]) for item in items if item.get("state") == "dropped"} | {
+        task for task, state in (foreign_states or {}).items() if state == "dropped"
+    }
+    return [{**item, "needs": [need for need in _needs(item) if str(need) not in dropped]} for item in items]
+
+
 def _phase_parents(items: Sequence[Row]) -> dict[str, set[str]]:
     """Phase B has parent A when a task in B needs a task in A that is not done; a done need adds none.
 
@@ -55,11 +65,12 @@ def launchable_phases(
 
     `items` are the rows of one initiative (`id`, `phase`, `state`, `merged`, `needs`). A ready task counts only when
     its own needs are met; a need naming no row is unmet without `foreign_states`. With it (task id to state, for every
-    task of the store) the need is met once that task is done, or has no row left. A dropped task never adds its code,
-    so it holds the dependent. Phases keep their first-appearance order.
+    task of the store) the need is met once that task is done, or has no row left. A need on a dropped task is left out
+    of the needs, so it holds nothing back. Phases keep their first-appearance order.
     """
     from core.landing import is_initiative  # lazy: core sits beside agent_tools in one venv
 
+    items = _without_dropped(items, foreign_states)
     by_id = {str(item["id"]): item for item in items}
     parents = _phase_parents(items)
     whole_parents = is_initiative(land_at)
@@ -87,9 +98,9 @@ def launchable_phases(
             if foreign_states is None:
                 return False
             # `foreign_states` holds every task row of the store, so an id missing from it has no row left (archived
-            # or purged after landing): it reads as done, not as a need that can never be met. A dropped task is not
-            # met, since the code it would have added never arrives. `done` is the state the chair sets once the task's
-            # phase went through the landing path; this reads that state and does not check which branch holds the code.
+            # or purged after landing): it reads as done, not as a need that can never be met. A dropped task never
+            # reaches here: `_without_dropped` took it out of the needs. `done` is the state the chair sets once the
+            # task's phase went through the landing path; this reads that state and does not check which branch holds the code.
             return foreign_states.get(str(need), "done") == "done"
 
         return all(met_need(need) for need in _needs(item))

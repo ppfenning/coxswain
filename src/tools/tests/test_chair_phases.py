@@ -57,15 +57,25 @@ def test_need_naming_no_row_is_unmet():
     ("foreign", "met"),
     [
         ({"x-t1": "done"}, True),
-        ({"x-t1": "dropped"}, False),
+        ({"x-t1": "dropped"}, True),  # a dropped need is left out, not met
         ({"x-t1": "in_progress"}, False),
         ({"x-t1": "ready"}, False),
         ({}, True),  # no row left: archived or purged after landing
     ],
 )
-def test_a_foreign_need_is_met_only_by_a_done_task_or_one_with_no_row(foreign, met):
+def test_a_foreign_need_holds_unless_that_task_is_done_dropped_or_has_no_row(foreign, met):
     items = [row("a1", "p1", "ready", ["x-t1"])]
     assert launchable_phases(items, "task", foreign) == ({"p1": ["a1"]} if met else {})
+
+
+def test_a_ready_task_whose_only_need_is_a_dropped_task_of_its_own_rows_is_launchable():
+    items = [row("a1", "p1", "ready", ["a0"]), row("a0", "p1", "dropped")]
+    assert launchable_phases(items, "task") == {"p1": ["a1"]}
+
+
+def test_a_dropped_need_is_left_out_and_an_open_need_still_holds_the_task():
+    items = [row("a1", "p1", "ready", ["x-t1", "x-t2"])]
+    assert launchable_phases(items, "task", {"x-t1": "dropped", "x-t2": "ready"}) == {}
 
 
 def test_states_by_id_maps_each_id_to_its_state_as_text():
