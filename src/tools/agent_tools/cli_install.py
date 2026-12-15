@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+from agent_tools import chair_ci_jobs
 from agent_tools.cli import _LAZY_MODULES
 from agent_tools.cli_chair_service import (
     _chair_service_environment_file,
@@ -513,7 +514,24 @@ def _edge_green(checkout: Path, slug: str, branch: str, first_parent: list[str])
     code, runs = _edge_run(forge_github.ci_runs_argv(slug, upgrade_edge.WORKFLOW, branch))
     if code != 0:
         return f"cannot list the {upgrade_edge.WORKFLOW} runs on {branch} of {slug}: {runs.strip()}"
-    return forge_github.parse_green_shas(runs)
+    by_jobs = _green_by_jobs(slug, forge_github.parse_failed_runs(runs)[:_EDGE_JOB_READS])
+    rank = {sha: place for place, sha in enumerate(first_parent)}
+    return tuple(sorted(dict.fromkeys((*forge_github.parse_green_shas(runs), *by_jobs)), key=lambda sha: rank.get(sha, len(rank))))
+
+
+_EDGE_JOB_READS = 10
+
+
+def _green_by_jobs(slug: str, candidates: tuple[tuple[int, str], ...]) -> tuple[str, ...]:
+    """Edge. The headSha of each `(run id, headSha)` whose jobs `chair_ci_jobs.run_is_green` judges green. A jobs read
+    that fails or cannot be parsed leaves its run out."""
+    green = []
+    for run_id, sha in candidates:
+        code, out = _edge_run(forge_github.run_jobs_argv(slug, run_id))
+        jobs = forge_github.parse_run_jobs(out) if code == 0 else None
+        if jobs is not None and chair_ci_jobs.run_is_green(jobs):
+            green.append(sha)
+    return tuple(green)
 
 
 @dataclasses.dataclass(frozen=True)

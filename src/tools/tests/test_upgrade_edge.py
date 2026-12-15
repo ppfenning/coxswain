@@ -40,7 +40,7 @@ def test_cox_settings_set_writes_the_channel_and_refuses_an_unknown_one():
 def test_ci_runs_argv_asks_gh_for_the_push_runs_of_one_workflow_on_main():
     assert forge_github.ci_runs_argv("example-org/example-repo", "ci.yml", "main") == [
         "gh", "run", "list", "--repo", "example-org/example-repo", "--workflow", "ci.yml", "--branch", "main",
-        "--event", "push", "--json", "headSha,status,conclusion", "--limit", "50",
+        "--event", "push", "--json", "databaseId,headSha,status,conclusion", "--limit", "50",
     ]
 
 
@@ -54,6 +54,32 @@ def test_green_shas_are_the_completed_successful_runs_only():
     assert forge_github.parse_green_shas(json.dumps(runs)) == (C,)
     assert forge_github.parse_green_shas("not json") == ()
     assert forge_github.parse_green_shas('{"headSha": "x"}') == ()
+
+
+def test_run_jobs_argv_asks_gh_for_the_jobs_of_one_run():
+    assert forge_github.run_jobs_argv("example-org/example-repo", 77) == [
+        "gh", "run", "view", "77", "--repo", "example-org/example-repo", "--json", "jobs",
+    ]
+
+
+def test_failed_runs_are_the_completed_failed_or_cancelled_runs_newest_first_with_their_ids():
+    runs = [
+        {"databaseId": 5, "headSha": A, "status": "in_progress", "conclusion": ""},
+        {"databaseId": 4, "headSha": B, "status": "completed", "conclusion": "cancelled"},
+        {"databaseId": 3, "headSha": C, "status": "completed", "conclusion": "success"},
+        {"databaseId": 2, "headSha": D, "status": "completed", "conclusion": "failure"},
+        {"headSha": D, "status": "completed", "conclusion": "failure"},
+        "not a run",
+    ]
+    assert forge_github.parse_failed_runs(json.dumps(runs)) == ((4, B), (2, D))
+    assert forge_github.parse_failed_runs("not json") == ()
+
+
+def test_run_jobs_parse_to_the_payload_the_job_classifier_reads_or_none():
+    assert forge_github.parse_run_jobs('{"jobs": [{"name": "unit", "conclusion": "success"}]}') == {
+        "jobs": [{"name": "unit", "conclusion": "success"}]}
+    assert forge_github.parse_run_jobs("not json") is None
+    assert forge_github.parse_run_jobs('{"jobs": "x"}') is None
 
 
 def test_newest_green_is_the_newest_first_parent_commit_whose_ci_passed_never_the_tip_blindly():

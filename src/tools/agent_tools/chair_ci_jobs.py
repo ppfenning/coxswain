@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from core.jsontypes import is_list, is_mapping
 
 _PASSING = ("success", "skipped", "neutral")
+OPTIONAL_JOB_PREFIX = "unit-macos"
 
 
 def _items(value: object) -> list[Mapping[str, object]]:
@@ -24,3 +25,15 @@ def never_started(payload: Mapping[str, object]) -> bool:
     """True when jobs failed and none ran a step past "Set up job"; a later step conclusion is a real failure."""
     failed = [job for job in _items(payload.get("jobs")) if _is_failed(job)]
     return bool(failed) and all(_never_started(job) for job in failed)
+
+
+def _is_optional(job: Mapping[str, object]) -> bool:
+    name = job.get("name")
+    return isinstance(name, str) and name.startswith(OPTIONAL_JOB_PREFIX)
+
+
+def run_is_green(payload: Mapping[str, object]) -> bool:
+    """True when every job outside `_PASSING` is optional (`OPTIONAL_JOB_PREFIX`) and a required job succeeded."""
+    jobs = _items(payload.get("jobs"))
+    return (all(_is_optional(job) for job in jobs if _is_failed(job))
+            and any(job.get("conclusion") == "success" and not _is_optional(job) for job in jobs))

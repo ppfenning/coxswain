@@ -416,7 +416,7 @@ def _loads(stdout: str):
 def ci_runs_argv(slug: str, workflow: str, branch: str, limit: int = 50) -> list[str]:
     """`gh run list` for the runs `workflow` made on pushes to `branch` of `slug`, newest first."""
     return ["gh", "run", "list", "--repo", slug, "--workflow", workflow, "--branch", branch, "--event", "push",
-            "--json", "headSha,status,conclusion", "--limit", str(limit)]
+            "--json", "databaseId,headSha,status,conclusion", "--limit", str(limit)]
 
 
 def parse_green_shas(stdout: str) -> tuple[str, ...]:
@@ -427,6 +427,28 @@ def parse_green_shas(stdout: str) -> tuple[str, ...]:
     return tuple(run["headSha"] for run in runs
                  if isinstance(run, dict) and run.get("status") == "completed" and run.get("conclusion") == "success"
                  and isinstance(run.get("headSha"), str))
+
+
+def run_jobs_argv(slug: str, run_id: int) -> list[str]:
+    """`gh run view` for the jobs of the run `run_id` of `slug`."""
+    return ["gh", "run", "view", str(run_id), "--repo", slug, "--json", "jobs"]
+
+
+def parse_failed_runs(stdout: str) -> tuple[tuple[int, str], ...]:
+    """`(databaseId, headSha)` of each completed run of `ci_runs_argv` output that failed or was cancelled, in order."""
+    runs = _loads(stdout)
+    if not isinstance(runs, list):
+        return ()
+    return tuple((run["databaseId"], run["headSha"]) for run in runs
+                 if isinstance(run, dict) and run.get("status") == "completed"
+                 and run.get("conclusion") in ("failure", "cancelled")
+                 and isinstance(run.get("databaseId"), int) and isinstance(run.get("headSha"), str))
+
+
+def parse_run_jobs(stdout: str) -> dict | None:
+    """The `{"jobs": [...]}` payload of `run_jobs_argv` output, or None when it is not that."""
+    data = _loads(stdout)
+    return data if isinstance(data, dict) and isinstance(data.get("jobs"), list) else None
 
 
 def parse_base_ref(stdout: str) -> str | None:
