@@ -122,6 +122,13 @@ _LAUNCH_SHARED_ARGS = (
     commands.Arg(("--no-claim",), {"action": "store_true", "help": "launch without taking an unheld or stale loop"}),
     commands.Arg(("--label",)),
 )
+# A queue worker's launch carries its kind lease on these (`chair_kinds.proof_argv`), for every graph
+# `chair_kinds.LAUNCH_LEASES` names: a launch command without them refuses the worker's argv before it starts.
+_QUEUE_PROOF_ARGS = (
+    commands.Arg(("--queue-lease",), {"help": "the kind lease a queue worker launches under (chair:launch); with --queue-holder and --queue-epoch, the launch goes on beside the loop's live lock while the store says that lease is held"}),
+    commands.Arg(("--queue-holder",), {"help": "the holder of --queue-lease"}),
+    commands.Arg(("--queue-epoch",), {"type": int, "default": None, "help": "the epoch of --queue-lease"}),
+)
 # Only a lane host's epic and decompose launches are handed a snapshot directory (`remote_argv`); rescue and cos never are.
 _CARTRIDGES_DIR_ARG = commands.Arg(
     ("--cartridges-dir",), {"metavar": "PATH", "help": "build with the cartridges in this directory, not the profile's cartridges_dir"},
@@ -493,6 +500,7 @@ ROUTE_COMMANDS = [
                     commands.Arg(("--lane-worker",), {"help": "run the phase as the phase lane of this worker's phase_queue claim (with --claim-epoch; `cox worker` passes both)"}),
                     commands.Arg(("--claim-epoch",), {"type": int, "default": None, "help": "the claim's epoch, which every write of the phase lane is fenced on"}),
                     commands.Arg(("--cartridge-sha",), {"default": None, "help": "the cartridge snapshot the chair published when it queued the phase (`cox worker` passes it); without it the latest published snapshot is used"}),
+                    *_QUEUE_PROOF_ARGS,
                     *_LAUNCH_SHARED_ARGS, _CARTRIDGES_DIR_ARG,
                 ),
                 "agent_tools.cli:_route_launch", False, (), defaults={"graph": "epic"},
@@ -507,10 +515,7 @@ ROUTE_COMMANDS = [
                     commands.Arg(("--local",), {"action": "store_true", "help": "start the lane on this machine, not where the hosts table places it"}),
                     commands.Arg(("--detach",), {"action": "store_true", "help": "start the decompose in the background and return once it has started"}),
                     commands.Arg(("--dry-run",), {"action": "store_true"}),
-                    # A queue worker's launch carries its kind lease on these (`chair_kinds.proof_argv`).
-                    commands.Arg(("--queue-lease",), {"help": "the kind lease a queue worker launches under (chair:decompose); with --queue-holder and --queue-epoch, the launch goes on beside the loop's live lock while the store says that lease is held"}),
-                    commands.Arg(("--queue-holder",), {"help": "the holder of --queue-lease"}),
-                    commands.Arg(("--queue-epoch",), {"type": int, "default": None, "help": "the epoch of --queue-lease"}),
+                    *_QUEUE_PROOF_ARGS,
                     commands.Arg(("--run-id",), {"help": "use this run id instead of the next free one; refused when taken"}),
                     *_LAUNCH_SHARED_ARGS, _CARTRIDGES_DIR_ARG,
                 ),
@@ -525,7 +530,7 @@ ROUTE_COMMANDS = [
                     commands.Arg(("--base",), {"help": "branch the rescue checks against, as origin/<branch>; default: the repo's base: setting, then origin/HEAD, then main"}),
                     commands.Arg(("--dry-run",), {"action": "store_true"}),
                     commands.Arg(("--run-id",), {"help": "use this run id instead of the next free one; refused when taken"}),
-                    *_LAUNCH_SHARED_ARGS,
+                    *_QUEUE_PROOF_ARGS, *_LAUNCH_SHARED_ARGS,
                 ),
                 "agent_tools.cli:_route_launch", False, (), defaults={"graph": "rescue"},
             ),
