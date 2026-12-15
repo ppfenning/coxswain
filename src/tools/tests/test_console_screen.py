@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -104,11 +105,23 @@ def test_clock_and_age_returns_placeholder_for_unparseable_timestamp():
     assert console_screen._clock_and_age("not-a-timestamp", _NOW, _EASTERN) == "?"
 
 
-def test_gather_keeps_only_recent_needs_chair(monkeypatch):
+def _actions_store(runs_dir: Path, rows: list[dict]) -> None:
+    """A real sqlite store at `runs_dir`/cox.db holding `rows` as chair_actions rows (ts, kind, target, an empty action_json)."""
+    runs_dir.mkdir(parents=True)
+    conn = sqlite3.connect(runs_dir / "cox.db")
+    with conn:
+        conn.execute("CREATE TABLE chair_actions (ts TEXT, kind TEXT, target TEXT, action_json TEXT)")
+        conn.executemany("INSERT INTO chair_actions VALUES (?, ?, ?, '{}')", [(r["ts"], r.get("kind"), r.get("target")) for r in rows])
+    conn.close()
+
+
+def test_gather_keeps_only_recent_needs_chair(monkeypatch, tmp_path):
     now = "2026-09-28T12:00:00+00:00"
-    recent = {"kind": "needs_chair", "ts": "2026-09-28T11:55:00+00:00"}
-    stale = {"kind": "needs_chair", "ts": "2026-09-28T00:00:00+00:00"}
-    keyless = {"ts": "2026-09-28T11:59:00+00:00"}
+    recent = {"kind": "needs_chair", "ts": "2026-09-28T11:55:00+00:00", "target": None, "action_json": "{}"}
+    stale = {"kind": "needs_chair", "ts": "2026-09-28T00:00:00+00:00", "target": None, "action_json": "{}"}
+    keyless = {"ts": "2026-09-28T11:59:00+00:00", "kind": None, "target": None, "action_json": "{}"}
+    runs_dir = tmp_path / "runs"
+    _actions_store(runs_dir, [recent, stale, keyless])
     host_row = {"name": "host-a", "state": "up", "capacity": 2}
     lane_row = Lane("run-1", "host-a", "2026-09-28T00:00:00+00:00", _BEAT)
     chair_row = {"holder": "sess-1", "state": "live", "minutes_ago": 0}
@@ -120,9 +133,8 @@ def test_gather_keeps_only_recent_needs_chair(monkeypatch):
     monkeypatch.setattr(console_screen.runs_top_screen, "chair_now", lambda runs_dir: chair_row)
     monkeypatch.setattr(console_screen.runs_top_screen, "rows_now", lambda runs_dir: [])
     monkeypatch.setattr(console_screen.run_store, "work_items", lambda runs_dir: [])
-    monkeypatch.setattr(console_screen.chair_read_stale, "read_chair_actions", lambda runs_dir: [recent, stale, keyless])
 
-    result = console_screen.gather(Path("/runs"), Path("/work"), now, "host-b", 3, spend)
+    result = console_screen.gather(runs_dir, Path("/work"), now, "host-b", 3, spend)
 
     assert result == {
         "drafts": ["draft-row"],
@@ -133,6 +145,18 @@ def test_gather_keeps_only_recent_needs_chair(monkeypatch):
         "spend": spend,
         "needs_chair": [recent],
     }
+
+
+def test_gather_reads_no_needs_chair_row_older_than_the_actions_window(monkeypatch, tmp_path):
+    """The console's read takes the chair actions window: a row older than it is not read at all."""
+    now = "2026-09-28T12:00:00+00:00"
+    runs_dir = tmp_path / "runs"
+    _actions_store(runs_dir, [
+        {"kind": "needs_chair", "ts": "2026-09-01T11:59:00+00:00", "target": "old"},
+        {"kind": "needs_chair", "ts": "2026-09-28T11:58:00+00:00", "target": "new"},
+    ])
+    actions = console_screen.chair_read_stale.read_chair_actions(runs_dir, console_screen._parse_iso(now))
+    assert [r["target"] for r in actions] == ["new"]
 
 
 def test_needs_chair_rows_collapse_to_the_newest_per_initiative_and_cause():
@@ -148,7 +172,6 @@ def test_gather_reads_drafts_from_the_workspace_work_directory(monkeypatch, tmp_
     monkeypatch.setattr(console_screen.run_store, "live_lanes", lambda runs_dir, now: [])
     monkeypatch.setattr(console_screen.runs_top_screen, "chair_now", lambda runs_dir: None)
     monkeypatch.setattr(console_screen.runs_top_screen, "rows_now", lambda runs_dir: [])
-    monkeypatch.setattr(console_screen.chair_read_stale, "read_chair_actions", lambda runs_dir: [])
     spend = {"five_hour": None, "weekly": None, "hard_stop": 0.93}
     console_screen.gather(tmp_path / "runs", tmp_path, "2026-09-28T12:00:00+00:00", "host-b", 3, spend)
     assert seen == [tmp_path / "work"]
@@ -195,7 +218,6 @@ def test_gather_reads_work_items_once_per_snapshot_window(monkeypatch, tmp_path)
     monkeypatch.setattr(console_screen.run_store, "live_lanes", lambda runs_dir, now: [])
     monkeypatch.setattr(console_screen.runs_top_screen, "chair_now", lambda runs_dir: None)
     monkeypatch.setattr(console_screen.runs_top_screen, "rows_now", lambda runs_dir: [])
-    monkeypatch.setattr(console_screen.chair_read_stale, "read_chair_actions", lambda runs_dir: [])
     monkeypatch.setattr(console_screen.run_store, "work_items", lambda runs_dir: calls.append(runs_dir) or [])
     spend = {"five_hour": None, "weekly": None, "hard_stop": 0.93}
     runs_dir = tmp_path / "runs"

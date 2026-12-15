@@ -166,8 +166,9 @@ def gather(
     already computed (the CLI edge, from the same sources the chair loop uses); this module never reads
     usage, pacing or run-store cost to build it."""
     chair_state = runs_top_screen.chair_now(runs_dir)
-    actions = chair_read_stale.read_chair_actions(runs_dir)
     end = _parse_iso(now)
+    # Under the actions window before `end`, never the whole table; the recent check keeps far less than the window.
+    actions = chair_read_stale.read_chair_actions(runs_dir, end) if end is not None else []
     recent = [row for row in actions if end is not None and _is_recent_needs_chair(row, end)]
     lanes = run_store.live_lanes(runs_dir, now)
     hosts = with_local_host(run_store.hosts(runs_dir), local_name, local_capacity, local_versions)
