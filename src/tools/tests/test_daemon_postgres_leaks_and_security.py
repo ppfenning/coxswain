@@ -219,11 +219,13 @@ def test_bug_118_lander_connect_closes_on_migrate_error_and_cmd_run_rebuilds_por
     monkeypatch.setattr(lander_cli, "tell_pass_failure", lambda _p, _t, f: f)
 
     built_conns: list[SimpleNamespace] = []
+    built_from: list[str | None] = []
 
-    def fake_build(_ws, _profile, *, worker: str | None = None):
+    def fake_build(_ws, _profile, *, worker: str | None = None, profile_path: str | None = None):
         idx = len(built_conns) + 1
         conn = SimpleNamespace(broken=False, closed=False, idx=idx, close=lambda: setattr(conn, "closed", True))
         built_conns.append(conn)
+        built_from.append(profile_path)
         return SimpleNamespace(worker=worker or "w1", conn=conn, notify=lambda *_a: None)
 
     monkeypatch.setattr(lander_ports, "build", fake_build)
@@ -242,9 +244,10 @@ def test_bug_118_lander_connect_closes_on_migrate_error_and_cmd_run_rebuilds_por
     monkeypatch.setattr(lander, "run_once", fake_run_once)
     monkeypatch.setattr(time, "sleep", lambda _s: None)
 
-    rc = lander_cli.cmd_run(argparse.Namespace(interval=1.0, profile=None))
+    rc = lander_cli.cmd_run(argparse.Namespace(interval=1.0, profile="/p/profile.yaml"))
     assert rc == 0
     assert passes == [1, 2]
+    assert set(built_from) == {"/p/profile.yaml"}, "a rebuilt port reads the profile the lander was started with"
     assert built_conns[0].closed is True
     assert built_conns[1].closed is True
 

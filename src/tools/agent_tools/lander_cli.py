@@ -268,7 +268,7 @@ def cmd_run(a: argparse.Namespace) -> int:
                 if reconnect or getattr(ports.conn, "broken", False):
                     with contextlib.suppress(Exception):
                         ports.conn.close()
-                    ports = lander_ports.build(ws, profile, worker=worker)
+                    ports = lander_ports.build(ws, profile, worker=worker, profile_path=path)
                     reconnect = False
                 lander.run_once(ports, run_lanes=lanes)
             except KeyboardInterrupt:
