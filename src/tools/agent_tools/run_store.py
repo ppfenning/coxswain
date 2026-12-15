@@ -205,6 +205,14 @@ def connect_readonly(runs_dir: Path) -> Any | None:
     return None if opened is None else opened[0]
 
 
+def _open_store_safe(runs_dir: Path | str) -> tuple[Any, str] | None:
+    """Edge. `open_store(runs_dir)`, or None when the store is unreachable, corrupted, or psycopg is missing."""
+    try:
+        return open_store(Path(runs_dir))
+    except (*db_error_types(), RuntimeError):  # an unreachable Postgres, or psycopg not installed
+        return None
+
+
 def _change_stamp_sql() -> str:
     """One row per user table the connection's `search_path` resolves to: its name and the rows inserted, updated and
     deleted since statistics began. `pg_table_is_visible` keeps a same-named table in another schema (a `public.work_items`
@@ -263,7 +271,7 @@ def store_change_stamp(runs_dir: Path) -> Hashable | None:
 
 def run_started_at(runs_dir: Path, run_id: str) -> str | None:
     """Edge. `runs.started_at` text for `run_id`; None with no store, no row, a null value or an unreadable store."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return None
     conn, token = opened
@@ -299,7 +307,7 @@ def _snapshot_window() -> int:
 @functools.lru_cache(maxsize=8)
 def lease_table_for(runs_dir: str, _window: int) -> dict[str, tuple[str, str, str]]:
     """Every lease row by name, read once per `LEASE_SNAPSHOT_S` window: a docket asks about ~800 pidfiles."""
-    opened = open_store(Path(runs_dir))
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return {}
     conn, _ = opened
@@ -341,7 +349,7 @@ def lease_row(runs_dir: Path, run_id: str) -> LeaseRow | None:
 @functools.lru_cache(maxsize=8)
 def _lease_rows(runs_dir: str, _window: int) -> dict[str, LeaseRow]:
     """Every lease row by name with its epoch, read once per `LEASE_SNAPSHOT_S` window. `status` and `progress` are read only when the table has them."""
-    opened = open_store(Path(runs_dir))
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return {}
     conn, token = opened
@@ -416,6 +424,31 @@ def live_lanes(runs_dir: Path, now: str) -> list[Lane]:
     return _joined_lanes(runs_dir, live)
 
 
+def host_leases(runs_dir: Path, now: str) -> tuple[list[dict[str, object]], list[Lane]] | None:
+    """Edge. The `hosts` rows and every `runs:` lease live at `now`, read fresh in one connection; None when the store cannot say.
+
+    Unlike `hosts` and `live_lanes`, an unreadable store is not an empty answer and nothing is cached. The join is
+    `_join_runs`, as in `live_lanes`; a lease with no run row yet is kept as a Lane with no host and an empty
+    `launched_at`: its lane has been claimed and not launched."""
+    try:
+        opened = open_store(runs_dir)
+    except (*db_error_types(), RuntimeError):
+        return None
+    if opened is None:
+        return None
+    conn, token = opened
+    try:
+        host_rows = [dict(r) for r in conn.execute("SELECT * FROM hosts ORDER BY name").fetchall()]
+        leases = conn.execute("SELECT name, heartbeat_at, expires_at FROM leases").fetchall()
+        live = sorted((r["name"], r["heartbeat_at"], 1) for r in leases if r["name"].startswith("runs:") and r["expires_at"] > now)
+        joined = _join_runs(conn, token, live)
+    except db_error_types():
+        return None
+    finally:
+        conn.close()
+    return host_rows, [_lane_of(name, row, beat, phases) for name, row, beat, phases in joined]
+
+
 def lost_lanes(runs_dir: Path, now: str) -> list[Lane]:
     """Edge. Every `runs:` lease that lapsed without a release: `expires_at` is at or before `now` but later than its `heartbeat_at`.
 
@@ -426,27 +459,39 @@ def lost_lanes(runs_dir: Path, now: str) -> list[Lane]:
     return _joined_lanes(runs_dir, lapsed)
 
 
+def _join_runs(conn: Any, token: str, live: list[tuple[str, str, int]]) -> list[tuple[str, Any | None, str, int]]:
+    """Edge. Each (lease name, heartbeat, phases) with its prefix's newest run row, or None when the prefix has no run."""
+    host_expr = "host" if "host" in runs_columns(conn, token) else "NULL AS host"
+    return [(name, _newest_run(conn, token, name, host_expr), beat, phases) for name, beat, phases in live]
+
+
+def _lane_of(name: str, row: Any | None, beat: str, phases: int) -> Lane:
+    """Pure. The Lane of a joined lease; with no run row, one named for the lease with no host and an empty `launched_at`."""
+    if row is None:
+        return Lane(name.removeprefix("runs:"), None, "", beat, phases)
+    return Lane(row["run_id"], row["host"], row["launched_at"], beat, phases)
+
+
 def _joined_lanes(runs_dir: Path, live: list[tuple[str, str, int]]) -> list[Lane]:
     """Edge. Each (lease name, heartbeat, phases) joined to its prefix's newest run row; a lease with no run row is skipped."""
-    opened = open_store(runs_dir) if live else None
+    opened = _open_store_safe(runs_dir) if live else None
     if opened is None:
         return []
     conn, token = opened
     try:
-        host_expr = "host" if "host" in runs_columns(conn, token) else "NULL AS host"
-        joined = [(_newest_run(conn, token, name, host_expr), beat, phases) for name, beat, phases in live]
+        joined = _join_runs(conn, token, live)
     except db_error_types():
         return []
     finally:
         conn.close()
-    return [Lane(r["run_id"], r["host"], r["launched_at"], beat, phases) for r, beat, phases in joined if r is not None]
+    return [_lane_of(name, row, beat, phases) for name, row, beat, phases in joined if row is not None]
 
 
 def newest_run_hosts(runs_dir: Path, initiatives: Collection[str]) -> dict[str, str]:
     """Edge. Each initiative's newest run's `runs.host` ("" when the column is absent or the row's host is blank).
 
     An initiative with no run row is omitted. Empty with no store or an unreadable one."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return {}
     conn, token = opened
@@ -462,10 +507,7 @@ def newest_run_hosts(runs_dir: Path, initiatives: Collection[str]) -> dict[str, 
 
 def hosts(runs_dir: Path) -> list[dict[str, object]]:
     """Edge. The `hosts` table's rows by name; empty with no store, no table, or an unreadable store. Read every chair tick, so it never raises."""
-    try:
-        opened = open_store(runs_dir)
-    except (*db_error_types(), RuntimeError):  # an unreachable Postgres, or psycopg not installed
-        return []
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return []
     conn, _ = opened
@@ -484,7 +526,7 @@ def remote_lanes(lanes: Sequence[Lane], local_runs: Collection[str]) -> list[Lan
 
 def run_ids(runs_dir: Path) -> set[str]:
     """Edge. Every `run_id` in the store's `runs` table; empty with no store or an unreadable one."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return set()
     conn, _ = opened
@@ -568,7 +610,7 @@ _SINCE_TASKS = " WHERE run_id IN (SELECT run_id FROM node_calls WHERE ts >= {p})
 
 def _store_tuples(runs_dir: Path, template: str, params: Sequence[Any], keys: Sequence[str]) -> list[tuple]:
     """Edge. The `keys` columns of `template` run on the store, as tuples; empty with no store or an unreadable one."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return []
     conn, p = opened
@@ -621,7 +663,7 @@ def gate_call_rows(runs_dir: Path, since: str | None) -> list[dict[str, Any]]:
 
 def cost_since(runs_dir: Path, since: str, until: str | None = None) -> float | None:
     """Edge. Sum of `node_calls.cost_usd` with `since <= ts < until` (ISO text); None with no store or an unreadable one."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return None
     conn, p = opened
@@ -637,10 +679,7 @@ def cost_since(runs_dir: Path, since: str, until: str | None = None) -> float | 
 
 def latest_chair_meter(runs_dir: Path) -> dict | None:
     """Edge. The newest `meter` row's `action_json` as a dict; None for no store, no row, a store error, or a non-object."""
-    try:
-        opened = open_store(runs_dir)
-    except (*db_error_types(), RuntimeError):  # an unreachable Postgres, or psycopg not installed
-        return None
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return None
     conn, token = opened
@@ -658,10 +697,7 @@ def latest_chair_meter(runs_dir: Path) -> dict | None:
 
 def latest_chair_status(runs_dir: Path) -> dict | None:
     """Edge. The newest `status` row's `action_json` as a dict; None for no store, no row, a store error, or a non-object."""
-    try:
-        opened = open_store(runs_dir)
-    except (*db_error_types(), RuntimeError):  # an unreachable Postgres, or psycopg not installed
-        return None
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return None
     conn, token = opened
@@ -679,7 +715,7 @@ def latest_chair_status(runs_dir: Path) -> dict | None:
 def last_call_at(runs_dir: Path, run_ids: Sequence[str]) -> dict[str, str]:
     """Edge. Each id in `run_ids` mapped to its newest `node_calls.ts`; a run with no call row is absent.
     `{}` with no store, an unreadable one, or an empty `run_ids`."""
-    opened = open_store(runs_dir) if run_ids else None
+    opened = _open_store_safe(runs_dir) if run_ids else None
     if opened is None:
         return {}
     conn, p = opened
@@ -696,7 +732,7 @@ def last_call_at(runs_dir: Path, run_ids: Sequence[str]) -> dict[str, str]:
 def build_counts(runs_dir: Path, task_ids: Collection[str], runs: Collection[str] = ()) -> dict[str, int]:
     """Edge. Build calls per `task_id` equal to one of `task_ids` or a `<run>:...` composite of one of `runs`; empty with no store or an unreadable one."""
     ids, prefixes = sorted(set(task_ids)), sorted(set(runs))
-    opened = open_store(runs_dir) if ids or prefixes else None
+    opened = _open_store_safe(runs_dir) if ids or prefixes else None
     if opened is None:
         return {}
     conn, p = opened
@@ -748,7 +784,7 @@ def attempt_causes(runs_dir: Path, since: str) -> list[dict[str, Any]]:
 
     `ts` is ISO text, so a `YYYY-MM-DD` `since` compares correctly as text. A store below schema 5 has no `cause`
     or `cause_why` column: both read as None."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return []
     conn, p = opened
@@ -767,7 +803,7 @@ def attempt_causes_for(runs_dir: Path, run_ids: Sequence[str]) -> list[dict[str,
     """Edge. Each attempt's run_id, task_id, seq and cause for the given runs, by run then seq; empty with no store, no runs or an unreadable store.
 
     A store below schema 5 has no `cause` column: it reads as None."""
-    opened = open_store(runs_dir) if run_ids else None
+    opened = _open_store_safe(runs_dir) if run_ids else None
     if opened is None:
         return []
     conn, p = opened
@@ -787,7 +823,7 @@ def rescue_failures(runs_dir: Path) -> list[dict[str, Any]]:
     """Edge. Each attempts row of kind rescue_failed as run_id, task_id, phase_id, ts and cause, oldest first; empty with no store or an unreadable one.
 
     A store below schema 5 has no `cause` column: it reads as None."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return []
     conn, p = opened
@@ -807,7 +843,7 @@ def run_spans(runs_dir: Path, since: str) -> list[tuple[str, str, str | None]]:
 
     A run with no `ended_at` that is not live (killed, or from before ended_at was stamped) ends at its last
     recorded call, or at its launch when it has none; only a live run stays open."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return []
     conn, p = opened
@@ -862,8 +898,8 @@ def _run_ended(runs_dir: Path, run_id: str, ended_at: Any) -> bool:
     return not epic.run_live(pid, pidfile)
 
 
-def _read_calls(runs_dir: Path, run_id: str) -> list[dict]:
-    opened = open_store(runs_dir)
+def _read_calls(runs_dir: Path, run_id: str, *, raise_on_error: bool = False) -> list[dict]:
+    opened = open_store(runs_dir) if raise_on_error else _open_store_safe(runs_dir)
     if opened is None:
         return []
     conn, p = opened
@@ -877,6 +913,8 @@ def _read_calls(runs_dir: Path, run_id: str) -> list[dict]:
             (run_id,),
         ).fetchall()
     except db_error_types():
+        if raise_on_error:
+            raise
         return []
     finally:
         conn.close()
@@ -885,12 +923,12 @@ def _read_calls(runs_dir: Path, run_id: str) -> list[dict]:
     return [call_from_row(r) for r in rows]
 
 
-def usage(runs_dir: Path, run_id: str) -> dict | None:
+def usage(runs_dir: Path, run_id: str, *, raise_on_error: bool = False) -> dict | None:
     """The usage file unchanged when it parses as an object, else the store's rows for an ended run (`ended_at` set, or no live pid), else None."""
     from_file = _read_file(Path(runs_dir) / f"{run_id}.usage.json")
     if from_file is not None:
         return from_file
-    calls = _read_calls(Path(runs_dir), run_id)
+    calls = _read_calls(Path(runs_dir), run_id, raise_on_error=raise_on_error)
     return _store_usage(run_id, calls) if calls else None
 
 
@@ -901,7 +939,7 @@ def _store_usage(run_id: str, calls: list[dict]) -> dict:
 def _store_runs(runs_dir: Path, exclude: Collection[str] = (), since: str | None = None) -> dict[str, list[dict]]:
     """Every run with `node_calls` rows and a `runs` row that has ended (`ended_at` set, or no live pid), its calls ordered by ts then seq.
     Runs in `exclude` are dropped before any row becomes a call and before the pid check. With `since`, a run whose `ended_at` is set and earlier is dropped in SQL."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return {}
     conn, p = opened
@@ -969,7 +1007,7 @@ def _manifest_record(record_json: Any) -> dict[str, object] | None:
 
 def _store_manifests(runs_dir: Path) -> dict[str, list[dict[str, object]]]:
     """Run id to the `manifest_record` of each of its `phases` rows, ended run or not, ordered by the row's ts."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return {}
     conn, _ = opened
@@ -1000,7 +1038,7 @@ def all_phase_manifests(runs_dir: Path) -> dict[str, list[dict[str, object]]]:
 
 
 def _store_phase_names(runs_dir: Path, run_id: str) -> list[str]:
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return []
     conn, p = opened
@@ -1165,10 +1203,11 @@ def work_items(runs_dir: Path, initiative: str | None = None, cache: StampCache 
 
 def task_merge_row(runs_dir: Path, initiative: str, task: str) -> tuple[str, str | None] | None:
     """Edge: (state, merged_commit) of the task's `work_items` row; None with no store, no row or an unreadable one."""
-    conn = connect_readonly(Path(runs_dir))
-    if conn is None:
+    opened = _open_store_safe(runs_dir)
+    if opened is None:
         return None
-    sql = sql_for("SELECT state, merged_commit FROM work_items WHERE initiative = {p} AND task_id = {p}", placeholder(store_url_for(Path(runs_dir))))
+    conn, p = opened
+    sql = sql_for("SELECT state, merged_commit FROM work_items WHERE initiative = {p} AND task_id = {p}", p)
     try:
         row = conn.execute(sql, (initiative, task)).fetchone()
     except db_error_types():
@@ -1226,7 +1265,7 @@ def _land_record_lands(runs_dir: Path, since: str, until: str) -> list[dict[str,
 
 def landed_tasks(runs_dir: Path, since: str, until: str) -> Landed:
     """Edge. Tasks landed in `since <= ts < until` (ISO text): done work items, else `land.jsonl` lands; never both."""
-    opened = open_store(runs_dir)
+    opened = _open_store_safe(runs_dir)
     done: list[dict[str, str]] = []
     if opened is not None:
         conn, token = opened
@@ -1435,7 +1474,7 @@ def synthetic_call_id(run_id: str, trace: object) -> str | None:
 def _store_ids_by_trace(runs_dir: str, run_id: str) -> dict[str, str]:
     """Edge, cached per run: the store's call id for each trace path its node_calls rows name. Calls from before call
     ids carry `legacy:<run>:<seq>` in the store, and the Parquet traces are relinked to it (graphs #445)."""
-    opened = open_store(Path(runs_dir))
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return {}
     conn, p = opened
@@ -1523,7 +1562,7 @@ def runs_started(runs_dir: Path) -> dict[str, str]:
     """Run id to the `launched_at` of every store `runs` row that has one, read in one query; {} for no store or a
     failed read. Callers that need many runs' start times use this instead of `run_started` per run, which opened one
     connection each (445 of them made `cox route context` take 24 s over the tailnet, 2026-10-06)."""
-    opened = open_store(Path(runs_dir))
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return {}
     conn, p = opened
@@ -1538,7 +1577,7 @@ def runs_started(runs_dir: Path) -> dict[str, str]:
 
 def run_started(runs_dir: Path, run_id: str) -> str | None:
     """The `launched_at` of the store's `runs` row, else None."""
-    opened = open_store(Path(runs_dir))
+    opened = _open_store_safe(runs_dir)
     if opened is None:
         return None
     conn, p = opened

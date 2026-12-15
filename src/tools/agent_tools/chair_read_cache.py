@@ -9,6 +9,7 @@ import contextlib
 import json
 import os
 import tempfile
+import threading
 from collections import OrderedDict
 from collections.abc import Callable, Hashable, Iterable
 from pathlib import Path
@@ -40,39 +41,59 @@ class StampCache:
         self.hits = 0
         self.misses = 0
         self.entries: OrderedDict[Hashable, tuple[Stamp, object]] = OrderedDict()
+        self._lock = threading.RLock()
 
     @property
     def reads(self) -> tuple[int, int]:
         """(hits, misses)."""
-        return (self.hits, self.misses)
+        with self._lock:
+            return (self.hits, self.misses)
 
     def __len__(self) -> int:
-        return len(self.entries)
+        with self._lock:
+            return len(self.entries)
 
     def get[T](self, key: Hashable, stamp: Stamp | None, read: Callable[[], T]) -> T:
         """The stored value when its stamp equals stamp, else read(). A None stamp is never stored."""
-        stored = self.entries.get(key)
-        if stamp is not None and stored is not None and stored[0] == stamp:
-            self.hits += 1
-            self.entries.move_to_end(key)
-            # Each key is read by one caller with one `read`, so what it stored is the `T` that `read` returns.
-            return cast(T, stored[1])
-        self.misses += 1
+        with self._lock:
+            stored = self.entries.get(key)
+            if stamp is not None and stored is not None and stored[0] == stamp:
+                self.hits += 1
+                self.entries.move_to_end(key)
+                # Each key is read by one caller with one `read`, so what it stored is the `T` that `read` returns.
+                return cast(T, stored[1])
+            self.misses += 1
         value = read()
-        if stamp is None:
-            self.entries.pop(key, None)
+        with self._lock:
+            if stamp is None:
+                self.entries.pop(key, None)
+                return value
+            self.entries[key] = (stamp, value)
+            self.entries.move_to_end(key)
+            while len(self.entries) > self.max_entries:
+                self.entries.popitem(last=False)
             return value
-        self.entries[key] = (stamp, value)
-        self.entries.move_to_end(key)
-        while len(self.entries) > self.max_entries:
-            self.entries.popitem(last=False)
-        return value
 
     def keep(self, keys: Iterable[Hashable]) -> None:
         """Drop every entry whose key is not in keys."""
         wanted = set(keys)
-        for key in [k for k in self.entries if k not in wanted]:
-            del self.entries[key]
+        with self._lock:
+            for key in [k for k in self.entries if k not in wanted]:
+                del self.entries[key]
+
+    def snapshot(self) -> list[tuple[Hashable, tuple[Stamp, object]]]:
+        """Oldest-first copy of the stored entries."""
+        with self._lock:
+            return list(self.entries.items())
+
+    def insert_many(self, items: Iterable[tuple[Hashable, tuple[Stamp, object]]]) -> None:
+        """Insert entries in order, evicting the oldest past max_entries."""
+        with self._lock:
+            for key, stored in items:
+                self.entries[key] = stored
+                self.entries.move_to_end(key)
+            while len(self.entries) > self.max_entries:
+                self.entries.popitem(last=False)
 
 
 def _encode_key(key: object) -> dict[str, object] | None:
@@ -125,7 +146,7 @@ def _decode_entry(entry: object) -> tuple[Hashable, tuple[Stamp, object]] | None
 
 def dump_entries(cache: StampCache) -> dict[str, object]:
     """Oldest-first document of the entries whose key and value survive a JSON round trip."""
-    encoded = [(_encode_key(key), stamp, value) for key, (stamp, value) in cache.entries.items()]
+    encoded = [(_encode_key(key), stamp, value) for key, (stamp, value) in cache.snapshot()]
     return {
         "version": DOC_VERSION,
         "entries": [
@@ -146,11 +167,7 @@ def load_entries(cache: StampCache, doc: object) -> int:
     decoded = [d for d in map(_decode_entry, entries) if d is not None]
     # Same-module access to the cache's own store; the public API has no insert without a read.
     wanted = list(dict(decoded).items())[-cache.max_entries :]
-    for key, stored in wanted:
-        cache.entries[key] = stored
-        cache.entries.move_to_end(key)
-    while len(cache.entries) > cache.max_entries:
-        cache.entries.popitem(last=False)
+    cache.insert_many(wanted)
     return len(wanted)
 
 

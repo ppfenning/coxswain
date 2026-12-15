@@ -126,7 +126,8 @@ MIN_LEASE_S = 4 * MARGIN_FLOOR_S  # 48 s, the shortest lease `lease_problem` acc
 MAX_LEASE_S = 600  # the longest: past ten minutes a dead worker's phase would wait too long for anyone to notice
 # The lane's other store connections (its row writes, its uploads) find a dead peer within about this
 # (`store_dialect.Connection.bound_socket`). Their statements get no client deadline: one may wait on a lock of a live
-# store, as before. A store gone silent is found by the fence's bounded check, which then abandons them all.
+# store, as before. A store gone silent is found by the fence's bounded check, which abandons them all only once it
+# gives the claim up, after the last lease read's margin is gone; until then they may stay blocked on it.
 LANE_SOCKET_S = 10
 _BACKOFF_BASE_S = 60
 _BACKOFF_CAP_S = 900

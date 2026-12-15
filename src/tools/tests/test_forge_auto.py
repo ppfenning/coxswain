@@ -62,3 +62,29 @@ def test_the_doctor_row_needs_gh_for_the_github_side():
     assert doctor._forge_row({"forge": "auto", "gh_auth": True})["ok"] is True
     row = doctor._forge_row({"forge": "auto", "gh_auth": False})
     assert row["ok"] is False and "github-origin repos cannot land" in row["detail"]
+
+
+def test_pr_state_routes_by_url_host(monkeypatch):
+    monkeypatch.setenv("FORGEJO_BASE_URL", "http://git.example.internal:3000")
+    monkeypatch.setattr(forge_github, "pr_state", lambda url: {"state": "merged", "merged_at": "2026-12-01T00:00:00Z"})
+    monkeypatch.setattr(forge_forgejo, "pr_state", lambda url: {"state": "open", "merged_at": None})
+    assert forge_auto.pr_state("https://github.com/o/r/pull/1") == {"state": "merged", "merged_at": "2026-12-01T00:00:00Z"}
+    assert forge_auto.pr_state("http://git.example.internal:3000/o/r/pulls/2") == {"state": "open", "merged_at": None}
+    assert forge_auto.pr_state("https://unknown.example/o/r/pulls/3") == {"state": "unknown", "merged_at": None}
+
+
+def test_retarget_and_pr_url_route_to_the_repos_forge(tmp_path, monkeypatch):
+    gh_repo = _repo(tmp_path / "gh", "git@github.com:acme/widgets.git")
+    fj_repo = _repo(tmp_path / "fj", "http://git.example.internal:3000/o/r.git")
+    local_repo = _repo(tmp_path / "local")
+    monkeypatch.setenv("FORGEJO_BASE_URL", "http://git.example.internal:3000")
+    monkeypatch.setattr(forge_github, "retarget", lambda r, b, base: (True, f"gh:{b}->{base}"))
+    monkeypatch.setattr(forge_forgejo, "retarget", lambda r, b, base: (True, f"fj:{b}->{base}"))
+    monkeypatch.setattr(forge_github, "pr_url", lambda r, n: f"https://github.com/acme/widgets/pull/{n}")
+    monkeypatch.setattr(forge_forgejo, "pr_url", lambda r, n: f"http://git.example.internal:3000/o/r/pulls/{n}")
+    assert forge_auto.retarget(gh_repo, "init/b", "epic-x") == (True, "gh:init/b->epic-x")
+    assert forge_auto.retarget(fj_repo, "init/b", "epic-x") == (True, "fj:init/b->epic-x")
+    assert forge_auto.retarget(local_repo, "init/b", "epic-x")[0] is True
+    assert forge_auto.pr_url(gh_repo, 42) == "https://github.com/acme/widgets/pull/42"
+    assert forge_auto.pr_url(fj_repo, 7) == "http://git.example.internal:3000/o/r/pulls/7"
+    assert forge_auto.pr_url(local_repo, 1) is None

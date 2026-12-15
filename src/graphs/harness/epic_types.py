@@ -221,6 +221,7 @@ class PhaseRecord(TypedDict, total=False):
     interrupted: list[dict[str, object]]
     serialised: object
     initiative_merge: dict[str, object]
+    phase_pr: dict[str, object]
     phase_verdict: dict[str, object]
     chunk_verdicts: list[dict[str, object]]
     level_checks: list[dict[str, object]]
@@ -255,7 +256,7 @@ _PHASE_RECORD: dict[str, Kind] = {
     "reused_tasks": "list", "recreated": "str", "refreshed": "str", "remote_push_failed": "str",
     "phase_branch_diverged": "list", "missing_branch": "str", "phase_failed_to_start": "str",
     "awaiting_tasks": "list", "base_rebuilt": "list", "stopped": "str", "interrupted": "list", "serialised": "json",
-    "initiative_merge": "object", "phase_verdict": "object", "chunk_verdicts": "list", "level_checks": "list",
+    "initiative_merge": "object", "phase_pr": "object", "phase_verdict": "object", "chunk_verdicts": "list", "level_checks": "list",
     "level_integration": "list", "level_integration_scope": "json", "trim": "str", "totals": "object",
     "manifest": "str", "manifest_record": "object", "wave": "int?", "lane": "int?",
 }  # fmt: skip

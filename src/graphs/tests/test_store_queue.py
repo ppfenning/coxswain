@@ -168,3 +168,69 @@ def test_a_non_integer_priority_is_refused_and_writes_nothing(store_conn, bad):
 def test_the_upsert_verb_exits_2_on_a_non_integer_priority_and_writes_nothing(store_url, store_conn):
     assert main([store_url, "upsert", '{"initiative": "i1", "task_id": "t1", "priority": "x"}']) == 2
     assert read(store_conn) == []
+
+
+def test_upsert_locks_the_row_for_update_on_postgres_and_survives_concurrent_insert(tmp_path):
+    from harness.store_dialect import POSTGRES, Connection, connect
+    from harness.store_migrate import default_modules, migrate
+
+    # Postgres SQL shape: SELECT ... WHERE initiative = %s AND task_id = %s FOR UPDATE.
+    queries: list[str] = []
+
+    class _FakeCur:
+        rowcount = 1
+
+        def execute(self, sql, params=()):
+            queries.append(sql)
+
+        def fetchall(self):
+            return []
+
+    class _FakeRaw:
+        def cursor(self):
+            return _FakeCur()
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+
+    pg = Connection(_FakeRaw(), POSTGRES, begin="BEGIN")
+    assert upsert(pg, ROW) is True
+    selects = [s for s in queries if s.startswith("SELECT ")]
+    assert len(selects) == 1
+    assert "WHERE initiative = %s AND task_id = %s FOR UPDATE" in selects[0]
+
+    # Concurrent insert race: c1 already committed the row, while c2's initial _current() saw None.
+    import harness.store_queue as sq
+
+    url = f"sqlite:///{tmp_path / 'race.db'}"
+    c1 = connect(url)
+    c2 = connect(url)
+    try:
+        migrate(c1, T0, default_modules())
+        upsert(c1, {**ROW, "priority": 9, "extra": {"from": "c1"}})
+        real_current = sq._current
+        first = True
+
+        def stale_first(conn, initiative, task):
+            nonlocal first
+            if first:
+                first = False
+                return None
+            return real_current(conn, initiative, task)
+
+        # Simulate c2 reading None before c1 committed: insert_ignore gets 0, retries with real _current().
+        sq_real = sq._current
+        sq._current = stale_first
+        try:
+            assert upsert(c2, {"initiative": "i1", "task_id": "t1", "phase": "p1", "state": "done", "needs": ["t0"],
+                               "updated_at": T30, "updated_by": "c2"}) is True
+        finally:
+            sq._current = sq_real
+        (stored,) = read(c1, initiative="i1")
+        assert (stored["state"], stored["priority"], stored["extra"]) == ("done", 9, {"from": "c1"})
+    finally:
+        c1.close()
+        c2.close()

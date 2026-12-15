@@ -20,6 +20,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -35,6 +36,7 @@ from agent_tools import (
     run_store,
     unit_children,
     worker,
+    worker_restart,
 )
 from agent_tools.chair_read_run_id import next_run_id, taken_names
 from harness import courier_adapter, initiative_review, phase_pick, review_loop, store_phases, worker_identity
@@ -365,17 +367,21 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
     def launch(claim: Claim, record: Callable[[str], bool]) -> worker.Started | str:
         names = [p.name for p in runs_dir.iterdir()] if runs_dir.is_dir() else []
         run_id = next_run_id(route.phase_run_prefix(claim.initiative, claim.phase), taken_names(names, run_store.run_ids(runs_dir)))
+        try:
+            chair_doc = chair.read(runs_dir)
+        except (OSError, ValueError):
+            chair_doc = None
+        argv = worker.launch_argv(claim.initiative, claim.phase, run_id,
+                                  worker.launch_label(chair_doc, f"worker:{name}"), name, claim.epoch,
+                                  str(claim.row.get("cartridge_sha") or ""))
+        argv[0] = shutil.which("cox") or argv[0]
+        launches_dir.mkdir(parents=True, exist_ok=True)
         if not record(run_id):
             return "the claim was lost before its run started"
         for old in worker.stale_lanes(epic.live_runs(runs_dir, route.phase_run_prefix(claim.initiative, claim.phase)), run_id):
             log(f"worker: stopping {old.run_id} (pid {old.pid}), a lane of an older claim of {claim.initiative}/{claim.phase}")
             if not stop(old):
                 return f"the older lane {old.run_id} (pid {old.pid}) did not stop"
-        argv = worker.launch_argv(claim.initiative, claim.phase, run_id,
-                                  worker.launch_label(chair.read(runs_dir), f"worker:{name}"), name, claim.epoch,
-                                  str(claim.row.get("cartridge_sha") or ""))
-        argv[0] = shutil.which("cox") or argv[0]
-        launches_dir.mkdir(parents=True, exist_ok=True)
         try:
             with open(launches_dir / f"{run_id}.out", "wb") as out:
                 proc = subprocess.Popen(argv, cwd=ws, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
@@ -449,10 +455,22 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
     def heartbeats(leases: worker.Leases) -> Callable[[], None]:
         """A thread of its own, on a store connection of its own, renewing each lease when it is due."""
         own = Store(runs_dir, call_s=phase_pick.HEARTBEAT_CALL_S, migrate=False)
+        tls = threading.local()
+        stores_lock = threading.Lock()
+        stores: list[Store] = [own]
         halt = threading.Event()
 
+        def _store_for_thread() -> Store:
+            store_ = getattr(tls, "store", None)
+            if store_ is None:
+                store_ = Store(runs_dir, call_s=phase_pick.HEARTBEAT_CALL_S, migrate=False)
+                tls.store = store_
+                with stores_lock:
+                    stores.append(store_)
+            return store_
+
         def renew(claim: Claim) -> bool:
-            return own.call(lambda c: store_phases.heartbeat(c, claim, name, timings.lease_s)) is not None
+            return _store_for_thread().call(lambda c: store_phases.heartbeat(c, claim, name, timings.lease_s)) is not None
 
         request_stop = worker.stopper(stop, leases, log)
         row_due = [time.monotonic() + worker_identity.BEAT_S]
@@ -473,12 +491,18 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
                              "worker took the name over; this worker stops")
 
         def loop() -> None:
+            pool = ThreadPoolExecutor(max_workers=8, thread_name_prefix=f"worker-beat-{name}")
             try:
                 while not halt.wait(phase_pick.BEAT_LOOP_S):
-                    worker.beat(leases, renew, request_stop, time.monotonic, log)
+                    worker.beat(leases, renew, request_stop, time.monotonic, log, pool=pool)
                     beat_row()
             finally:
-                own.close()
+                pool.shutdown(wait=True)
+                with stores_lock:
+                    to_close = list(stores)
+                for store_ in to_close:
+                    with contextlib.suppress(Exception):
+                        store_.close()
 
         thread = threading.Thread(target=loop, name=f"worker-heartbeat-{name}", daemon=True)
         thread.start()
@@ -535,6 +559,23 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
 def status(conn: Connection) -> tuple[list[dict[str, object]], list[dict[str, object]], str]:
     """Edge. The queue, the registry and the store's time, as `cox worker status` shows them."""
     return store_phases.list_rows(conn), store_phases.list_workers(conn), store_phases.store_now(conn)
+
+
+def read_claims(runs_dir: Path) -> worker_restart.Reading | None:
+    """Edge. The hosts, live lanes and worker phase queue as one reading judged by the store's clock, never this machine's;
+    None when any of them could not be read."""
+    store = Store(runs_dir)
+    try:
+        phases, now, workers = store.call(
+            lambda c: (store_phases.list_rows(c), store_phases.store_now(c), store_phases.list_workers(c)))
+    except Exception:  # an unreachable or unmigrated store is "unknown", never "no claims"
+        return None
+    finally:
+        store.close()
+    leased = run_store.host_leases(runs_dir, now)
+    if leased is None:
+        return None
+    return worker_restart.Reading(leased[0], leased[1], phases, now, workers)
 
 
 def read_workers(runs_dir: Path) -> tuple[list[dict[str, object]], str]:

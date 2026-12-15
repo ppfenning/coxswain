@@ -521,11 +521,20 @@ _TASK_FIELDS = ("id", "phase", "title", "body", "needs", "surfaces")
 
 
 def plan_from_result(
-    result: Mapping, initiative_id: str, title: str, body: str, *, repo: str = "", epic: str = "", target_branch: str = ""
+    result: Mapping,
+    initiative_id: str,
+    title: str,
+    body: str,
+    *,
+    repo: str = "",
+    kind: str | None = None,
+    epic: str = "",
+    target_branch: str = "",
 ) -> dict:
     """The plan `decompose_into_rows` wants, from a decompose graph result; no tasks gives an empty tasks list.
 
-    `repo` is the intake's repo, carried as `plan["repo"]`; empty when the caller has none.
+    `repo` is the intake's repo, carried as `plan["repo"]`; empty when the caller has none. `kind` is the intake's
+    `kind:`, carried as `plan["kind"]` when set and absent otherwise; the decompose graph has already checked it.
     `epic` and `target_branch` ride as `plan["epic"]` and `plan["target_branch"]`, empty when absent.
     """
     tasks = [
@@ -542,6 +551,7 @@ def plan_from_result(
         "repo": repo,
         "epic": epic,
         "target_branch": target_branch,
+        **({"kind": kind} if kind else {}),
     }
 
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -379,39 +380,67 @@ class Leases:
 type RequestStop = Callable[[Claim, Run | None], None]
 
 
+def _mark_stopped(leases: Leases, held: Held, ok_at: float | None, due: float, state: State,
+                  request_stop: RequestStop, log: Callable[[str], None]) -> None:
+    run = _record_beat(leases, held.claim, ok_at, due, state)
+    if state != "held" and run is not False:
+        why = "another worker holds it or its lease lapsed" if state == "lost" else "no good heartbeat in time"
+        log(f"worker: {state} {key_of(held.claim)}: {why}; stopping its run")
+        request_stop(held.claim, run)
+
+
 def beat(leases: Leases, heartbeat: Callable[[Claim], bool], request_stop: RequestStop, now: Callable[[], float],
-         log: Callable[[str], None]) -> None:
+         log: Callable[[str], None], *, max_workers: int = 1, pool: ThreadPoolExecutor | None = None) -> None:
     """One pass of the heartbeat loop over every held claim, as `phase_pick.next_step` says: renew one that is due;
     mark `lost` one whose heartbeat is refused, and `expired` one whose stop time has come or whose due heartbeat
     could run past it. A marked claim's run is handed to `request_stop`, which returns at once (`stopper`), so a
     slow stop never holds up another claim's heartbeat. A heartbeat that raises (the store did not answer within its
     bound) leaves the claim held until its stop time. Every time here is the leases' own (`Leases.timings`)."""
     timings = leases.timings
+    t0 = now()
+    due_claims: list[Held] = []
     for held in leases.snapshot():
         if held.state != "held":
             continue
-        step = phase_pick.next_step(held.last_ok, now(), held.beat_due, timings)
-        if step == "wait":
-            continue
-        ok_at, due = None, held.beat_due
-        state: State = "expired" if step == "stop" else "held"
-        if step == "beat":
-            at = now()
-            due = at + timings.heartbeat_s
-            try:
-                renewed = heartbeat(held.claim)
-            except Exception as exc:  # the store did not answer within its bound: the stop time decides
-                log(f"worker: heartbeat for {key_of(held.claim)} failed: {type(exc).__name__}: {exc}")
-                renewed = None
-            ok_at = at if renewed is True else None  # the time it was sent: the lease runs from no later than that
-            state = "lost" if renewed is False else "held"
-            if state == "held" and ok_at is None and now() >= phase_pick.stop_at(held.last_ok, timings):
-                state = "expired"
-        run = _record_beat(leases, held.claim, ok_at, due, state)
-        if state != "held" and run is not False:
-            why = "another worker holds it or its lease lapsed" if state == "lost" else "no good heartbeat in time"
-            log(f"worker: {state} {key_of(held.claim)}: {why}; stopping its run")
-            request_stop(held.claim, run)
+        step = phase_pick.next_step(held.last_ok, t0, held.beat_due, timings)
+        if step == "stop":
+            _mark_stopped(leases, held, None, held.beat_due, "expired", request_stop, log)
+        elif step == "beat":
+            due_claims.append(held)
+
+    def _renew_one(held: Held) -> None:
+        at = now()
+        due = at + timings.heartbeat_s
+        try:
+            renewed = heartbeat(held.claim)
+        except Exception as exc:  # the store did not answer within its bound: the stop time decides
+            log(f"worker: heartbeat for {key_of(held.claim)} failed: {type(exc).__name__}: {exc}")
+            renewed = None
+        ok_at = at if renewed is True else None  # the time it was sent: the lease runs from no later than that
+        state: State = "lost" if renewed is False else "held"
+        if state == "held" and ok_at is None and now() >= phase_pick.stop_at(held.last_ok, timings):
+            state = "expired"
+        _mark_stopped(leases, held, ok_at, due, state, request_stop, log)
+
+    if len(due_claims) > 1 and (pool is not None or max_workers > 1):
+        if pool is not None:
+            for future in [pool.submit(_renew_one, held) for held in due_claims]:
+                future.result()
+        else:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(due_claims)), thread_name_prefix="worker-beat") as local_pool:
+                for future in [local_pool.submit(_renew_one, held) for held in due_claims]:
+                    future.result()
+    else:
+        cycle_deadline = t0 + phase_pick.HEARTBEAT_CALL_S
+        for held in due_claims:
+            if now() >= cycle_deadline:
+                break
+            _renew_one(held)
+
+    t_end = now()
+    for held in leases.snapshot():
+        if held.state == "held" and t_end >= phase_pick.stop_at(held.last_ok, timings):
+            _mark_stopped(leases, held, None, held.beat_due, "expired", request_stop, log)
 
 
 def stopper(stop: Callable[[Run], bool], leases: Leases, log: Callable[[str], None]) -> RequestStop:
@@ -535,7 +564,10 @@ def fill(ports: Ports, leases: Leases, caps: Sequence[str]) -> int:
             break
         made += 1
         ports.log(f"worker: {ports.name} claimed {key_of(claim)}")
-        spawned = ports.launch(claim, lambda run_id, c=claim: ports.set_run(c, run_id))
+        try:
+            spawned = ports.launch(claim, lambda run_id, c=claim: ports.set_run(c, run_id))
+        except Exception as exc:
+            spawned = f"the launch failed: {type(exc).__name__}: {exc}"
         # The heartbeat loop first sees the claim with its launch already on it, so a stop always has a run to end;
         # its clock still runs from `started`, before the claim.
         leases.add(claim, started, None if isinstance(spawned, str) else spawned)

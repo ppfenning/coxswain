@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import signal
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -47,6 +46,7 @@ from agent_tools.chair_restart_log import with_note
 from agent_tools.chair_types import Action, ActionKind, EpicView, Facts, PlanTick, QueueLeases
 from agent_tools.ci_gate import DEFAULT_QUEUED_BOUND_SECONDS, CiGate, evaluate_gate
 from agent_tools.forge_status import StatusReader
+from agent_tools.interrupt_signals import sigterm_as_interrupt
 from agent_tools.notify_cards import card_events, pending_cards
 from agent_tools.notify_core import Event, NotifyConfig
 from agent_tools.notify_dispatch import dispatch
@@ -139,19 +139,6 @@ def no_gate_change(_gate: CiGate) -> None:
 def no_queued_lands() -> tuple[float, ...]:
     """The queued-since source of a chair with no land worker."""
     return ()
-
-
-def sigterm_as_interrupt() -> Callable[[], object]:
-    """Edge. SIGTERM raises KeyboardInterrupt in the main thread; the callable returned puts the old handler back."""
-
-    def interrupt(_signum: int, _frame: object) -> None:
-        raise KeyboardInterrupt
-
-    try:
-        previous = signal.signal(signal.SIGTERM, interrupt)
-    except ValueError:  # signal handlers can only be set from the main thread
-        return lambda: None
-    return lambda: signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
 
 
 @dataclass
@@ -275,6 +262,7 @@ class RunDeps:
     sleep: Callable[[float], None]
     now: Callable[[], datetime]
     wait: Callable[[float], bool] | None = None  # ends the between-tick pause early; None keeps the plain sleep
+    close_wait: Callable[[], None] | None = None  # closes the wait's store listener before a tick and on exit
     gather: Gather = gather_facts
     plan: PlanTick = plan_tick
     perform: Perform = chair_exec.perform
@@ -384,7 +372,7 @@ class WorkerLands:
         self._handles: dict[str, list[tuple[Action, chair_land.LandHandle[Result]]]] = {}
         self._gate = chair_land.UNPAUSED
         self._since: dict[object, float] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def set_gate(self, gate: CiGate) -> None:
         """Holds later lands while `gate` is paused; an unpaused gate starts the lands it held."""
@@ -397,10 +385,11 @@ class WorkerLands:
 
     def landing(self) -> list[dict[str, str]]:
         """One dict per land still in progress, read from the action it was submitted with."""
+        with self._lock:
+            entries = [(a, h) for lands in self._handles.values() for a, h in lands]
         return [
             {"initiative": a.get("initiative", ""), "phase": a.get("phase", ""), "repo": a.get("repo", "")}
-            for lands in list(self._handles.values())
-            for a, h in list(lands)
+            for a, h in entries
             if h.in_progress()
         ]
 
@@ -418,10 +407,12 @@ class WorkerLands:
         return timed
 
     def pending(self, repo: str) -> bool:
-        return bool(self._handles.get(repo))
+        with self._lock:
+            return bool(self._handles.get(repo))
 
     def full(self, repo: str) -> bool:
-        return len(self._handles.get(repo, ())) >= self._limit_for(repo)
+        with self._lock:
+            return len(self._handles.get(repo, ())) >= self._limit_for(repo)
 
     def submit(self, action: Action, work: Callable[[], Result]) -> Result:
         repo = action.get("repo", "")
@@ -430,7 +421,8 @@ class WorkerLands:
             holder = submitted.outcome.holder if isinstance(submitted.outcome, chair_land.Refused) else None
             reason = land_repo_lease.refusal_message(repo, holder or "another land")
             return {"action": action, "status": "busy", "reason": reason}
-        self._handles.setdefault(repo, []).append((action, submitted.handle))
+        with self._lock:
+            self._handles.setdefault(repo, []).append((action, submitted.handle))
         return {"action": action, "status": "in_progress", "reason": f"landing in {repo}"}
 
     def stop(self) -> None:
@@ -438,13 +430,17 @@ class WorkerLands:
         self._worker.stop()
 
     def collect(self) -> list[Result]:
-        finished = [
-            (repo, entry) for repo, lands in self._handles.items() for entry in lands if not entry[1].in_progress()
-        ]
-        for repo, entry in finished:
-            self._handles[repo].remove(entry)
-            if not self._handles[repo]:
-                del self._handles[repo]
+        with self._lock:
+            snapshot = [(repo, entry) for repo, lands in self._handles.items() for entry in lands]
+        finished = [(repo, entry) for repo, entry in snapshot if not entry[1].in_progress()]
+        if finished:
+            with self._lock:
+                for repo, entry in finished:
+                    lands = self._handles.get(repo)
+                    if lands is not None and entry in lands:
+                        lands.remove(entry)
+                        if not lands:
+                            del self._handles[repo]
         return [finished_land(action, handle.result()) for _, (action, handle) in finished]
 
 
@@ -1014,6 +1010,9 @@ def run(once: bool, interval: float, dry_run: bool, deps: RunDeps, max_overruns:
     pending: Pending | None = None  # carried across passes: the code move waiting for its head to settle
     try:
         while True:
+            if deps.close_wait is not None:
+                with contextlib.suppress(Exception):
+                    deps.close_wait()
             _attempt(deps, dry_run)
             if once:
                 return
@@ -1040,3 +1039,6 @@ def run(once: bool, interval: float, dry_run: bool, deps: RunDeps, max_overruns:
     finally:
         beating.set()
         restore()
+        if deps.close_wait is not None:
+            with contextlib.suppress(Exception):
+                deps.close_wait()

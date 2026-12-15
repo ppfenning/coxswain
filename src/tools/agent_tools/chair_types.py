@@ -683,6 +683,10 @@ class Facts(TypedDict):
     decompose_in_flight: NotRequired[dict[str, str]]
     # An intake path to the run that wrote its task items over SETTLE_S ago while the intake row stayed queued. Absent means {}.
     decompose_queued_after_rows: NotRequired[dict[str, str]]
+    # An intake path to why its recorded repo is unusable (`chair_decompose_repo`), reported or not. Absent means {}.
+    decompose_bad_repo: NotRequired[dict[str, str]]
+    # Intake paths whose decompose_bad_repo needs_chair is already in the action log. Absent means [].
+    decompose_bad_repo_reported: NotRequired[list[str]]
     # `<intake path>|<run>` of each decompose_queued_after_rows needs_chair already in the action log. Absent means [].
     decompose_queued_after_rows_reported: NotRequired[list[str]]
     # `<initiative>|<newest run id>` of each decompose_stalled needs_chair already in the action log. Absent means [].
@@ -901,6 +905,7 @@ class Action(TypedDict, total=False):
     intake_ids: list[str]
     intake: str  # a decompose_missing_idea needs_chair names the intake path it skips
     idea_missing: str  # a failed launch_decompose names the idea path the launch found no file at
+    sync_failed: str  # a failed launch_decompose names the launch's repo sync-failure line
     fingerprint: str  # that launch, and a decompose_missing_idea needs_chair, name the intake's fingerprint then
     holder: str
     host: str
@@ -998,7 +1003,7 @@ def action_from_store(raw: object) -> Action:
 
 # The keys of `Action` whose value is a str.
 ActionText = Literal[
-    "status", "task_id", "repo", "run", "initiative", "phase", "cause", "intake", "idea_missing", "fingerprint", "holder",
+    "status", "task_id", "repo", "run", "initiative", "phase", "cause", "intake", "idea_missing", "sync_failed", "fingerprint", "holder",
     "host", "until", "reason", "remedy", "objection", "key", "since", "stall", "subject", "detail", "url", "other",
     "other_phase", "partner_state", "pr_branch", "branch", "tip", "base", "body", "commit", "state", "epic", "land_at",
     "event", "topic", "back_at", "signature", "path", "blob", "head",
