@@ -2,10 +2,11 @@
 has it write, the same review queued again once that phase has merged, and the tick action that carries them."""
 
 from agent_tools import chair_initiative_review as cir
+from agent_tools.chair_phase_queue import placements
 from agent_tools.chair_plan import plan_tick
 from harness import initiative_review as ir
 from harness import review_loop
-from tests.test_chair_phase_queue import NOW, _queue, _stored
+from tests.test_chair_phase_queue import NOW, STAMP, _queue, _stored
 from tests.test_chair_plan import _facts as _tick_facts
 
 BRANCH = "init/ship"
@@ -31,7 +32,7 @@ def _review(state: str, outcome: str = "", epoch: int = 3) -> dict:
 
 def _changes(records, tasks=DONE, stored=PHASES, rounds=None, withheld=()):
     return cir.review_changes(records, tasks, stored, rounds or {}, lambda repo: ["docker", f"repo:{repo.rpartition('/')[2]}"],
-                              withheld)
+                              withheld, lambda rows: placements(rows, stored, {}, {}, STAMP))
 
 
 def _rounds(*verdicts: str, revision: dict | None = None) -> dict:

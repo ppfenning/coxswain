@@ -6,7 +6,15 @@ from __future__ import annotations
 
 import pytest
 
-from agent_tools import chair_initiative_review, lander, lander_hold, lander_pr, lander_release, lander_review
+from agent_tools import (
+    chair_initiative_review,
+    chair_phase_queue,
+    lander,
+    lander_hold,
+    lander_pr,
+    lander_release,
+    lander_review,
+)
 from core import landing_record as lr
 from harness import initiative_review as ir
 from harness import landing_ops as ops
@@ -21,6 +29,11 @@ NEW: lr.LandingRecord = {"initiative": "n", "lane_model": "phase"}
 OLD: lr.LandingRecord = {"initiative": "o"}
 TIP, OTHER = "a" * 40, "b" * 40
 
+
+
+def _placer(rows):
+    """The phase queue's own order over `rows`, as the tick hands it to `review_changes`."""
+    return lambda placed: chair_phase_queue.placements(placed, rows, {}, {}, "2026-12-15T10:00:00Z")
 
 def _suite(ok: bool, tip: str = TIP, reason: str = "") -> ir.SuiteSeen:
     return ir.SuiteSeen(ok, tip, reason)
@@ -322,7 +335,7 @@ def test_a_failed_suite_a_fix_a_reopen_and_a_pass_open_the_pull_request_at_the_n
         records = [models.record("n")]
         rows, rounds = store_phases.list_rows(models.conn), {"n": store_phases.review_rounds(models.conn, "n", "")}
         tasks = [{"initiative": "n", "task_id": t["id"], "phase": t["phase"], "state": t["state"]} for t in models.rows["n"]]
-        return chair_initiative_review.review_changes(records, tasks, rows, rounds, lambda repo: [])
+        return chair_initiative_review.review_changes(records, tasks, rows, rounds, lambda repo: [], (), _placer(rows))
 
     tip = _assembled(models)
     (insert,) = plan()
@@ -413,7 +426,7 @@ def _plan(models: Models) -> list[dict]:
     """The chair's initiative review plan, read from what the lander wrote (`review_changes`)."""
     rows, rounds = store_phases.list_rows(models.conn), {"n": store_phases.review_rounds(models.conn, "n", "")}
     tasks = [{"initiative": "n", "task_id": t["id"], "phase": t["phase"], "state": t["state"]} for t in models.rows["n"]]
-    return chair_initiative_review.review_changes([models.record("n")], tasks, rows, rounds, lambda repo: [])
+    return chair_initiative_review.review_changes([models.record("n")], tasks, rows, rounds, lambda repo: [], (), _placer(rows))
 
 
 def _opened(models: Models) -> str:

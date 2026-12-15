@@ -31,11 +31,15 @@ def _int(value: object) -> int:
 def initiative_priorities(heads: Sequence[Mapping[str, object]]) -> dict[str, int]:
     """Pure. Each initiative's explicit priority, higher first: the highest `priority` among its open task rows, as the
     docket ranks it (`chair_read_docket._by_priority`, which `cox route priority` sets on every item of one). An
-    initiative with no open task, or none with a priority, is left out (0). A value that is not a whole number reads 0."""
+    initiative with no open task (every phase merged, its review the next row it queues) takes the highest `priority`
+    among all its task rows, so its review and revision rows rank by it and not by first seen. An initiative none of
+    whose counted rows has a priority is left out (0). A value that is not a whole number reads 0."""
+    tasks = [row for row in heads if row.get("kind") == "task"]
+    with_open = {str(row.get("initiative")) for row in tasks if row.get("state") in _OPEN}
     out: dict[str, int] = {}
-    for row in heads:
-        if row.get("kind") == "task" and row.get("state") in _OPEN and (value := _int(row.get("priority"))):
-            initiative = str(row.get("initiative"))
+    for row in tasks:
+        initiative = str(row.get("initiative"))
+        if (row.get("state") in _OPEN or initiative not in with_open) and (value := _int(row.get("priority"))):
             out[initiative] = max(value, out.get(initiative, value))
     return out
 

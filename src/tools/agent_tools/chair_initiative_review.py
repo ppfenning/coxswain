@@ -62,11 +62,6 @@ def _repo_of(stored: Sequence[Row], initiative: str) -> str:
     return next((str(r.get("repo") or "") for r in own if r.get("repo")), "")
 
 
-def _unplaced(rows: Sequence[Row]) -> dict[Key, tuple[int, int]]:
-    """The placer of a caller with no queue to order against: every row keeps the band and seq it was built with."""
-    return {}
-
-
 def _row_of(change: Row) -> dict[str, object] | None:
     """The queue row a change writes: the change itself for an insert or a reopen, its `row` for a revision."""
     row = change.get("row", change if "band" in change else None)
@@ -128,8 +123,7 @@ def triage_change(initiative: str, number: int, reason: str, run: str) -> dict[s
 
 def review_changes(records: Sequence[Mapping[str, object]], tasks: Sequence[Row], stored: Sequence[Row],
                    rounds: Mapping[str, Sequence[Mapping[str, object]]],
-                   requires: Callable[[str], list[str]], withheld: Collection[str] = (),
-                   place: Placer = _unplaced) -> list[dict[str, object]]:
+                   requires: Callable[[str], list[str]], withheld: Collection[str], place: Placer) -> list[dict[str, object]]:
     """Pure. The phase-queue changes the initiative reviews need, as the module docstring says. `records` are the
     landing records of the tick's phase initiatives, `tasks` their task rows, `stored` the phase queue, `rounds` each
     initiative's own review rounds (phase '', every episode's), `requires` what a row of an initiative's repository
