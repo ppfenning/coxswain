@@ -1,29 +1,22 @@
 """The idle readers' own reads, when the tick hands them no shared rows, take the actions window: no whole-table load."""
 import json
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from agent_tools.chair_read_idle_backlog import read_idle_backlog
 from agent_tools.chair_read_idle_open import read_idle_open
 from agent_tools.chair_read_stale import read_chair_actions, read_stale_candidates
+from tests.chair_actions_store import chair_actions_store
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 OLD = (NOW - timedelta(days=30)).isoformat()
+OLDER = (NOW - timedelta(days=31)).isoformat()  # the kept row is the older one, so the newer unkept row would win a tie
 RECENT = (NOW - timedelta(hours=1)).isoformat()
 
 
 def _store(ws: Path, rows: list[tuple[str, str, str, dict]]) -> None:
-    """A real sqlite store at runs/cox.db holding `rows` of (ts, kind, status, action_json)."""
-    (ws / "runs").mkdir(parents=True)
-    conn = sqlite3.connect(ws / "runs" / "cox.db")
-    with conn:
-        conn.execute("CREATE TABLE chair_actions (ts TEXT, kind TEXT, target TEXT, status TEXT, action_json TEXT)")
-        conn.executemany(
-            "INSERT INTO chair_actions VALUES (?, ?, ?, ?, ?)",
-            [(ts, kind, "", status, json.dumps({"kind": kind, **doc})) for ts, kind, status, doc in rows],
-        )
-    conn.close()
+    """`rows` of (ts, kind, status, action_json keys) in the shared store under `ws`/runs."""
+    chair_actions_store(ws / "runs", [{"ts": ts, "kind": kind, "status": status, **doc} for ts, kind, status, doc in rows])
 
 
 def _open_on_the_courier(ws: Path, signature: str) -> None:
@@ -33,8 +26,8 @@ def _open_on_the_courier(ws: Path, signature: str) -> None:
 
 def _old_unkept_and_kept(ws: Path) -> None:
     _store(ws, [
+        (OLDER, "needs_chair", "recorded", {"cause": "idle_stall", "signature": "blocked:a", "reason": "old, kept"}),
         (OLD, "needs_chair", "recorded", {"cause": "stalled", "signature": "blocked:a", "reason": "old, not kept"}),
-        (OLD, "needs_chair", "recorded", {"cause": "idle_stall", "signature": "blocked:a", "reason": "old, kept"}),
     ])
 
 
@@ -73,16 +66,11 @@ def _task_file(ws: Path) -> None:
 
 
 def _targeted(ws: Path, rows: list[tuple[str, dict]]) -> None:
-    """Needs_chair rows of (ts, action_json) aimed at task t1, in a real sqlite store."""
-    (ws / "runs").mkdir(parents=True)
-    conn = sqlite3.connect(ws / "runs" / "cox.db")
-    with conn:
-        conn.execute("CREATE TABLE chair_actions (ts TEXT, kind TEXT, target TEXT, status TEXT, action_json TEXT)")
-        conn.executemany(
-            "INSERT INTO chair_actions VALUES (?, 'needs_chair', 't1', 'recorded', ?)",
-            [(ts, json.dumps({"kind": "needs_chair", "initiative": "ship", "task": "t1", **doc})) for ts, doc in rows],
-        )
-    conn.close()
+    """Needs_chair rows of (ts, action_json keys) aimed at task t1, in the shared store under `ws`/runs."""
+    chair_actions_store(ws / "runs", [
+        {"ts": ts, "kind": "needs_chair", "target": "t1", "status": "recorded", "initiative": "ship", "task": "t1", **doc}
+        for ts, doc in rows
+    ])
 
 
 def test_the_stale_reader_counts_only_the_windowed_row_when_handed_no_actions(tmp_path):

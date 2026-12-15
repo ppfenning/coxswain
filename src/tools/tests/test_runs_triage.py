@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +24,9 @@ from agent_tools.runs_triage import (
     tail_lines,
     triage_task,
 )
+
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)  # the clock a triage reader opens its chair actions window before
+
 
 OUTPUT_25 = "\n".join(f"out {i}" for i in range(1, 26))
 
@@ -329,7 +333,7 @@ def sqlite_store(monkeypatch, tmp_path):
 
 def sqlite_reader(runs_dir, rows=()):
     item = {"task_id": "t-7", "initiative": "init-a", "phase": "p1", "state": "quarantined", "surfaces": '["a.py"]'}
-    return StoreTriageReader(runs_dir, actions_reader=lambda _dir: list(rows), queue_reader=lambda *_a: [item])
+    return StoreTriageReader(runs_dir, NOW, actions_reader=lambda _dir, _now: list(rows), queue_reader=lambda *_a: [item])
 
 
 def test_store_reader_runs_its_sql_against_sqlite(sqlite_store):
@@ -359,14 +363,14 @@ def test_run_reads_a_sqlite_store_end_to_end(sqlite_store):
 
 def test_unreadable_store_is_named_in_the_unknown_task_message(monkeypatch, tmp_path):
     monkeypatch.setattr(run_store, "open_store", lambda _runs_dir: None)
-    reader = StoreTriageReader(tmp_path, actions_reader=lambda _dir: [], queue_reader=lambda *_a: [])
+    reader = StoreTriageReader(tmp_path, NOW, actions_reader=lambda _dir, _now: [], queue_reader=lambda *_a: [])
     code, out = run("t-7", False, store=reader, git=StubGit([]))
     assert code == 1 and "\n" not in out
     assert out.startswith("unknown task id: t-7") and "could not be read" in out
 
 
 def test_land_refusal_needs_a_task_record_first():
-    reader = StoreTriageReader(Path("."), actions_reader=lambda _dir: [], queue_reader=lambda *_a: [])
+    reader = StoreTriageReader(Path("."), NOW, actions_reader=lambda _dir, _now: [], queue_reader=lambda *_a: [])
     assert reader.land_refusal("p1") is None
 
 
@@ -396,7 +400,7 @@ def test_store_reader_land_refusal_uses_stub_rows_without_a_store(monkeypatch, t
         "state": "quarantined",
         "surfaces": ["a.py"],
     }
-    reader = StoreTriageReader(tmp_path, actions_reader=lambda _dir: rows, queue_reader=lambda *_a: [item])
+    reader = StoreTriageReader(tmp_path, NOW, actions_reader=lambda _dir, _now: rows, queue_reader=lambda *_a: [item])
     assert reader.task_record("t-7")["surfaces"] == ["a.py"]
     assert reader.land_refusal("p1")["reason"] == "main moved"
     assert reader.attempts("t-7") == [] and reader.newest_run_id("t-7") is None
