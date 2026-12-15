@@ -152,6 +152,8 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
     only while it is still lapsed, so a worker that claims meanwhile is never touched. `tell_gave_up` marks told the
     lost-lane refund tag of a ready row whose episode spent its refunds (`phase_pick.gave_up_alarm`): only while the
     row's reason is still the one the chair saw (`seen`), so a worker's claim or release meanwhile is never touched.
+    `retire` finishes a waiting or ready row with outcome `retired` (`cox route retire`: the operator ended its
+    initiative), never a claimed one, and the chair reopens no such row.
     A `reopen` of the initiative review's row (`phase_pick.REVIEW_PHASE`) leaves it `waiting`, not ready, while a row of
     its initiative holds it (`phase_pick.review_held`), a task with no queue row yet included; `release` makes a
     `waiting` row ready once nothing does.
@@ -219,6 +221,12 @@ def _apply(conn: Connection, change: Mapping[str, object], by: str, now: str) ->
         return conn.execute(
             f"UPDATE phase_queue SET state = 'cancelled', reason = {p}, updated_at = {p}, updated_by = {p} "
             f"WHERE initiative = {p} AND phase = {p} AND state IN ('waiting', 'ready')",
+            (reason, now, by, initiative, phase),
+        ) == 1
+    if op == "retire":
+        return conn.execute(
+            f"UPDATE phase_queue SET state = 'finished', outcome = 'retired', reason = {p}, lease_until = '', "
+            f"updated_at = {p}, updated_by = {p} WHERE initiative = {p} AND phase = {p} AND state IN ('waiting', 'ready')",
             (reason, now, by, initiative, phase),
         ) == 1
     if op == "mark_lost":
