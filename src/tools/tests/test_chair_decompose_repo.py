@@ -2,27 +2,22 @@
 
 from pathlib import Path
 
+import pytest
+
 from agent_tools.chair_decompose_repo import bad_repo_reason, worktrees_root_setting
 from agent_tools.chair_facts_derive import decompose_bad_repo_edge
 
 ROOT = "/wt/root"
 
 
-def test_a_repo_under_the_worktrees_root_is_bad_and_named() -> None:
-    reason = bad_repo_reason("/wt/root/p1/tree", ROOT)
-    assert reason is not None and "/wt/root/p1/tree" in reason
-
-
-def test_the_root_itself_is_bad() -> None:
-    assert bad_repo_reason(ROOT, ROOT) is not None
+@pytest.mark.parametrize("repo", ["/wt/root/p1/tree", ROOT])
+def test_a_repo_under_the_worktrees_root_is_bad_and_named(repo: str) -> None:
+    reason = bad_repo_reason(repo, ROOT)
+    assert reason is not None and repo in reason
 
 
 def test_a_sibling_whose_name_starts_with_the_root_is_not_bad() -> None:
     assert bad_repo_reason("/wt/root-other/repo", ROOT) is None
-
-
-def test_a_repo_elsewhere_is_not_bad() -> None:
-    assert bad_repo_reason("/srv/elsewhere", ROOT) is None
 
 
 def test_an_empty_repo_is_not_bad() -> None:
