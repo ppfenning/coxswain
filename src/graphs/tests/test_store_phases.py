@@ -518,6 +518,36 @@ def test_the_phase_smoke_rows_are_read_back_decoded_for_every_run_or_one(conn):
     assert store_phases.smoke_rows(conn, "ship", "p2") == []
 
 
+def _build(task, ok, run, error=""):
+    from harness.store_steps import step_key, step_row
+
+    return step_row(run_id=run, step=step_key("task", task, "build", 0), initiative="ship", phase="p1", task_id=task,
+                    kind="build", round_=0, ok=ok, verdict="passed" if ok else "failed",
+                    result={"files_touched": [], **({"error": error} if error else {})}, finished_at="", worker="w1",
+                    claim_epoch=1)
+
+
+def test_a_not_rolled_up_reason_quotes_only_each_task_s_latest_build_failure(conn):
+    from harness import phase_pick
+
+    store_phases.apply_changes(conn, [_change()], "chair-loop")
+    claim = store_phases.claim_next(conn, "w1", [], 1)
+    assert store_phases.put_steps_fenced(conn, [_build("t1", False, "ship.p1-1", "t1: old: the first build failed"),
+                                                _build("t2", False, "ship.p1-1", "t2: patch_empty: nothing touched"),
+                                                _build("t3", True, "ship.p1-1")], "w1", claim.epoch)
+    assert store_phases.put_steps_fenced(conn, [_build("t1", True, "ship.p1-2"),
+                                                _build("t3", False, "ship.p1-2", "t3: patch_empty: nothing touched")],
+                                         "w1", claim.epoch)
+
+    failures = phase_pick.task_failures(store_phases.build_failure_rows(conn, "ship", "p1"))
+
+    assert failures == {"t2": "t2: patch_empty: nothing touched", "t3": "t3: patch_empty: nothing touched"}
+    reason = phase_pick.lane_verdict(["t1", "t2", "t3"], [], None, 1, smoke=None, failures=failures).reason
+    assert "old: the first build failed" not in reason
+    assert "t1, t2 (patch_empty: nothing touched), t3 (patch_empty: nothing touched)" in reason
+    assert store_phases.build_failure_rows(conn, "ship", "p2") == []
+
+
 def test_a_machine_with_no_thread_budget_reads_zero(conn):
     assert store_phases.host_threads(conn, "nobody") == 0
 

@@ -31,3 +31,11 @@ def test_a_row_stored_in_action_json_is_read():
 
 def test_the_edge_with_no_store_gives_nothing(tmp_path):
     assert read_idle_open(tmp_path) == (None, None)
+
+
+def test_non_needs_chair_frozen_rows_do_not_populate_cached_views():
+    from agent_tools.chair_action_rows import freeze
+
+    other = freeze({"kind": "launch_task", "ts": "2026-10-06T01:00:00+00:00", "action_json": {"kind": "launch_task"}})
+    assert open_idle_stall([other], {"blocked:a"}) == (None, None)
+    assert other.views == {}

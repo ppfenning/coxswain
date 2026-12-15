@@ -9,7 +9,7 @@ from core.workstore import STATES
 from harness.store_dialect import Connection, insert_ignore, json_text
 from harness.store_read import WorkItemReadRow, work_items
 from harness.store_types import WorkItemRecord
-from harness.store_write import upsert_work_item, work_item_row
+from harness.store_write import work_item_row
 
 ABSENT = "<absent>"
 
@@ -77,22 +77,24 @@ def set_state(
         raise ValueError(f"unknown work state {unknown[0]!r}; expected one of {', '.join(STATES)}")
     if expected is not None:
         return _cas(conn, initiative, task, state, by, phase, now, expected)
-    current = _current(conn, initiative, task)
-    if current is None and phase is None:
-        return None
-    kept_phase: str
-    needs: list[str]
-    if current is None:
-        kept_phase, needs = cast(str, phase), []
-    else:
-        kept_phase, needs = cast(str, current["phase"]), current["needs"]
-    upsert_work_item(conn, initiative, task, kept_phase, state, needs, now, by)
-    return {
-        "initiative": initiative,
-        "task_id": task,
-        "phase": kept_phase,
-        "state": state,
-        "needs": list(needs),
-        "updated_at": now,
-        "updated_by": by,
-    }
+    mark = conn.dialect.placeholder
+    with conn.transaction():
+        if phase is None:
+            sql = (
+                f"UPDATE work_items SET state = {mark}, updated_at = {mark}, updated_by = {mark} "
+                f"WHERE initiative = {mark} AND task_id = {mark}"
+            )
+            conn.execute(sql, [state, now, by, initiative, task])
+        else:
+            row = work_item_row(initiative, task, phase, state, [], now, by)
+            cols = ", ".join(row)
+            marks = ", ".join(mark for _ in row)
+            sql = (
+                f"INSERT INTO work_items ({cols}) VALUES ({marks}) "
+                f"ON CONFLICT (initiative, task_id) DO UPDATE SET "
+                f"state = excluded.state, updated_at = excluded.updated_at, updated_by = excluded.updated_by"
+            )
+            params = [json_text(v) if k == "needs_json" else v for k, v in row.items()]
+            conn.execute(sql, params)
+        current = _current(conn, initiative, task)
+    return None if current is None else _written(current)

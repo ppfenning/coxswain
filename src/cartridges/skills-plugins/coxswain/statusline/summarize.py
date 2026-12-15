@@ -13,7 +13,7 @@ import json
 import re
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
 
@@ -31,22 +31,26 @@ def _parsed_utc(stamp: str) -> float | None:
         return None
 
 
-def summarize(runs: Sequence[dict], slots: int, now: float) -> Summary:
-    running = sum(1 for run in runs if run.get("state") in ("alive", "running"))
+def summarize(runs: Sequence[dict] | Mapping[str, object], slots: int, now: float) -> Summary:
+    raw_runs = runs.get("runs") if isinstance(runs, Mapping) else runs
+    items = [r for r in raw_runs if isinstance(r, Mapping)] if isinstance(raw_runs, Sequence) and not isinstance(raw_runs, (str, bytes)) else []
+    running = sum(1 for run in items if run.get("state") in ("alive", "running"))
     recent_costs = []
     unparsed = []
-    for run in runs:
+    for run in items:
         usage = run.get("usage") or {}
         # `usage` is the harness's one-line string ("usage   : 17 node call(s), ... $4.51 — ...")
         # in `cox route status --json`; a dict form is accepted too.
         if isinstance(usage, str):
             found = re.search(r"\$([0-9]+(?:\.[0-9]+)?)", usage)
             cost = float(found.group(1)) if found else None
-        else:
+        elif isinstance(usage, Mapping):
             cost = usage.get("cost_usd")
+        else:
+            cost = None
         if cost is None:
             continue
-        started = run.get("started_at")
+        started = run.get("started_at") or run.get("started")
         if not started:
             continue
         parsed = _parsed_utc(started)

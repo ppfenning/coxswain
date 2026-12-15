@@ -23,6 +23,7 @@ import yaml
 from harness.cause_rule import classify_cause, is_auth_failure
 from harness.stale_base import is_patch_empty
 from harness.store_migrate import open_store
+from harness.store_read import call_provider
 from harness.store_read import calls as store_calls
 from harness.store_write import Store
 from harness.worktree import apply_patch as apply_harness_patch
@@ -1355,6 +1356,20 @@ def test_a_failed_call_still_records_a_row_before_raising(fake_claude, tmp_path,
     with pytest.raises(RunnerError, match=match):
         runner.run(role="plan", schema=SCHEMA, prompt="go")
     assert [row["ok"] for row in _ledger_lines(conn, "r1")] == [False]
+
+
+def test_a_row_without_a_provider_key_reads_as_unknown() -> None:
+    assert call_provider({"role": "builder", "tier": "mid"}) == "unknown"
+    assert call_provider({"role": "builder", "detail_json": None}) == "unknown"
+    assert call_provider({"provider": "antigravity"}) == "antigravity"
+    assert call_provider({"detail_json": {"provider": "antigravity"}}) == "antigravity"
+
+
+def test_a_stored_call_row_carries_its_provider(fake_claude, tmp_path, conn) -> None:
+    runner = runner_for(fake_claude, tmp_path, runs_dir=tmp_path, run_id="r1", store=Store(conn))
+    runner.run(role="plan", schema=SCHEMA, prompt="go")
+    (row,) = store_calls(conn, "r1")
+    assert row["detail_json"]["provider"] == "claude-code" and row["provider"] == "claude-code"
 
 
 def test_each_call_records_one_row_and_writes_no_calls_file(fake_claude, tmp_path, conn) -> None:

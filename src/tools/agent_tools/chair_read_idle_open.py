@@ -48,22 +48,29 @@ def open_idle_stall(
     rows: Sequence[Mapping[str, object]], open_items: Collection[str]
 ) -> tuple[str | None, str | None]:
     """(signature, reason) of the newest open `idle_stall`, `deferred_land_deadlock` or `idle_ready` needs_chair row, else (None, None); a resolved one is not open."""
-    flat = [row_view(r, _flat) for r in rows]
     mine = [
-        r for r in flat
-        if r.get("kind") == "needs_chair" and r.get("cause") in (CAUSE, DEADLOCK_CAUSE, IDLE_READY_CAUSE) and r.get("signature") in open_items
+        flat
+        for r in rows
+        if ("kind" not in r or r.get("kind") == "needs_chair")
+        and (flat := row_view(r, _flat)).get("kind") == "needs_chair"
+        and flat.get("cause") in (CAUSE, DEADLOCK_CAUSE, IDLE_READY_CAUSE)
+        and flat.get("signature") in open_items
     ]
     newest = max(enumerate(mine), key=lambda p: (row_ts(p[1]) or _OLDEST, p[0]), default=None)
     return (str(newest[1]["signature"]), str(newest[1].get("reason") or "")) if newest is not None else (None, None)
 
 
-def read_idle_open(ws: Path, actions: Sequence[Mapping[str, object]] | None = None) -> tuple[str | None, str | None]:
+def read_idle_open(
+    ws: Path, actions: Sequence[Mapping[str, object]] | None = None, *, now: datetime | None = None,
+) -> tuple[str | None, str | None]:
     """Edge. Never raises: no store, no table, an unreadable courier file or a database error gives (None, None).
 
-    `actions` is the tick's shared `FactsDeps.actions()` rows. `needs_chair` is a kept kind, so the window never drops an open row."""
+    `actions` is the tick's shared `FactsDeps.actions()` rows. Without them the reader reads its own rows under the
+    window that opens before `now`, and with neither it reads none: it never loads the whole table. The window keeps
+    an old `needs_chair` row only for the causes in `chair_kept_causes.KEPT_CAUSES`. The idle-stall causes are among
+    them, so it never drops an open row, and an old row of any other cause is not read."""
     try:
-        # None is the caller that has not been wired to the shared rows yet; it still reads its own.
-        rows = actions if actions is not None else read_chair_actions(ws / "runs")
+        rows = actions if actions is not None else (read_chair_actions(ws / "runs", now) if now is not None else [])
         return open_idle_stall(rows, open_needs_chair_ids(courier.inbox(courier_blob(ws))))
     except Exception:  # a tick must survive any unreadable source
         return (None, None)

@@ -132,7 +132,14 @@ def sweep_apply(cartridge: Mapping[str, Any], runner: NodeRunner, repo: str, pla
         else:
             return {"applied": False, "diff": "", "error": f"unknown application.kind {kind!r}"}
 
-        diff = completed_in_group(["git", "diff"], timeout=GIT_TIMEOUT_SECONDS, cwd=worktree, capture_output=True, text=True).stdout
+        completed_in_group(["git", "add", "-A"], timeout=GIT_TIMEOUT_SECONDS, cwd=worktree, capture_output=True, text=True)
+        diff = completed_in_group(
+            ["git", "diff", "--cached", "--binary", "--full-index"],
+            timeout=GIT_TIMEOUT_SECONDS,
+            cwd=worktree,
+            capture_output=True,
+            text=True,
+        ).stdout
         postcondition = [
             {"pattern": pattern, "matches": _grep_matches(worktree, pattern, plan.get("exceptions") or [])}
             for pattern in plan.get("postcondition") or []

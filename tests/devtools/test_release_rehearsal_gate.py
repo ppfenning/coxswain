@@ -205,3 +205,25 @@ def test_a_recorded_override_with_the_notes_line_permits_without_the_run():
 
 def test_a_recorded_override_without_the_notes_line_refuses():
     assert _recorded(_run(42), reason="the runner image was unavailable")[0]["kind"] == "refuse"
+
+
+def test_decide_recorded_refuses_pinned_dash_record_when_plan_tags_dash():
+    steps = gate.decide_recorded(REC, _run(42), GREEN, (), None, "", shas={"coxswain": "a" * 40, "dash": ""})
+    assert [s["kind"] for s in steps] == ["refuse"]
+    assert "dash=pinned" in steps[0]["detail"]
+
+
+def test_decide_recorded_refuses_when_recorded_shas_differ_or_dash_becomes_pinned():
+    dash_rec = gate.new_record("0.48.0", "a" * 40, "b" * 40, 42, TITLE)
+    assert gate.decide_recorded(
+        dash_rec, _run(42), GREEN, (), None, "", shas={"coxswain": "a" * 40, "dash": "c" * 40}
+    )[0]["kind"] == "refuse"
+    assert gate.decide_recorded(
+        dash_rec, _run(42), GREEN, (), None, "", shas={"coxswain": "a" * 40}
+    )[0]["kind"] == "refuse"
+    assert gate.decide_recorded(
+        REC, _run(42), GREEN, (), None, "", shas={"coxswain": "f" * 40}
+    )[0]["kind"] == "refuse"
+    assert gate.decide_recorded(
+        dash_rec, _run(42), GREEN, (), None, "", shas={"coxswain": "a" * 40, "dash": "b" * 40}
+    )[0]["kind"] == "note"
