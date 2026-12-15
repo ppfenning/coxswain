@@ -32,6 +32,7 @@ failed, since a phase is never approved with a failing smoke.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, cast
@@ -244,18 +245,77 @@ def _asks(output: Mapping[str, object]) -> list[str]:
 
 
 
+_TASKS_HEADER = re.compile(r"[#*_`\s]*revision tasks[\s:*_`]*", re.IGNORECASE)
+_MARKER = re.compile(r"(?:[-*+]|\d+[.)])\s+(\S.*)")
+_SUFFIX = re.compile(r"\.\w+$")
+_LOCATION = re.compile(r"(?::\d+|::\w+)$")
+
+
+def _task_of(item: str) -> tuple[str | None, str]:
+    head, sep, edit = item.partition(":")
+    path = head.strip().strip("`*\"' ")
+    named = bool(sep) and " " not in path and ("/" in path or _SUFFIX.search(path) is not None)
+    return (path, edit.strip()) if named else (None, item)
+
+
+def _fold_lines(lines: Sequence[str]) -> list[str]:
+    """Pure. The list items in `lines`, markers stripped. A `-`, `*`, `+`, `1.` or `1)` line opens an item; a plain line
+    straight under one continues it; blank lines between items are allowed. The list ends at a heading, or at a plain
+    line after a blank. Plain lines before the first item are skipped."""
+    items: list[str] = []
+    continuing = False
+    # bends A2/A3: a single pass over a handful of lines, mutation local to this function
+    for line in (raw.strip() for raw in lines):
+        marker = _MARKER.fullmatch(line)
+        if marker:
+            items.append(marker[1])
+            continuing = True
+        elif not line:
+            continuing = False
+        elif items and (line.startswith("#") or not continuing):
+            break
+        elif items:
+            items[-1] = f"{items[-1]} {line}"
+    return items
+
+
+def arbiter_tasks(reasoning: str) -> list[tuple[str | None, str]]:
+    """Pure. The arbiter's own revision tasks, in order: the list items under the last line that is only a `Revision
+    tasks` header (plain, bold or a markdown heading, colon optional) in its raw reasoning. A path is the token before
+    the first colon when it has no space and holds a slash or a file suffix, else None and the whole item is the edit.
+    Empty when the reasoning has no such header."""
+    lines = reasoning.splitlines()
+    headers = [i for i, line in enumerate(lines) if _TASKS_HEADER.fullmatch(line.strip())]
+    return [_task_of(item) for item in _fold_lines(lines[headers[-1] + 1:])] if headers else []
+
+
+def _paths_in(text: str) -> list[str]:
+    """Pure. The tokens of `text` that are file paths: a slash and a file suffix, once backticks, quotes, brackets,
+    trailing punctuation and a trailing `:<line>` or `::<name>` are stripped."""
+    tokens = (_LOCATION.sub("", token.strip("`*\"'()[]<>").rstrip(",.;:")) for token in text.split())
+    return [token for token in tokens if "/" in token and _SUFFIX.search(token) is not None]
+
+
+def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
+    """The distinct file paths the tasks name, in first-seen order: each task's validated path (which may be a root
+    file with no slash), then the paths named anywhere in its text."""
+    return list(dict.fromkeys(p for path, edit in tasks for p in ([path] if path else []) + _paths_in(f"{path or ''} {edit}")))
+
 
 def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:
     """The one revision task review round `number` asks for, from the `phase-review` graph's result (its `phase`,
     `goal`, `reason`, and the reviewers' answers): a work item the lane builds like any task of the phase, whose
     roll-up is the round's revision commit (`Cox-Kind: revision`, `Cox-Round`). Its body carries what the reviewers
-    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. It declares no
-    surfaces: the files the reviewers named are where they looked, not a fence, and a revision across the phase that
-    touched another file was stopped at its first build checkpoint ("outside the task's surfaces") with its checks
-    passing. The next review round judges whether it went beyond what was asked."""
+    asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. When the arbiter's
+    reasoning carries a `Revision tasks:` section, those tasks are the asks alone and every file path they name,
+    anywhere in an item's text, is a surface, in first-seen order. Otherwise it declares no surfaces: the files the
+    reviewers named are where they looked, not a fence. The next review round judges whether it went beyond what was asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
-    asks = _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
+    # The raw `reasoning`, not `reason`: `phase_review` flattens `reason` to one line, losing the section's newlines.
+    tasks = arbiter_tasks(str(_part(reviewer_output, "arbitration").get("reasoning") or ""))
+    asks = [f"{path}: {edit}" if path else edit for path, edit in tasks] \
+        or _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
     body = "\n".join([
         f"Review round {number} of phase {phase} asked for one revision of the phase branch.",
         *([f"\nThe phase's goal: {goal}"] if goal else []),
@@ -264,7 +324,8 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
     ])
     return {
         "id": revision_id(phase, number), "title": f"Revise {phase} after review round {number}", "phase": phase,
-        "state": "ready", "kind": "revision", "round": number, "needs": [], "surfaces": [],
+        "state": "ready", "kind": "revision", "round": number, "needs": [],
+        "surfaces": _surfaces_of(tasks),
         "body": body, "ordered": asks,
     }
 

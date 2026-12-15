@@ -511,3 +511,32 @@ def test_implied_ceiling_and_record_still_work_beside_last_meter(tmp_path, monke
     doc = json.loads(path.read_text())
     assert doc["five_hour"]["ceiling_usd"] == 30.0
     assert "last_meter" in doc
+
+
+def test_naive_timestamps_are_rejected_without_raising_typeerror(tmp_path, monkeypatch):
+    naive_doc = {**_VALID_DOC, "observed_at": "2026-12-10T09:00:00"}
+    assert usage_meter.parse(naive_doc) is None
+
+    now = datetime(2026, 12, 10, 9, 5, tzinfo=UTC)
+    naive_meter = _meter(five_hour=True, weekly_used=20.0, observed_at=datetime(2026, 12, 10, 9, 0, tzinfo=UTC).replace(tzinfo=None))
+    assert usage_meter.fresh(naive_meter, now) is False
+
+    path = tmp_path / "implied.json"
+    path.write_text(json.dumps({
+        "five_hour": {"ceiling_usd": 60.0, "observed_at": "2026-12-10T09:00:00"},
+        "last_meter": {
+            "has_five_hour": True,
+            "weekly_used": 20.0,
+            "weekly_resets_at": "2026-12-17T09:00:00",
+            "observed_at": "2026-12-10T09:00:00",
+        },
+    }))
+    assert usage_meter.implied_ceiling("five_hour", now, path=path) is None
+
+    _fake_cost_since(monkeypatch, 0.0, [])
+    aware_meter = _meter(five_hour=True, weekly_used=10.0, observed_at=now)
+    assert usage_meter.reconcile_implied_ceilings(aware_meter, tmp_path, path) == frozenset()
+
+    entry = usage_meter.MeterEntry(used_percentage=20.0, resets_at=now + timedelta(hours=2))
+    naive_obs = datetime(2026, 12, 10, 8, 30, tzinfo=UTC).replace(tzinfo=None)
+    assert usage_meter.usable_percentage("five_hour", entry, naive_obs, now, tmp_path, 60.0, path) is None

@@ -20,8 +20,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
-from agent_tools import cartridge_snapshot, worker, worker_ports
-from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
+from agent_tools import cartridge_snapshot, worker, worker_ports, worker_restart
+from harness import phase_pick, phase_reopen, repo_cache, store_hosts, store_phases, worker_identity, worktree
 from harness.worker_identity import worker_view
 
 
@@ -54,9 +54,33 @@ def _held(row: Mapping[str, object], now: str) -> str:
     return f"lapsed at {claim.get('lease_until')}{ago} ({was}){run}{marked}, claimable"
 
 
-def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str) -> list[str]:
-    """Pure. One line per queued phase, then one per worker, as of the store's `now`. A worker line ends with the
-    cartridge snapshot that worker's own last launch built with (its row's `cartridge_sha`), once it built with one."""
+def draining_claims(
+    workers: Sequence[Mapping[str, object]], reading: worker_restart.Reading | None, local: str, machine: str,
+) -> dict[str, list[str] | None]:
+    """Pure. For each worker whose own hosts row (the one its capacity is read from) is `draining`, the run names of the claims it has left (`worker_restart.claim_runs`); None when unknown.
+
+    A worker registered by this machine (`machine` is its id) has its lanes on `local`; any other worker on its own name."""
+    states = {str(h.get("name")): h.get("state") for h in (reading.hosts if reading else [])}
+    names = [str(w.get("name")) for w in workers]
+    mine = {str(w.get("name")) for w in workers if machine and w.get("machine_id") == machine}
+    return {n: worker_restart.claim_runs(n, local, reading, None if n in mine else n) for n in names if states.get(n) == "draining"}
+
+
+def any_draining(workers: Sequence[Mapping[str, object]], hosts: Sequence[Mapping[str, object]]) -> bool:
+    """Pure. Whether any worker's own hosts row is `draining`: only then does `status` need the claims reading."""
+    names = {str(w.get("name")) for w in workers}
+    return any(h.get("state") == "draining" and str(h.get("name")) in names for h in hosts)
+
+
+def status_lines(
+    phases: Sequence[Mapping[str, object]], workers: Sequence[Mapping[str, object]], now: str,
+    draining: Mapping[str, list[str] | None] | None = None,
+) -> list[str]:
+    """Pure. One line per queued phase, then one per worker, as of the store's `now`. A worker in `draining` (name to the
+    run names of the claims still on its host, None when unknown) shows `draining`, their count and names, or `drained`
+    when none are left, in place of its standing and lane limit. A claim with no run name yet reads `not launched yet`.
+    A worker line ends with the cartridge snapshot that worker's own last launch built with (its row's
+    `cartridge_sha`), once it built with one."""
     lines: list[str] = []
     for row in phases:
         state = str(row.get("state"))
@@ -75,10 +99,21 @@ def status_lines(phases: Sequence[Mapping[str, object]], workers: Sequence[Mappi
     if not phases:
         lines.append("the phase queue is empty")
     lines.append("")
+    left = draining or {}
     for view in (worker_view(w, now) for w in workers):
         caps = view.get("capabilities_json")
         age = view["beat_age_s"]
-        lines.append(f"worker {view.get('name')}: {view['state']}, {view.get('lanes')} lane(s), "
+        name = str(view.get("name"))
+        runs = left.get(name)
+        if name not in left:
+            shown = f"{view['state']}, {view.get('lanes')} lane(s)"
+        elif runs is None:
+            shown = "draining, claims unknown"
+        elif not runs:
+            shown = "drained"
+        else:
+            shown = f"draining, {len(runs)} claim(s) left: {', '.join(r for r in runs if r) or 'not launched yet'}"
+        lines.append(f"worker {view.get('name')}: {shown}, "
                      f"[{', '.join(str(c) for c in caps) if isinstance(caps, list) else ''}], beat {view.get('beat_at')}"
                      + (f" ({worker_identity.beat_age_text(age)} ago)" if isinstance(age, int) else "")
                      + (f", machine {view.get('machine_id')}" if view.get("machine_id") else "")
@@ -152,14 +187,19 @@ def cmd_status(a: argparse.Namespace) -> int:
         return 2
     store = worker_ports.Store(ws / "runs")
     try:
-        phases, workers, now = store.call(worker_ports.status)
+        (phases, workers, now), hosts = store.call(lambda c: (worker_ports.status(c), store_hosts.host_list(c)))
     finally:
         store.close()
+    draining: dict[str, list[str] | None] = {}
+    if any_draining(workers, hosts):  # the second connection and the lease join are paid only for a draining worker
+        reading = worker_ports.read_claims(ws / "runs")
+        draining = draining_claims(workers, reading, socket.gethostname(), worker_identity.machine_id(ws))
     if a.json:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
-        print(json.dumps({"now": now, "phases": shown, "workers": [worker_view(w, now) for w in workers]}, indent=2, default=str))
+        workers_shown = [worker_view(w, now) for w in workers]
+        print(json.dumps({"now": now, "phases": shown, "workers": workers_shown, "draining": draining}, indent=2, default=str))
     else:
-        print("\n".join(status_lines(phases, workers, now)))
+        print("\n".join(status_lines(phases, workers, now, draining)))
     return 0
 
 

@@ -116,11 +116,29 @@ def decide(runs: Sequence[Mapping], jobs_of: Callable[[Mapping], Sequence[Mappin
 
 
 def decide_recorded(record: Mapping, run: Mapping | None, jobs: Sequence[Mapping], declared: Sequence[str],
-                    allow_reason: str | None, notes_text: str) -> list[dict]:
-    """Judge the one run `record` names, by id. No title is searched, so no title shape can cause a miss.
+                    allow_reason: str | None, notes_text: str,
+                    shas: Mapping[str, str] | None = None) -> list[dict]:
+    """Judge the one run `record` names, by id, and verify that `shas` (when given) agrees with the record's
+    rehearsed `coxswain` and `dash` commits. No title is searched, so no title shape can cause a miss.
     `run` is None when the edge could not read it."""
     if allow_reason is not None:
         return _override(allow_reason, notes_text)
+    if shas is not None:
+        if not record.get("coxswain") or shas.get("coxswain") != record["coxswain"]:
+            return [_step("refuse",
+                          f"The recorded rehearsal tested coxswain at {record.get('coxswain') or '(none)'}, "
+                          f"not {shas.get('coxswain') or '(none)'}.")]
+        if "dash" in shas:
+            if not record.get("dash"):
+                return [_step("refuse",
+                              "The recorded rehearsal tested dash=pinned, but this release tags dash; "
+                              "run a new rehearsal for dash.")]
+            if shas["dash"] != record["dash"]:
+                return [_step("refuse",
+                              f"The recorded rehearsal tested dash at {record['dash']}, not {shas['dash']}.")]
+        elif record.get("dash"):
+            return [_step("refuse",
+                          f"The recorded rehearsal tested dash at {record['dash']}, but this release pins dash.")]
     if run is None:
         return [_step("refuse", f"The recorded run could not be read. Run: gh run view {record['run_id']}.")]
     failure = run_passes(run, jobs, declared)

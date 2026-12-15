@@ -201,3 +201,43 @@ def test_the_checks_before_a_style_pass_keep_a_row_of_their_own(tmp_path, store_
         ("task/t1/checks", 1, "", [{**PASSING[0], "outcome": ""}]),
         ("task/t1/checks-prestyle", 0, "", [{**FAILING[0], "outcome": ""}]),
     ]
+
+
+def test_refix_task_closes_cached_runner_threads_before_re_entering(tmp_path, monkeypatch):
+    from harness import epic_build
+
+    closed: list[str] = []
+    events: list[str] = []
+
+    class _ThreadedRunner:
+        def close_thread(self, name: str) -> None:
+            closed.append(name)
+            events.append(f"close:{name}")
+
+    def _fake_invoke_from_attempt(c, phase, inv, tree, sha, *, run_id):
+        events.append("invoke")
+        return [{"run_id": run_id, "build": {"patch": "--- a\n+++ b\n"}, "review": {"verdict": "revise"}}], []
+
+    monkeypatch.setattr(epic_build, "attempt_tree", lambda c, phase, name, patch: (tmp_path / "attempt", "abc123"))
+    monkeypatch.setattr(epic_build, "invoke_from_attempt", _fake_invoke_from_attempt)
+    monkeypatch.setattr(epic_build, "record_steps", lambda *args, **kwargs: None)
+
+    runner = _ThreadedRunner()
+    c = replace(
+        ctx(tmp_path, None),
+        runner=runner,
+        fix_attempts=2,
+        cartridge={"skills": {}, "landing_areas": {"checks": [{"name": "unit", "cmd": "pytest -q"}]}},
+    )
+    build = {
+        "quarantine": "unit failed",
+        "checks": [{"name": "unit", "passed": False, "exit_code": 1, "output": "boom"}],
+        "evidence": [],
+    }
+    epic_build.refix_task(
+        c, {"t1": {"id": "t1", "body": "do it", "surfaces": []}},
+        phase="p1", task="t1", result=dict(LIFECYCLE), build=build,
+    )
+
+    assert closed == ["t1", "t1/plan_alternative", "t1/plan_arbitrate"]
+    assert events.index("invoke") > events.index("close:t1/plan_arbitrate")

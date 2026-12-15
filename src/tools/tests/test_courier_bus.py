@@ -123,3 +123,48 @@ def test_a_reader_connection_refuses_a_write(shared: Path) -> None:
     reader = courier_bus._READERS[courier_bus.store_url(shared)]
     with pytest.raises(Exception, match="readonly|read-only|query_only"):
         reader.execute("CREATE TABLE nope (x INTEGER)")
+
+
+def test_a_dropped_cached_connection_is_evicted_and_reconnected_for_reads_and_writes(shared: Path) -> None:
+    courier.append_file(shared, entry("m1"))
+    assert [e["id"] for e in courier.entries(courier.read_text(shared))] == ["m1"]
+    url = courier_bus.store_url(shared)
+    old_reader = courier_bus._READERS[url]
+    old_writer = courier_bus._CONNECTIONS[url]
+    # Simulate a dropped backend: closing the cached handles forces OperationalError/ProgrammingError on reuse.
+    old_reader.close()
+    old_writer.close()
+
+    assert [e["id"] for e in courier.entries(courier.read_text(shared))] == ["m1"]
+    assert courier_bus.line_count(shared) == 1
+    assert courier_bus._READERS[url] is not old_reader
+
+    courier.append_file(shared, entry("m2"))
+    assert courier_bus._CONNECTIONS[url] is not old_writer
+    assert [e["id"] for e in courier.entries(courier.read_text(shared))] == ["m1", "m2"]
+
+
+def test_a_cached_connection_failing_mid_query_retries_once_on_a_fresh_connection(shared: Path) -> None:
+    courier.append_file(shared, entry("m1"))
+    url = courier_bus.store_url(shared)
+
+    class _DeadConn:
+        closed = False
+
+        def execute(self, *_args, **_kwargs):
+            raise RuntimeError("the connection is lost")
+
+        def close(self) -> None:
+            self.closed = True
+
+    dead_reader = _DeadConn()
+    dead_writer = _DeadConn()
+    courier_bus._READERS[url] = dead_reader
+    courier_bus._CONNECTIONS[url] = dead_writer
+
+    assert [e["id"] for e in courier.entries(courier.read_text(shared))] == ["m1"]
+    assert dead_reader.closed is True and courier_bus._READERS[url] is not dead_reader
+
+    courier.append_file(shared, entry("m2"))
+    assert dead_writer.closed is True and courier_bus._CONNECTIONS[url] is not dead_writer
+    assert [e["id"] for e in courier.entries(courier.read_text(shared))] == ["m1", "m2"]

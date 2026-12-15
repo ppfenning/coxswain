@@ -75,7 +75,7 @@ LAUNCH_KINDS = frozenset({"launch_epic", "relaunch", "retry", "rescue", "launch_
 IDLE_CAUSES = frozenset({"idle_stall", "idle_ready"})  # the chair's own idle-lanes needs_chair lines, which push already
 REPEAT = "repeat"
 _NOT_ATTEMPTS = frozenset({*ALARM_KINDS, "needs_chair"})  # rows that report on the loop and are not an attempt of work
-_OPEN_EXCLUDED = frozenset({"landed", "draft"})
+_OPEN_EXCLUDED = frozenset({"landed", "draft", "retired"})
 _NUMBER = re.compile(r"\d+")
 _REASON_CHARS = 200
 _HELD_TASK_STATES = frozenset({"blocked", "quarantined"})  # a task held for a person, its move to blocked done or not
@@ -244,7 +244,7 @@ def _phase_records(record: Mapping[str, object]) -> list[Mapping[str, object]]:
 
 def land_facts(records: Sequence[Mapping[str, object]]) -> tuple[str | None, dict[str, str]]:
     """From the store's landing records: the newest land (a phase `merged` into its initiative branch, or a record
-    `landed`), and each open initiative with its record's creation. Open is any state but landed or draft."""
+    `landed`), and each open initiative with its record's creation. Open is any state but landed, draft or retired."""
     lands = [
         *(r.get("updated_at") for r in records if r.get("state") == "landed"),
         *(
@@ -683,7 +683,7 @@ def is_busy(facts: Facts) -> bool:
     return (
         _count(dispatch.get("live_runs")) > 0
         or any(_count(h.get("live_runs")) > 0 for h in hosts)
-        or bool(facts.get("running"))
+        or any(r.get("state") == "running" or r.get("live", "state" not in r) for r in (facts.get("running") or ()))
         or bool(facts.get("landing"))
     )
 

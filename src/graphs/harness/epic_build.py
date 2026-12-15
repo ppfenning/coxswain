@@ -343,13 +343,21 @@ def _lease_task(ctx: Ctx, *, phase: str, task: str, branch: str) -> tuple[bool, 
     return True, "", warm_pool.setup_record(lease.mode, lease.setup_seconds)
 
 
-def _release_task(ctx: Ctx, phase: str, task: str) -> None:
+def release_task(ctx: Ctx, phase: str, task: str) -> None:
     """Give back the task's pooled lease, or remove its worktree when it holds none."""
     held = ctx.pool_leases.pop((phase, task), None)
     if held is None:
         remove_worktree(ctx.repo, ctx.task_worktree(phase, task))
     else:
         pool_edge.release(*held)
+
+
+def _close_task_threads(runner: object, task: str) -> None:
+    """Close any cached runner threads for `task` so a refix starts fresh in its new attempt tree."""
+    close = getattr(runner, "close_thread", None)
+    if callable(close):
+        for name in (task, f"{task}/plan_alternative", f"{task}/plan_arbitrate"):
+            close(name)
 
 
 def settle_pool(ctx: Ctx, *, keep_worktrees: bool) -> None:
@@ -789,6 +797,7 @@ def refix_task(
         )
         refix = lifecycle_invocation(ctx, {**item, "surfaces": permitted}, body=body, fix_attempts=max(int(left) - 1, 0))
         refix_run = f"{ctx.run_id}:{phase}:refix{len(routes) + 1}"
+        _close_task_threads(ctx.shared_runner if ctx.shared_runner is not None else ctx.runner, task)
         if attempt is not None:
             retried, failures = invoke_from_attempt(ctx, phase, refix, *attempt, run_id=refix_run)
         else:
@@ -812,7 +821,7 @@ def refix_task(
         spent += _as_float(as_mapping(result.get("fix_loop")).get("attempts") or 1)
         routes.append("revise")
         names = ", ".join(str(c["name"]) for c in build["checks"] if not c.get("passed"))
-        _release_task(ctx, phase, task)
+        release_task(ctx, phase, task)
         drop_lane(ctx, phase, task)
         git_in("-C", str(ctx.repo), "branch", "-D", ctx.scratch_branch(task))
         build = build_task(ctx, phase=phase, task=task, result=result, verify=verify_of(by_id, task))

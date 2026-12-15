@@ -68,8 +68,12 @@ def listen(url: str) -> Listener | None:
     if conn.dialect is not POSTGRES:
         conn.close()
         return None
-    raw = cast(Any, conn.raw)  # psycopg's connection: Connection.raw is typed to the DB-API part both drivers share
-    raw.execute(f"LISTEN {CHANNEL}")
+    try:
+        raw = cast(Any, conn.raw)  # psycopg's connection: Connection.raw is typed to the DB-API part both drivers share
+        raw.execute(f"LISTEN {CHANNEL}")
+    except BaseException:
+        conn.close()
+        raise
     return Listener(raw.notifies, conn.close)
 
 

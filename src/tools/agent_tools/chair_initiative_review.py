@@ -112,8 +112,8 @@ def review_changes(records: Sequence[Mapping[str, object]], tasks: Sequence[Row]
     for found in sorted(records, key=lambda r: str(r.get("initiative") or "")):
         record = cast("lr.LandingRecord", found)
         initiative = str(record.get("initiative") or "")
-        if lr.record_lane_model(record) != lr.NEW_MODEL or initiative in withheld:
-            continue
+        if lr.record_lane_model(record) != lr.NEW_MODEL or initiative in withheld or record.get("state") == "retired":
+            continue  # a retired record queues nothing, whatever its finished review row says
         row, own = rows.get(initiative), rounds.get(initiative) or ()
         held = review_loop.episode(review_loop.rounds_of(own))
         last = held[-1] if held else None

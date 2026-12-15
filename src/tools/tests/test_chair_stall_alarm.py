@@ -79,6 +79,11 @@ def test_the_newest_land_is_a_merged_phase_or_a_landed_record_and_open_is_neithe
     assert land_facts([]) == (None, {})
 
 
+def test_a_retired_record_is_not_an_open_initiative():
+    records = [_record("alpha", "retired", _ts(10)), _record("delta", "building", _ts(9))]
+    assert land_facts(records) == (None, {"delta": _ts(9)})
+
+
 # --- the action rows ---
 
 def test_the_last_launch_is_the_newest_done_launch_row():

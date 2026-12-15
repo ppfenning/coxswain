@@ -1383,3 +1383,82 @@ def test_a_rerun_over_the_same_gate_records_creates_no_duplicate_task_rows(tmp_p
     rows = conn.execute("SELECT charter_verdict, arbiter_state FROM tasks").fetchall()
     conn.close()
     assert rows == [("approve", "skipped")]
+
+
+def test_discover_runs_finds_calls_jsonl_only_run(tmp_path):
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    (runs_dir / "solo.calls.jsonl").write_text(json.dumps({"role": "build", "cost_usd": 0.25}) + "\n")
+    assert stats_ingest.discover_runs(runs_dir) == ["solo"]
+
+
+def test_ingest_ingests_calls_jsonl_costs_timestamps_failure_classes_and_challenger_count(tmp_path):
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    _write_run(
+        runs_dir,
+        "run1",
+        launched={"launched_by": "chair"},
+        tasks=[("p1", "t1", {"ticket": "t1", "landed": True, "fix_loop": {"attempts": 1}})],
+    )
+    calls = [
+        {
+            "role": "build",
+            "tier": "sonnet",
+            "model": "sonnet",
+            "cost_usd": 1.25,
+            "turns": 4,
+            "trace": "run1-trace/build-1.jsonl",
+            "ts": "2026-12-01T10:00:00+00:00",
+            "reason": "challenger",
+            "ok": True,
+        },
+        {
+            "role": "review",
+            "tier": "haiku",
+            "model": "haiku",
+            "cost_usd": 0.15,
+            "turns": 2,
+            "trace": "run1-trace/review-1.jsonl",
+            "ts": "2026-12-01T10:05:00+00:00",
+            "ok": True,
+        },
+    ]
+    (runs_dir / "run1.calls.jsonl").write_text("\n".join(json.dumps(c) for c in calls) + "\n")
+    _write_trace(runs_dir, "run1", "build-1.jsonl", [{"type": "result", "subtype": "success", "total_cost_usd": 1.25}])
+    _write_trace(runs_dir, "run1", "review-1.jsonl", [{"type": "result", "subtype": "success", "total_cost_usd": 0.15}])
+
+    db_path = tmp_path / "stats.db"
+    report = stats_ingest.ingest(runs_dir, db_path, ledger_path=tmp_path / "no-ledger.jsonl")
+    assert report.runs_ingested == 1
+    assert report.challenger_calls == 1
+
+    conn = connect(db_path)
+    run_meta = conn.execute("SELECT started_at, ended_at FROM runs WHERE run_id = 'run1'").fetchone()
+    call_data = conn.execute(
+        "SELECT seq, role, cost_usd, failure_class, challenger, task_id FROM calls WHERE run_id = 'run1' ORDER BY seq"
+    ).fetchall()
+    task_cost = conn.execute("SELECT cost_usd FROM tasks WHERE run_id = 'run1'").fetchone()
+    conn.close()
+
+    assert run_meta == ("2026-12-01T10:00:00+00:00", "2026-12-01T10:05:00+00:00")
+    assert call_data == [
+        (0, "build", 1.25, "empty_patch", 1, "run1:p1:t1"),
+        (1, "review", 0.15, "ok", 0, None),
+    ]
+    assert task_cost == (1.25,)
+
+
+def test_ingest_empty_calls_jsonl_falls_back_to_trace_recovery(tmp_path):
+    runs_dir = tmp_path / "runs"
+    runs_dir.mkdir()
+    (runs_dir / "run1.calls.jsonl").write_text("")
+    _write_trace(runs_dir, "run1", "build-1.jsonl", [{"type": "result", "subtype": "success", "total_cost_usd": 0.42}])
+
+    db_path = tmp_path / "stats.db"
+    stats_ingest.ingest(runs_dir, db_path, ledger_path=tmp_path / "no-ledger.jsonl")
+
+    conn = connect(db_path)
+    rows = conn.execute("SELECT role, cost_usd, recovered_from_trace FROM calls WHERE run_id = 'run1'").fetchall()
+    conn.close()
+    assert rows == [("build", 0.42, 1)]
