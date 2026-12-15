@@ -71,6 +71,7 @@ from agent_tools.chair_stall_alarm import plan_stall_alarm
 from agent_tools.chair_steer import steer_heads
 from agent_tools.chair_types import (
     DEADLOCK_CAUSE,
+    DROPPED_NEED_CAUSE,
     HELD_FILE_CAUSE,
     Action,
     ActionKind,
@@ -652,6 +653,24 @@ def plan_held_files(facts: Facts) -> list[Action]:
         }
         for held in facts.get("held_files", [])
         if f"{held['path']}|{held['blob']}" not in reported
+    ]
+
+
+def plan_dropped_needs(facts: Facts) -> list[Action]:
+    """One needs_chair per initiative and dropped need, unless `<initiative>|<need>` was already reported. A need on a
+    dropped task no longer blocks (`chair_read_docket.without_dropped_needs`), and the chair is told once why it went."""
+    reported = set(facts.get("dropped_need_reported", []))
+    return [
+        {
+            "kind": ActionKind.NEEDS_CHAIR,
+            "initiative": i["id"],
+            "cause": DROPPED_NEED_CAUSE,
+            "need": need,
+            "reason": f"{i['id']} needed {need}, which is dropped; the need no longer blocks it",
+        }
+        for i in facts["initiatives"]
+        for need in i.get("dropped_needs", [])
+        if f"{i['id']}|{need}" not in reported
     ]
 
 
@@ -1597,6 +1616,7 @@ def _holder_segments(raw_facts: Facts, now: datetime | None, held: frozenset[str
         ("decompose", decompose.stalled_needs_chair),
         ("quarantine", quarantine.review),
         ("launch", launch.unstarted_waiting_chair),
+        ("launch", plan_dropped_needs(basis.facts)),
         ("launch", launch.waiting_actions),
         ("launch", launch.stuck_heads),
         ("launch", launch.unlaunched),

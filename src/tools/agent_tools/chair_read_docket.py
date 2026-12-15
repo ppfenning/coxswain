@@ -40,6 +40,7 @@ class DocketInitiative(TypedDict):
     held_tasks: list[HeldRef]
     landed: set[str]
     lane_model: NotRequired[str]  # `phase` when the initiative row was stamped so at decompose; absent means `task`
+    dropped_needs: NotRequired[list[str]]  # sorted ids of dropped tasks its unbegun tasks needed; absent means none
 
 
 class Docket(TypedDict):
@@ -82,9 +83,17 @@ def _land_at_of(land_at: Mapping[str, str] | None, initiative: str) -> str:
 def without_dropped_needs(items: Sequence[Row]) -> list[dict[str, object]]:
     """Copies of `items` whose needs lack the id of every dropped item, in any initiative; other needs keep their order.
 
-    A dropped task never lands, so a need on it could never be met. Every reader of needs takes its items through here."""
+    A dropped task never lands, so a need on it could never be met. Every reader of needs takes its items through here.
+    A copy that lost a need names the ids it lost under `dropped_needs`, so the chair can say why the need went."""
     dropped = {str(i["id"]) for i in items if i["state"] == "dropped"}
-    return [{**i, "needs": [n for n in str_items(i["needs"]) if n not in dropped]} for i in items]
+
+    def copy(item: Row) -> dict[str, object]:
+        needs = str_items(item["needs"])
+        lost = [n for n in needs if n in dropped]
+        kept = {**item, "needs": [n for n in needs if n not in dropped]}
+        return {**kept, "dropped_needs": lost} if lost else kept
+
+    return [copy(i) for i in items]
 
 
 def _initiative_row(summary: Row, items: Sequence[Row], land_at: str = route.DEFAULT_LAND_AT) -> DocketInitiative:
@@ -101,7 +110,7 @@ def _initiative_row(summary: Row, items: Sequence[Row], land_at: str = route.DEF
     # A held task stays here only while its approved need is unlanded (land_at task). At ticket or level the need
     # is landed, so the task shows in `held_tasks` alone.
     waiting = [i for i in own if i["state"] == "ready" and not set(str_items(i["needs"])) <= landed]
-    return {
+    row: DocketInitiative = {
         "id": str(summary["id"]),
         "started": any(i["state"] in _BEGUN for i in own),
         "ready_tasks": [_task(i) for i in ready],
@@ -109,6 +118,10 @@ def _initiative_row(summary: Row, items: Sequence[Row], land_at: str = route.DEF
         "held_tasks": [_held_task(i, own) for i in held],
         "landed": landed,
     }
+    lost = sorted({n for i in own if i["state"] not in _BEGUN for n in str_items(i.get("dropped_needs") or [])})
+    if lost:
+        row["dropped_needs"] = lost
+    return row
 
 
 def _priority(item: Row) -> int:

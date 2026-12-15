@@ -25,6 +25,7 @@ EASTERN = ZoneInfo("America/New_York")  # every time the chair prints for an ope
 STALE_CHECKOUT_CAUSE = "stale_checkout"  # the needs_chair cause for a lane host whose checkout environment is stale
 REVIEW_CLOSED_CAUSE = "review_closed"  # the needs_chair cause for a task whose review PR was closed without merging
 DEADLOCK_CAUSE = "deferred_land_deadlock"  # the needs_chair cause for a task waiting on an approved task whose land land_at defers
+DROPPED_NEED_CAUSE = "need_dropped"  # the needs_chair cause for a need on a dropped task, which no longer blocks
 HELD_FILE_CAUSE = "held_file"  # the needs_chair cause for a ticket or intake file the export held as edited by hand
 QUARANTINED_CAUSE = "quarantined"  # the cause an open quarantine reports when no attempt names one
 DEFAULT_QUARANTINE_HOLD_AFTER = 3  # `chair.quarantine_hold_after` when the profile does not set it
@@ -253,6 +254,7 @@ class InitiativeFacts(TypedDict):
     ready_tasks: list[ReadyTask]
     waiting_tasks: NotRequired[list[ReadyTask]]  # state ready, held back by a need not in `landed`
     landed: set[str]
+    dropped_needs: NotRequired[list[str]]  # sorted ids of dropped tasks its unbegun tasks needed; absent means none
     repo: NotRequired[str]  # the repository the initiative launches into; absent means unknown
     # The directory name of `repo`, the key of a host's checkout_env record; absent or "" means unknown.
     repo_dir: NotRequired[str]
@@ -737,6 +739,9 @@ class Facts(TypedDict):
     deferred_initiatives: NotRequired[dict[str, str]]  # initiative id to target release, while the umbrella is below it; absent means none
     # `<path>|<blob>` of each held_file needs_chair already in the action log, so each held text is reported once. Absent means [].
     held_reported: NotRequired[list[str]]
+    # `<initiative>|<need>` of each need_dropped needs_chair already in the action log, so each dropped need is reported once.
+    # Absent means [].
+    dropped_need_reported: NotRequired[list[str]]
     # `<initiative>|<sorted stale task ids>` of each stale_to_draft in the action log that a later tick would only repeat
     # (done, or refused as held or as one the export restores), so one stale set is drafted or refused once. Absent means [].
     stale_drafts_reported: NotRequired[list[str]]
@@ -961,6 +966,7 @@ class Action(TypedDict, total=False):
     signature: str  # a needs_chair for an idle stall or a deferred-land deadlock names the open signature it reports
     path: str  # a needs_chair for a held file names the file
     blob: str  # a needs_chair for a held file names the file's blob, so the same hand edit is reported once
+    need: str  # a need_dropped needs_chair names the dropped task the initiative needed, so each is reported once
     schedule: dict[str, object]  # a schedule_updated carries `chair_schedule._body`, written whole to the schedule file
     head: str  # a land_phase names its phase branch's tip just before the land, when the branch resolves
     changes: list[dict[str, object]]  # a queue_phases carries its phase_queue writes (`chair_phase_queue.changes`)

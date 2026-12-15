@@ -68,6 +68,7 @@ from agent_tools.chair_read_tuning import current_lanes, tuning_facts
 from agent_tools.chair_stall_alarm import missing_runs, resolve_settings, stall_facts, work_holds
 from agent_tools.chair_types import (
     DEFAULT_QUARANTINE_HOLD_AFTER,
+    DROPPED_NEED_CAUSE,
     HELD_FILE_CAUSE,
     STALE_CHECKOUT_CAUSE,
     ApprovalHold,
@@ -314,6 +315,16 @@ def decompose_misses_reported_keys(actions: Sequence[Row]) -> list[str]:
         f"{d['intake']}|{d.get('fingerprint', '')}"
         for d in docs
         if d.get("kind") == "needs_chair" and d.get("cause") == MISSING_IDEA_CAUSE and d.get("intake")
+    ]
+
+
+def dropped_need_keys(actions: Sequence[Row]) -> list[str]:
+    """`<initiative>|<need>` of each need_dropped needs_chair row, in row order."""
+    docs = [action_doc(row) for row in actions]
+    return [
+        f"{d['initiative']}|{d['need']}"
+        for d in docs
+        if d.get("kind") == "needs_chair" and d.get("cause") == DROPPED_NEED_CAUSE and d.get("initiative") and d.get("need")
     ]
 
 
@@ -660,6 +671,8 @@ def initiative_facts(
             facts["land_at"] = land_at[i["id"]]
         if "lane_model" in i:
             facts["lane_model"] = i["lane_model"]
+        if "dropped_needs" in i:
+            facts["dropped_needs"] = list(i["dropped_needs"])
         shown = phases_entry(i["id"])
         if shown:
             facts["phases"] = shown
@@ -1345,6 +1358,7 @@ def gather_facts(
         "env_stale_reported": stale_checkout_keys(selected(index, ("needs_chair", STALE_CHECKOUT_CAUSE))),
         "held_files": [HeldFile(**h) for h in deps.held_files()],
         "held_reported": held_file_keys(selected(index, ("needs_chair", HELD_FILE_CAUSE))),
+        "dropped_need_reported": dropped_need_keys(selected(index, ("needs_chair", DROPPED_NEED_CAUSE))),
         "stale_drafts_reported": stale_draft_keys(selected(index, "stale_to_draft")),
         "held_initiatives": sorted(held_initiatives(rows)) if rows else [],
         "deferred_initiatives": deferred_initiatives(rows, current) if rows and current is not None else {},
