@@ -1,4 +1,3 @@
-import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -6,6 +5,7 @@ from zoneinfo import ZoneInfo
 from agent_tools import console_screen, runs_top
 from agent_tools.draft_list import DraftRow
 from agent_tools.run_store import Lane
+from tests.chair_actions_store import chair_actions_store
 
 _BEAT = "2026-09-28T12:50:33+00:00"
 _NOW = datetime(2026, 9, 28, 12, 52, 33, tzinfo=UTC)
@@ -105,23 +105,13 @@ def test_clock_and_age_returns_placeholder_for_unparseable_timestamp():
     assert console_screen._clock_and_age("not-a-timestamp", _NOW, _EASTERN) == "?"
 
 
-def _actions_store(runs_dir: Path, rows: list[dict]) -> None:
-    """A real sqlite store at `runs_dir`/cox.db holding `rows` as chair_actions rows (ts, kind, target, an empty action_json)."""
-    runs_dir.mkdir(parents=True)
-    conn = sqlite3.connect(runs_dir / "cox.db")
-    with conn:
-        conn.execute("CREATE TABLE chair_actions (ts TEXT, kind TEXT, target TEXT, action_json TEXT)")
-        conn.executemany("INSERT INTO chair_actions VALUES (?, ?, ?, '{}')", [(r["ts"], r.get("kind"), r.get("target")) for r in rows])
-    conn.close()
-
-
 def test_gather_keeps_only_recent_needs_chair(monkeypatch, tmp_path):
     now = "2026-09-28T12:00:00+00:00"
-    recent = {"kind": "needs_chair", "ts": "2026-09-28T11:55:00+00:00", "target": None, "action_json": "{}"}
-    stale = {"kind": "needs_chair", "ts": "2026-09-28T00:00:00+00:00", "target": None, "action_json": "{}"}
-    keyless = {"ts": "2026-09-28T11:59:00+00:00", "kind": None, "target": None, "action_json": "{}"}
+    recent = {"kind": "needs_chair", "ts": "2026-09-28T11:55:00+00:00"}
+    stale = {"kind": "needs_chair", "ts": "2026-09-28T00:00:00+00:00"}
+    keyless = {"ts": "2026-09-28T11:59:00+00:00"}
     runs_dir = tmp_path / "runs"
-    _actions_store(runs_dir, [recent, stale, keyless])
+    chair_actions_store(runs_dir, [recent, stale, keyless])
     host_row = {"name": "host-a", "state": "up", "capacity": 2}
     lane_row = Lane("run-1", "host-a", "2026-09-28T00:00:00+00:00", _BEAT)
     chair_row = {"holder": "sess-1", "state": "live", "minutes_ago": 0}
@@ -143,20 +133,21 @@ def test_gather_keeps_only_recent_needs_chair(monkeypatch, tmp_path):
                                           attempt=0, turns=0, cost_usd=0.0, phases_landed=0, phases_total=0)],
         "chair": [chair_row],
         "spend": spend,
-        "needs_chair": [recent],
+        "needs_chair": [{**recent, "target": None, "status": None, "action_json": '{"kind": "needs_chair"}'}],
     }
 
 
-def test_gather_reads_no_needs_chair_row_older_than_the_actions_window(monkeypatch, tmp_path):
-    """The console's read takes the chair actions window: a row older than it is not read at all."""
+def test_gather_over_a_real_store_shows_the_recent_needs_chair_row_and_not_one_older_than_the_window(tmp_path):
+    """`gather` itself, over an empty workspace and a real store: no reader is patched, so its windowed read is the one
+    the console makes on every refresh."""
     now = "2026-09-28T12:00:00+00:00"
-    runs_dir = tmp_path / "runs"
-    _actions_store(runs_dir, [
+    runs_dir = chair_actions_store(tmp_path / "runs", [
         {"kind": "needs_chair", "ts": "2026-09-01T11:59:00+00:00", "target": "old"},
         {"kind": "needs_chair", "ts": "2026-09-28T11:58:00+00:00", "target": "new"},
     ])
-    actions = console_screen.chair_read_stale.read_chair_actions(runs_dir, console_screen._parse_iso(now))
-    assert [r["target"] for r in actions] == ["new"]
+    spend = {"five_hour": None, "weekly": None, "hard_stop": 0.93}
+    shown = console_screen.gather(runs_dir, tmp_path, now, "host-b", 3, spend)["needs_chair"]
+    assert [r["target"] for r in shown] == ["new"]
 
 
 def test_needs_chair_rows_collapse_to_the_newest_per_initiative_and_cause():
