@@ -420,22 +420,19 @@ def test_bug_002_worker_beat_stops_expiring_first_and_runs_due_concurrently() ->
     barrier = threading.Barrier(2)
     barrier_timeout_s = 10.0
     stopped_before: dict[str, bool] = {}
-    spans: dict[str, tuple[float, float]] = {}
+    passed: list[str] = []
 
     def barrier_heartbeat(claim: Claim) -> bool:
         stopped_before[claim.phase] = "p-exp" in stopped_order  # asserted outside: beat swallows a raise here
-        began = time.monotonic()
         barrier.wait(timeout=barrier_timeout_s)
-        spans[claim.phase] = (began, time.monotonic())
+        passed.append(claim.phase)
         return True
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         worker.beat(leases, barrier_heartbeat, lambda c, _r: stopped_order.append(c.phase), lambda: t[0], lambda _l: None, pool=pool)
     assert stopped_order == ["p-exp"]
-    assert set(spans) == {"p-h1", "p-h2"}  # both passed the barrier, so each was running while the other waited
+    assert sorted(passed) == ["p-h1", "p-h2"]  # both passed the barrier, so each was running while the other waited
     assert stopped_before == {"p-h1": True, "p-h2": True}  # expiring slot was stopped before any heartbeat ran
-    (start1, end1), (start2, end2) = spans["p-h1"], spans["p-h2"]
-    assert start2 < end1 and start1 < end2  # the two heartbeats overlapped
 
 
 def test_bug_010_worker_fill_settles_claim_on_launch_exception_and_handles_corrupt_chair_json(
