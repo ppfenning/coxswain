@@ -1049,6 +1049,10 @@ def _route_sync(a: argparse.Namespace) -> int:
     items, scope, rc, skipped = _sync_items(a, workspace)
     if rc is not None:
         return rc
+    # A malformed configured board is a config error that needs no `gh` call: name it before the auth probe.
+    if not a.project and (error := _configured_project(a)[1]) is not None:
+        _say(a, f"route sync: {error}")
+        return 2
     if not route_sync_gh.auth_ok(bounded_run.completed):
         _say(a, "route sync: gh is not authenticated; run `gh auth login`")
         return 2
