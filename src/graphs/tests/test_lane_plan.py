@@ -114,11 +114,38 @@ def test_a_review_round_s_arguments_name_its_graph_run_the_goal_the_diff_the_smo
 
     claim = phase_lane.LaneClaim("ship", "p1", "w1", 3)
     args = phase_lane.review_args("ship.p1-4", "2026-11-20", {"team": "t"}, claim, 2, "Ship notes.", ["t1: Add t1"],
-                                  "diff", {"verdict": "passed"}, (Round(1, "revise", "dup"),))
+                                  "diff", {"verdict": "passed"},
+                                  (Round(1, "revise", "dup", {"ordered": ["lib/a.py: drop it"]}),))
     assert args == {
         "run_id": "ship.p1-4:p1-review-2", "date": "2026-11-20", "cartridge": {"team": "t"}, "initiative": "ship",
         "phase": "p1", "round": 2, "goal": "Ship notes.", "tasks": ["t1: Add t1"], "patch": "diff",
-        "smoke": {"verdict": "passed"}, "previous": [{"round": 1, "verdict": "revise", "reason": "dup"}]}
+        "smoke": {"verdict": "passed"}, "previous": [{"round": 1, "verdict": "revise", "reason": "dup", "ordered": ["lib/a.py: drop it"]}]}
+
+
+def test_only_the_initiative_review_s_arguments_carry_the_smoke_rows():
+    rows = [{"path": "smoke/test_a.py", "status": "passed", "failing_ids": [], "source": "suite"}]
+    whole = phase_lane.LaneClaim("ship", phase_lane.initiative_review.QUEUE_PHASE, "w1", 3)
+    one = phase_lane.LaneClaim("ship", "p1", "w1", 3)
+    given = ("ship.p1-4", "2026-11-20", {"team": "t"})
+    assert phase_lane.review_args(*given, whole, 1, "g", [], "d", {}, (), (), rows)["smoke_rows"] == rows
+    assert "smoke_rows" not in phase_lane.review_args(*given, one, 1, "g", [], "d", {}, (), (), rows)
+
+
+def test_a_stored_round_s_revision_reaches_the_next_round_s_prompt_as_what_it_ordered():
+    from graphs.delivery.phase_review import _ticket
+    from graphs.delivery.prior_rulings import OVERRULE_RULE
+    from harness import review_loop
+
+    output = {"phase": "p1", "goal": "Ship notes.", "review": {"findings": [
+        {"charter_principle": "no fat", "detail": "drop the copy", "file": "lib/copy.py"}]}}
+    stored = {"round": 1, "verdict": "revise", "reason": "dup",
+              "revision_json": review_loop.revision_task(1, output)}  # the row `store_phases.review_rounds` returns
+    claim = phase_lane.LaneClaim("ship", "p1", "w1", 3)
+    args = phase_lane.review_args("ship.p1-4", "2026-11-20", {"team": "t"}, claim, 2, "Ship notes.", ["t1: Add t1"],
+                                  "diff", {"verdict": "passed"}, review_loop.rounds_of([stored]))
+    assert args["previous"][0]["ordered"] == ["lib/copy.py: drop the copy [no fat]"]
+    prompt = _ticket(args)
+    assert "round 1 ordered: lib/copy.py: drop the copy [no fat]" in prompt and OVERRULE_RULE in prompt
 
 
 def test_a_push_that_did_not_land_is_reconciled_and_only_a_lost_claim_stops_the_lane():

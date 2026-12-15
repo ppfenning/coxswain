@@ -21,7 +21,8 @@ from typing import Any
 
 Files = dict[str, dict[str, Any]]  # path -> {"text": str} or {"b64": str} (plus "x": True when executable), or {"link": target}
 
-_FETCHED = ".cartridges-fetched"  # under runs/: the sha this machine's cartridges directory was last written from
+_FETCHED = ".cartridges-fetched"  # under runs/: the sha of the snapshot this machine's last fetch wrote; a worker builds from its directory
+_SNAPSHOTS = "cartridge-snapshots"  # under runs/: one directory per snapshot a worker built with
 
 _SKIP_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".ruff_cache"})
 
@@ -79,26 +80,80 @@ def read_tree(root: Path) -> Files:
     return found
 
 
+def _tree_or_none(root: Path | None) -> Files | None:
+    try:
+        return read_tree(root) if root is not None and root.is_dir() else None
+    except OSError:
+        return None
+
+
+def read_snapshot_record(runs_dir: Path) -> dict[str, str | None]:
+    """Edge: `on_disk`, the sha of the snapshot directory the marker under `runs_dir` names, the one a
+    worker last built with, plus `local`, the sha of the workspace's own `cartridges`. `on_disk` reads the snapshot
+    directory only, on a local or a remote host, never the workspace copy. An absent or unreadable one reads as None;
+    never raises."""
+    runs = Path(runs_dir)
+    try:
+        marker: str | None = (runs / _FETCHED).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        marker = None
+    fetched = (marker or "").strip()
+    local = _tree_or_none(runs.parent / "cartridges")
+    built = _tree_or_none(snapshot_dir(runs, fetched)) if fetched else None
+    return {"on_disk": sha_of(built) if built else None, "local": sha_of(local) if local else None}
+
+
+def snapshot_dir(runs_dir: Path, sha: str) -> Path:
+    """Pure: where a worker writes snapshot `sha`, apart from the workspace's own cartridges."""
+    return Path(runs_dir) / _SNAPSHOTS / sha[:12]
+
+
+def _bus_path(runs_dir: Path) -> Path:
+    return Path(runs_dir).parent / "courier.jsonl"
+
+
 def _conn(runs_dir: Path) -> Any:
     from agent_tools import courier_bus  # one migrated connection per store for the life of the process
 
-    return courier_bus._conn(Path(runs_dir).parent / "courier.jsonl")
+    return courier_bus._conn(_bus_path(runs_dir))
 
 
 def publish(runs_dir: Path, root: Path, by: str | None = None) -> str:
-    """Edge: store the cartridges under `root` and return their sha. The same files publish nothing new.
+    """Edge: store the cartridges under `root` and return their sha. The same files are stored once; publishing them
+    again makes them the latest. The publish time is now, to the microsecond, so that two publishes in one second
+    keep their order.
     Raises when the directory holds no file or the store cannot take the snapshot."""
+    from agent_tools import courier_bus
     from harness import store_cartridges
 
     files = read_tree(root)
     if not files:
         raise ValueError(f"{root} holds no cartridge files")
     sha = sha_of(files)
-    conn = _conn(runs_dir)
-    if not store_cartridges.has(conn, sha):
-        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        store_cartridges.put(conn, sha, at, by or socket.gethostname(), json.dumps(files, sort_keys=True))
+    # `at` is compared as text. Rows written before the microsecond format hold `...:05Z`; new rows hold `...:05.123456Z`.
+    # '.' sorts before 'Z', so an old row sorts after a new one stamped in the same second. The window is one second per
+    # old row, and the column keeps both formats.
+    when = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+    def _write(conn: Any) -> None:
+        if store_cartridges.has(conn, sha):
+            store_cartridges.touch(conn, sha, when)
+        else:
+            store_cartridges.put(conn, sha, when, by or socket.gethostname(), json.dumps(files, sort_keys=True))
+
+    courier_bus._call(_bus_path(runs_dir), "write", _write)
     return sha
+
+
+def latest_sha(runs_dir: Path) -> str | None:
+    """Edge: the sha of the snapshot the chair published last. None when none was published or the store does not answer."""
+    from agent_tools import courier_bus
+    from harness import store_cartridges
+
+    try:
+        return courier_bus._call(_bus_path(runs_dir), "write", store_cartridges.latest)
+    except Exception:
+        return None
 
 
 def fetch(runs_dir: Path, sha: str, root: Path, replace: bool = False) -> tuple[int, int]:
@@ -106,10 +161,11 @@ def fetch(runs_dir: Path, sha: str, root: Path, replace: bool = False) -> tuple[
     directory already matches. Raises LookupError when the store has no such snapshot, ValueError when the
     stored files do not give the sha they are stored under or the directory does not match after the write, and
     PermissionError when `root` holds files no fetch put there and `replace` is not set (`may_replace`)."""
+    from agent_tools import courier_bus
     from harness import store_cartridges
 
     root = Path(root)
-    stored = store_cartridges.get(_conn(runs_dir), sha)
+    stored = courier_bus._call(_bus_path(runs_dir), "write", lambda conn: store_cartridges.get(conn, sha))
     if stored is None:
         raise LookupError(f"the store holds no cartridge snapshot {sha}")
     files: Files = json.loads(stored)

@@ -87,11 +87,19 @@ def _no_split(initiative: str, phases: Sequence[str]) -> str | None:
     return None
 
 
+def _all_alive(worker: str) -> bool:
+    return True
+
+
 def _no_notify(kind: str, fields: Mapping[str, object]) -> None:
     return None
 
 
 def _no_fetch(repo: Path, branch: str) -> str | None:
+    return None
+
+
+def _no_sync_issue(initiative: str) -> str | None:
     return None
 
 
@@ -132,9 +140,13 @@ class Ports:
     repo: Callable[[lr.LandingRecord], Path] | None = None
     # Bring one branch up to origin's copy, forward only: why it must not be moved here (it diverged), else None.
     fetch: Callable[[Path, str], str | None] = _no_fetch
+    # Sync the initiative to the tracker and return its issue number, or None when none is tracked or none was made.
+    sync_issue: Callable[[str], str | None] = _no_sync_issue
     log: Callable[[str], None] = print
     # The new model's merge agent, run through the local harness: each conflicted file's merged text, or why not.
     resolve_conflict: Callable[[ConflictAsk], lg.Resolved | str] = _no_merge_agent
+    # Whether the process behind a claim's worker name still exists. The default leaves every claim to its lease.
+    worker_alive: Callable[[str], bool] = _all_alive
 
 
 @dataclass(frozen=True)

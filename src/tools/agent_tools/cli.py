@@ -95,6 +95,8 @@ _PARTS = (
     "agent_tools.cli_launcher",
     "agent_tools.cli_views",
     "agent_tools.cli_host",
+    "agent_tools.cli_proxy",
+    "agent_tools.cli_worker",
     "agent_tools.cli_chair",
     "agent_tools.cli_chair_service",
     "agent_tools.cli_chair_units",
@@ -700,6 +702,49 @@ STATS_COMMANDS = [
 ]
 
 
+PROXY_GROUP = commands.Group(
+    name="proxy", help="the provider proxy: serve it, enroll a host's token, revoke it",
+    description="The provider proxy holds the provider accounts on one always-on host and forwards a lane's requests "
+                "with the account's credential in place of the host token.",
+    epilog="examples:\n  cox proxy enroll host-a\n  cox proxy serve --port 8787\n  cox proxy revoke host-a",
+)
+_PROXY_TOKENS = commands.Arg(("--tokens",), {"default": "~/.config/agent-tools/proxy-tokens.json", "help": "the tokens file, mode 0600"})
+PROXY_COMMANDS = [
+    commands.Command(
+        "serve", "proxy", "forward a lane's provider requests with the account's credential; the first path segment names the provider",
+        (
+            commands.Arg(("--accounts",), {"default": "~/.config/agent-tools/proxy-accounts.json", "help": "the accounts file; refused unless its mode is 0600"}),
+            _PROXY_TOKENS,
+            commands.Arg(("--host",), {"default": "127.0.0.1"}),
+            commands.Arg(("--port",), {"type": int, "default": 8787, "help": "0 picks a free port; the one chosen is printed"}),
+            commands.Arg(("--upstream",), {"help": "send every request to this base URL instead of the provider's own"}),
+            commands.Arg(("--token-url",), {"help": "refresh an oauth login at this token endpoint unless the account sets its own token_url"}),
+            commands.Arg(("--profile",), {"help": "the routing profile whose store lists the lane hosts"}),
+        ),
+        "agent_tools.cli:_proxy_serve", False, (),
+    ),
+    commands.Command(
+        "enroll", "proxy", "issue a listed lane host a token and print it once",
+        (
+            commands.Arg(("name",), {"help": "the host's name; the store's hosts table must list it"}),
+            _PROXY_TOKENS,
+            commands.Arg(("--profile",), {"help": "the routing profile whose store lists the lane hosts"}),
+            commands.Arg(("--host-store",), {"help": "the store URL the host runs against; refused unless it is this proxy's store"}),
+        ),
+        "agent_tools.cli:_proxy_enroll", False, (),
+    ),
+    commands.Command(
+        "revoke", "proxy", "remove a host's token; its requests are refused from the next one",
+        (commands.Arg(("name",), {"help": "the host's name"}), _PROXY_TOKENS),
+        "agent_tools.cli:_proxy_revoke", False, (),
+    ),
+    commands.Command(
+        "probe", "proxy", "print whether this host's proxy answers its token now, as one JSON object",
+        (), "agent_tools.cli:_proxy_probe", False, (),
+    ),
+]
+
+
 LAKE_GROUP = commands.Group(
     name="lake", help="the Iceberg lake: sync the run store and traces into it, query it, check it",
     description="The Iceberg lake: sync the run store and traces into it, query it with SQL, and check it. Needs the optional extra `lake`.",
@@ -845,6 +890,9 @@ def build_parser() -> argparse.ArgumentParser:
     commands.build_parser(rows, [group], sub)
 
     group, rows = _table_entry("host")
+    commands.build_parser(rows, [group], sub)
+
+    group, rows = _table_entry("proxy")
     commands.build_parser(rows, [group], sub)
 
     group, rows = _table_entry("courier")
@@ -1113,7 +1161,7 @@ WORKER_GROUP = commands.Group(
         "it qualifies for, runs it through the harness on this machine, and keeps its claim alive while it runs.\n"
         "Nothing reaches a worker over ssh: it pulls."
     ),
-    epilog="examples:\n  cox worker status\n  cox worker once\n  cox worker run --capability os:macos\n  cox worker checkout https://example.org/app.git ~/repos/app\n  cox worker forget devbox\n  cox worker reopen ship/p1 --reason \"the flaky check is fixed\"",
+    epilog="examples:\n  cox worker status\n  cox worker once\n  cox worker run --capability os:macos\n  cox worker service --install\n  cox worker checkout https://example.org/app.git ~/repos/app\n  cox worker forget devbox\n  cox worker reopen ship/p1 --reason \"the flaky check is fixed\"",
 )
 WORKER_COMMANDS = [
     commands.Command(
@@ -1125,9 +1173,23 @@ WORKER_COMMANDS = [
         _WORKER_ARGS, "agent_tools.cli:_worker_once", False, (), defaults={"profile": None},
     ),
     commands.Command(
-        "status", "worker", "every queued phase with its claim, and every registered worker",
+        "status", "worker", "every queued phase with its claim and every registered worker, a draining one with the claims it still holds",
         (commands.Arg(("--json",), {"action": "store_true", "help": "print the status as JSON"}), _PROFILE_ARG),
         "agent_tools.cli:_worker_status", False, (), defaults={"profile": None},
+    ),
+    commands.Command(
+        "service", "worker", "write or show the systemd user unit or launchd agent; never runs the service manager",
+        (
+            commands.Arg(("--install",), {"action": "store_true", "help": "write the file and print the lines to run"}),
+            commands.Arg(("--status",), {"action": "store_true", "help": "print the file as it is on disk"}),
+            commands.Arg(("--environment-file",), {"help": "an EnvironmentFile for the unit (default: the chair's)"}),
+            commands.Arg(("--lanes",), {"type": int, "help": "phases it runs at once, passed to `worker run`"}),
+            commands.Arg(("--name",), {"help": "the worker's name, passed to `worker run`"}),
+            commands.Arg(("--capability",), {"action": "append", "metavar": "TOKEN",
+                                             "help": "a capability passed to `worker run`; repeatable"}),
+            _PROFILE_ARG,
+        ),
+        "agent_tools.cli:_worker_service", False, (), defaults={"profile": None},
     ),
     commands.Command(
         "checkout", "worker", "clone a repository here, borrowing objects from this machine's git mirror", (
@@ -1140,6 +1202,16 @@ WORKER_COMMANDS = [
         "agent_tools.cli:_worker_checkout", False, (), description=(
             "The mirror is $COX_CACHE_DIR/git, else $XDG_CACHE_HOME/coxswain/git, else ~/.cache/coxswain/git.\n"
             "Deleting it costs only time: a clone never keeps borrowing from it."),
+    ),
+    commands.Command(
+        "restart", "worker", "drain this host, wait for its lanes to end, restart the worker, then activate the host", (
+            commands.Arg(("name",), {"nargs": "?", "default": None, "help": "the host to drain and restart; only this machine's own host name is accepted (default)"}),
+            commands.Arg(("--unit",), {"default": None, "help": "the worker's service: the systemd user unit (without .service) or the launchd label (default: the one `cox worker service` writes, coxswain-worker)"}),
+            commands.Arg(("--when-idle",), {"action": "store_true", "help": "required: a plain restart kills the lanes"}),
+            commands.Arg(("--timeout",), {"type": int, "default": 3600, "metavar": "SECONDS", "help": "give up waiting after this long, then activate again without restarting (default: 3600); 0 restarts only if the host holds no claim at the first poll"}),
+            _PROFILE_ARG,
+        ),
+        "agent_tools.cli:_worker_restart", False, (), defaults={"profile": None},
     ),
     WORKER_FORGET,
     WORKER_REOPEN,
@@ -1485,6 +1557,7 @@ COMMAND_TABLE: list[tuple[commands.Group, list[commands.Command]]] = _dispatch_t
     (LANDER_GROUP, LANDER_COMMANDS),
     (WORKER_GROUP, WORKER_COMMANDS),
     (HOST_GROUP, HOST_COMMANDS),
+    (PROXY_GROUP, PROXY_COMMANDS),
     (ROUTER_GROUP, ROUTER_COMMANDS),
     (STEWARD_GROUP, STEWARD_COMMANDS),
     (SETUP_GROUP, SETUP_COMMANDS),

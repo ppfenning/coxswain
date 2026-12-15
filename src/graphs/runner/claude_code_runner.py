@@ -64,6 +64,7 @@ from runner.claude_scratch import (
     agent_env,
     drop_scratch,
     files_touched_from_patch,
+    lane_and_run,
     make_scratch,
     reconcile_patch,
     recover_diff,
@@ -131,6 +132,42 @@ _WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"})
 _PATCH_ROLES = frozenset({"build"})
 # Roles that judge a builder's evidence and so must know which commands it could run.
 _REVIEW_ROLES = frozenset({"review_charter", "review_adversary", "arbitrate", "evidence_verify", "handoff"})
+
+# The builder's own words ride on the patch_empty failure, and the failure text becomes the task's
+# quarantine reason. harness/cause_rule.py scans that whole reason for these strings and
+# harness/stale_base.py `is_patch_empty` refuses `patch_outside_scratch`, so the excerpt stops at the
+# first one. The classifier also reads "patch did not apply", "configured check(s) failed" and the pair
+# "worktree" + "could not be"; cutting at "worktree" removes the pair, so it stands for it here.
+# Copied by hand from those two modules: the runner imports nothing from the harness.
+# tests/test_excerpt_markers.py asserts this tuple covers every classifier string, so the copy cannot drift.
+_EXCERPT_LIMIT = 300
+_EXCERPT_CUT_MARKERS: tuple[str, ...] = (
+    "error_max_budget_usd",
+    "error_spend_cap",
+    "error_max_turns",
+    "reached maximum budget",
+    "you've hit your session limit",
+    "usage limit",
+    "failed to authenticate",
+    "oauth session expired",
+    "not logged in",
+    "invalid api key",
+    "authentication_error",
+    "failed to refresh oauth token",
+    "patch_outside_scratch",
+    "patch did not apply",
+    "configured check failed",
+    "configured checks failed",
+    "worktree",
+)
+_EXCERPT_CUT = re.compile("|".join(re.escape(marker) for marker in _EXCERPT_CUT_MARKERS), re.IGNORECASE)
+
+
+def builder_reason_excerpt(text: str) -> str:
+    """Whitespace collapsed, cut before the first classifier marker, at most `_EXCERPT_LIMIT` characters."""
+    collapsed = " ".join(text.split())
+    found = _EXCERPT_CUT.search(collapsed)
+    return (collapsed[: found.start()] if found else collapsed).strip()[:_EXCERPT_LIMIT].rstrip()
 
 
 def _gate_checks_paragraph(task: list[str], gates: dict[str, list[str]]) -> str:
@@ -454,6 +491,7 @@ class ClaudeCodeRunner:
         # One row per node: what it cost and how many turns it took. Read by
         # whoever wants to know what a run spent; never by a graph.
         self.calls: list[dict[str, Any]] = []
+        self._calls_lock = threading.Lock()
         # Called as on_node(kind, info, event) while a node runs: kind is "started", "event" or "finished",
         # info names role, attempt, task, tier and cwd. event is the parsed stream object. Stream objects
         # exist only when trace_dir is set (json mode prints one blob), so without it a node reports
@@ -627,9 +665,9 @@ class ClaudeCodeRunner:
                 raise RunnerError(f"cannot read context pack {path}: {exc}") from exc
         return "\n\n".join(chunks)
 
-    @staticmethod
-    def _agent_env(scratch: Path | None) -> dict[str, str]:
-        return agent_env(scratch)
+    def _agent_env(self, scratch: Path | None) -> dict[str, str]:
+        lane, run = lane_and_run(self.run_id)
+        return agent_env(scratch, lane, run)
 
     def _make_scratch(self, role: str) -> tuple[Path, Path]:
         return make_scratch(self.repo_dir, role)
@@ -689,9 +727,9 @@ class ClaudeCodeRunner:
         allowed = [f"Bash({w}:*)" for w in firsts]
         allowed += [f"Bash({py} -m {w}:*)" for w in firsts if w in _PY_TOOLS for py in ("python", "python3")]
         allowed += [f"Bash(uv run {flags}{w}:*)" for w in firsts if w in _PY_TOOLS for flags in ("", "--frozen ")]
-        allowed += ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)"]
+        allowed += ["Bash(git status:*)", "Bash(git diff:*)", "Bash(git add:*)", "Bash(git rm:*)"]
         safe = scratch is not None and _PLAIN_PATH.fullmatch(str(scratch)) is not None
-        allowed += [f"Bash(git -C {scratch} {verb}:*)" for verb in ("status", "diff", "add")] if safe else []
+        allowed += [f"Bash(git -C {scratch} {verb}:*)" for verb in ("status", "diff", "add", "rm")] if safe else []
         return list(dict.fromkeys(allowed))
 
     def permitted_prefixes(self, scratch: Path | None = None) -> list[str]:
@@ -784,7 +822,7 @@ class ClaudeCodeRunner:
         if role in _REVIEW_ROLES and self.check_commands:
             lines.append(
                 f"The builder's session could run only these shell commands: {self._permitted_commands()}, "
-                "and `git -C <its own scratch>` with `status`, `diff` or `add`. "
+                "and `git -C <its own scratch>` with `status`, `diff`, `add` or `rm`. "
                 "Output from any of them is valid evidence for a check: `pytest -q` and "
                 "`python -m pytest -q` are the same check. Never ask the builder for a command outside "
                 "this list (for example a `make ...` form), because it cannot run one. "
@@ -906,8 +944,9 @@ class ClaudeCodeRunner:
         """Reserve the next trace file of `role`: past the files of calls that stood and of nodes still running."""
         assert self.trace_dir is not None
         with self._trace_lock:
-            stood = {c.get("trace") for c in self.calls}
-            n = sum(1 for c in self.calls if c["role"] == role) + 1
+            with self._calls_lock:
+                stood = {c.get("trace") for c in self.calls}
+                n = sum(1 for c in self.calls if c["role"] == role) + 1
             while (path := _trace_path(self.trace_dir, role, n)) in self._live_traces or str(path) in stood:
                 n += 1
             self._live_traces.add(path)
@@ -918,7 +957,11 @@ class ClaudeCodeRunner:
         """The file this thread's node streamed to; `_payload` and `_ledger_timeout` must name the same one."""
         assert self.trace_dir is not None
         path, self._local.trace = getattr(self._local, "trace", None), None
-        return path or _trace_path(self.trace_dir, role, sum(1 for c in self.calls if c["role"] == role) + 1)
+        if path is not None:
+            return path
+        with self._calls_lock:
+            n = sum(1 for c in self.calls if c["role"] == role) + 1
+        return _trace_path(self.trace_dir, role, n)
 
     def _notify(self, kind: str, info: dict[str, Any], event: dict[str, Any] | None = None) -> None:
         """Tell `on_node` what the node is doing. A callback that raises never fails the node."""
@@ -1425,7 +1468,9 @@ class ClaudeCodeRunner:
         # trace file is numbered from this count (`_payload`), and a call that
         # fails the patch_empty gate must still hold its slot or the retry
         # overwrites the failed attempt's own trace file.
-        self.calls.append(call)
+        with self._calls_lock:
+            call_idx = len(self.calls)
+            self.calls.append(call)
         reported_commands = self_reported_commands(data)
         if thread and role in _PATCH_ROLES and has_scratch:
             # After the retry loop, so only the attempt that stands is verified. The unthreaded
@@ -1440,6 +1485,9 @@ class ClaudeCodeRunner:
                     else "the scratch tree has no changes to show for it"
                 )
                 message = f"node '{role}' {reason}: {what}"
+                if reason == "patch_empty":
+                    said = builder_reason_excerpt(str(payload.get("result") or "") or str(data.get("summary") or ""))
+                    message = f"{message}; the builder said: {said}" if said else message
                 self._append_call_ledger(call, ok=False, error=message)
                 raise RunnerError(message)
             data = {**data, "patch": patch}
@@ -1463,14 +1511,16 @@ class ClaudeCodeRunner:
             budget_usd=budget_usd,
             **_router_fields(self.router_mode, router_decision),
         ), data)
-        self.calls[-1] = {
+        final_call = {
             **call,
             **({"patch_source": patch_source} if has_scratch and role in _PATCH_ROLES else {}),
             "files_touched": files_touched_from_patch(str(data.get("patch") or "")),
             "commands_run": call.get("commands_run", reported_commands),
             "decision": to_row(decision),
         }
-        self._append_call_ledger(self.calls[-1], ok=True)
+        with self._calls_lock:
+            self.calls[call_idx] = final_call
+        self._append_call_ledger(final_call, ok=True)
         result = NodeResult(data)
         result.decision = decision
         return result

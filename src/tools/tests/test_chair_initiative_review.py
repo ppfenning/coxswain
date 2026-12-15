@@ -2,10 +2,11 @@
 has it write, the same review queued again once that phase has merged, and the tick action that carries them."""
 
 from agent_tools import chair_initiative_review as cir
+from agent_tools.chair_phase_queue import placements
 from agent_tools.chair_plan import plan_tick
 from harness import initiative_review as ir
 from harness import review_loop
-from tests.test_chair_phase_queue import NOW, _queue, _stored
+from tests.test_chair_phase_queue import NOW, STAMP, _queue, _stored
 from tests.test_chair_plan import _facts as _tick_facts
 
 BRANCH = "init/ship"
@@ -31,7 +32,7 @@ def _review(state: str, outcome: str = "", epoch: int = 3) -> dict:
 
 def _changes(records, tasks=DONE, stored=PHASES, rounds=None, withheld=()):
     return cir.review_changes(records, tasks, stored, rounds or {}, lambda repo: ["docker", f"repo:{repo.rpartition('/')[2]}"],
-                              withheld)
+                              withheld, lambda rows: placements(rows, stored, {}, {}, STAMP))
 
 
 def _rounds(*verdicts: str, revision: dict | None = None) -> dict:
@@ -44,7 +45,7 @@ def test_an_assembled_new_model_initiative_gets_one_review_row_after_its_phases(
     (insert,) = _changes([_record("p1", "p2")])
     assert {k: insert[k] for k in ("op", "initiative", "phase", "kind", "repo", "base_ref", "requires", "seq")} == {
         "op": "insert", "initiative": "ship", "phase": ir.QUEUE_PHASE, "kind": ir.KIND, "repo": "~/src/app",
-        "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 2}
+        "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 0}
     assert _changes([_record("p1", "p2")], stored=[*PHASES, _review("ready")]) == []  # queued once
 
 
@@ -67,7 +68,7 @@ def test_a_revise_writes_its_revision_phase_once_then_queues_the_review_again_on
     assert write["task"]["title"] == "Revise ship after initiative review round 1" and "- lib/copy.py: delete it" in write["task"]["body"]
     assert write["task"]["surfaces"] == [] and write["task"]["state"] == "ready"
     assert {k: write["row"][k] for k in ("phase", "kind", "base_ref", "requires", "seq")} == {
-        "phase": "revise-1", "kind": "build", "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 2}
+        "phase": "revise-1", "kind": "build", "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 0}
     building = [*DONE, *_tasks(("revise-1", "revise-1", "ready"))]
     assert _changes([_record("p1", "p2")], building, stored, rounds) == []  # written, not merged: nothing more
     merged = [*DONE, *_tasks(("revise-1", "revise-1", "approved"))]
@@ -155,3 +156,10 @@ def test_only_the_current_episode_s_revise_asks_for_a_revision():
     closed = {"ship": [*_rounds("revise")["ship"], {"round": 2, "verdict": review_loop.REOPENED, "reason": "",
                                                     "head_sha": "", "revision_json": {}, "cost_usd": 0.0}]}
     assert _changes([_record("p1", "p2")], stored=stored, rounds=closed) == []
+
+
+def test_a_retired_record_gets_no_revision_phase_for_a_revise_round():
+    stored = [*PHASES, _review("finished", "revised")]
+    rounds = _rounds("revise", revision={"title": "Revise", "body": "b"})
+    assert len(_changes([_record("p1", "p2", state="building")], stored=stored, rounds=rounds)) == 1
+    assert _changes([_record("p1", "p2", state="retired")], stored=stored, rounds=rounds) == []

@@ -27,11 +27,10 @@ from agent_tools.cli_chair_service import (
     _chair_default_environment_file,
     _profile_tmpdir,
     _unit_tmpdir,
-    _write_private,
 )
 from agent_tools.cli_common import _profile_path, _read_text_or_none
 from agent_tools.cli_host import _run_ssh
-from agent_tools.cli_install import _load_lazy_modules, _migrate_kind, _schema_versions
+from agent_tools.cli_install import _load_lazy_modules, _migrate_kind, _routed_profiles, _schema_versions
 from agent_tools.cli_lazy import (
     bounded_run,
     chair_facts,
@@ -42,6 +41,7 @@ from agent_tools.cli_lazy import (
     forge,
     home_paths,
     host_cmd,
+    install,
     install_exec,
     install_root,
     lane_hosts,
@@ -64,6 +64,7 @@ from agent_tools.cli_lazy import (
 from agent_tools.cli_runs_fetch import _lane_host_candidates, _profile_lane_hosts
 from agent_tools.cli_setup_store import _doctor_profile, _probe_store, _unit_env_loaded
 from agent_tools.cli_views import _dash_dirs
+from agent_tools.file_modes import write_unit_text
 
 
 def _core_freshness(provider_profile: str | None) -> list[str] | None:
@@ -246,6 +247,12 @@ def _provider_facts(provider_profile_path: str) -> dict:
     if command is None:
         return {"provider_command": None, "provider_on_path": False}
     facts = {"provider_command": command, "provider_on_path": shutil.which(command) is not None}
+    routed = _routed_profiles(Path(provider_profile_path))
+    if isinstance(routed, str):
+        facts["provider_routes_error"] = routed
+    else:
+        facts["provider_routed_on_path"] = {other: shutil.which(other) is not None
+                                            for other in install.probed_commands(command, routed) if other != command}
     if facts["provider_on_path"]:
         try:
             proc = subprocess.run([command, "--version"], capture_output=True, text=True, timeout=20)
@@ -354,6 +361,14 @@ def _chair_unit_facts() -> dict:
     return facts
 
 
+def _proxy_fact(workspace: str) -> dict | None:
+    """Edge. The proxy record this machine's last beat stored in its hosts row; None when there is no such row or the
+    beat named no proxy. It reads the store and probes nothing."""
+    runs = Path(workspace) / "runs"
+    rows = run_store.hosts(runs) if runs.is_dir() else []
+    return host_cmd.proxy_of(doctor.this_host_row(rows, socket.gethostname()))
+
+
 def _gather_doctor_facts(profile_path: Path, repo: Path) -> dict:
     """Gathers exactly the Facts keys `doctor.checks` reads; never refuses on
     a missing or unparseable profile, since reporting that is the doctor's
@@ -391,6 +406,9 @@ def _gather_doctor_facts(profile_path: Path, repo: Path) -> dict:
             facts["store"] = _store_facts(expand(profile["provider_profile"]), expand(profile["workspace_dir"]))
     if profile.get("workspace_dir"):
         facts.update(_workspace_facts(expand(profile["workspace_dir"])))
+        proxy = _proxy_fact(expand(profile["workspace_dir"]))
+        if proxy is not None:
+            facts["proxy"] = proxy
     facts["schema_versions"] = _schema_versions(harness_dir, expand(profile.get("provider_profile", "")),
                                                  [expand(r) for r in roots])
     return facts
@@ -523,7 +541,7 @@ def _doctor_worker_role_rows(profile: dict | None) -> list[dict]:
 
 _DOCTOR_HOME_CHECKS = (
     "home root", "marketplace registered", "marketplace location", "old layout", "home paths", "home recorded",
-    "cartridge links", "lane host paths",
+    "cartridge links", "lane host paths", "lane host cartridges",
 )
 
 
@@ -566,7 +584,25 @@ def _doctor_home_rows(profile: dict | None) -> list[dict]:
         user_home=str(Path.home()),
         workspace_dir=workspace or "",
     )
-    return [*rows, doctor.lane_host_paths_row(_migrate_observe_hosts(locs))]
+    return [*rows, doctor.lane_host_paths_row(_migrate_observe_hosts(locs)), _lane_host_cartridge_row(workspace)]
+
+
+def _lane_host_cartridge_row(workspace: str | None) -> dict:
+    """Edge. Each beaten host's snapshot record against the sha of the chair's last published snapshot, not its working
+    tree; the host the chair record names is the chair's."""
+    from agent_tools import cartridge_snapshot, chair
+
+    root = Path(workspace).expanduser() / "runs" if workspace else None
+    runs = root if root is not None and root.is_dir() else None
+    rows = run_store.hosts(runs) if runs is not None else []
+    held = {str(r["name"]): host_cmd.cartridge_snapshot_of(r) for r in rows if r.get("beat_at") is not None}
+    latest = cartridge_snapshot.latest_sha(runs) if runs is not None else None
+    try:
+        record = chair.read(runs) if runs is not None else None
+    except (OSError, ValueError):
+        record = None
+    host = record.get("host") if record is not None else None
+    return doctor.cartridge_snapshot_row(held, latest, host if isinstance(host, str) else None)
 
 
 def _doctor_dash_build_rows(profile: dict | None) -> list[dict]:
@@ -581,6 +617,21 @@ def _doctor_dash_build_rows(profile: dict | None) -> list[dict]:
     dev_install = setup_migrate.read_venv_source(checkout) == checkout
     dash_present = Path(install_exec.clone_dir(locs.installs, "dash")).is_dir()
     return [doctor.dash_build_row(dev_install, dash_present, shutil.which("cargo") is not None)]
+
+
+def _doctor_worker_unit_rows(profile: dict | None) -> list[dict]:
+    """Edge. The `worker unit` row: this machine's hosts row (named by its hostname, as `cox host` registers it) and
+    whether the worker's service file exists; none without a profile or a workspace."""
+    from agent_tools import worker_service
+
+    workspace = (profile or {}).get("workspace_dir")
+    if not isinstance(workspace, str):
+        return []
+    runs = Path(workspace).expanduser() / "runs"
+    rows = run_store.hosts(runs) if runs.is_dir() else []
+    active, capacity = doctor.this_host_inputs(rows, socket.gethostname())
+    unit = worker_service.service_file(sys.platform, Path.home())
+    return [doctor.worker_unit_row(active, capacity, unit is not None and unit.is_file())]
 
 
 def _doctor_running_install_rows(profile: dict | None) -> list[dict]:
@@ -827,6 +878,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_notify_queue_rows(profile),
         *_doctor_worker_role_rows(profile),
         *_doctor_dash_build_rows(profile),
+        *_doctor_worker_unit_rows(profile),
         *_doctor_running_install_rows(profile),
         *_doctor_extras_rows(),
         *_doctor_tmpdir_rows(profile),
@@ -1003,9 +1055,10 @@ def _execute_step(step: dict) -> str | None:
         return _install_run(step)
     if op == "write":
         path = Path(step["path"])
-        if path.suffix in (".plist", ".service", ".timer"):
-            _write_private(path, step["text"])
+        if step.get("unit"):
+            write_unit_text(path, step["text"])
         else:
+            # Not a unit: seat, profile and record files stay governed by the umask.
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(step["text"], encoding="utf-8")
         print(f"write {path}")

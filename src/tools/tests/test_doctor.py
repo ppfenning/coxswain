@@ -15,6 +15,7 @@ _CHECK_ORDER = (
     "skills",
     "provider",
     "claude token",
+    "proxy",
     "plugins",
     "store",
     "workspace",
@@ -255,6 +256,15 @@ def test_provider_not_on_path_fails_with_the_command_named():
     assert "claude" in rows["provider"]["detail"]
 
 
+def test_a_routed_cli_off_path_fails_the_provider_row_naming_it():
+    facts = {**_good_facts(), "provider_routed_on_path": {"agy": False}}
+    assert _rows_by_check(doctor.checks(facts))["provider"] == {
+        "check": "provider", "ok": False, "detail": "not on PATH: agy"}
+    facts["provider_routed_on_path"] = {"agy": True}
+    assert _rows_by_check(doctor.checks(facts))["provider"] == {
+        "check": "provider", "ok": True, "detail": "claude 1.2.3; also on PATH: agy"}
+
+
 def test_provider_command_unreadable_fails_without_blaming_path():
     facts = _good_facts()
     facts["provider_command"] = None
@@ -346,7 +356,7 @@ def test_render_lists_every_row_in_order_with_its_own_check_label():
     data_lines = lines[1 : 1 + len(rows)]
     labels = [re.split(r"\s{2,}", line.strip())[0] for line in data_lines]
     assert labels == list(_CHECK_ORDER)
-    assert lines[-1] == "doctor: 17 ok, 0 failing"
+    assert lines[-1] == "doctor: 18 ok, 0 failing"
 
 
 def test_render_marks_a_failing_row_as_fail_and_counts_it():
@@ -355,13 +365,14 @@ def test_render_marks_a_failing_row_as_fail_and_counts_it():
     rows = doctor.checks(facts)
     text = doctor.render(rows)
     assert "FAIL" in text
-    assert "doctor: 16 ok, 1 failing" in text
+    assert "doctor: 17 ok, 1 failing" in text
 
 
 def test_empty_facts_dict_yields_all_rows_not_checked_and_exit_one():
     rows = _rows_by_check(doctor.checks({}))
     assert all(r["ok"] is False and r["detail"] == "not checked"
-               for check, r in rows.items() if check not in ("cast", "schema", "plugins", "chair unit PATH", "claude token"))
+               for check, r in rows.items() if check not in ("cast", "schema", "plugins", "chair unit PATH", "claude token", "proxy"))
+    assert rows["proxy"] == {"check": "proxy", "ok": True, "detail": "skipped: no proxy configured"}
     assert rows["claude token"] == {"check": "claude token", "ok": True, "detail": "not checked"}
     assert rows["cast"] == {"check": "cast", "ok": True, "detail": "not gathered"}
     assert rows["chair unit PATH"] == {"check": "chair unit PATH", "ok": True, "detail": "not gathered"}
@@ -828,7 +839,7 @@ def test_render_shows_warn_and_counts_warnings_apart_from_ok_and_failing():
     rows = doctor.checks(_good_facts()) + doctor.freshness_rows(_PROFILE, _CATALOG, None, lambda p, c: [_STALE])
     text = doctor.render(rows)
     assert re.search(r"model freshness\s+warn\s+" + re.escape(_STALE), text)
-    assert text.splitlines()[-1] == "doctor: 17 ok, 0 failing, 1 warning"
+    assert text.splitlines()[-1] == "doctor: 18 ok, 0 failing, 1 warning"
 
 
 _LOCATIONS = home.resolve({}, "/u", "linux", flag="/h")
@@ -1137,6 +1148,58 @@ def test_lane_host_paths_warns_when_the_profile_workspace_dir_differs():
     )
 
 
+def test_lane_host_cartridges_warns_on_every_host_that_built_another_and_notes_one_that_has_not_built_yet():
+    latest = "a" * 40
+    row = doctor.cartridge_snapshot_row(
+        {
+            "h1": {"on_disk": latest},
+            "h2": {"on_disk": "b" * 40},
+            "h3": {"on_disk": None},
+        },
+        latest,
+    )
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == (
+        "h2 holds cartridges bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa; "
+        "h3 has not built with a snapshot yet"
+    )
+    fresh = doctor.cartridge_snapshot_row({"h3": {"on_disk": None}}, latest)
+    assert "warn" not in fresh and fresh["detail"].endswith("; h3 has not built with a snapshot yet"), fresh
+
+
+def test_lane_host_cartridges_tells_a_stale_copy_from_the_chair_s_edit_not_yet_queued():
+    latest, edit = "a" * 40, "e" * 40
+    held = {
+        "chair-host": {"on_disk": None, "local": edit},
+        "h1": {"on_disk": latest, "local": edit},
+        "h2": {"on_disk": latest, "local": "b" * 40},
+    }
+    row = doctor.cartridge_snapshot_row(held, latest, "chair-host")
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == (
+        "h2's own workspace cartridges are bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa; "
+        "chair-host has not built with a snapshot yet; "
+        "the chair's own cartridges (eeeeeeeeeeee) are not published yet: the next queued phase publishes them"
+    )
+    quiet = doctor.cartridge_snapshot_row({k: v for k, v in held.items() if k != "h2"}, latest, "chair-host")
+    assert "warn" not in quiet and "not published yet" in quiet["detail"], quiet
+
+
+def test_lane_host_cartridges_warns_on_a_stale_workspace_copy_even_when_the_host_built_the_latest():
+    latest = "a" * 40
+    row = doctor.cartridge_snapshot_row({"h1": {"on_disk": latest, "local": "b" * 40}}, latest)
+    assert (row["ok"], row["warn"]) == (True, True)
+    assert row["detail"] == "h1's own workspace cartridges are bbbbbbbbbbbb, the chair's latest published are aaaaaaaaaaaa"
+
+
+def test_lane_host_cartridges_is_quiet_when_every_host_holds_the_latest_sha_or_nothing_was_published():
+    held = {"h1": {"on_disk": "c" * 40}, "h2": {"on_disk": "c" * 40, "local": "c" * 40}}
+    assert doctor.cartridge_snapshot_row(held, "c" * 40) == {
+        "check": "lane host cartridges", "ok": True, "detail": "2 hosts hold the chair's latest published cartridges",
+    }
+    assert "warn" not in doctor.cartridge_snapshot_row(held, None)
+
+
 _DASH_WARN = {
     "check": "dash build",
     "ok": True,
@@ -1159,6 +1222,52 @@ def test_dash_build_row_is_ok_when_the_toolchain_is_found():
 
 def test_dash_build_row_warns_on_a_development_install_with_the_checkout_and_no_toolchain():
     assert doctor.dash_build_row(True, True, False) == _DASH_WARN
+
+
+def test_worker_unit_row_warns_on_an_active_hosts_row_with_capacity_and_no_unit():
+    row = doctor.worker_unit_row(True, 2, False)
+    assert row["check"] == "worker unit" and row["ok"] is True and row["warn"] is True
+    assert "cox worker service --install" in row["detail"]
+    assert doctor.exit_code(doctor.checks(_good_facts()) + [row]) == 0
+
+
+def test_worker_unit_row_is_ok_when_the_unit_is_installed():
+    assert doctor.worker_unit_row(True, 2, True) == {"check": "worker unit", "ok": True, "detail": "worker unit installed"}
+
+
+def test_worker_unit_row_does_not_warn_without_an_active_hosts_row_or_capacity():
+    quiet = {"check": "worker unit", "ok": True, "detail": "no active hosts row with capacity"}
+    assert doctor.worker_unit_row(False, 2, False) == quiet
+    assert doctor.worker_unit_row(True, 0, False) == quiet
+
+
+def test_this_host_inputs_reads_the_row_named_like_the_hostname_or_its_short_form():
+    rows = [{"name": "host-a", "state": "active", "capacity": 2}, {"name": "host-b", "state": "draining", "capacity": 4}]
+    assert doctor.this_host_inputs(rows, "host-a") == (True, 2)
+    assert doctor.this_host_inputs(rows, "host-b") == (False, 4)
+    assert doctor.this_host_inputs(rows, "host-a.local") == (True, 2)
+    assert doctor.this_host_inputs([{"name": "host-a.example", "state": "active", "capacity": 3}], "host-a") == (True, 3)
+    assert doctor.this_host_inputs([{"name": "HOST-A", "state": "active", "capacity": 1}], "host-a") == (True, 1)
+
+
+def test_this_host_inputs_prefers_the_row_named_exactly_like_the_hostname():
+    rows = [{"name": "host-a.example", "state": "draining", "capacity": 9}, {"name": "host-a", "state": "active", "capacity": 2}]
+    assert doctor.this_host_inputs(rows, "host-a") == (True, 2)
+
+
+def test_this_host_inputs_is_inactive_when_two_rows_share_the_short_name_and_none_is_exact():
+    rows = [{"name": "host-a.example", "state": "active", "capacity": 2}, {"name": "host-a.other", "state": "draining", "capacity": 4}]
+    assert doctor.this_host_inputs(rows, "host-a") == (False, 0)
+    assert doctor.this_host_inputs(list(reversed(rows)), "host-a") == (False, 0)
+    assert doctor.this_host_inputs([*rows, {"name": "host-a", "state": "active", "capacity": 1}], "host-a") == (True, 1)
+
+
+def test_this_host_inputs_is_inactive_for_a_row_under_another_name_a_null_capacity_or_no_rows():
+    rows = [{"name": "host-z.example", "state": "active", "capacity": 2}, {"name": "host-c", "state": "active", "capacity": None}]
+    assert doctor.this_host_inputs(rows, "host-a") == (False, 0)
+    assert doctor.this_host_inputs([{"name": "host-ab", "state": "active", "capacity": 2}], "host-a") == (False, 0)
+    assert doctor.this_host_inputs(rows, "host-c") == (True, 0)
+    assert doctor.this_host_inputs([], "host-a") == (False, 0)
 
 
 def test_dash_build_warning_contributes_to_exit_code_like_a_freshness_warning():

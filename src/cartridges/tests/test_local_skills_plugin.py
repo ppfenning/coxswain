@@ -147,6 +147,24 @@ def test_build_in_worktree_requires_neutral_test_data() -> None:
     assert "runs the clean check on your patch before review" in text
 
 
+def test_build_in_worktree_states_the_h10_test_rules() -> None:
+    raw = (PLUGIN / "skills" / "build-in-worktree" / "SKILL.md").read_text(encoding="utf-8")
+    text = " ".join(raw.split())
+    assert "H10" in text
+    assert "docs/hardening.md" in text
+    assert "A unit test adds no `monkeypatch.setattr`, mock, stub or fake on the code's own seams." in text
+    assert "split the logic into a pure function and test that" in text
+    assert "literal example inputs and literal expected outputs" in text
+    assert "driven through the real store double or a temporary git repository, never a hand-written stand-in" in text
+    assert "runs the real installed command and reads its real output" in text
+    assert "It never writes the command's output by hand." in text
+    assert "A smoke case must be one the phase smoke selects." in text
+    assert "reachable only behind the forge mark is not run by the phase check" in text
+    assert "`monkeypatch.setenv` for HOME or similar environment is not a seam" in text
+    assert "The harness flags an added `monkeypatch.setattr`, `mocker.patch`, `mock.patch` or `@patch` in a test" in text
+    assert "unless it patches the clock or the standard library" in text
+
+
 def test_plan_task_names_tmp_path_for_test_paths() -> None:
     raw = (PLUGIN / "skills" / "plan-task" / "SKILL.md").read_text(encoding="utf-8")
     text = " ".join(raw.split())

@@ -48,11 +48,11 @@ skills:
   dispatch:         local-skills:dispatch-graphs     # pick what runs next, and why
   route:            local-skills:route-work          # decide, size, launch, and report on routed work
 
-# ── The cast ────────────────────────────────────────────────────────────────
+# ── The crew ────────────────────────────────────────────────────────────────
 # The seats from `agent-cast`, bound to the same reference skills this
 # cartridge already binds its graph roles to — so a clean clone of the three
-# repositories gives a working cast as well as a working graph run.
-cast:
+# repositories gives a working crew as well as a working graph run.
+crew:
   recon:    {skills: [local-skills:verify-evidence, local-skills:reconcile-state],
              context: "recon reads the repository and the work store; git log is the audit trail"}
   triage:   {skills: [local-skills:triage-classify],

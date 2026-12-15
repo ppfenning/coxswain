@@ -65,6 +65,7 @@ from harness.invoke import Invocation, invoke_graphs
 from harness.lane_database import database_name, lane_env
 from harness.lane_database_create import create_lane_database, creation_failure
 from harness.lane_database_drop import drop_lane_database
+from harness.render_on_touch import render_for_patch
 from harness.smoke_timings import folded_timings, smoke_files
 from harness.store_steps import with_checks
 from harness.worktree import apply_patch, create_worktree, keep_worktree, link_venv, read_lock, remove_worktree
@@ -342,13 +343,21 @@ def _lease_task(ctx: Ctx, *, phase: str, task: str, branch: str) -> tuple[bool, 
     return True, "", warm_pool.setup_record(lease.mode, lease.setup_seconds)
 
 
-def _release_task(ctx: Ctx, phase: str, task: str) -> None:
+def release_task(ctx: Ctx, phase: str, task: str) -> None:
     """Give back the task's pooled lease, or remove its worktree when it holds none."""
     held = ctx.pool_leases.pop((phase, task), None)
     if held is None:
         remove_worktree(ctx.repo, ctx.task_worktree(phase, task))
     else:
         pool_edge.release(*held)
+
+
+def _close_task_threads(runner: object, task: str) -> None:
+    """Close any cached runner threads for `task` so a refix starts fresh in its new attempt tree."""
+    close = getattr(runner, "close_thread", None)
+    if callable(close):
+        for name in (task, f"{task}/plan_alternative", f"{task}/plan_arbitrate"):
+            close(name)
 
 
 def settle_pool(ctx: Ctx, *, keep_worktrees: bool) -> None:
@@ -391,6 +400,21 @@ def _fold_patch(ctx: Ctx, worktree: Path, phase: str, result: Mapping[str, objec
     _, folded = git_raw("-C", str(worktree), "diff", ctx.phase_branch(phase), "HEAD")
     if is_dict(build_field) and folded:
         build_field["patch"] = folded + "\n"
+
+
+def _amend_and_fold(ctx: Ctx, worktree: Path, phase: str, result: Mapping[str, object]) -> bool:
+    """Amend a dirty worktree into the task's one commit and fold the new diff into `result`'s patch.
+
+    True when the commit was amended; a clean worktree, or a failed amend, returns False and changes nothing.
+    """
+    _, dirty = git_in("-C", str(worktree), "status", "--porcelain")
+    if not dirty:
+        return False
+    git_in(*IDENTITY, "-C", str(worktree), "add", "-A")
+    ok, _ = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
+    if ok:
+        _fold_patch(ctx, worktree, phase, result)
+    return ok
 
 
 def _fold_smoke_timings(worktree: Path, record: BuildRecord) -> bool:
@@ -501,13 +525,13 @@ def _build_task_checked(
     record["lint_fixed"] = False
     if fixable:
         run_checks(worktree, fixable, env=env)
-        _, dirty = git_in("-C", str(worktree), "status", "--porcelain")
-        if dirty:
-            git_in(*IDENTITY, "-C", str(worktree), "add", "-A")
-            ok, detail = git_in(*IDENTITY, "-C", str(worktree), "commit", "-q", "--amend", "--no-edit")
-            if ok:
-                record["lint_fixed"] = True
-                _fold_patch(ctx, worktree, phase, result)
+        record["lint_fixed"] = _amend_and_fold(ctx, worktree, phase, result)
+
+    # The lane runs the repo's render commands the patch triggers (`.agent-render`), because the builder's sandbox
+    # cannot. Rows are evidence only: a failing command never quarantines, the gate's own test then fails as usual.
+    record["render"] = render_for_patch(worktree, ctx.phase_branch(phase), env)
+    if record["render"]:
+        _amend_and_fold(ctx, worktree, phase, result)
 
     # Model-free as well: a new smoke file needs a line in smoke/timings.json, and the next smoke run corrects it.
     record["smoke_timings_added"] = _fold_smoke_timings(worktree, record)
@@ -773,6 +797,7 @@ def refix_task(
         )
         refix = lifecycle_invocation(ctx, {**item, "surfaces": permitted}, body=body, fix_attempts=max(int(left) - 1, 0))
         refix_run = f"{ctx.run_id}:{phase}:refix{len(routes) + 1}"
+        _close_task_threads(ctx.shared_runner if ctx.shared_runner is not None else ctx.runner, task)
         if attempt is not None:
             retried, failures = invoke_from_attempt(ctx, phase, refix, *attempt, run_id=refix_run)
         else:
@@ -796,7 +821,7 @@ def refix_task(
         spent += _as_float(as_mapping(result.get("fix_loop")).get("attempts") or 1)
         routes.append("revise")
         names = ", ".join(str(c["name"]) for c in build["checks"] if not c.get("passed"))
-        _release_task(ctx, phase, task)
+        release_task(ctx, phase, task)
         drop_lane(ctx, phase, task)
         git_in("-C", str(ctx.repo), "branch", "-D", ctx.scratch_branch(task))
         build = build_task(ctx, phase=phase, task=task, result=result, verify=verify_of(by_id, task))

@@ -18,6 +18,7 @@ from agent_tools.chair_land_backoff import LandRefusal
 from agent_tools.chair_land_conflict import LandConflict
 from agent_tools.chair_no_progress import NoProgress
 from agent_tools.chair_stall_alarm import HeldItem, StallFacts
+from agent_tools.intake_pull_policy import PullPolicy
 from core.jsontypes import conform
 
 EASTERN = ZoneInfo("America/New_York")  # every time the chair prints for an operator is shown in this zone
@@ -682,6 +683,10 @@ class Facts(TypedDict):
     decompose_in_flight: NotRequired[dict[str, str]]
     # An intake path to the run that wrote its task items over SETTLE_S ago while the intake row stayed queued. Absent means {}.
     decompose_queued_after_rows: NotRequired[dict[str, str]]
+    # An intake path to why its recorded repo is unusable (`chair_decompose_repo`), reported or not. Absent means {}.
+    decompose_bad_repo: NotRequired[dict[str, str]]
+    # Intake paths whose decompose_bad_repo needs_chair is already in the action log. Absent means [].
+    decompose_bad_repo_reported: NotRequired[list[str]]
     # `<intake path>|<run>` of each decompose_queued_after_rows needs_chair already in the action log. Absent means [].
     decompose_queued_after_rows_reported: NotRequired[list[str]]
     # `<initiative>|<newest run id>` of each decompose_stalled needs_chair already in the action log. Absent means [].
@@ -715,6 +720,7 @@ class Facts(TypedDict):
     # Each initiative's newest waiting row as `<phase>|<quarantined>|<awaiting_land>`, until a later launch of it.
     waiting_reported: NotRequired[dict[str, str]]  # absent means {}
     pull_age_s: NotRequired[float | None]  # seconds since the newest `pull` chair action; None or absent means no pull yet
+    pull_policy: NotRequired[PullPolicy]  # the team cartridge's `intake.pull` and `intake.pull_label`; absent means on
     stranded: NotRequired[list[StrandedPhase]]  # phases with approved work not landed; absent means none
     phase_branches: NotRequired[list[PhaseBranch]]  # phase branches against main; absent means none
     idle_stall: IdleStallInputs  # idle-lanes stall inputs; a later task fills it
@@ -899,6 +905,7 @@ class Action(TypedDict, total=False):
     intake_ids: list[str]
     intake: str  # a decompose_missing_idea needs_chair names the intake path it skips
     idea_missing: str  # a failed launch_decompose names the idea path the launch found no file at
+    sync_failed: str  # a failed launch_decompose names the launch's repo sync-failure line
     fingerprint: str  # that launch, and a decompose_missing_idea needs_chair, name the intake's fingerprint then
     holder: str
     host: str
@@ -940,6 +947,7 @@ class Action(TypedDict, total=False):
     evidence: dict[str, object]  # a tune_lanes carries the stats and meter figures that justify the change
     proposals: list[dict[str, object]]  # a propose_tiers lists one entry per role
     body: str  # a propose_tiers carries the rendered inbox text
+    pull_label: str  # a pull under the cartridge's explicit mode names the label; `argv_for` passes it as --label
     pr: int | str  # a revert_land names the number of the pull request whose land turned main red; a close_merged_task names the merged PR's url
     commit: str  # a revert_land names the new main commit of that land
     additions: list[str]  # a widen_ticket names the addition for each path, same order and length as paths
@@ -995,7 +1003,7 @@ def action_from_store(raw: object) -> Action:
 
 # The keys of `Action` whose value is a str.
 ActionText = Literal[
-    "status", "task_id", "repo", "run", "initiative", "phase", "cause", "intake", "idea_missing", "fingerprint", "holder",
+    "status", "task_id", "repo", "run", "initiative", "phase", "cause", "intake", "idea_missing", "sync_failed", "fingerprint", "holder",
     "host", "until", "reason", "remedy", "objection", "key", "since", "stall", "subject", "detail", "url", "other",
     "other_phase", "partner_state", "pr_branch", "branch", "tip", "base", "body", "commit", "state", "epic", "land_at",
     "event", "topic", "back_at", "signature", "path", "blob", "head",

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -25,10 +26,15 @@ from pathlib import Path
 import pytest
 
 from smoke import plan
+from smoke.conftest import decompose_ready
 
 psycopg = pytest.importorskip("psycopg")
 
-ROOT = Path(__file__).resolve().parents[1]
+
+def _host_rows(sandbox) -> dict[str, dict]:
+    done = sandbox.harness("harness.store_cli", "--store-url", sandbox.store_url, "host", "list")
+    assert done.returncode == 0, done.stdout + done.stderr
+    return {row["name"]: row for row in json.loads(done.stdout)}
 
 
 def _queue(profile: Path, kinds: str) -> None:
@@ -163,23 +169,6 @@ def test_the_ticks_live_relaunch_after_the_workers_triage_runs_with_the_flag_and
 
 # -- the launch worker's decompose launch beside the tick's live lock --------------------------------------------------------
 
-DECOMPOSE_SKILLS = {**plan.SMOKE_SKILLS, "decompose": "smoke-skills:decompose", "review_adversary": "smoke-skills:review-adversary"}
-
-
-def _decompose_ready(launchable) -> None:
-    """The team cartridge with the decompose graph's two roles bound, and the scripted runner's answers for it."""
-    cartridge = launchable.cartridges / plan_team(launchable)
-    text = json.loads((cartridge / "cartridge.yaml").read_text(encoding="utf-8"))
-    # item_create through the built-in workstore arm: it writes each proposed item from its `apply` payload, in code.
-    arms = {"write_kinds": {"item_create": {"apply_arm": "workstore"}}}
-    (cartridge / "cartridge.yaml").write_text(json.dumps({**text, **arms, "skills": DECOMPOSE_SKILLS}, indent=2) + "\n", encoding="utf-8")
-    for relative, body in plan.skill_plugin_files(DECOMPOSE_SKILLS).items():
-        (launchable.skills / relative).parent.mkdir(parents=True, exist_ok=True)
-        (launchable.skills / relative).write_text(body, encoding="utf-8")
-    answers = json.loads((ROOT / "src" / "graphs" / "fixtures" / "decompose-run.json").read_text(encoding="utf-8"))
-    launchable.scripted(answers)
-
-
 def plan_team(launchable) -> str:
     return next(p.name for p in launchable.cartridges.iterdir() if p.name != "base")
 
@@ -235,9 +224,10 @@ def _chair_session(sandbox, timeout: float = 120) -> str:
     raise AssertionError("the tick wrote no chair lock")
 
 
-def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock_under_its_held_lease(launchable):
+def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock_under_its_held_lease(logged_in_launchable):
+    launchable = logged_in_launchable
     sandbox = launchable.sandbox
-    _decompose_ready(launchable)
+    decompose_ready(launchable)
     _queue(_profile(sandbox), "decompose, launch")
     text = plan.work_item_text({"title": "A new idea", "repo": "app"}, "Build the new idea.")
     sandbox.write("intake/n1.md", text)  # the idea file the decompose reads, and its row in the store
@@ -258,6 +248,9 @@ def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock
     why = worker.stdout + worker.stderr + "\n--- rows ---\n" + json.dumps(rows, default=str) + "\n--- tick ---\n" + out
     assert worker.returncode == 0, why
     assert "1x launch_decompose done" in worker.stdout, why
+    # Read after the launch: no probe or beat replaced the seeded login the placement read.
+    seeded = _host_rows(sandbox).get(socket.gethostname())
+    assert seeded is not None and seeded["versions_json"].get("login_ok") is True, f"host row lost its seeded login ok: {seeded}\n{why}"
     assert [(r[0], r[2]) for r in rows] == [(1, "done")], why  # once, under the worker's first epoch
     # The loop guard met the tick's live lock and let the launch past on the worker's lease, not on an idle lock.
     assert f"decompose launch under chair:launch at epoch 1, beside {session}'s live loop" in rows[0][3], why
@@ -267,7 +260,7 @@ def test_a_decompose_launch_from_the_launch_worker_goes_past_the_ticks_live_lock
 
 def test_a_decompose_launch_naming_a_lease_the_store_does_not_hold_is_refused_beside_the_ticks_lock(launchable):
     sandbox = launchable.sandbox
-    _decompose_ready(launchable)
+    decompose_ready(launchable)
     sandbox.write("intake/n1.md", plan.work_item_text({"title": "A new idea", "repo": "app"}, "Build the new idea."))
     tick = Tick(sandbox)
     try:

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -79,6 +81,86 @@ def test_the_ports_read_the_workspace(ws: Path, ports) -> None:
     assert meta["cartridge"] == {} and meta["epic_issue"] is None
     assert ports.repo({"initiative": "demo", "repo": "/somewhere/else"}) == Path(json.loads(json.dumps(str(ws.parent / "repo"))))
     assert ports.repo({"initiative": "unknown", "repo": "/recorded/path"}) == Path("/recorded/path")
+
+
+def test_head_issue_reads_the_initiatives_own_row_and_only_a_number() -> None:
+    task = {"kind": "task", "extra": {"issue": "5"}}
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {"issue": 41}}]) == "41"
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {}}]) is None
+    assert lander_ports.head_issue([task, {"kind": "initiative", "extra": {"issue": "TBD"}}]) is None
+    assert lander_ports.head_issue([task]) is None
+
+
+def test_file_issue_reads_the_front_matter_issue_and_only_a_number() -> None:
+    assert lander_ports.file_issue({"issue": "41"}) == "41"
+    assert lander_ports.file_issue({"issue": "TBD"}) is None
+    assert lander_ports.file_issue({}) is None
+
+
+def test_the_sync_port_runs_nothing_when_no_tracker_is_configured(ws: Path, ports) -> None:
+    before = sorted(p.name for p in ws.rglob("*") if p.is_file())
+    assert ports.sync_issue("demo") is None
+    assert sorted(p.name for p in ws.rglob("*") if p.is_file()) == before, "no file was written"
+
+
+def test_the_sync_port_syncs_from_the_profile_file_the_lander_was_started_with(ws: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("tracker: bogus\n", encoding="utf-8")
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    lines: list[str] = []
+    made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
+                              log=lines.append, forge_module=object(), profile_path=str(profile))
+    stdout_before = sys.stdout
+    try:
+        first = made.sync_issue("ghost")
+        second = made.sync_issue("ghost")
+    finally:
+        made.conn.close()
+    assert (first, second) == (None, None)
+    cause = "route sync: no tracker named bogus (built in: none, github-projects)"
+    assert lines == [f"lander: route sync of ghost exited 2: {cause}"] * 2, "a failed sync is retried and names its cause"
+    assert capsys.readouterr().out.count("no tracker named bogus") == 2, "the sync printed to the live stdout each time"
+    assert sys.stdout is stdout_before
+
+
+def test_a_malformed_tracker_project_s_error_reaches_the_lander_log(ws: Path, tmp_path: Path, monkeypatch) -> None:
+    """The team cartridge's `policy.tracker_project` is not `<org>/<number>`: the sync refuses it, and the lander's log
+    line carries that refusal, not "no output"."""
+    write(ws / "work" / "fresh" / "initiative.md", {"id": "fresh", "title": "Fresh title", "repo": "org-a/fresh"})
+    write(ws / "work" / "fresh" / "p1" / "f.md", {"id": "f", "title": "Task F", "state": "ready", "needs": []})
+    (tmp_path / "c" / "acme").mkdir(parents=True)
+    (tmp_path / "c" / "acme" / "cartridge.yaml").write_text(
+        "team: acme\nversion: 1\npolicy:\n  tracker_project: not-a-board\n", encoding="utf-8")
+    profile = tmp_path / "profile.yaml"
+    profile.write_text(f"tracker: github-projects\nteam: acme\ncartridges_dir: {tmp_path / 'c'}\n", encoding="utf-8")
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    lines: list[str] = []
+    made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
+                              log=lines.append, forge_module=object(), profile_path=str(profile))
+    try:
+        assert made.sync_issue("fresh") is None
+    finally:
+        made.conn.close()
+    assert lines == ["lander: route sync of fresh exited 2: route sync: tracker_project 'not-a-board' is not <org>/<number>"]
+
+
+def test_the_sync_port_does_not_repeat_a_sync_that_exited_0_with_no_issue(ws: Path, tmp_path: Path, monkeypatch, capsys) -> None:
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("tracker: none\n", encoding="utf-8")
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    lines: list[str] = []
+    made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
+                              log=lines.append, forge_module=object(), profile_path=str(profile))
+    try:
+        results = [made.sync_issue("ghost"), made.sync_issue("ghost")]
+    finally:
+        made.conn.close()
+    assert results == [None, None]
+    assert lines == [
+        "lander: route sync of ghost exited 0 and found no issue; it is not synced again by this process",
+        "lander: ghost is not synced again: an earlier route sync exited 0 and found no issue",
+    ]
+    assert capsys.readouterr().out.count("tracker is none") == 1, "the second call ran no sync"
 
 
 def test_the_landing_tables_exist_after_connecting(ports) -> None:
@@ -244,6 +326,8 @@ def test_one_malformed_row_leaves_the_chairs_read_of_every_other_record_and_is_n
     assert len(notes) == 1 and notes[0].startswith("note: the landing record of bad cannot be read (")
     table = lander_ports.read_listing(ws / "runs")
     assert [u.initiative for u in table.unreadable] == ["bad"] and [r["initiative"] for r in table.records] == ["demo"]
+    assert [r["initiative"] for r in lander_ports.read_records(ws / "runs", initiative="demo")] == ["demo"]
+    assert lander_ports.read_records(ws / "runs", initiative="none") == [], "one initiative's row, not the table's"
 
 
 def test_send_back_moves_an_approved_work_file_to_ready_and_lists_the_workspaces_initiatives(ws: Path, ports) -> None:
@@ -378,3 +462,46 @@ def test_a_needs_is_read_as_its_ids_and_one_that_is_not_iterable_raises_rather_t
     assert rows[0]["needs"] == ["a"]  # as the base iterated it
     with pytest.raises(TypeError):
         lander_ports.task_rows([{"task_id": "b", "phase": "p1", "state": "ready", "needs": 5}], {})
+
+
+def test_a_worker_name_reads_as_its_host_and_pid_and_any_other_shape_as_none() -> None:
+    assert lander_ports.parse_worker("lander:host-a:42") == ("host-a", 42)
+    for name in ("", "lander:host-a", "lander:host-a:x", "lander::42", "other:host-a:42", "lander:host-a:42:1"):
+        assert lander_ports.parse_worker(name) is None, name
+
+
+def test_a_worker_on_another_host_or_with_an_unparsed_name_is_alive_and_one_on_this_host_lives_with_its_pid() -> None:
+    assert lander_ports.worker_alive("lander:host-b:42", "host-a", lambda pid: False) is True
+    assert lander_ports.worker_alive("gone-worker", "host-a", lambda pid: False) is True
+    assert lander_ports.worker_alive("lander:host-a:42", "host-a", lambda pid: False) is False
+    assert lander_ports.worker_alive("lander:host-a:42", "host-a", lambda pid: pid == 42) is True
+
+
+def test_the_pid_of_a_finished_process_on_this_host_is_not_alive_and_a_running_one_is() -> None:
+    finished = subprocess.Popen([sys.executable, "-c", "pass"])
+    finished.wait()
+    assert lander_ports.worker_alive(f"lander:host-a:{finished.pid}", "host-a", lander_ports.pid_exists) is False
+    assert lander_ports.worker_alive(f"lander:host-b:{finished.pid}", "host-a", lander_ports.pid_exists) is True
+    assert lander_ports.worker_alive(f"lander:host-a:{os.getpid()}", "host-a", lander_ports.pid_exists) is True
+
+
+def test_forge_wrapper_pr_state_falls_back_to_unknown_without_crashing() -> None:
+    from agent_tools import forge_local
+
+    assert lander_ports.Forge(forge_local).pr_state("https://github.com/o/r/pull/1") == {"state": "unknown", "merged_at": None}
+    assert lander_ports.Forge(object()).pr_state("https://github.com/o/r/pull/1") == {"state": "unknown", "merged_at": None}
+    assert lander_ports.Forge(None).pr_state("https://github.com/o/r/pull/1") == {"state": "unknown", "merged_at": None}
+
+
+def test_forge_wrapper_retargets_through_public_retarget_before_private_helper() -> None:
+    class PublicModule:
+        def __init__(self) -> None:
+            self.calls: list = []
+
+        def retarget(self, repo, branch, base):
+            self.calls.append((repo, branch, base))
+            return True, "ok"
+
+    mod = PublicModule()
+    assert lander_ports.Forge(mod).retarget(Path("/srv/r"), "init/b", "epic-x") == (True, "ok")
+    assert mod.calls == [(Path("/srv/r"), "init/b", "epic-x")]

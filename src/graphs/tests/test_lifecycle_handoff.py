@@ -146,6 +146,27 @@ def test_is_test_path_matches_the_four_shapes_and_not_a_fifth() -> None:
     assert lifecycle_patch.is_test_path("graphs/foo_test.py")
     assert lifecycle_patch.is_test_path("graphs/conftest.py")
     assert not lifecycle_patch.is_test_path("graphs/foo.py")
+    assert lifecycle_patch.is_test_path("src/graphs/tests/support.py")
+    assert not lifecycle_patch.is_test_path("src/attests/support.py")
+
+
+def test_lines_by_kind_counts_a_nested_tests_folder_and_conftest_as_test_lines() -> None:
+    patch = (
+        "diff --git a/src/x/tests/helper.py b/src/x/tests/helper.py\n"
+        "--- a/src/x/tests/helper.py\n"
+        "+++ b/src/x/tests/helper.py\n"
+        "+helper line\n"
+        "diff --git a/src/conftest.py b/src/conftest.py\n"
+        "--- a/src/conftest.py\n"
+        "+++ b/src/conftest.py\n"
+        "+fixture line\n"
+        "diff --git a/src/app.py b/src/app.py\n"
+        "--- a/src/app.py\n"
+        "+++ b/src/app.py\n"
+        "+source line one\n"
+        "+source line two\n"
+    )
+    assert lifecycle_patch._lines_by_kind(patch) == (2, 2)
 
 
 def test_size_deviation_binds_source_lines_only() -> None:

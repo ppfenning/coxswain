@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import plistlib
+import stat
 import sys
 from pathlib import Path
 
@@ -54,6 +55,7 @@ def test_darwin_install_writes_the_plist_prints_the_launchctl_line_then_uninstal
     assert parsed["ProgramArguments"] == unit_env.launchd_arguments(
         env_file, [COX, "chair", "watchdog", "--profile", str(home / "profile.yaml")])
     assert parsed["StartInterval"] == 420
+    assert stat.S_IMODE(plist.stat().st_mode) == 0o644
     assert _watchdog(home, "--uninstall") == 0
     assert capsys.readouterr().out.splitlines() == [f"removed {plist}"]
     assert not plist.exists()
@@ -79,6 +81,8 @@ def test_linux_install_writes_service_and_timer_prints_the_systemctl_lines_then_
     assert f"ExecStart={COX} chair watchdog --profile {home / 'profile.yaml'}" in service_lines
     assert f"EnvironmentFile=-{garage}" in service_lines
     assert "OnUnitActiveSec=5min" in timer.read_text().splitlines()
+    assert stat.S_IMODE(service.stat().st_mode) == 0o644
+    assert stat.S_IMODE(timer.stat().st_mode) == 0o644
     assert _watchdog(home, "--uninstall") == 0
     assert capsys.readouterr().out.splitlines() == [f"removed {service}", f"removed {timer}"]
     assert not service.exists() and not timer.exists()

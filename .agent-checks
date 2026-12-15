@@ -28,8 +28,11 @@ python .github/check_types.py
 
 # level: phase
 # The smoke suite without the forge (docs/smoke.md, "The phase check needs no forge"): real cox from this tree against
-# real git and a throwaway Postgres container, and no Forgejo. With no docker on PATH it skips and says why (-rs); a
+# real git and a throwaway Postgres container, and no Forgejo. With no docker on PATH it skips and says why; a
 # docker whose daemon does not answer fails unless the host sets COX_SMOKE_SKIP_BROKEN_DOCKER=1.
+# -rfEs lists failures and errors beside skips: -rs alone replaces pytest's default `fE` report characters, so a failing
+# test's `FAILED <id>` line was never printed, and the check's output_tail, excerpt, quarantine reason and serial flake
+# re-run all read those lines.
 # Serially, under its own timeout (`# timeout:`): the suite is CI's three ~170 s shards end to end, past the runner's
 # 600 s default (E1, 2026-11-21: a harness fault on a worker, which a retry of the same command repeats). It stays
 # serial: one session, one build of this tree, and no worker count the lane's own cap does not set.

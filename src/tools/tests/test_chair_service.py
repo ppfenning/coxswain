@@ -215,6 +215,17 @@ def test_install_refuses_when_cox_is_not_on_path(home: Path, monkeypatch, capsys
     assert not chair_service.unit_path(home).exists()
 
 
+def test_unit_inputs_name_the_unit_that_asked_in_the_cox_refusal(tmp_path: Path, monkeypatch) -> None:
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    profile = tmp_path / "profile.yaml"
+    assert cli._chair_unit_inputs(None, None, profile) == cli._ChairUnitRefusal("chair service: cox is not on PATH")
+    assert cli._chair_unit_inputs(None, None, profile, unit="worker service") == cli._ChairUnitRefusal(
+        "worker service: cox is not on PATH"
+    )
+
+
 def test_install_refuses_a_label_systemd_would_split(home: Path, capsys) -> None:
     assert _service("--install", "--label", "my chair", "--profile", str(home / "profile.yaml")) == 2
     assert capsys.readouterr().out.startswith("chair service: systemd would split or expand --label;")

@@ -7,11 +7,15 @@ takes the values it needs as arguments; nothing here reads a global, the clock, 
 """
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import subprocess
+import tempfile
 from pathlib import Path
 
 from agent_tools.chair_types import HoldRecord, LandTrigger, SmokeCommandResult
+from core.jsontypes import is_dict
 
 __all__ = [
     "clear_hold",
@@ -82,16 +86,29 @@ def hold_path(runs_dir: str) -> Path:
 
 
 def write_hold(runs_dir: str, record: HoldRecord) -> None:
-    """Edge."""
-    hold_path(runs_dir).write_text(json.dumps(record), encoding="utf-8")
+    """Edge. Write `chair.hold.json` atomically via a sibling temp file."""
+    path = hold_path(runs_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record))
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
 
 
 def read_hold(runs_dir: str) -> HoldRecord | None:
-    """Edge. None when the file is absent."""
+    """Edge. None when the file is absent, unreadable, or corrupt."""
     try:
-        return json.loads(hold_path(runs_dir).read_text(encoding="utf-8"))
-    except FileNotFoundError:
+        decoded: object = json.loads(hold_path(runs_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return None
+    if not is_dict(decoded) or not is_dict(decoded.get("land")):
+        return None
+    return decoded  # type: ignore[return-value]
 
 
 def clear_hold(runs_dir: str) -> None:

@@ -54,7 +54,6 @@ def test_a_backend_parametrized_fixture_marks_only_its_database_param():
         ("rsync and git are required", "rsync"),
         ("needs git", "git"),
         ("no git on PATH", "git"),
-        ("needs util-linux setsid to escape the group", "setsid"),
         ("root can write to any directory", "root"),
         ("running as a user that ignores file modes", "root"),
         ("POSIX shells and process groups", "win32"),
@@ -80,7 +79,11 @@ def test_every_allowed_skip_says_why():
 def test_every_allowed_wording_is_one_a_suite_skips_with():
     """An allowed reason names a skip that exists: each wording appears in a suite's test sources."""
     sources = "\n".join(path.read_text(encoding="utf-8") for path in ROOT.glob("**/tests/**/*.py") if ".venv" not in path.parts)
-    missing = [reason for _, reasons, _ in extras_tests.ALLOWED_SKIPS for reason in reasons if reason not in sources]
+    # the linux marker's reason is applied by name (`linux_only`), so no test source quotes it
+    missing = [
+        reason for _, reasons, _ in extras_tests.ALLOWED_SKIPS for reason in reasons
+        if reason not in sources and reason != extras_tests.LINUX_ONLY_REASON
+    ]
     assert not missing, missing
 
 
@@ -98,6 +101,45 @@ def test_unit_excuses_a_marked_or_allowed_skip_and_extras_only_an_allowed_one():
         "tests/test_a.py::test_one: could not import 'pyarrow': No module named 'pyarrow'",
         "tests/test_b.py::test_two: pyarrow not installed",
     ]
+
+
+def test_the_linux_skip_reason_is_excused_by_the_unit_guard_and_is_no_extras_skip():
+    reason = extras_tests.LINUX_ONLY_REASON
+    assert not extras_tests.is_extras_skip(reason) and extras_tests.allowed_skip(reason) == "linux"
+    skips = [("tests/test_a.py::test_one", reason, frozenset())]
+    assert extras_tests.unexcused(skips, "unit") == [] and extras_tests.unexcused(skips, "extras") == []
+
+
+@pytest.mark.parametrize(
+    ("source", "reads", "constants"),
+    [
+        ('Path(f"/proc/{pid}/stat").read_text()', True, {}),
+        ('open("/proc/self/environ", "rb")', True, {}),
+        ('def test_x():\n    return Path("/proc/self/environ").read_bytes()', True, {}),
+        ('Path("/proc").is_dir()', True, {}),
+        ('Path("/proc") / "self"', True, {}),
+        ('os.listdir("/proc")', True, {}),
+        ('os.path.exists("/proc/self")', True, {}),
+        ("Path(PROC)", True, {"PROC": "/proc/self/environ"}),
+        ("Path(PROC)", False, {"PROC": "/tmp/x"}),
+        ('{"/proc/self/environ": 1}', False, {}),
+        ('def f():\n    """Reads /proc/self/environ."""\n', False, {}),
+        ('raise RuntimeError("/proc/self/environ is missing")', False, {}),
+        ('raise RuntimeError("/proc is missing")', False, {}),
+        ('Path("/tmp/proc/x")', False, {}),
+        ('Path("/procs")', False, {}),
+        ("Path(name)", False, {}),
+        ("def broken(:", False, {}),
+    ],
+)
+def test_a_source_reads_the_proc_filesystem_when_any_call_takes_a_proc_path(source, reads, constants):
+    assert extras_tests.reads_proc(source, constants) is reads
+
+
+def test_the_linux_marker_is_a_skipif_carrying_the_reason():
+    mark = extras_tests.linux_only.mark
+    assert mark.name == "skipif" and mark.kwargs["reason"] == extras_tests.LINUX_ONLY_REASON
+    assert extras_tests.has_linux_marker([mark]) and not extras_tests.has_linux_marker([])
 
 
 def test_every_suite_conftest_registers_the_plugin():
@@ -212,3 +254,60 @@ def test_a_guard_mode_it_does_not_know_fails_the_session(tmp_path):
 def test_without_the_guard_a_skip_fails_nothing(tmp_path):
     proc = _pytest(_suite(tmp_path, test_probe=_PROBE), guard=None)
     assert proc.returncode == 0 and "extras guard" not in proc.stdout
+
+
+_PROC_UNMARKED = """
+from pathlib import Path
+
+
+def test_reads_environ():
+    assert Path("/proc/self/environ").read_bytes() is not None
+"""
+_PROC_MARKED = """
+from pathlib import Path
+
+from harness.extras_tests import linux_only
+
+
+@linux_only
+def test_reads_environ():
+    assert Path("/proc/self/environ").read_bytes() is not None
+"""
+_PROC_BY_HELPER = """
+def _environ():
+    return open("/proc/self/environ", "rb").read()
+
+
+def _via():
+    return _environ()
+
+
+def test_reads_environ():
+    assert _via() is not None
+"""
+_PROC_BY_MODULE_MARK = """
+from pathlib import Path
+
+from harness.extras_tests import linux_only
+
+pytestmark = linux_only
+
+
+def test_reads_environ():
+    assert Path("/proc/self/environ").read_bytes() is not None
+"""
+
+
+@pytest.mark.parametrize("source", [_PROC_UNMARKED, _PROC_BY_HELPER], ids=["direct", "through-helpers"])
+def test_an_unmarked_proc_read_fails_in_setup_naming_the_test_and_the_marker(tmp_path, source):
+    proc = _pytest(_suite(tmp_path, test_proc=source), guard=None)
+    assert proc.returncode != 0 and "1 error" in proc.stdout, proc.stdout
+    assert "test_proc.py::test_reads_environ reads the proc filesystem" in proc.stdout and "linux_only" in proc.stdout
+
+
+@pytest.mark.parametrize("source", [_PROC_MARKED, _PROC_BY_MODULE_MARK], ids=["test", "module"])
+def test_a_marked_proc_read_passes_and_a_skip_off_linux_is_excused(tmp_path, source):
+    proc = _pytest(_suite(tmp_path, test_proc=source), guard="unit")
+    assert proc.returncode == 0, proc.stdout
+    expected = "1 skipped, 0 not excused" if sys.platform != "linux" else "0 skipped, 0 not excused"
+    assert f"extras guard (unit): {expected}" in proc.stdout

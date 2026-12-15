@@ -48,6 +48,7 @@ from agent_tools.chair_exec_land import (
     Run,
     TargetUnreadable,
     argv_for,
+    courier_errors,
     land_stop,
     land_subject,
     make_result,
@@ -222,7 +223,7 @@ def _announce_hold(action: Action, deps: Deps) -> Result:
     )
     try:
         courier.append_file(deps.work_dir / "courier.jsonl", entry)
-    except OSError as exc:
+    except courier_errors() as exc:
         return make_result(action, "failed", f"the courier entry for {task} was not written: {exc}")
     if deps.mark_handled is not None:
         deps.mark_handled(action_text(action, "key"))
@@ -261,7 +262,7 @@ def _hold_initiative(action: Action, deps: Deps) -> Result:
     )
     try:
         courier.append_file(deps.work_dir / "courier.jsonl", entry)
-    except OSError as exc:
+    except courier_errors() as exc:
         return make_result(action, "failed", f"{initiative} held, but its courier entry was not written: {exc}")
     if deps.mark_handled is not None and action.get("key"):
         deps.mark_handled(action_text(action, "key"))
@@ -294,7 +295,7 @@ def _stall_alarm(action: Action, deps: Deps) -> Result:
     )
     try:
         courier.append_file(deps.work_dir / "courier.jsonl", entry)
-    except OSError as exc:
+    except courier_errors() as exc:
         return make_result(action, "failed", f"the courier entry for {stall} was not written: {exc}")
     return make_result(action, "done", note)
 
@@ -372,10 +373,15 @@ def _close_initiative(action: Action, deps: Deps) -> Result:
 def _queue_phases(action: Action, deps: Deps) -> Result:
     """Edge. The tick's `phase_queue` writes for ready phases (`chair_phase_queue.changes`), in one transaction at the
     store's time. Each write names the state it moves from, so a repeat, or a worker's claim in between, changes nothing."""
+    from agent_tools import chair_phase_queue, cli_route_launch
     from harness import store_api
 
+    changes = action.get("changes", [])
+    # The snapshot a worker's claim builds with, published only when a change queues a phase to build: a lost-run mark
+    # or a reorder pins nothing, so it publishes nothing.
+    sha = cli_route_launch.published_cartridges(deps.runs_dir) if chair_phase_queue.pins(changes) else None
     written = store_api.apply_phase_changes(
-        run_store.store_url_for(deps.runs_dir), action.get("changes", []), "chair-loop", _stamp_now(),
+        run_store.store_url_for(deps.runs_dir), chair_phase_queue.pin_changes(changes, sha), "chair-loop", _stamp_now(),
     )
     if isinstance(written, store_api.Failed):
         return make_result(action, "failed", f"phase queue: {written.detail}")
@@ -997,7 +1003,7 @@ def _ack_done_land_notices(deps: Deps) -> list[str]:
     path = deps.work_dir / "courier.jsonl"
     try:
         notices = courier.entries(courier.read_text(path))
-    except OSError:
+    except courier_errors():
         return []
     if not any(not n.get("ack") for n in notices):
         return []
@@ -1013,7 +1019,7 @@ def _ack_done_land_notices(deps: Deps) -> list[str]:
         try:
             if courier.ack_file(path, message_id):
                 acked.append(message_id)
-        except OSError:
+        except courier_errors():
             continue
     return acked
 
@@ -1098,7 +1104,7 @@ def perform(
             _note_uncounted(land, finished, blocked, blocked_initiatives)
         deps.record(recorded_action(finished))
         results.append(finished)
-        if finished["status"] not in ("landed", "fenced", "busy") and not finished.get("already_landed"):
+        if finished["status"] not in ("landed", "fenced", "busy", "deferred") and not finished.get("already_landed"):
             escalated = _escalate(land, finished)
             deps.record(recorded_action(escalated))
             results.append(escalated)
@@ -1113,6 +1119,7 @@ def perform(
         holding = [b for b in (blocked_initiatives.get(initiative), blocked.get(action.get("repo", ""))) if b is not None]
         resumes = bool(holding) and all(_resumes_at_wait_checks(action, b) for b in holding)
         frozen: str | None = None  # set by the freeze branch below, so a frozen land is not escalated
+        queued: str | None = None  # set by the queue-held branch below, so a queue handoff is not escalated
         if action.get("kind") not in UNFENCED_KINDS and is_fenced(action, current_epoch()):
             result = make_result(action, "fenced", "planned under another lease epoch")
         elif (queued := _queue_held(action, deps)) is not None:
@@ -1152,7 +1159,8 @@ def perform(
         if (
             action.get("kind") in LAND_ACTION_KINDS
             and frozen is None
-            and result["status"] not in ("landed", "fenced", "busy", "in_progress", "recorded")
+            and queued is None
+            and result["status"] not in ("landed", "fenced", "busy", "in_progress", "recorded", "deferred")
         ):
             escalated = _escalate(action, result)
             deps.record(recorded_action(escalated))

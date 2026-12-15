@@ -229,7 +229,7 @@ class OpenAICompatibleRunner:
         self.pass_through = bool(self.profile.get("pass_through"))
         auth_env = self.profile.get("auth_env")
         self.auth_token = None if not auth_env else (os.environ if env is None else env).get(str(auth_env))
-        self._spent: dict[str | None, float] = {}
+        self._spent: dict[str, float] = {}
         self.calls: list[dict[str, Any]] = []
         self._store_seq = itertools.count(1)
         self._delegate_factory = delegate_factory
@@ -247,8 +247,12 @@ class OpenAICompatibleRunner:
         if self._delegate is None:
             store = None if self.store is None else _SharedSeqStore(self.store, self._store_seq)
             self._delegate = self._delegate_factory(
-                self.profile, role_skills=self.role_skills, store=store, run_id=self.run_id
+                self.profile, role_skills=self.role_skills, store=store, run_id=self.run_id, cwd=self.cwd
             )
+        self._delegate.cwd = self.cwd
+        repo_dir = getattr(self, "repo_dir", None)
+        if repo_dir is not None:
+            self._delegate.repo_dir = repo_dir
         try:
             result = self._delegate.run(**kwargs)
         except Exception:
@@ -301,12 +305,21 @@ class OpenAICompatibleRunner:
             "input_tokens": 0,
             "output_tokens": 0,
         }
+        spent_before = self._spent.get(ask.thread, 0.0) if ask.thread is not None else 0.0
         max_tokens = self.max_tokens
         if self.budget_usd is not None:
-            budget_left = self.budget_usd - self._spent.get(ask.thread, 0.0)
+            budget_left = self.budget_usd - spent_before
+            if budget_left <= 0:
+                raise BudgetStop(
+                    role=ask.role,
+                    thread=ask.thread,
+                    session=None,
+                    spent_usd=spent_before,
+                    detail=f"node '{ask.role}' has spent ${spent_before:.4f} of its ${self.budget_usd:.4f} budget",
+                )
             cap = max_output_tokens_for_budget(self.prices, ask.wire_model_id, budget_left)
             if cap is not None:
-                max_tokens = min(max_tokens, cap)
+                max_tokens = max(1, min(max_tokens, cap))
         payload = build_request(ask.wire_model_id, ask.system, prompt, max_tokens, TEMPERATURE)
         try:
             reply = parse_response(
@@ -333,8 +346,9 @@ class OpenAICompatibleRunner:
         }
         self.calls.append(counted)
         if self.budget_usd is not None and cost is not None:
-            spent = self._spent.get(ask.thread, 0.0) + cost
-            self._spent[ask.thread] = spent
+            spent = spent_before + cost
+            if ask.thread is not None:
+                self._spent[ask.thread] = spent
             if spent > self.budget_usd:
                 self._record_to_store(counted, None)
                 raise BudgetStop(
@@ -412,6 +426,7 @@ class OpenAICompatibleRunner:
                 task=task,
                 router_decision=router_decision,
                 wait_if_paused=wait_if_paused,
+                checks=checks,
                 model=model_id.removeprefix(ANTHROPIC_PREFIX),
             )
         if not model_id.startswith(LOCAL_PREFIX) and not self.pass_through:
@@ -483,7 +498,7 @@ class OpenAICompatibleRunner:
         The loop's ceiling is the smaller of the per-call `budget_usd` and what the profile's cumulative
         `self.budget_usd` has left on the thread; the per-call figure never replaces the profile's.
         """
-        spent_before = self._spent.get(ask.thread, 0.0)
+        spent_before = self._spent.get(ask.thread, 0.0) if ask.thread is not None else 0.0
         left = None if self.budget_usd is None else self.budget_usd - spent_before
         if left is not None and left <= 0:
             raise BudgetStop(
@@ -551,8 +566,10 @@ class OpenAICompatibleRunner:
 
     def _charge_loop(self, thread: str | None, billed: Mapping[str, float]) -> float:
         """Add a loop's spend to the thread's cumulative total and return that total."""
-        total = self._spent.get(thread, 0.0) + billed.get("cost_usd", 0.0)
-        self._spent[thread] = total
+        spent_before = self._spent.get(thread, 0.0) if thread is not None else 0.0
+        total = spent_before + billed.get("cost_usd", 0.0)
+        if thread is not None:
+            self._spent[thread] = total
         return total
 
     def _record_loop(

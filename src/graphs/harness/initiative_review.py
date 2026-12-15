@@ -37,6 +37,7 @@ __all__ = [
     "SUITE_FAILED",
     "SuiteSeen",
     "ended",
+    "fat_left",
     "fix_phase",
     "initiative_goal",
     "lane_verdict",
@@ -50,7 +51,7 @@ __all__ = [
 ]
 
 KIND = "initiative_review"  # the phase queue row's kind
-QUEUE_PHASE = "initiative"  # the row's phase in the phase queue: reserved, as the old model's `integrate` is
+QUEUE_PHASE = phase_pick.REVIEW_PHASE  # the row's phase in the phase queue: reserved, as the old model's `integrate` is
 ROUNDS_PHASE = ""  # the phase an initiative's review rounds and step rows are written under
 SUITE_FAILED = "the suite failed: "  # the prefix of a failed suite row's reason
 # The chair's `queue_phases` changes for the review (`chair_initiative_review`): a revision phase's task row and its
@@ -64,6 +65,33 @@ def rounds_phase(queue_phase: str) -> str:
     """Pure. The phase a queue row's review rounds and phase step rows are under: `''` for the initiative review's
     row, else the row's own phase."""
     return ROUNDS_PHASE if queue_phase == QUEUE_PHASE else queue_phase
+
+
+def fat_left(rows: Sequence[Mapping[str, object]]) -> list[str]:
+    """Pure. The fat the phases of an initiative were approved with at their round cap, one `<phase>: <fat>` line per
+    phase, for the initiative review to read. `rows` are the phases' review rounds ({phase, round, verdict, reason});
+    only a phase whose last round is such an approve counts, so a phase reopened and approved afresh lists nothing."""
+    last: dict[str, Mapping[str, object]] = {}
+    for row in sorted(rows, key=lambda r: int(str(r.get("round") or 0))):
+        last[str(row.get("phase") or "")] = row
+    return [
+        f"{phase}: {str(row['reason'])[len(review_loop.FAT_LEFT):]}"
+        for phase, row in sorted(last.items())
+        if row.get("verdict") == "approve" and str(row.get("reason") or "").startswith(review_loop.FAT_LEFT)
+    ]
+
+
+def cleanup_title(phase: str, initiative: str) -> str:
+    """Pure. The title of the intake a cap approval files for its left fat. It carries the initiative id, because the
+    intake's path is made from the title and date and two initiatives must not share one file."""
+    if phase == QUEUE_PHASE:
+        return f"Cleanup after initiative review of {initiative}"
+    return f"Cleanup after phase {phase} of {initiative}"
+
+
+def carried_lines(lines: Sequence[str], filed_titles: Collection[str], initiative: str) -> list[str]:
+    """Pure. The `fat_left` lines whose phase has a filed cleanup intake: a recorded reason alone proves none exists."""
+    return [line for line in lines if cleanup_title(line.partition(": ")[0], initiative) in filed_titles]
 
 
 def initiative_goal(initiative: Mapping[str, object]) -> str:

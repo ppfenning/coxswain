@@ -1,6 +1,6 @@
 import copy
 
-from agent_tools import route
+from agent_tools import queue_rows, route
 
 INTAKE = {
     "kind": "intake", "initiative": "", "task_id": "I1", "phase": "", "state": "queued",
@@ -80,6 +80,29 @@ INITIATIVE = "---\nid: init-a\ntitle: A\nrepo: /old\nintake: intake/n.md\n---\n\
 def test_plan_carries_repo_and_defaults_to_empty():
     assert route.plan_from_result(RESULT, "init-a", "A", "b", repo="/r/x")["repo"] == "/r/x"
     assert route.plan_from_result(RESULT, "init-a", "A", "b")["repo"] == ""
+
+
+def test_plan_carries_the_intakes_kind_only_as_a_lowercase_word():
+    assert route.plan_from_result(RESULT, "init-a", "A", "b", kind="hotfix")["kind"] == "hotfix"
+    assert "kind" not in route.plan_from_result(RESULT, "init-a", "A", "b")
+
+
+def test_the_carried_kind_is_the_initiative_rows_extra_kind_and_no_task_rows():
+    head, *tasks = queue_rows.plan_to_rows(route.plan_from_result(RESULT, "init-a", "A", "b", kind="hotfix"), "I1")
+    assert head["extra"]["kind"] == "hotfix"
+    assert all("kind" not in t["extra"] for t in tasks)
+    plain, *_ = queue_rows.plan_to_rows(route.plan_from_result(RESULT, "init-a", "A", "b"), "I1")
+    assert "kind" not in plain["extra"]
+
+
+def test_plan_carries_epic_and_target_branch():
+    plan = route.plan_from_result(RESULT, "init-a", "A", "b", epic="epic-a", target_branch="release")
+    assert (plan["epic"], plan["target_branch"]) == ("epic-a", "release")
+
+
+def test_plan_epic_and_target_branch_default_to_empty():
+    plan = route.plan_from_result(RESULT, "init-a", "A", "b")
+    assert (plan["epic"], plan["target_branch"]) == ("", "")
 
 
 def test_initiative_with_repo_replaces_an_existing_line():

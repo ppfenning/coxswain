@@ -41,7 +41,7 @@ def test_a_land_checks_what_main_checked_and_its_ticket_gate_is_the_cartridges_a
     facts = cli_land._land_repo_facts(tmp_path, {}, "main")
     cmds = [c["cmd"] for c in facts["checks"]]
     assert sorted(cmds) == sorted(MAIN_COMMANDS) and len(cmds) == len(MAIN_COMMANDS), cmds
-    assert facts["ticket_checks"] == []
+    assert facts["ticket_checks"] == overlay["ticket_checks"]  # the cartridge's list mirrors CI's checks job
 
 
 def test_the_landers_level_and_ticket_gates_ignore_the_sections_of_a_tree_on_the_old_model(tmp_path):
@@ -49,5 +49,7 @@ def test_the_landers_level_and_ticket_gates_ignore_the_sections_of_a_tree_on_the
     A section that would fail if it ran shows it does not. The new model's gate is `lander.PHASE_GATE`."""
     (tmp_path / ".agent-checks").write_text(_real() + "\n# level: phase\nexit 7\n# level: initiative\nexit 8\n")
     overlay = yaml.safe_load((ROOT / ".agent" / "cartridge.yaml").read_text(encoding="utf-8"))["landing_areas"]
+    # The overlay's own ticket list would run CI's whole checks here; this test is about the file's sections.
+    sections_only = {key: value for key, value in overlay.items() if key != "ticket_checks"}
     for gate in ("level", "ticket"):
-        assert lander_ports.run_gate(tmp_path, tmp_path, gate, overlay, None) == (True, "")
+        assert lander_ports.run_gate(tmp_path, tmp_path, gate, sections_only, None) == (True, "")

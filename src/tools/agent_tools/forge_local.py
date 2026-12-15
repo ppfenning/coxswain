@@ -14,7 +14,7 @@ from typing import Any
 from agent_tools import bounded_run
 from agent_tools.forge import ForgeNotSupported
 
-__all__ = ["find_open_prs", "merge", "merge_state", "open_pr", "poll_checks", "push", "update_branch", "wait_checks"]
+__all__ = ["find_open_prs", "merge", "merge_state", "open_pr", "poll_checks", "push", "retarget", "update_branch", "wait_checks"]
 
 
 def _git(repo: Path | str, *args: str) -> tuple[int, str]:
@@ -44,6 +44,10 @@ def mark_ready(repo: Path | str, *, head: str) -> tuple[bool, str]:
 
 def mark_draft(repo: Path | str, *, head: str) -> tuple[bool, str]:
     return True, "local forge: no pull request to make a draft"
+
+
+def retarget(repo: Path | str, branch: str, base: str) -> tuple[bool, str]:
+    return True, "local forge: no pull request to retarget"
 
 
 def wait_checks(repo: Path | str, timeout_s: float, *, ref: str = "HEAD") -> tuple[bool, str]:

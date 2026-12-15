@@ -32,6 +32,23 @@ def clean_targets(steps: Sequence[dict]) -> list[tuple[str, str | None]]:
     return list(dict.fromkeys(pinned + tagged + umbrella))
 
 
+def resolve_ref(ref: str | None, *, default_ref: str, branch_ref: str | None = None,
+                tag_ref: str | None = None, rehearsed_sha: str | None = None,
+                use_rehearsed: bool = False) -> str:
+    """The git ref to export and scan for one target: explicit `ref` (`pinned` tag),
+    else `branch_ref` (`origin/release/<version>`), else `tag_ref` (`v<version>`),
+    else `rehearsed_sha` when a rehearsal record exists, else `default_ref`."""
+    if ref is not None:
+        return ref
+    if branch_ref is not None:
+        return branch_ref
+    if tag_ref is not None:
+        return tag_ref
+    if use_rehearsed and rehearsed_sha:
+        return rehearsed_sha
+    return default_ref
+
+
 def hit_location(hit: str) -> str:
     """`<path>:<line> <rule>` from one checker line, the matched text left out;
     a line that does not parse is kept whole rather than lost."""

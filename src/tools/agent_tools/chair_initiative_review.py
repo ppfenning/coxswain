@@ -36,11 +36,13 @@ from typing import cast
 
 from agent_tools.chair_phase_quarantine import MARK_KEY
 from core import landing_record as lr
-from harness import initiative_review, review_loop
+from harness import initiative_review, phase_pick, review_loop
 
 Row = Mapping[str, object]
+type Key = tuple[str, str]
+type Placer = Callable[[Sequence[Row]], Mapping[Key, tuple[int, int]]]
 
-__all__ = ["review_changes", "revision_change", "triage_change"]
+__all__ = ["queue_rows", "review_changes", "revision_change", "triage_change"]
 
 _SETTLED = frozenset({"approved", "failed", "quarantined"})  # finished outcomes a moved tip reviews again
 # Every phase merged: no pull request yet, or one open whose head must pass the suite again before it lands.
@@ -54,19 +56,38 @@ def _tasks_of(tasks: Sequence[Row], initiative: str) -> list[dict[str, object]]:
             for t in tasks if str(t.get("initiative")) == initiative]
 
 
-def _place(stored: Sequence[Row], initiative: str) -> tuple[str, int]:
-    """The repository the initiative's phase rows name, and the queue order just after its last phase."""
+def _repo_of(stored: Sequence[Row], initiative: str) -> str:
+    """The repository the initiative's phase rows name."""
     own = [r for r in stored if str(r.get("initiative")) == initiative and r.get("kind") != initiative_review.KIND]
-    repo = next((str(r.get("repo") or "") for r in own if r.get("repo")), "")
-    seq = max((int(str(r.get("seq") or 0)) for r in own), default=0) + 1
-    return repo, seq
+    return next((str(r.get("repo") or "") for r in own if r.get("repo")), "")
+
+
+def _row_of(change: Row) -> dict[str, object] | None:
+    """The queue row a change writes: the change itself for an insert or a reopen, its `row` for a revision."""
+    row = change.get("row", change if "band" in change else None)
+    return cast("dict[str, object] | None", row)
+
+
+def queue_rows(changes: Sequence[Row]) -> list[dict[str, object]]:
+    """Pure. The queue rows `changes` write (an insert, a reopen, a revision's build row): what the order places."""
+    return [row for c in changes if (row := _row_of(c)) is not None]
+
+
+def _placed(change: dict[str, object], placed: Mapping[Key, tuple[int, int]]) -> dict[str, object]:
+    row = _row_of(change)
+    at = None if row is None else placed.get((str(row.get("initiative")), str(row.get("phase"))))
+    if row is None or at is None:
+        return change
+    moved: dict[str, object] = {**row, "band": at[0], "seq": at[1]}
+    return {**change, "row": moved} if "row" in change else moved
 
 
 def revision_change(initiative: str, number: int, revision: Mapping[str, object], branch: str, repo: str,
-                    requires: Sequence[str], seq: int) -> dict[str, object]:
+                    requires: Sequence[str]) -> dict[str, object]:
     """Pure. The `revise_initiative` change for initiative review round `number`: the revision phase's one task row
     (id and phase `initiative_review.revision_phase(number)`, the round's revision task's title, body and surfaces)
-    and that phase's `build` queue row, cut from `branch`, the merged initiative branch."""
+    and that phase's `build` queue row, cut from `branch`, the merged initiative branch. The row's band and seq are
+    provisional: `review_changes` has the phase queue's order place them."""
     phase = initiative_review.revision_phase(number)
     surfaces = revision.get("surfaces")
     return {
@@ -77,7 +98,7 @@ def revision_change(initiative: str, number: int, revision: Mapping[str, object]
                  "body": str(revision.get("body") or f"Initiative review round {number} asked for one revision."),
                  "extra": {"revision_of": {"review": initiative_review.KIND, "round": number}}},
         "row": {"initiative": initiative, "phase": phase, "kind": "build", "repo": repo, "base_ref": branch,
-                "requires": list(requires), "band": 1, "seq": seq,
+                "requires": list(requires), "band": 1, "seq": 0,
                 "reason": f"initiative review round {number} asked for this revision"},
     }
 
@@ -102,18 +123,20 @@ def triage_change(initiative: str, number: int, reason: str, run: str) -> dict[s
 
 def review_changes(records: Sequence[Mapping[str, object]], tasks: Sequence[Row], stored: Sequence[Row],
                    rounds: Mapping[str, Sequence[Mapping[str, object]]],
-                   requires: Callable[[str], list[str]], withheld: Collection[str] = ()) -> list[dict[str, object]]:
+                   requires: Callable[[str], list[str]], withheld: Collection[str], place: Placer) -> list[dict[str, object]]:
     """Pure. The phase-queue changes the initiative reviews need, as the module docstring says. `records` are the
     landing records of the tick's phase initiatives, `tasks` their task rows, `stored` the phase queue, `rounds` each
     initiative's own review rounds (phase '', every episode's), `requires` what a row of an initiative's repository
-    requires (`chair_phase_queue.requirements`); an initiative in `withheld`, or whose record is held, gets nothing."""
+    requires (`chair_phase_queue.requirements`); an initiative in `withheld`, or whose record is held, gets nothing.
+    `place` is the phase queue's order (`chair_phase_queue.placements`), asked once for every row the changes write, so
+    a review or revision row takes its band and seq as a build phase does: priority, then first seen, inside its band."""
     rows = {str(r.get("initiative")): r for r in stored if str(r.get("phase")) == initiative_review.QUEUE_PHASE}
     out: list[dict[str, object]] = []
     for found in sorted(records, key=lambda r: str(r.get("initiative") or "")):
         record = cast("lr.LandingRecord", found)
         initiative = str(record.get("initiative") or "")
-        if lr.record_lane_model(record) != lr.NEW_MODEL or initiative in withheld:
-            continue
+        if lr.record_lane_model(record) != lr.NEW_MODEL or initiative in withheld or record.get("state") == "retired":
+            continue  # a retired record queues nothing, whatever its finished review row says
         row, own = rows.get(initiative), rounds.get(initiative) or ()
         held = review_loop.episode(review_loop.rounds_of(own))
         last = held[-1] if held else None
@@ -124,7 +147,7 @@ def review_changes(records: Sequence[Mapping[str, object]], tasks: Sequence[Row]
         if record.get("held"):
             continue
         state = lr.initiative_state(record, _tasks_of(tasks, initiative))
-        repo, seq = _place(stored, initiative)
+        repo = _repo_of(stored, initiative)
         branch = str(record.get("branch") or "")
         tip = str((record.get("review_tip") or {}).get("tip") or "")
         reviewed = initiative_review.reviewed_tip(own)
@@ -132,13 +155,13 @@ def review_changes(records: Sequence[Mapping[str, object]], tasks: Sequence[Row]
             if state == "assembled":
                 out.append({"op": "insert", "initiative": initiative, "phase": initiative_review.QUEUE_PHASE,
                             "kind": initiative_review.KIND, "repo": repo, "base_ref": branch,
-                            "requires": requires(repo), "band": 1, "seq": seq,
+                            "requires": requires(repo), "band": 1, "seq": 0,
                             "reason": f"{initiative} is assembled: every phase merged into {branch}"})
         elif row.get("state") == "finished" and row.get("outcome") == "revised" and last is not None \
                 and last.verdict == "revise":
             phase = initiative_review.revision_phase(last.number)
             if not any(t["phase"] == phase for t in _tasks_of(tasks, initiative)):
-                out.append(revision_change(initiative, last.number, last.revision, branch, repo, requires(repo), seq))
+                out.append(revision_change(initiative, last.number, last.revision, branch, repo, requires(repo)))
             elif state in _WHOLE:
                 out.append({"op": initiative_review.REREVIEW_OP, "initiative": initiative,
                             "phase": initiative_review.QUEUE_PHASE, "epoch": row.get("claim_epoch", 0),
@@ -146,11 +169,15 @@ def review_changes(records: Sequence[Mapping[str, object]], tasks: Sequence[Row]
         elif row.get("state") == "finished" and row.get("outcome") in _SETTLED and state in _WHOLE \
                 and tip and reviewed and tip != reviewed:
             out.append({"op": "reopen", "initiative": initiative, "phase": initiative_review.QUEUE_PHASE,
-                        "epoch": row.get("claim_epoch", 0), "requires": requires(repo), "band": 1, "seq": seq,
+                        "epoch": row.get("claim_epoch", 0), "requires": requires(repo), "band": 1, "seq": 0,
                         "reason": f"{branch} moved from {reviewed[:12]}, where round {last.number if last else '?'} "
                                   f"reviewed it, to {tip[:12]}: the review and the suite run again there"})
         elif row.get("state") == "cancelled" and state == "assembled":
             out.append({"op": "reopen", "initiative": initiative, "phase": initiative_review.QUEUE_PHASE,
-                        "epoch": row.get("claim_epoch", 0), "requires": requires(repo), "band": 1, "seq": seq,
+                        "epoch": row.get("claim_epoch", 0), "requires": requires(repo), "band": 1, "seq": 0,
                         "reason": "nothing holds its initiative any more"})
-    return out
+        elif row.get("state") == "waiting" and state in _WHOLE and not phase_pick.review_held(row, stored, tasks):
+            out.append({"op": "release", "initiative": initiative, "phase": initiative_review.QUEUE_PHASE,
+                        "reason": "the rows it waited behind are finished: it is ready to review"})
+    placed = place(queue_rows(out))
+    return [_placed(c, placed) for c in out]

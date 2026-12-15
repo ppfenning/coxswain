@@ -8,18 +8,20 @@ import json
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+import yaml
+
 from agent_tools.cli import _LAZY_MODULES
 from agent_tools.cli_chair_service import (
     _chair_service_environment_file,
     _chair_unit_inputs,
     _ChairUnitRefusal,
-    _write_private,
 )
 from agent_tools.cli_common import _now_iso, _profile_path, _read_text_or_none
 from agent_tools.cli_lazy import (
@@ -43,6 +45,7 @@ from agent_tools.cli_lazy import (
     upgrade_plan,
 )
 from agent_tools.cli_setup_store import _unit_env_loaded
+from agent_tools.file_modes import write_unit_text
 
 
 def _migrate_kind(path: Path) -> str:
@@ -106,6 +109,40 @@ def _manifest_provider_command(manifest: dict, provider: str) -> str:
     """The executable to look up on PATH: the manifest's own `command` for
     this provider when it names one, else the provider key itself."""
     return manifest.get("providers", {}).get(provider, {}).get("command", provider)
+
+
+def _routed_profiles(profile_path: Path) -> dict[str, dict] | str:
+    """Edge. Each provider profile the profile at `profile_path` routes a role to on this host
+    (`install.routed_profile_files`), read from beside it, keyed by the file it names; `{}` for a profile that
+    cannot be read; a malformed map, or a routed profile that cannot be read, is the message."""
+    try:
+        profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    files = install.routed_profile_files(profile, socket.gethostname()) if isinstance(profile, Mapping) else []
+    if isinstance(files, str):
+        return files
+    routed: dict[str, dict] = {}
+    for name in files:
+        path = profile_path.parent / Path(name).expanduser()
+        try:
+            loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError) as exc:
+            return f"routed provider profile {path} cannot be read: {exc}"
+        routed[name] = dict(loaded) if isinstance(loaded, Mapping) else {}
+    return routed
+
+
+def _provider_clis(manifest: dict, provider: str, checkout: Path) -> dict:
+    """Edge. The install facts for the chosen provider's profile (under `checkout`/src/cartridges): `provider_clis`,
+    each CLI a role runs on here, on PATH or not (the manifest provider's command, then every routed profile's, by
+    `install.probed_commands`), and `provider_routes_error` when the route map or a routed profile is unusable."""
+    spec = manifest.get("providers", {}).get(provider, {})
+    routed = _routed_profiles(checkout / "src" / "cartridges" / spec["profile"]) if spec.get("profile") else {}
+    commands = install.probed_commands(_manifest_provider_command(manifest, provider),
+                                       routed if isinstance(routed, Mapping) else {})
+    clis = {command: shutil.which(command) is not None for command in commands}
+    return {"provider_clis": clis, **({"provider_routes_error": routed} if isinstance(routed, str) else {})}
 
 
 def _real_run(argv: list, cwd: str | None) -> tuple:
@@ -256,7 +293,7 @@ def _install(a: argparse.Namespace) -> int:
     facts = {
         "root": str(root),
         "checkouts": _gather_checkout_facts(root, manifest.get("components", {}), fetch=a.edge),
-        "provider_cli_on_path": shutil.which(_manifest_provider_command(manifest, a.provider)) is not None,
+        **_provider_clis(manifest, a.provider, manifest_path.parent),
         "cargo": shutil.which("cargo") is not None,
         **_host_binary_facts(manifest),
     }
@@ -325,7 +362,7 @@ def _upgrade_facts(manifest: dict, root: Path, provider: str) -> dict:
     return {
         "root": str(root),
         "checkouts": _gather_checkout_facts(root, manifest.get("components", {})),
-        "provider_cli_on_path": shutil.which(_manifest_provider_command(manifest, provider)) is not None,
+        **_provider_clis(manifest, provider, _checkout_path(root)),
         **_host_binary_facts(manifest),
     }
 
@@ -571,7 +608,7 @@ def _edge_refresh_units() -> str | None:
         if refreshed == text:
             continue
         try:
-            path.write_text(refreshed, encoding="utf-8")
+            write_unit_text(path, refreshed)
         except OSError as exc:
             return f"could not refresh {path}: {exc}"
         killed += [path.name] * (with_kill != text)
@@ -614,13 +651,24 @@ def _edge_restart(units: list[str]) -> str | None:
     return None if code == 0 else f"systemctl --user try-restart {' '.join(units)} exited {code}: {out.strip()}"
 
 
+_SYSTEMCTL_ACTIVE_CODES = frozenset({0, 3, 4})
+_SYSTEMCTL_UNIT_STATES = frozenset({
+    "active", "reloading", "inactive", "failed", "activating", "deactivating", "maintenance", "refreshing", "unknown",
+})
+
+
 def _edge_unit_states(units: list[str]) -> dict[str, str]:
-    """Edge. What `systemctl --user is-active` prints for each unit, in order; a unit it printed nothing for is absent.
-    is-active exits nonzero when any unit is not active, so its code is not read."""
+    """Edge. What `systemctl --user is-active` prints for each unit, in order; empty when systemctl fails, times out,
+    or its output does not contain exactly one valid unit state per requested unit (e.g., merged stderr warnings)."""
     if not units:
         return {}
-    _code, out = _edge_run(["systemctl", "--user", "is-active", *units])
-    return dict(zip(units, (line.strip() for line in out.splitlines() if line.strip()), strict=False))
+    code, out = _edge_run(["systemctl", "--user", "is-active", *units])
+    if code not in _SYSTEMCTL_ACTIVE_CODES:
+        return {}
+    lines = [line.strip() for line in out.splitlines() if line.strip()]
+    if len(lines) != len(units) or any(line not in _SYSTEMCTL_UNIT_STATES for line in lines):
+        return {}
+    return dict(zip(units, lines, strict=True))
 
 
 def _edge_venv_check(checkout: Path) -> int:
@@ -770,7 +818,7 @@ def _upgrade_timer_install(a: argparse.Namespace) -> int:
     files = upgrade_edge.schedule_files(sys.platform, Path.home(), resolved.cox, resolved.profile, resolved.path,
                                         a.interval_minutes, resolved.env_file)
     for path, text in files:
-        _write_private(path, text)
+        write_unit_text(path, text)
         print(path)
     print("\n".join(upgrade_edge.activation_lines(sys.platform, files[0][0])))
     channel = _upgrade_channel(a)
@@ -890,7 +938,7 @@ def _versions(a: argparse.Namespace) -> int:
         print(_NO_MANIFEST.format(manifest_path))
         return 2
     facts = {"root": str(root), "checkouts": _gather_checkout_facts(root, manifest.get("components", {})),
-              "provider_cli_on_path": False}
+              "provider_clis": {}}
     schema_versions = _checkout_schema_versions(root)
     from agent_tools import versions_hint
     from agent_tools.version_info import UNKNOWN, package_version

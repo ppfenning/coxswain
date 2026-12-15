@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from agent_tools import lander
+from agent_tools import lander, lander_pr
 from core import landing_record as lr
 from harness import landing_git as lg
 from harness import landing_ops as ops
@@ -142,7 +143,11 @@ class World:
         self.clock = 0
         self.fail_mark_done = 0
         self.check_result: dict[str, tuple[bool, str]] = {}
+        self.sync_calls: list[str] = []
+        self.sync_result: dict[str, str | None] = {}  # initiative -> the issue the sync port finds
+        self.sync_fails = False
         self.ports = lander.Ports(
+            sync_issue=self.sync_issue,
             conn=self.conn, worker="lander-1", now=self.now, tasks=lambda i: [dict(r) for r in self.rows.get(i, [])],
             meta=self.meta, forge=self.forge, checks=self.checks, mark_merged=lambda i, t, tip: None,
             mark_done=self.mark_done, file_rectify=self.file_rectify, split_blocked=self.split,
@@ -159,6 +164,12 @@ class World:
 
     def checks(self, repo, tree, gate):
         return self.check_result.get(gate, (True, "ok"))
+
+    def sync_issue(self, initiative):
+        self.sync_calls.append(initiative)
+        if self.sync_fails:
+            raise RuntimeError("gh is down")
+        return self.sync_result.get(initiative)
 
     def mark_done(self, initiative, task, pr):
         if self.fail_mark_done:
@@ -366,6 +377,70 @@ def test_a_conflict_with_the_parent_goes_back_to_build_in_an_integrate_phase_and
     assert world.record("i")["state"] == "landed" and world.forge.kinds().count("pr_create") == 1
 
 
+@pytest.mark.parametrize(("paths", "expected"), [
+    ((), "clear"),
+    (("shared.txt",), "keep"),
+    (None, "keep"),
+])
+def test_a_conflicted_record_is_cleared_only_when_the_fresh_merge_is_clean(
+        paths: tuple[str, ...] | None, expected: str) -> None:
+    assert lander.recheck_decision(paths) == expected
+
+
+@pytest.mark.parametrize(("cause", "expected"), [
+    ("conflict", True),
+    (None, True),
+    ("", True),
+    ("checks", False),
+])
+def test_merge_caused_reads_a_missing_cause_as_the_parents_merge(cause: str | None, expected: bool) -> None:
+    assert lander.merge_caused(cause) is expected
+
+
+def _conflicted_world(world: World) -> None:
+    world.start("i", [task("a", "p1")])
+    world.build("i", "p1", "shared.txt", "one\nTWO from the initiative\nthree\n")
+    commit(world.repo, "main", "shared.txt", "one\nTWO from main\nthree\n")
+    assert lander.run_once(world.ports)[-1].status == "failed"
+    assert world.record("i")["state"] == "conflicted" and len(world.rectified) == 1
+    assert world.record("i")["conflict_cause"] == "conflict"
+
+
+def test_a_record_that_still_conflicts_stays_conflicted_with_one_integrate_task(world: World) -> None:
+    _conflicted_world(world)
+    tip = run(world.repo, "rev-parse", "init/i")
+    lander.run_once(world.ports)
+    lander.run_once(world.ports)
+    assert world.record("i")["state"] == "conflicted" and len(world.rectified) == 1
+    assert run(world.repo, "rev-parse", "init/i") == tip, "the re-check moved no branch"
+
+
+def test_a_conflicted_record_whose_parent_now_merges_cleanly_leaves_conflicted_in_one_pass(world: World) -> None:
+    _conflicted_world(world)
+    tip = run(world.repo, "rev-parse", "init/i")
+    commit(world.repo, "main", "shared.txt", "one\ntwo\nthree\n")
+    lander.run_once(world.ports)
+    assert world.record("i")["state"] == "building"
+    assert lr.initiative_state(world.record("i"), world.rows["i"]) != "conflicted"
+    assert any("conflict is cleared" in line for line in world.logged)
+    assert len(world.rectified) == 1 and run(world.repo, "rev-parse", "init/i") == tip
+    assert run(world.repo, "worktree", "list").count("\n") == 0, "the scratch worktree was removed"
+
+
+def test_a_record_sent_back_for_its_gate_checks_stays_conflicted_though_its_parent_merges_cleanly(world: World) -> None:
+    world.start("i", [task("a", "p1")])
+    world.build("i", "p1")
+    world.forge.checks = ("failed", "failing checks: test")
+    assert lander.run_once(world.ports)[-1].status == "failed"
+    assert world.record("i")["state"] == "conflicted" and world.record("i")["conflict_cause"] == "checks"
+    commit(world.repo, "main", "elsewhere.txt", "main moved, touching nothing of the initiative\n")
+    lander.run_once(world.ports)
+    assert world.record("i")["state"] == "conflicted"
+    assert not any("conflict is cleared" in line for line in world.logged), world.logged
+    assert [r["state"] for r in world.rows["i"] if r["phase"] == lr.INTEGRATE_PHASE] == ["ready"]
+    assert len(world.rectified) == 1
+
+
 def _aim_shape() -> list[dict]:
     """Three built phases in a chain, and a fourth whose one task is quarantined behind a human gate."""
     return [task("a", "p1"), task("b", "p2", needs=("a",)), task("c", "p3", needs=("b",)),
@@ -513,6 +588,58 @@ def test_work_contract_one_pull_request_per_initiative_nothing_per_phase_and_no_
     assert "merge" not in world.forge.kinds(), "the merge waits for a person"
     assert all(r["state"] == "approved" for name in ("export-csv", "import-csv") for r in world.rows[name])
     assert {world.record(n)["state"] for n in ("export-csv", "import-csv")} == {"pr_open"}
+
+
+def land_one(world: World) -> str:
+    """Land the initiative `i` of one phase and return the body its pull request opened with."""
+    world.start("i", [task("a", "p1")])
+    world.build("i", "p1")
+    lander.run_once(world.ports)
+    return world.forge.prs["init/i"]["body"]
+
+
+def test_meta_with_issue_sets_the_initiatives_issue_and_leaves_its_argument_alone() -> None:
+    meta = {"initiative": {"id": "i"}, "epic_issue": "9"}
+    assert lander.meta_with_issue(meta, "42") == {"initiative": {"id": "i", "issue": "42"}, "epic_issue": "9"}
+    assert meta == {"initiative": {"id": "i"}, "epic_issue": "9"}
+    assert lander.meta_with_issue(meta, None) is meta
+
+
+def test_the_reference_reads_part_of_through_the_epic_until_the_initiative_has_its_own_issue() -> None:
+    rows = [task("a", "p1")]
+    record = {"initiative": "i"}
+    epic_only = {"initiative": {"id": "i", "title": "T"}, "cartridge": {}, "epic_issue": "9"}
+    found = lander_pr.pr_text(epic_only, record, rows, "main")
+    assert not isinstance(found, str) and found[1].rstrip().endswith("Part of #9")
+    own = lander.meta_with_issue(epic_only, "42")
+    found = lander_pr.pr_text(own, record, rows, "main")
+    assert not isinstance(found, str) and found[1].rstrip().endswith("Closes #42")
+
+
+def test_a_pull_request_names_the_issue_the_sync_port_creates(world: World) -> None:
+    world.sync_result["i"] = "42"
+    assert land_one(world).rstrip().endswith("Closes #42")
+    assert world.sync_calls == ["i"]
+
+
+def test_a_port_that_finds_no_issue_or_fails_leaves_the_body_as_it_was(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    unsynced = World(tmp_path / "a")
+    body = land_one(unsynced)
+    assert unsynced.sync_calls == ["i"] and "Closes" not in body and "Part of" not in body
+    failing = World(tmp_path / "b")
+    failing.sync_fails = True
+    assert land_one(failing) == body, "a failing sync never blocks the pull request"
+    assert failing.record("i")["state"] == "landed"
+    assert any("its issue was not synced: RuntimeError: gh is down" in line for line in failing.logged)
+
+
+def test_the_sync_port_is_not_asked_when_the_initiative_already_has_its_issue(world: World) -> None:
+    world.meta_of["i"] = {"issue": "7"}
+    world.sync_result["i"] = "42"
+    assert land_one(world).rstrip().endswith("Closes #7")
+    assert world.sync_calls == []
 
 
 def test_cleanup_after_a_land_keeps_a_phase_branch_that_holds_work_the_landed_branch_does_not(world: World) -> None:
@@ -674,6 +801,80 @@ def test_with_the_default_batch_size_lands_stay_one_at_a_time(world: World) -> N
     assert world.forge.merges == [("init/a", "main", "squash")] and world.record("b")["state"] == "assembled"
 
 
+NOW = "2026-12-04T08:00:00Z"
+
+
+def _claimed(initiative: str, claimed_at: str, by: str = "lander:host-a:11") -> dict[str, str]:
+    return {"id": f"initiative_land:{initiative}", "kind": ls.INITIATIVE_LAND, "initiative": initiative, "repo": "app",
+            "parent": "main", "claimed_at": claimed_at, "claimed_by": by, "lease_until": "2026-12-04T09:00:00Z"}
+
+
+def LIVE(by: str) -> bool:
+    return by == "lander:host-a:11"
+
+
+def test_a_held_claim_never_goes_first_so_the_live_unheld_one_does() -> None:
+    held, live, mine = _claimed("held", "2026-12-04T05:00:00Z"), _claimed("live", "2026-12-04T06:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
+    assert lander.first_land_on_parent([held, live, mine], {"held"}, LIVE, mine, NOW) == "live"
+
+
+def test_a_claim_whose_claimant_is_not_live_never_goes_first_and_is_listed_for_release() -> None:
+    dead, live, mine = _claimed("dead", "2026-12-04T05:00:00Z", "lander:host-a:12"), _claimed("live", "2026-12-04T06:00:00Z"), _claimed("mine", "2026-12-04T07:00:00Z")
+    assert lander.first_land_on_parent([dead, live, mine], set(), LIVE, mine, NOW) == "live"
+    assert lander.first_land_on_parent([dead, mine], set(), LIVE, mine, NOW) is None
+    assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:99") == [dead]
+    assert lander.dead_claims([dead, live, mine], LIVE, "lander:host-a:12") == []  # the caller's own claim is left alone
+
+
+def test_the_lane_pass_returns_a_dead_claimed_land_to_queued_and_a_live_one_stays_claimed(world: World) -> None:
+    lease = "2026-11-12T23:00:00Z"
+    for name in ("dead", "alive"):
+        ls.enqueue(world.conn, ls.INITIATIVE_LAND, name, repo=str(world.repo), parent="main", now="2026-11-12T08:00:00Z")
+    assert ls.claim(world.conn, "initiative_land:dead", "lander:host-a:12", now=world.now(), lease_until=lease)
+    assert ls.claim(world.conn, "initiative_land:alive", "lander:host-a:11", now=world.now(), lease_until=lease)
+    ports = replace(world.ports, worker_alive=lambda by: by != "lander:host-a:12")
+
+    lines = lander.release_dead_claims(ports, {"dead", "alive"})
+
+    assert lines == ["initiative_land:dead: released its claim: lander:host-a:12 is no longer running"]
+    dead, alive = ls.get_item(world.conn, "initiative_land:dead"), ls.get_item(world.conn, "initiative_land:alive")
+    assert (dead["state"], dead["claimed_by"]) == ("queued", "")
+    assert (alive["state"], alive["claimed_by"]) == ("claimed", "lander:host-a:11")
+
+
+def test_an_operator_hold_reads_its_reason_from_the_initiative_frontmatter() -> None:
+    assert lander._operator_hold({"initiative": {"held": "true", "hold_reason": "by pat"}}) == "by pat"
+    assert lander._operator_hold({"initiative": {"held": True}}) == "held by the operator"
+    assert lander._operator_hold({"initiative": {}}) is None
+
+
+def test_an_operator_held_land_stops_at_waiting_and_opens_no_pull_request(world: World) -> None:
+    _assembled(world, "a", "a.txt")
+    world.meta_of["a"] = {"held": "true", "hold_reason": "look at the failure"}
+    world.forge.calls.clear()  # the phase merge's own push: what follows is the land's
+
+    lander.run_once(world.ports)
+
+    assert world.forge.calls == []
+    assert world.record("a")["state"] == "assembled"
+    item = ls.get_item(world.conn, "initiative_land:a")
+    assert (item["state"], item["claimed_by"]) == ("queued", "")
+    assert item["last_error"] == "a is held: look at the failure"
+
+
+def test_an_operator_held_claim_does_not_send_a_live_earlier_one_to_wait_behind_it(world: World) -> None:
+    for name in ("held", "live", "mine"):
+        ls.enqueue(world.conn, ls.INITIATIVE_LAND, name, repo=str(world.repo), parent="main", now="2026-11-12T08:00:00Z")
+    lease = "2026-11-12T23:00:00Z"
+    for name, when in (("held", "2026-11-12T09:00:00Z"), ("live", "2026-11-12T09:30:00Z"), ("mine", "2026-11-12T09:45:00Z")):
+        assert ls.claim(world.conn, f"initiative_land:{name}", "lander-2", now=when, lease_until=lease)
+    world.meta_of["held"] = {"held": True}
+    mine = ls.get_item(world.conn, "initiative_land:mine")
+
+    assert lander._other_land_on_parent(world.ports, mine) == "live"
+    assert lander._other_land_on_parent(world.ports, ls.get_item(world.conn, "initiative_land:live")) is None
+
+
 MERGE_P2 = {"id": "phase_merge:ship:p2", "kind": "phase_merge", "initiative": "ship", "phase": "p2"}
 
 
@@ -695,3 +896,62 @@ def test_a_phase_merge_whose_phase_has_no_tasks_is_not_dead() -> None:
 def test_an_initiative_land_is_never_a_dead_phase() -> None:
     land = {"id": "initiative_land:ship", "kind": "initiative_land", "initiative": "ship", "phase": ""}
     assert lander.dead_phase(land, [{"id": "t1", "phase": "", "state": "dropped"}]) is False
+
+
+def test_failed_retarget_keeps_local_parent_unchanged_so_next_pass_retries(tmp_path: Path) -> None:
+    world = World(tmp_path)
+    run(world.repo, "branch", "epic-x", "main")
+    stack = {"epic_stack": True, "epic_branch": "epic-x", "epic_parent": "main", "epic_title": "Epic X"}
+    real_meta = world.ports.meta
+    world.ports.meta = lambda initiative: {**real_meta(initiative), **stack}
+
+    for initiative, parent in (("a", "epic-x"), ("b", "init/a")):
+        world.rows[initiative] = [task(f"{initiative}-t", "p1")]
+        record, why = ops.start_record(world.conn, world.repo, initiative=initiative, branch=f"init/{initiative}",
+                                       parent=parent, parent_ref=parent, now=world.now(), epic="x")
+        assert record is not None, why
+        world.build(initiative, "p1")
+        assert lander.merge_phase(world.ports, initiative, "p1").status == "done"
+
+    assert lander.land_initiative(world.ports, "b").status == "waiting"
+    assert lander.land_initiative(world.ports, "a").status == "done"
+
+    real_retarget = world.forge.retarget
+    world.forge.retarget = lambda repo, branch, base: (False, "temporary forge outage")
+    waiting = lander.land_initiative(world.ports, "b")
+    assert waiting.status == "waiting"
+    assert "pull request not retargeted to epic-x: temporary forge outage" in waiting.detail
+    assert world.record("b")["parent"] == "init/a"
+    assert world.record("b")["pr"]["base"] == "init/a"
+
+    world.forge.retarget = real_retarget
+    landed = lander.land_initiative(world.ports, "b")
+    assert landed.status == "done"
+    assert world.record("b")["parent"] == "epic-x"
+    assert ("retarget", "init/b", "epic-x") in world.forge.calls
+
+
+def test_adopting_existing_open_pr_number_resolves_canonical_url(world: World) -> None:
+    world.rows["i"] = [task("t1", "p1")]
+    record, why = ops.start_record(world.conn, world.repo, initiative="i", branch="init/i",
+                                   parent="main", parent_ref="main", now=world.now())
+    assert record is not None, why
+    world.build("i", "p1")
+    assert lander.merge_phase(world.ports, "i", "p1").status == "done"
+
+    world.forge.find_open_prs = lambda repo, branch: [42]
+    world.forge.pr_url = lambda repo, number: f"https://github.com/acme/widgets/pull/{number}"
+    world.forge.prs["init/i"] = {"url": "https://github.com/acme/widgets/pull/42", "state": "open", "base": "main"}
+    world.forge.checks = ("pending", "running")
+
+    outcome = lander.land_initiative(world.ports, "i")
+    assert outcome.status == "waiting"
+    assert world.record("i")["pr"]["url"] == "https://github.com/acme/widgets/pull/42"
+
+    # When URL resolution fails, do not persist a bare PR number string.
+    ls.put_record(world.conn, {**world.record("i"), "state": "assembled", "pr": None})
+    world.forge.pr_url = lambda repo, number: None
+    waiting = lander.land_initiative(world.ports, "i")
+    assert waiting.status == "waiting"
+    assert "could not resolve URL for open pull request #42" in waiting.detail
+    assert world.record("i").get("pr") is None

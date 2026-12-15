@@ -71,6 +71,7 @@ BAND = 1  # every other phase
 _SEQ_STRIDE = 1000  # phases per initiative the docket order (`rows`, before `order`) leaves room for
 _UNSEEN = "~"  # sorts after every stamp: an initiative with no first-queued time goes last in its band
 _REOPENED = frozenset({"approved", "quarantined"})
+RETIRED = "retired"  # the landing record state `cox route retire` leaves; one of `core.landing_record.INITIATIVE_STATES`
 RUN_LOST_CAUSE = "run_lost"  # the needs_chair cause that tells the operator a claim's run was lost
 GAVE_UP_CAUSE = "lane_gave_up"  # the needs_chair cause: a phase's lost lanes spent the episode's refunds
 STATUS_COMMAND = ("cox", "worker", "status")  # where the operator sees the lapsed claim and who could take it
@@ -99,6 +100,11 @@ def phase_model_ids(facts: Facts) -> frozenset[str]:
 def withhold_old_model(actions: Sequence[Action], phase_ids: Collection[str]) -> list[Action]:
     """`actions` without the old model's actions on a phase initiative (`OLD_MODEL_KINDS`)."""
     return [a for a in actions if not (a.get("kind") in OLD_MODEL_KINDS and a.get("initiative", "") in phase_ids)]
+
+
+def without_retired(initiatives: Sequence[InitiativeFacts], states: Mapping[str, str]) -> list[InitiativeFacts]:
+    """The initiatives whose landing record (`states`, initiative to state) is not retired; one with no record stays."""
+    return [i for i in initiatives if states.get(i["id"], "") != RETIRED]
 
 
 def _repo_dir(initiative: InitiativeFacts) -> str:
@@ -304,6 +310,20 @@ def changes(wanted_rows: Sequence[Row], stored: Sequence[Row], now: str, holds: 
     return out
 
 
+PINNED_OPS = frozenset({"insert", "reopen", "review", initiative_review.REREVIEW_OP})  # the writes that make a row ready to build
+
+
+def pins(changes: Sequence[dict[str, object]]) -> bool:
+    """Whether any of `changes` queues a phase to build (`PINNED_OPS`): only then is a snapshot published for them."""
+    return any(c.get("op") in PINNED_OPS for c in changes)
+
+
+def pin_changes(changes: Sequence[dict[str, object]], sha: str | None) -> list[dict[str, object]]:
+    """New changes: each write that queues a phase again carries `sha`, the snapshot published for this queue. All
+    unchanged when `sha` is None (nothing was published)."""
+    return [{**c, "cartridge_sha": sha} if sha is not None and c.get("op") in PINNED_OPS else c for c in changes]
+
+
 def lost_runs(stored: Sequence[Row], now: str) -> list[Action]:
     """The lost runs as of `now`, the tick's own clock: each claimed row whose lease lapsed (`phase_pick.lapsed`), whose
     claims have not run out (that one is exhausted instead), and whose reason is not the mark yet. For each, a
@@ -421,17 +441,23 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     approve = approvals(queue["rows"], queue.get("tasks") or [], queue.get("rollups") or [])
     quarantine = quarantines(queue["rows"], queue.get("tasks") or [])
     pending = {(a["initiative"], a["phase"]) for a in approve} | {_key(q) for q in quarantine}
-    wanted = [w for w in rows(facts.get("initiatives") or [], queue["lane_prereqs"], held, held_phases, closed, stopped)
-              if _key(w) not in pending]
+    states = {str(r["initiative"]): str(r.get("state") or "") for r in queue.get("records") or []}
+    live = without_retired(facts.get("initiatives") or [], states)
+    wanted = [w for w in rows(live, queue["lane_prereqs"], held, held_phases, closed, stopped) if _key(w) not in pending]
     withheld_ids = {i for i in queue["phase_initiatives"]
                     if withheld((i, initiative_review.QUEUE_PHASE), held, held_phases, closed, stopped)}
-    reviews = chair_initiative_review.review_changes(
-        queue.get("records") or [], queue.get("tasks") or [], queue["rows"], queue.get("initiative_rounds") or {},
-        lambda repo: requirements([], repo.rstrip("/").rpartition("/")[2], queue["lane_prereqs"]), withheld_ids)
     leaving = {_key(r) for r in queue["rows"] if phase_pick.exhausted(r, now) or (
         r.get("state") in ("waiting", "ready") and withheld(_key(r), held, held_phases, closed, stopped))}
-    placed = placements(wanted, queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
-                        queue.get("priorities") or {}, leaving)
+
+    def place(extra: Sequence[Row]) -> dict[Key, tuple[int, int]]:
+        # One order over the build phases and the review and revision rows, so no two share a (band, seq).
+        return placements([*wanted, *extra], queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
+                          queue.get("priorities") or {}, leaving)
+
+    reviews = chair_initiative_review.review_changes(
+        queue.get("records") or [], queue.get("tasks") or [], queue["rows"], queue.get("initiative_rounds") or {},
+        lambda repo: requirements([], repo.rstrip("/").rpartition("/")[2], queue["lane_prereqs"]), withheld_ids, place)
+    placed = place(chair_initiative_review.queue_rows(reviews))
     wanted = ordered(wanted, placed)
     found = [*changes(wanted, queue["rows"], now, held, held_phases, closed, stopped, placed), *quarantine, *reviews]
     out: list[Action] = []

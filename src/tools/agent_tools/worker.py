@@ -23,12 +23,13 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from agent_tools import lane_prereqs, machine_refusal
-from harness import initiative_review, phase_pick
+from agent_tools import forge_probe, lane_prereqs, machine_refusal
+from harness import initiative_review, network_fault, phase_pick, ref_lock_fault
 
 if TYPE_CHECKING:
     from harness.store_phases import Claim
@@ -94,13 +95,16 @@ def bounded_url(url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(query)))
 
 
-def launch_argv(initiative: str, phase: str, run_id: str, label: str, worker: str, epoch: int) -> list[str]:
+def launch_argv(initiative: str, phase: str, run_id: str, label: str, worker: str, epoch: int,
+                cartridge_sha: str = "") -> list[str]:
     """The phase lane's launch, run in the workspace: the harness's `phase-lane` for the one claimed phase, here,
     under the run id the claim recorded and the claim's epoch, which every write of the lane is fenced on.
-    `--no-claim` because a worker never takes the landing loop."""
+    `--no-claim` because a worker never takes the landing loop. `cartridge_sha` is the snapshot the chair published
+    when it queued the phase; the launch builds with it, and a row without one passes no flag."""
     return [
         "cox", "route", "launch", "epic", "--local", "--initiative", f"work/{initiative}", "--phase", phase,
         "--run-id", run_id, "--label", label, "--no-claim", "--lane-worker", worker, "--claim-epoch", str(epoch),
+        *(["--cartridge-sha", cartridge_sha] if cartridge_sha else []),
     ]
 
 
@@ -116,17 +120,38 @@ def refused(returncode: int, output: str) -> bool:
     return returncode == 2 and any(marker in output for marker in REFUSALS)
 
 
+def network_verdict(why: str, attempts: int, prior: str = "") -> phase_pick.Verdict:
+    """The nack for a launch or a phase smoke that hit a network error (`why`), after the claim's `prior` reason. A
+    network error is the machine's link failing, not the phase, so it is bounded as a machine's refusal is and shares
+    its count (`machine_refusal.REFUNDS`, `machine_refusal.refunds_of`): while the episode has refunds left the claim
+    goes back after the backoff with its attempt refunded and the count one up; past them it counts its attempt, as a
+    failed launch's does, so output that always reports a network error still runs the phase out of attempts."""
+    refunds = machine_refusal.refunds_of(prior)
+    if refunds < machine_refusal.REFUNDS:
+        return phase_pick.refusal(machine_refusal.with_refunds(why, refunds + 1), attempts)
+    counted = f"{why}; counted, after {machine_refusal.REFUNDS} refunded this episode"
+    found = phase_pick.verdict([], attempts, launch_error=counted)
+    return replace(found, reason=machine_refusal.with_refunds(found.reason, refunds))
+
+
 def launch_verdict(returncode: int, output: str, attempts: int,
                    prior: str = "") -> tuple[phase_pick.Verdict, machine_refusal.Refusal | None]:
     """The nack for a launch that exited before its lane started, and the refusal of this machine's that caused it, if
     one did. This machine's refusal (`machine_refusal.of`: a dirty or missing checkout, a guard of the machine's)
     gives the claim back at once with its attempt refunded, `machine_refusal.REFUNDS` times an episode (counted on the
     claim's `prior` reason; past them it counts), and the worker sets the repository aside; a gate's
-    (`refused`) gives it back refunded after the backoff; anything else is a failed launch, a counted attempt."""
-    last = next((line for line in reversed(output.splitlines()) if line.strip()), "")
+    (`refused`) gives it back refunded after the backoff; output that reports a network error does too, within the
+    episode's cap (`network_verdict`), and counts its attempt past it (no repository is set aside either way); a
+    routing fetch that failed on `cannot lock ref` (`ref_lock_fault`) is the harness's fault and goes back the same way;
+    anything else is a failed launch, a counted attempt."""
+    last = forge_probe.one_line(output, "")
     found = machine_refusal.of(returncode, output)
     if found is not None:
         return machine_refusal.verdict(found, attempts, prior), found
+    if network_fault.is_network_error(output):
+        return network_verdict(f"the launch hit a network error: {last}", attempts, prior), None
+    if ref_lock_fault.is_ref_lock_fault(output):
+        return network_verdict(f"the launch hit a ref-lock fault: {last}", attempts, prior), None
     if refused(returncode, output):
         return phase_pick.refusal(f"the launch was refused: {last}", attempts), None
     return phase_pick.verdict([], attempts, launch_error=f"the launch exited {returncode}: {last}"), None
@@ -163,6 +188,7 @@ class LaneFacts:
     lost: str = ""  # why the lane gave its claim up (its lost mark, `phase_lane.lost_path`), "" when it did not
     checked: bool = False  # whether a check of that lane read its lease before the loss (the lost mark says)
     revision: str = ""  # why a last `revise` round's revision task did not roll up (`phase_pick.revision_failure`)
+    failures: Mapping[str, str] = field(default_factory=dict)  # task to its last failure line (`phase_pick.task_failures`)
 
 
 def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
@@ -174,8 +200,19 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
     `phase_pick.LOST_REFUNDS` times an episode (`phase_pick.lost_refund`). What the store holds still decides an ack
     or a real failure; any retry, including one the attempts would otherwise have ended, goes back with the attempt
     refunded (`phase_pick.refusal`) and the episode's count one up on the row's reason. A loss at the first check, or
-    one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up."""
+    one past the cap, counts as any other attempt, and its retry's reason still says the lane gave its claim up.
+
+    A phase review that has not decided, whose failed smoke reports a network error, goes back as a launch that hit one
+    does (`network_verdict`): refunded after the backoff within the episode's cap, a counted attempt past it. Only
+    `smoke.network` decides it, as recorded from the checks' tails by `checks.failed_on_network`; the reason's text is not
+    searched for a marker."""
     prior = str(claim.row.get("reason") or "")
+    smoke = facts.smoke
+    decided = facts.last_round is not None and facts.last_round[1] in ("approve", "quarantine")
+    if (not decided and claim.row.get("kind") != initiative_review.KIND and smoke is not None and not smoke.ok
+            and smoke.network):
+        last = forge_probe.one_line(smoke.reason, "")
+        return network_verdict(f"the check hit a network error: {last}", attempts_of(claim), prior)
     refunds = phase_pick.refunds_of(prior)[0]
     refund = bool(facts.lost) and phase_pick.lost_refund(prior, facts.checked)
     attempts = attempts_of(claim) - (1 if refund else 0)
@@ -183,7 +220,8 @@ def lane_verdict(claim: Claim, facts: LaneFacts) -> phase_pick.Verdict:
         found = initiative_review.lane_verdict(facts.last_round, facts.suite, attempts, reason=facts.reason)
     else:
         found = phase_pick.lane_verdict(facts.tasks, facts.rolled_up, facts.last_round, attempts,
-                                        smoke=facts.smoke, reason=facts.reason, revision=facts.revision)
+                                        smoke=facts.smoke, reason=facts.reason, revision=facts.revision,
+                                        failures=facts.failures)
     if not facts.lost or found.kind != "retry":
         return found
     if refund:
@@ -214,18 +252,21 @@ def lane_outcome(claim: Claim, facts: LaneFacts) -> tuple[phase_pick.Verdict, ma
 def lane_facts(task_rows: Sequence[Mapping[str, object]], rollups: Sequence[Mapping[str, object]], phase: str,
                last_round: tuple[int, str] | None, smokes: Sequence[Mapping[str, object]], run_id: str,
                reason: str = "", revision_task: str = "",
-               revision_rows: Sequence[Mapping[str, object]] = ()) -> LaneFacts:
+               revision_rows: Sequence[Mapping[str, object]] = (),
+               failed_builds: Sequence[Mapping[str, object]] = ()) -> LaneFacts:
     """The `LaneFacts` of `phase`, from its initiative's work-item rows and roll-up step rows, and the phase's `smoke`
     step rows of every run, oldest first (`store_phases.smoke_rows`), of which the ended run is `run_id`. A last round
     of `revise` names its revision task (`revision_task`), whose step rows of the ended run (`revision_rows`) say why
-    it did not roll up, unless a roll-up of any run holds it."""
+    it did not roll up, unless a roll-up of any run holds it. The phase's failed build rows (`failed_builds`) give each
+    task its own failure line for a not-rolled-up reason."""
     tasks = sorted(str(r["task_id"]) for r in task_rows
                    if r.get("kind") == "task" and r.get("phase") == phase and r.get("state") != "dropped")
     rolled = sorted({str(r["task_id"]) for r in rollups if r.get("phase") == phase})
     own = [r for r in smokes if r.get("run_id") == run_id]
     pending = last_round is not None and last_round[1] == "revise" and bool(revision_task) and revision_task not in rolled
     return LaneFacts(tuple(tasks), tuple(rolled), last_round, _smoke_of(own[-1], smokes) if own else None, reason,
-                     revision=phase_pick.revision_failure(revision_rows) if pending else "")
+                     revision=phase_pick.revision_failure(revision_rows) if pending else "",
+                     failures=phase_pick.task_failures(failed_builds))
 
 
 def _fault(row: Mapping[str, object]) -> bool:
@@ -248,14 +289,17 @@ def _host_of(row: Mapping[str, object]) -> str:
 def _smoke_of(row: Mapping[str, object], smokes: Sequence[Mapping[str, object]]) -> phase_pick.SmokeSeen:
     """A `smoke` step row as the worker reads it; a row with no reason says its verdict. A harness fault counts every
     harness fault of the phase at the same tip, in any run. A timed-out check counts every smoke row of the phase
-    with one on the row's host, in any run and at any tip."""
+    with one on the row's host, in any run and at any tip. `network_fault` is read as recorded; an older row reads false."""
     result = row.get("result_json")
     reason = str(result.get("reason") or "") if isinstance(result, Mapping) else ""
     faults = sum(1 for r in smokes if _fault(r) and r.get("subject_sha") == row.get("subject_sha")) if _fault(row) else 0
+    network = isinstance(result, Mapping) and result.get("network_fault") is True
     host = _host_of(row)
     timeouts = sum(1 for r in smokes if _timed_out(r) and _host_of(r) == host) if host and _timed_out(row) else 0
+    reviewable = isinstance(result, Mapping) and result.get("reviewable") is True
     return phase_pick.SmokeSeen(row.get("ok") in (1, True),
-                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts)
+                                reason or f"the phase smoke was {row.get('verdict') or 'not recorded'}", faults, timeouts,
+                                network, reviewable=reviewable)
 
 
 @dataclass(frozen=True)
@@ -336,39 +380,67 @@ class Leases:
 type RequestStop = Callable[[Claim, Run | None], None]
 
 
+def _mark_stopped(leases: Leases, held: Held, ok_at: float | None, due: float, state: State,
+                  request_stop: RequestStop, log: Callable[[str], None]) -> None:
+    run = _record_beat(leases, held.claim, ok_at, due, state)
+    if state != "held" and run is not False:
+        why = "another worker holds it or its lease lapsed" if state == "lost" else "no good heartbeat in time"
+        log(f"worker: {state} {key_of(held.claim)}: {why}; stopping its run")
+        request_stop(held.claim, run)
+
+
 def beat(leases: Leases, heartbeat: Callable[[Claim], bool], request_stop: RequestStop, now: Callable[[], float],
-         log: Callable[[str], None]) -> None:
+         log: Callable[[str], None], *, max_workers: int = 1, pool: ThreadPoolExecutor | None = None) -> None:
     """One pass of the heartbeat loop over every held claim, as `phase_pick.next_step` says: renew one that is due;
     mark `lost` one whose heartbeat is refused, and `expired` one whose stop time has come or whose due heartbeat
     could run past it. A marked claim's run is handed to `request_stop`, which returns at once (`stopper`), so a
     slow stop never holds up another claim's heartbeat. A heartbeat that raises (the store did not answer within its
     bound) leaves the claim held until its stop time. Every time here is the leases' own (`Leases.timings`)."""
     timings = leases.timings
+    t0 = now()
+    due_claims: list[Held] = []
     for held in leases.snapshot():
         if held.state != "held":
             continue
-        step = phase_pick.next_step(held.last_ok, now(), held.beat_due, timings)
-        if step == "wait":
-            continue
-        ok_at, due = None, held.beat_due
-        state: State = "expired" if step == "stop" else "held"
-        if step == "beat":
-            at = now()
-            due = at + timings.heartbeat_s
-            try:
-                renewed = heartbeat(held.claim)
-            except Exception as exc:  # the store did not answer within its bound: the stop time decides
-                log(f"worker: heartbeat for {key_of(held.claim)} failed: {type(exc).__name__}: {exc}")
-                renewed = None
-            ok_at = at if renewed is True else None  # the time it was sent: the lease runs from no later than that
-            state = "lost" if renewed is False else "held"
-            if state == "held" and ok_at is None and now() >= phase_pick.stop_at(held.last_ok, timings):
-                state = "expired"
-        run = _record_beat(leases, held.claim, ok_at, due, state)
-        if state != "held" and run is not False:
-            why = "another worker holds it or its lease lapsed" if state == "lost" else "no good heartbeat in time"
-            log(f"worker: {state} {key_of(held.claim)}: {why}; stopping its run")
-            request_stop(held.claim, run)
+        step = phase_pick.next_step(held.last_ok, t0, held.beat_due, timings)
+        if step == "stop":
+            _mark_stopped(leases, held, None, held.beat_due, "expired", request_stop, log)
+        elif step == "beat":
+            due_claims.append(held)
+
+    def _renew_one(held: Held) -> None:
+        at = now()
+        due = at + timings.heartbeat_s
+        try:
+            renewed = heartbeat(held.claim)
+        except Exception as exc:  # the store did not answer within its bound: the stop time decides
+            log(f"worker: heartbeat for {key_of(held.claim)} failed: {type(exc).__name__}: {exc}")
+            renewed = None
+        ok_at = at if renewed is True else None  # the time it was sent: the lease runs from no later than that
+        state: State = "lost" if renewed is False else "held"
+        if state == "held" and ok_at is None and now() >= phase_pick.stop_at(held.last_ok, timings):
+            state = "expired"
+        _mark_stopped(leases, held, ok_at, due, state, request_stop, log)
+
+    if len(due_claims) > 1 and (pool is not None or max_workers > 1):
+        if pool is not None:
+            for future in [pool.submit(_renew_one, held) for held in due_claims]:
+                future.result()
+        else:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(due_claims)), thread_name_prefix="worker-beat") as local_pool:
+                for future in [local_pool.submit(_renew_one, held) for held in due_claims]:
+                    future.result()
+    else:
+        cycle_deadline = t0 + phase_pick.HEARTBEAT_CALL_S
+        for held in due_claims:
+            if now() >= cycle_deadline:
+                break
+            _renew_one(held)
+
+    t_end = now()
+    for held in leases.snapshot():
+        if held.state == "held" and t_end >= phase_pick.stop_at(held.last_ok, timings):
+            _mark_stopped(leases, held, None, held.beat_due, "expired", request_stop, log)
 
 
 def stopper(stop: Callable[[Run], bool], leases: Leases, log: Callable[[str], None]) -> RequestStop:
@@ -492,7 +564,10 @@ def fill(ports: Ports, leases: Leases, caps: Sequence[str]) -> int:
             break
         made += 1
         ports.log(f"worker: {ports.name} claimed {key_of(claim)}")
-        spawned = ports.launch(claim, lambda run_id, c=claim: ports.set_run(c, run_id))
+        try:
+            spawned = ports.launch(claim, lambda run_id, c=claim: ports.set_run(c, run_id))
+        except Exception as exc:
+            spawned = f"the launch failed: {type(exc).__name__}: {exc}"
         # The heartbeat loop first sees the claim with its launch already on it, so a stop always has a run to end;
         # its clock still runs from `started`, before the claim.
         leases.add(claim, started, None if isinstance(spawned, str) else spawned)

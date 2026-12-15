@@ -16,7 +16,8 @@ def sync_or_clone(path: str, url: str, head: ChairHead | None) -> str:
     (`host_cmd.sync_argvs`: fetch, then fast-forward the branch or check out the commit detached, as at a release
     tag; with no head, `pull --ff-only`); absent, it is cloned. A failed sync fails the line, never falls to a clone."""
     sync = " && ".join(shlex.join(argv) for argv in sync_argvs(path, head))
-    return f"if test -d {path}; then {sync}; else git clone {url} {path}; fi"
+    q_path, q_url = shlex.quote(path), shlex.quote(url)
+    return f"if test -d {q_path}; then {sync}; else git clone {q_url} {q_path}; fi"
 
 
 def install_steps(
@@ -39,9 +40,9 @@ def install_steps(
     return [
         *(_sync(name, url) for name, url in repos.items()),
         _sync("workspace", workspace_remote),
-        (["ssh", ssh, f"cd {checkout} && {shlex.join(SYNC_ARGV)}"], True),
-        (["ssh", ssh, f"uv tool install --force --editable '{checkout}[traces,parquet,lake,postgres]'"], True),
-        (["ssh", ssh, f"cox chair service --install --label {label}"], True),
+        (["ssh", ssh, f"cd {shlex.quote(checkout)} && {shlex.join(SYNC_ARGV)}"], True),
+        (["ssh", ssh, f"uv tool install --force --editable {shlex.quote(f'{checkout}[traces,parquet,lake,postgres]')}"], True),
+        (["ssh", ssh, f"cox chair service --install --label {shlex.quote(label)}"], True),
         (["sudo", "loginctl", "enable-linger", "<user>"], False),
         (["ssh", ssh, "systemctl --user enable --now coxswain-chair.service"], False),
     ]

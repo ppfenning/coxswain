@@ -21,6 +21,7 @@ from agent_tools.chair_decompose_flight import (
     queued_after_rows_keys,
 )
 from agent_tools.chair_decompose_miss import DecomposeMiss, next_miss
+from agent_tools.chair_decompose_repo import BAD_REPO_CAUSE, bad_repo_reason, worktrees_root_setting
 from agent_tools.chair_decompose_streak import DecomposeRun, DecomposeStreak, at_limit, streak
 from agent_tools.chair_facts_read import (
     LAUNCH_KINDS,
@@ -52,6 +53,7 @@ from agent_tools.chair_idle_stall import IDLE_STALL_MINUTES
 from agent_tools.chair_land_backoff import LandRefusal, aligned
 from agent_tools.chair_launch_budget import DEFAULT_MAX_LAUNCHES_PER_HOUR, WINDOW
 from agent_tools.chair_no_progress import NoProgress, RunOutcome, no_progress_facts, resolve_no_progress_after
+from agent_tools.chair_phases import states_by_id
 from agent_tools.chair_plan import initiative_homes
 from agent_tools.chair_plan_fill import less_phase_ready
 from agent_tools.chair_plan_land import planned_tasks
@@ -262,10 +264,12 @@ def _miss_step(misses: Mapping[str, DecomposeMiss], doc: Row) -> dict[str, Decom
     if doc.get("kind") != "launch_decompose" or not paths:
         return dict(misses)
     path = str_items(paths)[0]
-    if doc.get("idea_missing") and not doc.get("fingerprint"):
+    sync_failed = bool(doc.get("sync_failed"))
+    reason = str(doc.get("idea_missing") or doc.get("sync_failed") or "")
+    if reason and not doc.get("fingerprint"):
         return dict(misses)  # recorded while the intake could not be read: the backoff stays as it was
-    if doc.get("idea_missing"):
-        missed = next_miss(misses.get(path), Path(path).stem, str(doc["idea_missing"]), str(doc.get("fingerprint") or ""), str(doc.get("ts") or ""))
+    if reason:
+        missed = next_miss(misses.get(path), Path(path).stem, reason, str(doc.get("fingerprint") or ""), str(doc.get("ts") or ""), sync_failed and not doc.get("idea_missing"))
         return {**misses, path: missed}
     if doc.get("status") == "done":  # the launch got past the idea file, so the run of misses is over
         return {k: v for k, v in misses.items() if k != path}
@@ -273,7 +277,7 @@ def _miss_step(misses: Mapping[str, DecomposeMiss], doc: Row) -> dict[str, Decom
 
 
 def decompose_miss_facts(actions: Sequence[Row]) -> dict[str, DecomposeMiss]:
-    """Intake path to its run of launches that found no idea file, oldest row first; a done launch of the path ends it."""
+    """Intake path to its run of launches that found no idea file or failed at repo sync, oldest row first; a done launch of the path ends it."""
     ordered = sorted(map(action_doc, actions), key=lambda d: str(d.get("ts") or ""))
     return reduce(_miss_step, ordered, {})
 
@@ -613,8 +617,11 @@ def initiative_facts(
     rows: Mapping[str, Sequence[Row]] | None = None,
     claimed: Collection[tuple[str, str]] = (),
     live_phases: Collection[tuple[str, str]] = (),
+    task_states: Mapping[str, str] | None = None,
 ) -> list[InitiativeFacts]:
     """The docket's initiatives with no live run, so a live run is never relaunched.
+
+    `task_states` maps every task id of the store to its state: a phase waits on a need in another initiative until it is done.
 
     `repo`, `ready_surfaces`, `land_at` and `phases` ride along only when their source was read, `lane_model` only when
     the docket entry holds one; `rows` is each initiative's ticket rows. `phases` leaves out a phase in `live_phases` and a task in `claimed` (initiative, task id), and is absent
@@ -626,7 +633,7 @@ def initiative_facts(
             return []
         held = {t for i, t in claimed if i == initiative}
         live_here = {p for i, p in live_phases if i == initiative}
-        listed = phase_facts(rows[initiative], (land_at or {}).get(initiative, DEFAULT_LAND_AT), held)
+        listed = phase_facts(rows[initiative], (land_at or {}).get(initiative, DEFAULT_LAND_AT), held, task_states)
         return [p for p in listed if p["phase"] not in live_here]
 
     def entry(i: DocketInitiative) -> InitiativeFacts:
@@ -978,6 +985,38 @@ def intake_paths_from_rows(rows: Sequence[Row], current: str | None = None) -> l
     return [intake_path_of_row(row) for row in intake_from_rows(rows, current)]
 
 
+def _recorded_repo(row: Row) -> str:
+    extra = row["extra"]
+    repo = extra.get("repo") if is_mapping(extra) else None
+    return repo if isinstance(repo, str) else ""
+
+
+def decompose_bad_repo_edge(
+    rows: Sequence[Row],
+    intake: Sequence[str],
+    reported_docs: Sequence[Mapping[str, object]],
+    home: str,
+    cartridge: Mapping[str, object],
+) -> tuple[dict[str, str], list[str]]:
+    """Edge. The queued intakes whose recorded `extra.repo` is under the cartridge's worktrees root, with the reason, and
+    the intake paths already reported. File mode carries no rows, so it checks nothing. This fact cannot see the routed
+    host, so it never checks that a repo exists there. A repo the host cannot sync fails its launch at sync;
+    `perform_launch` records that row as `sync_failed`, and `decompose_miss_facts` backs the intake off and escalates it."""
+    root = repo_path.expand(worktrees_root_setting(cartridge), home)
+    queued = frozenset(intake)
+    reasons = {
+        path: bad_repo_reason(repo_path.expand(repo, home), root)
+        for row in rows
+        if (path := intake_path_of_row(row)) in queued and (repo := _recorded_repo(row))
+    }
+    reported = [
+        str(doc["intake"])
+        for doc in reported_docs
+        if doc.get("kind") == "needs_chair" and doc.get("cause") == BAD_REPO_CAUSE and doc.get("intake")
+    ]
+    return {path: reason for path, reason in reasons.items() if reason is not None}, reported
+
+
 DEFAULT_HOUSEKEEPING_HOURS = 24.0
 DEFAULT_STALE_DAYS = 7  # chair.stale_days profile default
 DEFAULT_SHARED_FILE_LIMIT = 2  # chair.max_shared_file_initiatives profile default
@@ -1216,6 +1255,7 @@ def gather_facts(
             {i["id"]: [t for t in items if t["initiative"] == i["id"]] for i in ready} if deps.tickets is not None else None,
             leased,
             live_phase_pairs,
+            states_by_id(items),
         )
     ]
     newest_run_host = dict(deps.newest_run_host()) if deps.newest_run_host is not None else {}
@@ -1352,6 +1392,7 @@ def gather_facts(
         },
         "waiting_reported": waiting_reported_from_actions(selected(index, "waiting", *sorted(LAUNCH_KINDS))),
         "pull_age_s": pull_age_s(selected(index, "pull"), now),
+        "pull_policy": deps.pull_policy(),
         "stranded": stranded_facts(approved, list(deps.run_commits()), list(deps.phase_state())),
         "phase_branches": phase_branch_facts(list(deps.branch_counts())),
         "landing": list(deps.landing()) if deps.landing is not None else [],
@@ -1393,6 +1434,10 @@ def gather_facts(
     facts["decompose_queued_after_rows"] = queued_after_rows_facts(intake, decompose_runs, since, now)
     facts["decompose_queued_after_rows_reported"] = queued_after_rows_keys(
         [action_doc(r) for r in selected(index, ("needs_chair", QUEUED_AFTER_ROWS_CAUSE))]
+    )
+    facts["decompose_bad_repo"], facts["decompose_bad_repo_reported"] = decompose_bad_repo_edge(
+        rows, intake, [action_doc(r) for r in selected(index, ("needs_chair", BAD_REPO_CAUSE))], str(Path.home()),
+        deps.cartridge(),
     )
     if (freeze := land_freeze_fact(deps.runs_dir(), now)) is not None:
         facts["land_freeze"] = freeze

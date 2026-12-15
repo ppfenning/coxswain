@@ -54,6 +54,7 @@ __all__ = [
     "MAX_LEASE_S",
     "MIN_LEASE_S",
     "PUSH_BOUND_S",
+    "REVIEW_PHASE",
     "RUN_LOST",
     "SKEW_S",
     "STOP_AFTER_S",
@@ -82,6 +83,7 @@ __all__ = [
     "next_step",
     "refunds_of",
     "refusal",
+    "review_held",
     "seconds",
     "smoke_host_fault",
     "stamp_of",
@@ -124,7 +126,8 @@ MIN_LEASE_S = 4 * MARGIN_FLOOR_S  # 48 s, the shortest lease `lease_problem` acc
 MAX_LEASE_S = 600  # the longest: past ten minutes a dead worker's phase would wait too long for anyone to notice
 # The lane's other store connections (its row writes, its uploads) find a dead peer within about this
 # (`store_dialect.Connection.bound_socket`). Their statements get no client deadline: one may wait on a lock of a live
-# store, as before. A store gone silent is found by the fence's bounded check, which then abandons them all.
+# store, as before. A store gone silent is found by the fence's bounded check, which abandons them all only once it
+# gives the claim up, after the last lease read's margin is gone; until then they may stay blocked on it.
 LANE_SOCKET_S = 10
 _BACKOFF_BASE_S = 60
 _BACKOFF_CAP_S = 900
@@ -343,6 +346,27 @@ def exhausted(row: Row, now: str, max_attempts: int = MAX_ATTEMPTS) -> bool:
     return _attempts(row) >= max_attempts and (row.get("state") == "ready" or _lapsed(row, now))
 
 
+REVIEW_PHASE = "initiative"  # the initiative review's row: it waits behind the initiative's other open rows
+_HOLDING = frozenset({"ready", "claimed", "built"})
+
+
+def review_held(row: Row, siblings: Sequence[Row], tasks: Sequence[Row] = ()) -> bool:
+    """The initiative review's row (`REVIEW_PHASE`) waits while another phase of its initiative in `siblings` is `ready`,
+    `claimed` or `built`, or while a task of `tasks` in one of those states sits in a phase with no queue row in
+    `siblings` (a fix task filed before its row). Any other row and state holds nothing, so a quarantined fix cannot
+    deadlock it."""
+    if row.get("phase") != REVIEW_PHASE:
+        return False
+    initiative = row.get("initiative")
+    others = [s for s in siblings if s.get("initiative") == initiative and s.get("phase") != REVIEW_PHASE]
+    queued = {s.get("phase") for s in others}
+    return any(s.get("state") in _HOLDING for s in others) or any(
+        t.get("initiative", initiative) == initiative and t.get("state") in _HOLDING and t.get("phase") not in queued
+        and t.get("phase") not in (None, "", REVIEW_PHASE)
+        for t in tasks
+    )
+
+
 def _order(row: Row) -> tuple[int, int, str, str]:
     band, seq = row.get("band"), row.get("seq")
     return (
@@ -351,13 +375,19 @@ def _order(row: Row) -> tuple[int, int, str, str]:
     )
 
 
-def choices(rows: Sequence[Row], capabilities: Collection[str], free: int, now: str) -> list[Row]:
-    """The rows this worker may claim, in (band, seq) order: claimable, with every requirement met; none without a
-    free lane. The claimer tries them in order and locks one at a time, so a row another worker holds is skipped, not
-    waited on, and rows no one here can meet never stand in front of one it can."""
+def choices(rows: Sequence[Row], capabilities: Collection[str], free: int, now: str,
+            siblings: Sequence[Row] = (), tasks: Sequence[Row] = ()) -> list[Row]:
+    """The rows this worker may claim, in (band, seq) order: claimable, with every requirement met, and not an initiative
+    review held by a row of `siblings` or a task of `tasks` (`review_held`); none without a free lane. The claimer tries them in order and
+    locks one at a time, so a row another worker holds is skipped, not waited on, and rows no one here can meet never
+    stand in front of one it can."""
     if free <= 0:
         return []
-    return [r for r in sorted(rows, key=_order) if claimable(r, now) and meets(_requires(r), capabilities)]
+    return [
+        r for r in sorted(rows, key=_order)
+        if claimable(r, now) and meets(_requires(r), capabilities)
+        and not review_held(r, siblings, tasks)
+    ]
 
 
 def fenced(row: Row | None, worker: str, epoch: int, now: str) -> bool:
@@ -419,12 +449,15 @@ def verdict(task_states: Sequence[str], attempts: int, launch_error: str = "", m
 @dataclass(frozen=True)
 class SmokeSeen:
     """The phase smoke an ended lane wrote last, as the worker reads it: whether it passed, why not, and how many of
-    the phase's smokes at that tip were harness faults, this one included (0 when it is not one)."""
+    the phase's smokes at that tip were harness faults, this one included (0 when it is not one). A reviewable failure
+    is one the phase review can judge."""
 
     ok: bool
     reason: str
     faults: int = 0
     host_timeouts: int = 0  # the phase's smokes, any run or tip, on this host with a `timed_out` check; 0 if not one
+    network: bool = False  # the failed smoke's check tails report an outage; the worker refunds it within a cap
+    reviewable: bool = False  # a real failure the phase review can judge (`lane_smoke.Smoke.reviewable`)
 
 
 def smoke_host_fault(smoke: SmokeSeen | None) -> str:
@@ -438,6 +471,14 @@ def smoke_host_fault(smoke: SmokeSeen | None) -> str:
 _WHY_KEYS = ("error", "reason", "quarantine", "why")  # where a failed step row's `result_json` says why
 
 
+def _said(result: object) -> str:
+    """Pure. The first non-empty `_WHY_KEYS` value of a step row's `result_json`, whitespace collapsed, cut to 400; "" if none."""
+    if not isinstance(result, Mapping):
+        return ""
+    said = next((str(result[k]) for k in _WHY_KEYS if str(result.get(k) or "").strip()), "")
+    return " ".join(said.split())[:400]
+
+
 def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
     """Pure. Why the revision task's run did not roll it up, from that run's step rows of it (`kind`, `ok`, `verdict`,
     `result_json`; oldest first): its last failed step, as `its <kind> failed: <why>`; "the lane ended before it was
@@ -448,15 +489,26 @@ def revision_failure(rows: Sequence[Mapping[str, object]]) -> str:
     if not failed:
         return "the lane ended before it rolled up" if rows else "the lane ended before it was built"
     last = failed[-1]
-    result = last.get("result_json")
-    said = next((str(result[k]) for k in _WHY_KEYS if isinstance(result, Mapping) and str(result.get(k) or "").strip()),
-                f"it was {last.get('verdict') or 'not recorded'}")
-    return f"its {last.get('kind') or 'step'} failed: {' '.join(said.split())[:400]}"
+    said = _said(last.get("result_json")) or f"it was {last.get('verdict') or 'not recorded'}"
+    return f"its {last.get('kind') or 'step'} failed: {said}"
+
+
+def task_failures(rows: Sequence[Mapping[str, object]]) -> dict[str, str]:
+    """Pure. Each task's failure line from its row's `result_json`; the rows are each task's latest failed build
+    (`store_phases.build_failure_rows`), a task with no line is left out."""
+    lines = {str(r.get("task_id") or ""): _said(r.get("result_json")) for r in rows}
+    return {task: line for task, line in lines.items() if task and line}
+
+
+def _named(task: str, failures: Mapping[str, str]) -> str:
+    """`task`, then its failure line in brackets when `failures` holds one, without the line's own `<task>: ` prefix."""
+    line = failures.get(task, "").removeprefix(f"{task}: ")
+    return f"{task} ({line})" if line else task
 
 
 def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round: tuple[int, str] | None, attempts: int,
                  max_attempts: int = MAX_ATTEMPTS, *, smoke: SmokeSeen | None, reason: str = "",
-                 revision: str = "") -> Verdict:
+                 revision: str = "", failures: Mapping[str, str] | None = None) -> Verdict:
     """The ack or nack for a phase whose lane ended, from what the store holds for it: the phase's tasks (dropped ones
     left out), the tasks whose roll-up put a commit on the phase branch, its last review round and that round's
     `reason`, and the phase smoke the ended lane wrote, or None when it wrote none (`lane_smoke`).
@@ -464,7 +516,10 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     The review round decides, as the lane's review loop wrote it (`review_loop`): approve is the ack, quarantine the
     permanent nack, with the round's reason, which the chair hands the phase's tasks for triage. A round of an
     episode that is over (the chair's `reopened` row) decides nothing. A failed smoke means no review:
-    - a real failure finishes the phase `failed` at once: a retry would run the same commands on the same tip;
+    - a real failure that is not reviewable finishes the phase `failed` at once: a retry would run the same commands
+      on the same tip;
+    - a reviewable failure whose round never decided goes back to the queue with backoff, so the review can judge it,
+      and is `failed` at `max_attempts`;
     - a harness fault (a check that could not run) goes back to the queue once, and a second at that tip is `failed`.
     Every other end is retryable with backoff, and after `max_attempts` claims the phase has failed: a phase with
     tasks left, a lane that ended before its smoke ran, and one whose smoke passed but whose review loop did not finish
@@ -472,6 +527,9 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     claim, so a loop that never finishes is bounded; nothing is parked, since the lane reviews its own phase. A last
     round of `revise` whose revision task did not roll up says why (`revision`, `revision_failure`'s), ahead of the
     smoke: the smoke that stood before that round says nothing of why the lane ended.
+
+    A task left out of `rolled_up` is named with its own failure line from `failures` (`task_failures`) when it has one:
+    `tasks not rolled up: t1 (patch_empty: the build passed with no files touched)`.
 
     No failed smoke is quarantined: the chair reopens a quarantined phase whose tasks are still ready, which would
     run the same smoke on the same tip without bound; `failed` stays finished, for the operator."""
@@ -489,7 +547,7 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
         why = "every task rolled up and the smoke passed, but the lane ended before its review finished the phase"
         return Verdict("quarantine", "failed", f"{attempts} attempt(s), the last: {why}") if attempts >= max_attempts \
             else Verdict("retry", "", why, backoff_s(attempts))
-    if tasks and not missing and smoke is not None and not smoke.faults:
+    if tasks and not missing and smoke is not None and not smoke.faults and not smoke.reviewable:
         return Verdict("quarantine", "failed", smoke.reason)
     if tasks and not missing and smoke is not None and smoke.faults > 1:
         return Verdict("quarantine", "failed", f"the phase smoke could not run {smoke.faults} times at this tip, "
@@ -497,7 +555,8 @@ def lane_verdict(tasks: Collection[str], rolled_up: Collection[str], last_round:
     if tasks and not missing:
         why = smoke.reason if smoke is not None else "every task rolled up, but the lane ended before the phase smoke ran"
     else:
-        why = f"tasks not rolled up: {', '.join(missing)}" if tasks else "the phase has no tasks in the store"
+        why = f"tasks not rolled up: {', '.join(_named(t, failures or {}) for t in missing)}" if tasks \
+            else "the phase has no tasks in the store"
     if attempts >= max_attempts:
         return Verdict("quarantine", "failed", f"{attempts} attempt(s), the last: {why}")
     return Verdict("retry", "", why, backoff_s(attempts))

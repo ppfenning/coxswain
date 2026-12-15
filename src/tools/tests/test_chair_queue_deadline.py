@@ -32,10 +32,12 @@ class Store:
 
     def __init__(self) -> None:
         self.renews: list[float] = []
+        self.renewed = threading.Event()
         self.lapsed = False
 
     def renew(self, epoch: int) -> bool:
         self.renews.append(time.monotonic())
+        self.renewed.set()
         return True
 
 
@@ -72,9 +74,10 @@ def test_a_hung_pass_stops_renewing_at_its_deadline_fences_the_rest_and_abandons
 def test_a_pass_within_its_deadline_renews_throughout_and_is_never_abandoned():
     store = Store()
     abandoned: list[bool] = []
+    waited: list[bool] = []
 
     def perform_one(action, current):
-        time.sleep(0.05)
+        waited.append(store.renewed.wait(5))  # the pass cannot return before the beat has recorded a renewal
         return [{"action": action, "status": "recorded", "reason": ""}]
 
     facts = _facts(frozenset(KINDS), listed=("housekeeping",))
@@ -87,4 +90,5 @@ def test_a_pass_within_its_deadline_renews_throughout_and_is_never_abandoned():
     )
     timing = chair_queue.Timing(poll=60, settle=0, beat=0.02, deadline=5.0, ttl=5.0)
     assert chair_queue.run("housekeeping", ports, timing, once=True, dry_run=False) == 0
-    assert not abandoned and store.renews and "fenced" not in lines[-1], lines
+    assert waited and all(waited), lines
+    assert not abandoned and "fenced" not in lines[-1], lines
