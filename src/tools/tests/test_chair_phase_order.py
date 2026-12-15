@@ -145,16 +145,19 @@ def test_route_priority_top_moves_a_later_initiative_ahead_through_the_tick():
     assert inserted == {("b", 0), ("a", 1)}
 
 
-def test_the_read_takes_each_initiatives_highest_priority_over_its_open_tasks():
+def test_the_read_takes_each_initiatives_highest_priority_over_its_open_tasks_else_over_all_its_tasks():
     from agent_tools.chair_read_phase_queue import initiative_priorities
 
     heads = [{"kind": "task", "initiative": "a", "state": "ready", "priority": 3},
              {"kind": "task", "initiative": "a", "state": "todo", "priority": "7"},
-             {"kind": "task", "initiative": "a", "state": "done", "priority": 50},  # finished work does not count
+             {"kind": "task", "initiative": "a", "state": "done", "priority": 50},  # open work remains: this does not count
              {"kind": "task", "initiative": "b", "state": "ready", "priority": 0},
              {"kind": "task", "initiative": "c", "state": "ready", "priority": "high"},
-             {"kind": "initiative", "initiative": "d", "state": "ready", "priority": 9}]
-    assert initiative_priorities(heads) == {"a": 7}
+             {"kind": "initiative", "initiative": "d", "state": "ready", "priority": 9},
+             # assembled: no open task, so its finished tasks carry the priority its review is ranked by
+             {"kind": "task", "initiative": "e", "state": "approved", "priority": 4},
+             {"kind": "task", "initiative": "e", "state": "done", "priority": 2}]
+    assert initiative_priorities(heads) == {"a": 7, "e": 4}
 
 
 # -- one order pass over every claimable row: no two share a (band, seq) ---------------------------------------------
