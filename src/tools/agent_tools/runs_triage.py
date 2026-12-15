@@ -372,12 +372,10 @@ class StoreTriageReader:
         self,
         runs_dir: Path,
         now: datetime,
-        actions_reader: Callable[[Path, datetime], list[dict]] | None = None,
         queue_reader: Callable[..., list[dict]] = run_store.read_queue,
     ) -> None:
         self._runs_dir = runs_dir
         self._now = now  # the chair actions window opens before it, so the whole table never loads
-        self._actions_reader = actions_reader
         self._queue_reader = queue_reader
         self._initiative: str | None = None
         self.unreadable = False
@@ -444,11 +442,7 @@ class StoreTriageReader:
     def land_refusal(self, phase: str) -> Mapping[str, Any] | None:
         if self._initiative is None:
             return None
-        rows = (
-            self._actions_reader(self._runs_dir, self._now) if self._actions_reader is not None
-            else read_chair_actions(self._runs_dir, self._now)
-        )
-        return refusal_row(rows, self._initiative, phase)
+        return refusal_row(read_chair_actions(self._runs_dir, self._now), self._initiative, phase)
 
 
 def main_lookup_argv(repo: Path, ref: str, path: str) -> list[str]:
