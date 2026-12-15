@@ -102,14 +102,9 @@ def withhold_old_model(actions: Sequence[Action], phase_ids: Collection[str]) ->
     return [a for a in actions if not (a.get("kind") in OLD_MODEL_KINDS and a.get("initiative", "") in phase_ids)]
 
 
-def is_retired(state: str) -> bool:
-    """Pure. True when a landing record's state string is the retired one."""
-    return state == RETIRED
-
-
 def without_retired(initiatives: Sequence[InitiativeFacts], states: Mapping[str, str]) -> list[InitiativeFacts]:
     """The initiatives whose landing record (`states`, initiative to state) is not retired; one with no record stays."""
-    return [i for i in initiatives if not is_retired(states.get(i["id"], ""))]
+    return [i for i in initiatives if states.get(i["id"], "") != RETIRED]
 
 
 def _repo_dir(initiative: InitiativeFacts) -> str:
