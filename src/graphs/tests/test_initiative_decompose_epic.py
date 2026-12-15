@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import sys
-
 import pytest
 
 from graphs.delivery.initiative_decompose import LintRefusal, _carry, initiative_text
@@ -82,10 +80,8 @@ def test_a_kind_that_is_not_a_lowercase_word_is_refused_naming_the_key() -> None
         _carry({"intake": {"frontmatter": {"kind": "Not A Word"}}}, {}, VALIDATORS)
 
 
-def test_neither_key_set_needs_no_core(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "core.epics", None)
-    monkeypatch.setitem(sys.modules, "core.landing", None)
-    assert _carry({}, {"title": "t"}) == {}
+def test_no_key_set_carries_nothing() -> None:
+    assert _carry({}, {"title": "t"}, VALIDATORS) == {}
 
 
 def test_the_core_validators_refuse_a_bad_epic_branch_and_kind() -> None:
