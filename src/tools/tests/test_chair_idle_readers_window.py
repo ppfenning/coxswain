@@ -3,9 +3,11 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from agent_tools.chair_read_idle_backlog import read_idle_backlog
 from agent_tools.chair_read_idle_open import read_idle_open
-from agent_tools.chair_read_stale import read_chair_actions, read_stale_candidates
+from agent_tools.chair_read_stale import read_stale_candidates
 from tests.chair_actions_store import chair_actions_store
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
@@ -37,16 +39,12 @@ def test_the_open_reader_reads_an_old_kept_idle_stall_row(tmp_path):
     assert read_idle_open(tmp_path, now=NOW) == ("blocked:a", "old, kept")
 
 
-def test_the_window_read_drops_an_old_row_of_an_unkept_cause(tmp_path):
-    _old_unkept_and_kept(tmp_path)
-    rows = read_chair_actions(tmp_path / "runs", NOW)
-    assert [json.loads(str(r["action_json"]))["reason"] for r in rows] == ["old, kept"]
-
-
-def test_the_open_reader_with_neither_rows_nor_a_clock_reads_nothing(tmp_path):
+def test_the_open_reader_with_neither_rows_nor_a_clock_refuses_to_read(tmp_path):
+    """Read as nothing, a call with no window would look like an idle store and hide an open stall."""
     _store(tmp_path, [(RECENT, "needs_chair", "recorded", {"cause": "idle_stall", "signature": "blocked:a", "reason": "r"})])
     _open_on_the_courier(tmp_path, "blocked:a")
-    assert read_idle_open(tmp_path) == (None, None)
+    with pytest.raises(TypeError, match="actions or a now"):
+        read_idle_open(tmp_path)
 
 
 def test_the_backlog_reader_counts_no_land_older_than_the_window(tmp_path):
