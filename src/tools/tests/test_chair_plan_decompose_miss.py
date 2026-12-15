@@ -16,6 +16,13 @@ def _miss(count: int, fingerprint: str = "fp-1") -> DecomposeMiss:
     return DecomposeMiss("2026-11-11-some-idea", PATH, count, AT.isoformat(), fingerprint)
 
 
+SYNC_LINE = "routing: launch on host-a failed at sync: updating ~/repos/gone on host-a exited 1"
+
+
+def _sync_miss(count: int) -> DecomposeMiss:
+    return DecomposeMiss("2026-11-11-some-idea", SYNC_LINE, count, AT.isoformat(), "fp-1", True)
+
+
 def _plan(miss: DecomposeMiss | None, minutes: float, *, current: str = "fp-1", reported: tuple[str, ...] = ()) -> list:
     facts = _facts(
         intake=[PATH, NEXT],
@@ -90,6 +97,22 @@ def test_a_miss_with_no_current_fingerprint_is_not_skipped() -> None:
 def test_with_no_clock_a_miss_on_an_unchanged_intake_is_skipped() -> None:
     facts = _facts(intake=[PATH], decompose_misses={PATH: _miss(1)}, decompose_miss_fingerprints={PATH: "fp-1"})
     assert _launched(plan_tick(facts)) == []
+
+
+def test_an_intake_whose_last_launch_failed_at_sync_does_not_block_the_next_one() -> None:
+    actions = _plan(_sync_miss(1), 3)
+    assert _launched(actions) == [NEXT]
+    assert _needs_chair(actions) == []
+
+
+def test_a_third_sync_failure_raises_one_needs_chair_naming_the_intake_and_the_repo_then_retries_after_the_cap() -> None:
+    actions = _plan(_sync_miss(3), 1)
+    [raised] = _needs_chair(actions)
+    assert raised["intake"] == PATH and "~/repos/gone" in raised["reason"] and "could not sync" in raised["reason"]
+    assert _launched(actions) == [NEXT]
+    again = _plan(_sync_miss(3), 120, reported=(f"{PATH}|fp-1",))
+    assert _needs_chair(again) == []
+    assert _launched(again) == [PATH]
 
 
 def test_a_skipped_intake_plans_no_pull() -> None:

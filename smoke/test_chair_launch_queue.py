@@ -183,3 +183,31 @@ def test_one_free_lane_takes_one_launch_whoever_else_tries_to_start_a_run(launch
     assert decompose.returncode == 0 and "launch_decompose" not in decompose.stdout, why
     done = [r for r in rows if r[2] == "done"]
     assert len(done) == 1 and done[0][0] == held[1], why  # one launch, under the worker's epoch
+
+
+def _actions(url: str, kind: str) -> list[tuple]:
+    with psycopg.connect(url, connect_timeout=10, autocommit=True) as conn:
+        return conn.execute(
+            "SELECT status, action_json::text FROM chair_actions WHERE kind = %s ORDER BY ts", (kind,)
+        ).fetchall()
+
+
+def test_an_intake_inside_the_worktrees_root_is_reported_once_and_the_next_intake_takes_the_launch(launchable):
+    sandbox = launchable.sandbox
+    decompose_ready(launchable)
+    _queue(_profile(sandbox), "decompose, launch")
+    lane_clone = str(launchable.worktrees / "p1" / "_repo")  # the cartridge's worktree_root, where a lane's clone lives
+    sandbox.write("intake/a-bad.md", plan.work_item_text({"title": "Bad", "repo": lane_clone}, "Build bad."))
+    sandbox.write("intake/b-next.md", plan.work_item_text({"title": "Next", "repo": "app"}, "Build next."))
+    imported = sandbox.cox("route", "import")
+    assert imported.returncode == 0, imported.stdout + imported.stderr
+    first = _launch_pass(sandbox)  # the one slot goes to b-next; a-bad is skipped, not launched and failed
+    passes = [sandbox.cox("chair", "worker", "--kind", "decompose", "--once", "--settle", "0", timeout=300) for _ in range(2)]
+    assert [p.returncode for p in passes] == [0, 0], [p.stdout + p.stderr for p in passes]
+    second = passes[1]
+    raised = _actions(sandbox.store_url, "needs_chair")
+    launched = _actions(sandbox.store_url, "launch_decompose")
+    why = f"{first.stdout}\n{second.stdout}\n{raised}\n{launched}"
+    assert len([r for r in raised if "decompose_bad_repo" in r[1] and "a-bad" in r[1]]) == 1, why
+    assert [r for r in launched if r[0] == "done" and "b-next" in r[1]], why
+    assert not [r for r in launched if "a-bad" in r[1]], why
