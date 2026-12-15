@@ -139,3 +139,23 @@ def test_a_refused_upsert_stops_with_exit_2(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(run_store, "upsert_row_detail", lambda runs_dir, row: "boom")
     assert store_fill.main(a) == 2
     assert "store refused demo/demo: boom" in capsys.readouterr().out
+
+
+_DROPPED = {**_TASK, "task_id": "t0", "state": "dropped"}
+_NEEDY = {**_TASK, "task_id": "t2", "needs": ["t0"]}
+
+
+def test_a_new_row_with_a_need_on_a_stored_dropped_task_is_warned_about_once():
+    plan = store_fill.plan_fill([_NEEDY], [_DROPPED])
+    assert plan.warnings == ("warning: demo/t2 needs t0, a dropped task",)
+    assert store_fill.format_summary(plan, 0).splitlines()[-1] == plan.warnings[0]
+
+
+def test_a_need_on_a_task_that_is_not_dropped_raises_no_warning():
+    plan = store_fill.plan_fill([_NEEDY], [{**_DROPPED, "state": "ready"}])
+    assert plan.warnings == ()
+    assert store_fill.format_summary(plan, 0) == "inserted 1, filled 0, unchanged 0, skipped 0"
+
+
+def test_a_row_already_in_the_store_is_not_warned_about_again():
+    assert store_fill.plan_fill([_NEEDY], [_DROPPED, _NEEDY]).warnings == ()

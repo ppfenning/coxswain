@@ -27,6 +27,18 @@ class Plan:
     inserted: int
     filled: int
     unchanged: int
+    warnings: tuple[str, ...] = ()
+
+
+def dropped_need_warnings(inserted: Sequence[Row], known: Sequence[Row]) -> tuple[str, ...]:
+    """One line per need of an inserted row that names a task `known` holds as dropped: the need can never be met."""
+    dropped = frozenset(str(row["task_id"]) for row in known if row.get("state") == "dropped")
+    return tuple(
+        f"warning: {row['initiative']}/{row['task_id']} needs {need}, a dropped task"
+        for row in inserted
+        for need in row.get("needs") or ()
+        if str(need) in dropped
+    )
 
 
 def _key(row: Row) -> tuple[str, str]:
@@ -122,7 +134,8 @@ def plan_fill(parsed: list[Row], existing: list[Row], lane_model: str = queue_ro
     inserted = sum(tag == "inserted" for tag, _ in outcomes)
     written_keys = frozenset(_key(write) for write in writes)
     unchanged = sum(_key(row) not in written_keys for row in deduped)
-    return Plan(writes, inserted, len(writes) - inserted, unchanged)
+    warnings = dropped_need_warnings([write for tag, write in outcomes if tag == "inserted" and write is not None], known)
+    return Plan(writes, inserted, len(writes) - inserted, unchanged, warnings)
 
 
 def shape_of(parts: tuple[str, ...]) -> tuple[str, tuple[str, ...]] | None:
@@ -187,7 +200,8 @@ def stale_exports(files: list[tuple[tuple[str, ...], str]], existing: list[Row],
 
 
 def format_summary(plan: Plan, skipped: int) -> str:
-    return f"inserted {plan.inserted}, filled {plan.filled}, unchanged {plan.unchanged}, skipped {skipped}"
+    summary = f"inserted {plan.inserted}, filled {plan.filled}, unchanged {plan.unchanged}, skipped {skipped}"
+    return "\n".join((summary, *plan.warnings))
 
 
 def _read_store(runs_dir: Path) -> list[Row] | None:

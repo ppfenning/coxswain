@@ -3,7 +3,7 @@
 Two initiatives are filed through the installed `cox route store-fill`. The second's only task needs the first's.
 `cox chair worker --kind launch --once` (the `queue_phases` step, which reads the store through `gather_facts` and
 `launchable_phases`) queues the first and leaves the second out. Once the first's task is done in the store, the next
-pass queues the second. A first task that is dropped never adds its code, so the second stays unqueued.
+pass queues the second. A first task that is dropped never lands, so the need on it is left out and the second is queued.
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def test_a_phase_with_a_need_on_another_initiative_waits_until_that_task_is_done
     assert sorted(r[0] for r in _queued_rows(sandbox.store_url)) == ["a", "b"], second.stdout + second.stderr
 
 
-def test_a_phase_with_a_need_on_a_dropped_task_of_another_initiative_stays_unqueued(launchable):
+def test_a_phase_with_a_need_on_a_dropped_task_of_another_initiative_is_queued(launchable):
     sandbox = launchable.sandbox
     _cartridge(launchable, lane_model="phase", lane_prereqs=False)
     _queue(_profile(sandbox), "launch")
@@ -61,6 +61,5 @@ def test_a_phase_with_a_need_on_a_dropped_task_of_another_initiative_stays_unque
     assert [r[0] for r in _queued_rows(sandbox.store_url)] == ["a"], first.stdout + first.stderr
 
     assert sandbox.python_json(DROPPED.format(url=sandbox.store_url)) == "StateSet"
-    for _ in range(2):
-        later = _launch_pass(sandbox)
-        assert "b" not in [r[0] for r in _queued_rows(sandbox.store_url)], later.stdout + later.stderr
+    later = _launch_pass(sandbox)
+    assert "b" in [r[0] for r in _queued_rows(sandbox.store_url)], later.stdout + later.stderr
