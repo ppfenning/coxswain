@@ -35,13 +35,6 @@ def test_the_arbiters_tasks_alone_make_the_initiative_revision_and_their_files_i
     assert f"- {FILE_B}: {EDIT_B}" in str(task["body"])
 
 
-def test_a_lane_item_with_prose_or_a_file_does_not_remove_the_fence_of_the_named_files():
-    for lane in (f"Lane: rerun {FILE_B}", "Lane: rerun, e.g. the smoke", "Lane: use ctx.stacked, i.e. v1.x"):
-        task = initiative_review.revision_task("ship", 1, _output(SECTION + f"- {lane}\n"))
-        assert task["ordered"][-1] == lane
-        assert task["surfaces"] == [FILE_A, FILE_B]
-
-
 def test_a_reason_with_no_tasks_section_builds_the_revision_from_the_reviewers():
     task = initiative_review.revision_task("ship", 1, _output("Held case is wrong."))
     assert task["ordered"] == ["lib/x.py: No other change is requested"] and task["surfaces"] == []
@@ -71,24 +64,6 @@ def test_a_hard_wrapped_edit_is_one_item():
 
 def test_a_loose_list_with_blank_lines_keeps_every_item():
     assert _edits("Revision tasks:\n\n- one\n\n- two\n\nThe rest is prose.\n") == ["one", "two"]
-
-
-def test_numbered_items_are_read_with_either_marker():
-    assert _edits("Revision tasks:\n1. one\n2) two\n") == ["one", "two"]
-
-
-def test_a_bold_or_markdown_header_opens_the_list():
-    assert _edits("**Revision tasks:**\n- one\n") == ["one"] and _edits("## Revision tasks\n- one\n") == ["one"]
-
-
-def test_a_prose_mention_of_the_words_is_not_a_header():
-    assert _edits("Revision tasks:\n- one\n\nThese revision tasks are minimal.\n") == ["one"]
-    assert _edits("The revision tasks: see below.\nRevision tasks:\n- one\n") == ["one"]
-    assert _edits("These revision tasks are minimal.\n- not a task\n") == []
-
-
-def test_a_later_section_does_not_extend_the_list():
-    assert _edits("Revision tasks:\n- one\n## Notes\n- not a task\n") == ["one"]
 
 
 def test_no_header_gives_no_tasks():

@@ -302,12 +302,6 @@ def _surfaces_of(tasks: Sequence[tuple[str | None, str]]) -> list[str]:
     return list(dict.fromkeys(p for path, edit in tasks for p in ([path] if path else []) + _paths_in(f"{path or ''} {edit}")))
 
 
-def _arbiter_tasks_of(output: Mapping[str, object]) -> list[tuple[str | None, str]]:
-    """The tasks in the arbitration's raw `reasoning`. The round's `reason` is never read: `phase_review` flattens it to
-    one line on every path, which has lost the newlines the `Revision tasks:` section is read by."""
-    return arbiter_tasks(str(_part(output, "arbitration").get("reasoning") or ""))
-
-
 def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[str, object]:
     """The one revision task review round `number` asks for, from the `phase-review` graph's result (its `phase`,
     `goal`, `reason`, and the reviewers' answers): a work item the lane builds like any task of the phase, whose
@@ -315,11 +309,11 @@ def revision_task(number: int, reviewer_output: Mapping[str, object]) -> dict[st
     asked for, line by line, and the phase's goal, so the builder fixes the phase, not one task. When the arbiter's
     reasoning carries a `Revision tasks:` section, those tasks are the asks alone and every file path they name,
     anywhere in an item's text, is a surface, in first-seen order. Otherwise it declares no surfaces: the files the
-    reviewers named are where they looked, not a fence, and a revision across the phase that touched another file was
-    stopped at its first build checkpoint ("outside the task's surfaces") with its checks passing. The next review round judges whether it went beyond what was asked."""
+    reviewers named are where they looked, not a fence. The next review round judges whether it went beyond what was asked."""
     phase = str(reviewer_output.get("phase") or "")
     goal = _text(reviewer_output.get("goal"))
-    tasks = _arbiter_tasks_of(reviewer_output)
+    # The raw `reasoning`, not `reason`: `phase_review` flattens `reason` to one line, losing the section's newlines.
+    tasks = arbiter_tasks(str(_part(reviewer_output, "arbitration").get("reasoning") or ""))
     asks = [f"{path}: {edit}" if path else edit for path, edit in tasks] \
         or _asks(reviewer_output) or [_text(reviewer_output.get("reason")) or "see the review"]
     body = "\n".join([
