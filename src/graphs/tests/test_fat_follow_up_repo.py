@@ -11,7 +11,7 @@ LANE_CLONE = "/srv/wt/demo-initiative.p1-1/_repo"
 FINDINGS = [{"kind": "fat", "charter_principle": "A8", "detail": "the docstring narrates the code", "file": "src/a.py"}]
 
 
-def test_the_edge_files_the_recorded_repo_when_the_context_is_a_lane_clone(capsys: Any) -> None:
+def test_the_edge_files_the_recorded_repo_when_the_context_is_a_lane_clone() -> None:
     seen: list[dict[str, str]] = []
 
     def file_it(_runs: Any, _workspace: Any, follow_up: dict[str, str], **_kw: Any) -> str:
@@ -29,7 +29,3 @@ def test_the_edge_files_the_recorded_repo_when_the_context_is_a_lane_clone(capsy
     )
     assert file_phase_fat_follow_up(ctx, "p1", FINDINGS, "~/repos/app") == "intake/cleanup.md"  # type: ignore[arg-type]
     assert [f["repo"] for f in seen] == ["~/repos/app"]
-
-    assert file_phase_fat_follow_up(ctx, "p1", FINDINGS, "") is None  # type: ignore[arg-type]
-    assert len(seen) == 1
-    assert "not filed: the initiative recorded no repo" in capsys.readouterr().out

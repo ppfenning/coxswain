@@ -264,10 +264,12 @@ def _miss_step(misses: Mapping[str, DecomposeMiss], doc: Row) -> dict[str, Decom
     if doc.get("kind") != "launch_decompose" or not paths:
         return dict(misses)
     path = str_items(paths)[0]
-    if doc.get("idea_missing") and not doc.get("fingerprint"):
+    sync_failed = bool(doc.get("sync_failed"))
+    reason = str(doc.get("idea_missing") or doc.get("sync_failed") or "")
+    if reason and not doc.get("fingerprint"):
         return dict(misses)  # recorded while the intake could not be read: the backoff stays as it was
-    if doc.get("idea_missing"):
-        missed = next_miss(misses.get(path), Path(path).stem, str(doc["idea_missing"]), str(doc.get("fingerprint") or ""), str(doc.get("ts") or ""))
+    if reason:
+        missed = next_miss(misses.get(path), Path(path).stem, reason, str(doc.get("fingerprint") or ""), str(doc.get("ts") or ""), sync_failed and not doc.get("idea_missing"))
         return {**misses, path: missed}
     if doc.get("status") == "done":  # the launch got past the idea file, so the run of misses is over
         return {k: v for k, v in misses.items() if k != path}
@@ -275,7 +277,7 @@ def _miss_step(misses: Mapping[str, DecomposeMiss], doc: Row) -> dict[str, Decom
 
 
 def decompose_miss_facts(actions: Sequence[Row]) -> dict[str, DecomposeMiss]:
-    """Intake path to its run of launches that found no idea file, oldest row first; a done launch of the path ends it."""
+    """Intake path to its run of launches that found no idea file or failed at repo sync, oldest row first; a done launch of the path ends it."""
     ordered = sorted(map(action_doc, actions), key=lambda d: str(d.get("ts") or ""))
     return reduce(_miss_step, ordered, {})
 
@@ -997,9 +999,9 @@ def decompose_bad_repo_edge(
     cartridge: Mapping[str, object],
 ) -> tuple[dict[str, str], list[str]]:
     """Edge. The queued intakes whose recorded `extra.repo` is under the cartridge's worktrees root, with the reason, and
-    the intake paths already reported. File mode carries no rows, so it checks nothing. Whether a repo exists is not
-    checked: that depends on the routed host, which this fact cannot see. A repo the host cannot sync fails its launch
-    at sync, and `decompose_miss_facts` backs that intake off and escalates it."""
+    the intake paths already reported. File mode carries no rows, so it checks nothing. This fact cannot see the routed
+    host, so it never checks that a repo exists there. A repo the host cannot sync fails its launch at sync;
+    `perform_launch` records that row as `sync_failed`, and `decompose_miss_facts` backs the intake off and escalates it."""
     root = repo_path.expand(worktrees_root_setting(cartridge), home)
     queued = frozenset(intake)
     reasons = {

@@ -998,7 +998,20 @@ def perform_launch(action: Action, deps: Deps) -> Result:
         if fingerprint is not None:
             missed["fingerprint"] = fingerprint
         return make_result(missed, "failed", output)
+    unsynced = sync_fail_line(output) if action.get("kind") == "launch_decompose" and intake_ids else None
+    if unsynced is not None and intake_ids:
+        # A repo the host cannot sync is counted by `decompose_miss_facts` like a missing idea file: backoff, then one needs_chair.
+        sync_fingerprint = deps.intake_fingerprint(intake_ids[0])
+        unsynced_row: Action = {**action, "sync_failed": unsynced}
+        if sync_fingerprint is not None:
+            unsynced_row["fingerprint"] = sync_fingerprint
+        return make_result(unsynced_row, "failed", output)
     return make_result(action, "failed", output)
+
+
+def sync_fail_line(output: str) -> str | None:
+    """Pure. The first line where a launch failed updating a repo at sync (`failed at sync: updating <repo> ... exited <n>`); None for any other output."""
+    return next((line.strip() for line in output.splitlines() if "failed at sync: updating " in line and " exited " in line), None)
 
 
 IDEA_MISS_PREFIX = "routing: no idea file at "  # the line `cox route launch decompose` prints when --idea names no file

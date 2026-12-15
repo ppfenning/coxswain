@@ -15,6 +15,7 @@ class DecomposeMiss:
     count: int  # consecutive misses
     last_miss_at: str  # ISO UTC
     fingerprint: str  # changes when the intake's content, status or idea path changes
+    sync_failed: bool = False  # the launch failed at repo sync; `idea_path` then holds the sync-failure line, which names the repo
 
 
 def _parse(iso: str) -> datetime:
@@ -27,6 +28,7 @@ def next_miss(
     idea_path: str,
     fingerprint: str,
     now_iso: str,
+    sync_failed: bool = False,
 ) -> DecomposeMiss:
     count = prev.count + 1 if prev is not None and prev.fingerprint == fingerprint else 1
     return DecomposeMiss(
@@ -35,6 +37,7 @@ def next_miss(
         count=count,
         last_miss_at=now_iso,
         fingerprint=fingerprint,
+        sync_failed=sync_failed,
     )
 
 
@@ -57,6 +60,11 @@ def needs_escalation(miss: DecomposeMiss, reported: bool) -> bool:
 
 
 def escalation_reason(miss: DecomposeMiss) -> str:
+    if miss.sync_failed:
+        return (
+            f"Intake {miss.intake_id} could not sync its repo ({miss.idea_path}) "
+            f"{miss.count} times in a row; decompose is skipped until the intake changes."
+        )
     return (
         f"Intake {miss.intake_id} missed its idea file {miss.idea_path} "
         f"{miss.count} times in a row; decompose is skipped until the intake changes."

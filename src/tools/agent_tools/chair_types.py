@@ -905,6 +905,7 @@ class Action(TypedDict, total=False):
     intake_ids: list[str]
     intake: str  # a decompose_missing_idea needs_chair names the intake path it skips
     idea_missing: str  # a failed launch_decompose names the idea path the launch found no file at
+    sync_failed: str  # a failed launch_decompose names the launch's repo sync-failure line
     fingerprint: str  # that launch, and a decompose_missing_idea needs_chair, name the intake's fingerprint then
     holder: str
     host: str
@@ -1002,7 +1003,7 @@ def action_from_store(raw: object) -> Action:
 
 # The keys of `Action` whose value is a str.
 ActionText = Literal[
-    "status", "task_id", "repo", "run", "initiative", "phase", "cause", "intake", "idea_missing", "fingerprint", "holder",
+    "status", "task_id", "repo", "run", "initiative", "phase", "cause", "intake", "idea_missing", "sync_failed", "fingerprint", "holder",
     "host", "until", "reason", "remedy", "objection", "key", "since", "stall", "subject", "detail", "url", "other",
     "other_phase", "partner_state", "pr_branch", "branch", "tip", "base", "body", "commit", "state", "epic", "land_at",
     "event", "topic", "back_at", "signature", "path", "blob", "head",
