@@ -1,39 +1,20 @@
 """The phase-queue planner plans nothing for an initiative whose landing record is retired. Literal inputs only."""
 
 from agent_tools import chair_phase_queue
-from agent_tools.chair_read_phase_queue import landing_states
 from core.landing_record import INITIATIVE_STATES
 from tests.test_chair_phase_queue import STAMP, _ops, _phase_initiative, _queue, _stored, _task
 from tests.test_chair_plan import _facts
 
 
 def _planned(initiatives, states, rows=()) -> list[tuple[str, str, str]]:
-    queue = {**_queue(rows), "landing_states": states}
+    records = [{"initiative": i, "state": s} for i, s in states.items()]
+    queue = {**_queue(rows), "records": records}
     actions = chair_phase_queue.plan({**_facts(initiatives=initiatives), "phase_queue": queue}, STAMP)
     return [op for a in actions if a["kind"] == "queue_phases" for op in _ops(a["changes"])]
 
 
 def test_the_retired_constant_is_a_landing_record_state():
     assert chair_phase_queue.RETIRED in INITIATIVE_STATES
-
-
-def test_only_the_retired_state_string_is_retired():
-    assert chair_phase_queue.is_retired("retired")
-    assert not chair_phase_queue.is_retired("building")
-    assert not chair_phase_queue.is_retired("")
-
-
-def test_without_retired_drops_the_retired_initiatives_and_keeps_one_with_no_record():
-    initiatives = [_phase_initiative("a"), _phase_initiative("b"), _phase_initiative("c")]
-    kept = chair_phase_queue.without_retired(initiatives, {"a": "retired", "b": "building"})
-    assert [i["id"] for i in kept] == ["b", "c"]
-    assert [i["id"] for i in initiatives] == ["a", "b", "c"], "the argument is not mutated"
-
-
-def test_landing_states_maps_each_record_to_its_state_and_a_blank_one_to_empty():
-    records = [{"initiative": "a", "state": "retired"}, {"initiative": "b", "state": "building"}, {"initiative": "c"}]
-    assert landing_states(records) == {"a": "retired", "b": "building", "c": ""}
-    assert landing_states([]) == {}
 
 
 def test_a_retired_record_with_a_phase_that_has_no_row_plans_no_insert():

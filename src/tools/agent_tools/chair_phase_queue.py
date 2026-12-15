@@ -446,12 +446,11 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     approve = approvals(queue["rows"], queue.get("tasks") or [], queue.get("rollups") or [])
     quarantine = quarantines(queue["rows"], queue.get("tasks") or [])
     pending = {(a["initiative"], a["phase"]) for a in approve} | {_key(q) for q in quarantine}
-    states = queue.get("landing_states") or {}
+    states = {str(r["initiative"]): str(r.get("state") or "") for r in queue.get("records") or []}
     live = without_retired(facts.get("initiatives") or [], states)
     wanted = [w for w in rows(live, queue["lane_prereqs"], held, held_phases, closed, stopped) if _key(w) not in pending]
     withheld_ids = {i for i in queue["phase_initiatives"]
-                    if is_retired(states.get(i, ""))
-                    or withheld((i, initiative_review.QUEUE_PHASE), held, held_phases, closed, stopped)}
+                    if withheld((i, initiative_review.QUEUE_PHASE), held, held_phases, closed, stopped)}
     reviews = chair_initiative_review.review_changes(
         queue.get("records") or [], queue.get("tasks") or [], queue["rows"], queue.get("initiative_rounds") or {},
         lambda repo: requirements([], repo.rstrip("/").rpartition("/")[2], queue["lane_prereqs"]), withheld_ids)
