@@ -30,10 +30,10 @@ OLD: lr.LandingRecord = {"initiative": "o"}
 TIP, OTHER = "a" * 40, "b" * 40
 
 
-
 def _placer(rows):
     """The phase queue's own order over `rows`, as the tick hands it to `review_changes`."""
     return lambda placed: chair_phase_queue.placements(placed, rows, {}, {}, "2026-12-15T10:00:00Z")
+
 
 def _suite(ok: bool, tip: str = TIP, reason: str = "") -> ir.SuiteSeen:
     return ir.SuiteSeen(ok, tip, reason)

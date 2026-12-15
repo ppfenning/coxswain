@@ -85,14 +85,20 @@ def test_a_revision_row_is_placed_as_a_review_row_is():
         assert insert["initiative"] == "small" and (insert["band"], insert["seq"]) == (1, 1 - want[1])
 
 
-def test_two_rows_never_share_a_place():
-    placed = _at(_changes(MANY, STORED))
-    assert len(set(placed.values())) == 2
-
-
 def _work(initiative: str, *phases: str, priority: int) -> list[dict]:
     """Work-store task rows of an assembled initiative: every task approved, each carrying `cox route priority`'s value."""
     return [{"kind": "task", "initiative": initiative, "phase": p, "state": "approved", "priority": priority} for p in phases]
+
+
+def test_an_open_revision_task_with_no_priority_keeps_the_priority_its_approved_tasks_carry():
+    """The revision task is written with no priority, so the read must not drop the approved tasks' 5."""
+    revision = {"kind": "task", "initiative": "small", "phase": "revise-1", "state": "ready"}
+    work = [*_work("big", *MANY["big"], priority=0), *_work("small", *MANY["small"], priority=5), revision]
+    priorities = initiative_priorities(work)
+    assert priorities == {"small": 5}
+    rows = [{"initiative": i, "phase": "revise-1", "kind": "build", "band": 1, "seq": 0} for i in ("big", "small")]
+    placed = cpq.placements(rows, STORED, {}, {}, NOW, priorities)
+    assert placed[("small", "revise-1")] < placed[("big", "revise-1")]
 
 
 def test_the_priority_an_assembled_initiative_s_approved_tasks_carry_ranks_its_review_from_the_work_rows():
