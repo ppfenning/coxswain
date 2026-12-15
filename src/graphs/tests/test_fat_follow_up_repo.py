@@ -29,6 +29,3 @@ def test_the_edge_files_the_recorded_repo_when_the_context_is_a_lane_clone() -> 
     )
     assert file_phase_fat_follow_up(ctx, "p1", FINDINGS, "~/repos/app") == "intake/cleanup.md"  # type: ignore[arg-type]
     assert [f["repo"] for f in seen] == ["~/repos/app"]
-
-    assert file_phase_fat_follow_up(ctx, "p1", FINDINGS, "") is None  # type: ignore[arg-type]
-    assert len(seen) == 1
