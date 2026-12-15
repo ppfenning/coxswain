@@ -56,12 +56,6 @@ def test_green_shas_are_the_completed_successful_runs_only():
     assert forge_github.parse_green_shas('{"headSha": "x"}') == ()
 
 
-def test_run_jobs_argv_asks_gh_for_the_jobs_of_one_run():
-    assert forge_github.run_jobs_argv("example-org/example-repo", 77) == [
-        "gh", "run", "view", "77", "--repo", "example-org/example-repo", "--json", "jobs",
-    ]
-
-
 def test_failed_runs_are_the_completed_failed_or_cancelled_runs_newest_first_with_their_ids():
     runs = [
         {"databaseId": 5, "headSha": A, "status": "in_progress", "conclusion": ""},

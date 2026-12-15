@@ -12,6 +12,7 @@ from pathlib import Path
 
 import yaml
 
+from agent_tools import chair_ci_jobs
 from smoke import plan
 
 WORKFLOW = Path(__file__).parent.parent / ".github" / "workflows" / "docs.yml"
@@ -96,6 +97,10 @@ def test_the_advisory_macos_unit_job_mirrors_unit_and_is_not_required():
     assert step["env"] == {"COX_EXTRAS_GUARD": "unit"}
     assert not step["name"].startswith("pytest ")  # the land's rerun rule reads only unit's `pytest <suite>` steps
     assert "unit-macos" not in ci["jobs"]["test"]["needs"]
+    # the edge upgrade judges a run green by `chair_ci_jobs.OPTIONAL_JOB_PREFIX`: a rename here must change it too
+    optional = [name for name in ci["jobs"] if name.startswith("unit") and name not in ci["jobs"]["test"]["needs"]
+                and name != "test"]
+    assert optional and all(name.startswith(chair_ci_jobs.OPTIONAL_JOB_PREFIX) for name in optional)
 
 
 def test_the_smoke_jobs_run_against_their_own_postgres_behind_the_required_check():
