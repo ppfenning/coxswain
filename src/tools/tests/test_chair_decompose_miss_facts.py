@@ -52,7 +52,7 @@ SYNC_OUTPUT = "routing: launch on host-a failed at sync: updating ~/repos/gone o
 SYNC_LINE = SYNC_OUTPUT.strip()
 
 
-def test_a_repo_sync_failure_is_read_off_the_launch_output_and_a_transient_one_is_not() -> None:
+def test_a_sync_failure_is_read_off_the_launch_output_and_a_line_without_updating_exited_is_not() -> None:
     assert chair_exec.sync_fail_line(f"noise\n{SYNC_OUTPUT}more\n") == SYNC_LINE
     assert chair_exec.sync_fail_line("routing: launch on host-a failed at sync: exit 23\n") is None
     assert chair_exec.sync_fail_line("") is None

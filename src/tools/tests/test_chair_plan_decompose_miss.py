@@ -105,14 +105,14 @@ def test_an_intake_whose_last_launch_failed_at_sync_does_not_block_the_next_one(
     assert _needs_chair(actions) == []
 
 
-def test_a_third_sync_failure_raises_one_needs_chair_naming_the_intake_and_the_repo_then_stays_skipped() -> None:
+def test_a_third_sync_failure_raises_one_needs_chair_naming_the_intake_and_the_repo_then_retries_after_the_cap() -> None:
     actions = _plan(_sync_miss(3), 1)
     [raised] = _needs_chair(actions)
     assert raised["intake"] == PATH and "~/repos/gone" in raised["reason"] and "could not sync" in raised["reason"]
     assert _launched(actions) == [NEXT]
-    again = _plan(_sync_miss(3), 60 * 24 * 30, reported=(f"{PATH}|fp-1",))
+    again = _plan(_sync_miss(3), 120, reported=(f"{PATH}|fp-1",))
     assert _needs_chair(again) == []
-    assert _launched(again) == [NEXT]
+    assert _launched(again) == [PATH]
 
 
 def test_a_skipped_intake_plans_no_pull() -> None:

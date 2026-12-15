@@ -49,9 +49,13 @@ def backoff_seconds(count: int, tick_seconds: int) -> int:
 def is_skipped(miss: DecomposeMiss, current_fingerprint: str, now_iso: str, tick_seconds: int) -> bool:
     if current_fingerprint != miss.fingerprint:
         return False
+    wait = backoff_seconds(miss.count, tick_seconds)
     if miss.count >= MISS_ESCALATE_AT:
-        return True
-    until = _parse(miss.last_miss_at) + timedelta(seconds=backoff_seconds(miss.count, tick_seconds))
+        if not miss.sync_failed:
+            return True
+        # A sync failure reads the same whether the repo is gone or the host blipped, so it retries after the cap.
+        wait = MISS_BACKOFF_CAP_SECONDS
+    until = _parse(miss.last_miss_at) + timedelta(seconds=wait)
     return _parse(now_iso) < until
 
 
