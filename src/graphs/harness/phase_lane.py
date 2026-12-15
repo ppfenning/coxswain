@@ -478,6 +478,8 @@ class Lane:
     # The phase its phase-level rows and review rounds are written under: the claim's, except the initiative review's,
     # which are the initiative's own (`initiative_review.rounds_phase`: phase '').
     rows_phase: str | None = None
+    # The repository the phase row recorded (the initiative's own, tilde form): what a cap approval's follow-up names.
+    repo: str = ""
 
     @property
     def scope(self) -> str:
@@ -1114,7 +1116,7 @@ def _review(lane: Lane, rounds: Sequence[review_loop.Round], number: int, tip: s
     # reason alone is not carried: a phase whose filing failed, or whose lane died after the round, is filed here.
     # The round is written before the intake, and a filing that fails never touches the approval.
     if written and left is not None and (
-        path := file_phase_fat_follow_up(lane.shared or ctx, c.phase, not_carried(left, carried))
+        path := file_phase_fat_follow_up(lane.shared or ctx, c.phase, not_carried(left, carried), lane.repo)
     ):
         lane.log(f"lane: filed the fat the review left at the cap: {path}")
     return written
@@ -1305,7 +1307,8 @@ def _run_initiative(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, 
                    key=lambda i: str(i["id"]))
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, found[1], {str(t["id"]): t for t in tasks}, log,
                 open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
-                rows_phase=initiative_review.rounds_phase(claim.phase))
+                rows_phase=initiative_review.rounds_phase(claim.phase),
+                repo=str(row.get("repo") or record.get("repo") or ""))
     finished = False
     try:
         ok, detail = lane_rollup.open_phase_worktree(ctx.repo, phase_worktree, tip)
@@ -1586,7 +1589,8 @@ def _run(ctx: Ctx, claim: LaneClaim, conn: Connection, fence: Fence, items: Sequ
         log(f"lane: {sha[:12]} on {branch} is not a task commit of {claim.initiative}/{claim.phase}; ignored")
     budget = row.get("budget_usd")
     lane = Lane(ctx, claim, conn, fence, phase_worktree, branch, base_sha, {str(t["id"]): t for t in tasks}, log,
-                open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0)
+                open_conn, shared=shared, goal=goal, budget=float(budget) if isinstance(budget, int | float) else 0.0,
+                repo=str(row.get("repo") or record.get("repo") or ""))
     try:
         _origin_progress(lane, tip)
         order = [str(t["id"]) for t in tasks]
