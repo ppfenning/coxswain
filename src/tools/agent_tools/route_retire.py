@@ -48,6 +48,9 @@ def plan(
             return route_guard.Refusal("claimed", phase, f"phase {phase} is claimed by {row.get('claimed_by')}; let its lane finish first")
     if land is not None and land.get("state") == "claimed":
         return route_guard.Refusal("claimed", str(land.get("id")), "the lander holds its land item; try again once it lets go")
+    for merge in merges:
+        if merge.get("state") == "claimed":
+            return route_guard.Refusal("claimed", str(merge.get("id")), "a lane holds its phase merge; try again once it lets go")
     if record is None:
         return route_guard.Refusal("no_record", initiative, f"{initiative} has no landing record: nothing launched it; use cox route remove")
     stored = str(record.get("state") or "building")

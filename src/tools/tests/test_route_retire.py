@@ -49,6 +49,7 @@ def test_an_approved_or_ready_task_is_no_refusal_and_no_land_item_is_none() -> N
     ({"live_runs": {"ship.p2-1"}}, "live_run", "run ship.p2-1 is live on this initiative"),
     ({"phase_rows": [{"phase": "p2", "state": "claimed", "claimed_by": "w1"}]}, "claimed", "phase p2 is claimed by w1"),
     ({"land": {"id": "initiative_land:ship", "state": "claimed"}}, "claimed", "the lander holds its land item"),
+    ({"merges": [{"id": "phase_merge:ship:p1", "state": "claimed"}]}, "claimed", "a lane holds its phase merge"),
     ({"record": None}, "no_record", "ship has no landing record"),
     ({"record": {**RECORD, "state": "retired"}}, "state", "ship is retired, which cannot be retired"),
     ({"record": {**RECORD, "state": "landed"}}, "state", "ship is landed, which cannot be retired"),
