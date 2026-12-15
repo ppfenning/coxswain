@@ -95,6 +95,28 @@ print(json.dumps([code, list(forge_github.parse_green_shas(out)), out[:300]]))
     assert shas and all(len(sha) == 40 for sha in shas), head
 
 
+GREEN_BY_JOBS_PREFIX = "4a720f2d1"  # #1437: every job passed but `unit-macos (tools)`, which was cancelled
+
+
+def test_run_view_of_a_ci_run_whose_only_failed_job_was_the_optional_macos_one_reads_as_green(github):
+    # Before the rerun of its cancelled job the run's conclusion was not `success`, so `parse_green_shas` left it out;
+    # `_green_by_jobs` reads the jobs by the real `gh run view` and judges them by `chair_ci_jobs.run_is_green`.
+    # The run is found by its sha prefix in the listing, so no run id is written here.
+    found = _in_clone(github, f"""
+import json
+from agent_tools import cli_install, forge_github, upgrade_edge
+code, out = cli_install._edge_run(forge_github.ci_runs_argv("{SLUG}", upgrade_edge.WORKFLOW, "main", limit=100))
+runs = [r for r in json.loads(out) if r["headSha"].startswith("{GREEN_BY_JOBS_PREFIX}")] if code == 0 else []
+sha = runs[0]["headSha"] if runs else None
+green = cli_install._green_by_jobs("{SLUG}", ((runs[0]["databaseId"], sha),)) if runs else ()
+print(json.dumps([code, sha, list(green)]))
+""")
+    code, sha, green = found
+    assert code == 0, found
+    assert sha is not None, f"no ci push run of {GREEN_BY_JOBS_PREFIX} in the newest 100 on main"
+    assert green == [sha], found
+
+
 def test_pr_checks_watch_of_a_finished_pr_lists_no_failing_check(github):
     failing = _in_clone(github, f"""
 import json

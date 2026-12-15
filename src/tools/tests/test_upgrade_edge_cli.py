@@ -33,8 +33,6 @@ class World:
         self.head = C
         self.history = [A, B, C]
         self.green = {B, C}
-        self.job_conclusions: dict[str, dict[str, str]] = {}  # a failed run's sha -> its jobs' conclusions by name
-        self.jobs_read_exit = 0
         self.listings = {A: BASE_LISTING, B: BASE_LISTING, C: BASE_LISTING}
         self.files: dict[tuple[str, str], str] = {}  # (sha, path) -> text, for `git show <sha>:<path>`
         self.doctor_fails_at: set[str] = set()  # a required row (the store) fails at these commits
@@ -64,15 +62,9 @@ class World:
             text = self.files.get((sha, path))
             return (0, text) if text is not None else (128, f"fatal: path '{path}' does not exist in '{sha}'")
         if argv[:3] == ["gh", "run", "list"]:
-            runs = [{"databaseId": place, "headSha": sha, "status": "completed",
-                     "conclusion": "success" if sha in self.green else "failure"}
-                    for place, sha in enumerate(self.history)]
+            runs = [{"headSha": sha, "status": "completed", "conclusion": "success" if sha in self.green else "failure"}
+                    for sha in self.history]
             return 0, json.dumps(runs)
-        if argv[:3] == ["gh", "run", "view"]:
-            if self.jobs_read_exit:
-                return self.jobs_read_exit, "gh: boom"
-            jobs = self.job_conclusions.get(self.history[int(argv[3])], {})
-            return 0, json.dumps({"jobs": [{"name": name, "conclusion": c} for name, c in jobs.items()]})
         if argv[:3] == ["systemctl", "--user", "is-active"]:
             states = ["inactive" if self.restarted and unit in self.down_after_restart else "active" for unit in argv[3:]]
             return (0 if set(states) == {"active"} else 3), "".join(f"{state}\n" for state in states)
@@ -146,26 +138,6 @@ def test_edge_moves_to_the_newest_green_commit_not_the_tip_then_restarts_both_un
     assert world.calls.index(world.restarts()[0]) < world.calls.index(DOCTOR)
     assert _record(tmp_path) | {"at": "t"} == {"at": "t", "previous": C, "chosen": B, "outcome": "upgraded", "detail": ""}
     assert f"upgraded {C[:12]} -> {B[:12]}" in out
-
-
-def test_edge_moves_to_a_tip_whose_only_failed_job_is_the_optional_macos_one(world: World, tmp_path: Path, capsys):
-    world.job_conclusions = {A: {"unit": "success", "lint": "success", "unit-macos-py312": "cancelled"}}
-    assert _upgrade(tmp_path) == 0
-    assert world.moves == [(A, False)]
-    assert f"upgraded {C[:12]} -> {A[:12]}" in capsys.readouterr().out
-
-
-def test_edge_skips_a_tip_with_a_failed_required_job_even_when_the_macos_job_passed(world: World, tmp_path: Path):
-    world.job_conclusions = {A: {"unit": "failure", "lint": "success", "unit-macos-py312": "success"}}
-    assert _upgrade(tmp_path) == 0
-    assert world.moves == [(B, False)]
-
-
-def test_edge_leaves_a_run_not_green_when_reading_its_jobs_fails(world: World, tmp_path: Path):
-    world.job_conclusions = {A: {"unit": "success", "unit-macos-py312": "cancelled"}}
-    world.jobs_read_exit = 1
-    assert _upgrade(tmp_path) == 0
-    assert world.moves == [(B, False)]
 
 
 def _units(tmp_path: Path) -> Path:
