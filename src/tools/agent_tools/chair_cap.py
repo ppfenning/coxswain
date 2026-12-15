@@ -30,6 +30,13 @@ def cap_from_cartridge(text: str | None) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
+def build_budget_cap_of(text: str | None) -> object:
+    """`policy.build_budget_usd_max` as written, whatever its type, so a cap that is not a number is refused downstream,
+    never read as no cap; None when absent."""
+    policy = _load(text).get("policy")
+    return policy.get("build_budget_usd_max") if is_mapping(policy) else None
+
+
 def lane_prereqs_from_cartridge(text: str | None) -> bool | None:
     """`policy.dispatch.lane_prereqs`, the lane-host prerequisite gate: a bool (YAML reads `on` and `off` as one);
     None when absent or any other value."""

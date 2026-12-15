@@ -64,6 +64,15 @@ def chair_local_lanes(profile: Mapping[str, object]) -> str:
     return found if found is not None else "any"
 
 
+def chair_build_budget_cap(profile: Mapping[str, object]) -> object:
+    """Edge. `policy.build_budget_usd_max` along the team cartridge and its `extends` chain as written, else None: the
+    per task build budget a person may set with `route edit --budget-usd` is checked against it."""
+    cartridges_dir, team = profile.get("cartridges_dir"), profile.get("team")
+    if not (cartridges_dir and isinstance(cartridges_dir, str | Path) and isinstance(team, str) and team):
+        return None
+    return _first_along_extends(Path(cartridges_dir).expanduser(), team, chair_cap.build_budget_cap_of)
+
+
 def chair_lane_prereqs(profile: Mapping[str, object]) -> bool:
     """Edge. `policy.dispatch.lane_prereqs` along the team cartridge and its `extends` chain, else True: placement
     skips a host that fails its lane prerequisites unless a cartridge turns the gate off."""
