@@ -123,6 +123,27 @@ def test_the_sync_port_syncs_from_the_profile_file_the_lander_was_started_with(w
     assert sys.stdout is stdout_before
 
 
+def test_a_malformed_tracker_project_s_error_reaches_the_lander_log(ws: Path, tmp_path: Path, monkeypatch) -> None:
+    """The team cartridge's `policy.tracker_project` is not `<org>/<number>`: the sync refuses it, and the lander's log
+    line carries that refusal, not "no output"."""
+    write(ws / "work" / "fresh" / "initiative.md", {"id": "fresh", "title": "Fresh title", "repo": "org-a/fresh"})
+    write(ws / "work" / "fresh" / "p1" / "f.md", {"id": "f", "title": "Task F", "state": "ready", "needs": []})
+    (tmp_path / "c" / "acme").mkdir(parents=True)
+    (tmp_path / "c" / "acme" / "cartridge.yaml").write_text(
+        "team: acme\nversion: 1\npolicy:\n  tracker_project: not-a-board\n", encoding="utf-8")
+    profile = tmp_path / "profile.yaml"
+    profile.write_text(f"tracker: github-projects\nteam: acme\ncartridges_dir: {tmp_path / 'c'}\n", encoding="utf-8")
+    monkeypatch.delenv("AGENT_TOOLS_PROFILE", raising=False)
+    lines: list[str] = []
+    made = lander_ports.build(ws, {"workspace_dir": str(ws), "tracker": "github-projects"}, worker="lander-test",
+                              log=lines.append, forge_module=object(), profile_path=str(profile))
+    try:
+        assert made.sync_issue("fresh") is None
+    finally:
+        made.conn.close()
+    assert lines == ["lander: route sync of fresh exited 2: route sync: tracker_project 'not-a-board' is not <org>/<number>"]
+
+
 def test_the_sync_port_does_not_repeat_a_sync_that_exited_0_with_no_issue(ws: Path, tmp_path: Path, monkeypatch, capsys) -> None:
     profile = tmp_path / "profile.yaml"
     profile.write_text("tracker: none\n", encoding="utf-8")

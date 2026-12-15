@@ -917,8 +917,8 @@ def _sync_items(a: argparse.Namespace, workspace: str) -> tuple[list[route_sync.
         _say(a, f"route sync: {a.item} {why}; nothing to mirror")
         return [], scope, 0, 0
     if not a.item and len(kept) < len(scoped_items):
-        print(f"route sync: left {len(scoped_items) - len(kept)} settled item(s) without an issue "
-              "(tracker_backfill: true creates them)")
+        _say(a, f"route sync: left {len(scoped_items) - len(kept)} settled item(s) without an issue "
+                "(tracker_backfill: true creates them)")
     resolved = route_sync_gh.resolve_repos(chosen, profile.get("repo_aliases") or {})
     items, settled, unsettled = route_sync.split_unresolved(resolved, everything)
     if a.item and not items and not unsettled:
