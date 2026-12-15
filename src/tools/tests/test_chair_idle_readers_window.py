@@ -6,7 +6,7 @@ from pathlib import Path
 
 from agent_tools.chair_read_idle_backlog import read_idle_backlog
 from agent_tools.chair_read_idle_open import read_idle_open
-from agent_tools.chair_read_stale import read_stale_candidates
+from agent_tools.chair_read_stale import read_chair_actions, read_stale_candidates
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 OLD = (NOW - timedelta(days=30)).isoformat()
@@ -31,13 +31,23 @@ def _open_on_the_courier(ws: Path, signature: str) -> None:
     (ws / "courier.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
 
 
-def test_the_open_reader_reads_an_old_kept_idle_stall_row_and_no_old_row_of_another_cause(tmp_path):
-    _store(tmp_path, [
+def _old_unkept_and_kept(ws: Path) -> None:
+    _store(ws, [
         (OLD, "needs_chair", "recorded", {"cause": "stalled", "signature": "blocked:a", "reason": "old, not kept"}),
         (OLD, "needs_chair", "recorded", {"cause": "idle_stall", "signature": "blocked:a", "reason": "old, kept"}),
     ])
+
+
+def test_the_open_reader_reads_an_old_kept_idle_stall_row(tmp_path):
+    _old_unkept_and_kept(tmp_path)
     _open_on_the_courier(tmp_path, "blocked:a")
     assert read_idle_open(tmp_path, now=NOW) == ("blocked:a", "old, kept")
+
+
+def test_the_window_read_drops_an_old_row_of_an_unkept_cause(tmp_path):
+    _old_unkept_and_kept(tmp_path)
+    rows = read_chair_actions(tmp_path / "runs", NOW)
+    assert [json.loads(str(r["action_json"]))["reason"] for r in rows] == ["old, kept"]
 
 
 def test_the_open_reader_with_neither_rows_nor_a_clock_reads_nothing(tmp_path):

@@ -1150,7 +1150,7 @@ def _chair_run_deps(
             ),
             chair_read_idle_hosts.read_idle_hosts(runs_dir, startup_hosts),
             chair_read_idle_lands.read_lands_waiting(runs_dir, n, lands_checks),
-            chair_read_idle_open.read_idle_open(ws, actions()),
+            chair_read_idle_open.read_idle_open(ws, actions(), now=n),
             chair_facts.resolve_idle_stall_minutes((profile.get("chair") or {}).get("idle_stall_minutes")),
         )
 
