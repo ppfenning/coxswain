@@ -71,6 +71,7 @@ BAND = 1  # every other phase
 _SEQ_STRIDE = 1000  # phases per initiative the docket order (`rows`, before `order`) leaves room for
 _UNSEEN = "~"  # sorts after every stamp: an initiative with no first-queued time goes last in its band
 _REOPENED = frozenset({"approved", "quarantined"})
+RETIRED = "retired"  # the landing record state `cox route retire` leaves; one of `core.landing_record.INITIATIVE_STATES`
 RUN_LOST_CAUSE = "run_lost"  # the needs_chair cause that tells the operator a claim's run was lost
 GAVE_UP_CAUSE = "lane_gave_up"  # the needs_chair cause: a phase's lost lanes spent the episode's refunds
 STATUS_COMMAND = ("cox", "worker", "status")  # where the operator sees the lapsed claim and who could take it
@@ -99,6 +100,16 @@ def phase_model_ids(facts: Facts) -> frozenset[str]:
 def withhold_old_model(actions: Sequence[Action], phase_ids: Collection[str]) -> list[Action]:
     """`actions` without the old model's actions on a phase initiative (`OLD_MODEL_KINDS`)."""
     return [a for a in actions if not (a.get("kind") in OLD_MODEL_KINDS and a.get("initiative", "") in phase_ids)]
+
+
+def is_retired(state: str) -> bool:
+    """Pure. True when a landing record's state string is the retired one."""
+    return state == RETIRED
+
+
+def without_retired(initiatives: Sequence[InitiativeFacts], states: Mapping[str, str]) -> list[InitiativeFacts]:
+    """The initiatives whose landing record (`states`, initiative to state) is not retired; one with no record stays."""
+    return [i for i in initiatives if not is_retired(states.get(i["id"], ""))]
 
 
 def _repo_dir(initiative: InitiativeFacts) -> str:
@@ -435,10 +446,12 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     approve = approvals(queue["rows"], queue.get("tasks") or [], queue.get("rollups") or [])
     quarantine = quarantines(queue["rows"], queue.get("tasks") or [])
     pending = {(a["initiative"], a["phase"]) for a in approve} | {_key(q) for q in quarantine}
-    wanted = [w for w in rows(facts.get("initiatives") or [], queue["lane_prereqs"], held, held_phases, closed, stopped)
-              if _key(w) not in pending]
+    states = queue.get("landing_states") or {}
+    live = without_retired(facts.get("initiatives") or [], states)
+    wanted = [w for w in rows(live, queue["lane_prereqs"], held, held_phases, closed, stopped) if _key(w) not in pending]
     withheld_ids = {i for i in queue["phase_initiatives"]
-                    if withheld((i, initiative_review.QUEUE_PHASE), held, held_phases, closed, stopped)}
+                    if is_retired(states.get(i, ""))
+                    or withheld((i, initiative_review.QUEUE_PHASE), held, held_phases, closed, stopped)}
     reviews = chair_initiative_review.review_changes(
         queue.get("records") or [], queue.get("tasks") or [], queue["rows"], queue.get("initiative_rounds") or {},
         lambda repo: requirements([], repo.rstrip("/").rpartition("/")[2], queue["lane_prereqs"]), withheld_ids)

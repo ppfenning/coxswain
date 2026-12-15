@@ -636,6 +636,8 @@ class PhaseQueueFacts(TypedDict):
     # initiative to its explicit priority (`work_items.priority`, higher first): the docket's, `cox route priority`
     priorities: NotRequired[dict[str, int]]
     kinds: NotRequired[dict[str, str]]  # initiative to its intake's `kind` (`core.intake.KINDS`): a hotfix or bug goes first
+    # initiative to its landing record's state string; a retired one is planned nothing. Absent means none is retired.
+    landing_states: NotRequired[dict[str, str]]
 
 
 class Facts(TypedDict):

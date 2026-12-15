@@ -40,6 +40,11 @@ def initiative_priorities(heads: Sequence[Mapping[str, object]]) -> dict[str, in
     return out
 
 
+def landing_states(records: Sequence[Mapping[str, object]]) -> dict[str, str]:
+    """Pure. Each landing record's initiative to its state string; a record with no state reads ''."""
+    return {str(r["initiative"]): str(r.get("state") or "") for r in records}
+
+
 def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: Sequence[Mapping[str, object]]) -> PhaseQueueFacts:
     """Edge. `work_rows` is the tick's own cached read of `work_items`. When `phase_queue` cannot be read the fact says
     so (`readable` False): the phase model is still known from `work_rows`, so the old-model gate holds, and the
@@ -63,4 +68,5 @@ def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: S
         "releases": release_gate.initiative_values(work_rows, "target_release"),
         "priorities": initiative_priorities(work_rows),
         "kinds": release_gate.initiative_values(work_rows, "kind"),
+        "landing_states": landing_states(records),
     }
