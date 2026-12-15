@@ -44,7 +44,7 @@ def test_an_assembled_new_model_initiative_gets_one_review_row_after_its_phases(
     (insert,) = _changes([_record("p1", "p2")])
     assert {k: insert[k] for k in ("op", "initiative", "phase", "kind", "repo", "base_ref", "requires", "seq")} == {
         "op": "insert", "initiative": "ship", "phase": ir.QUEUE_PHASE, "kind": ir.KIND, "repo": "~/src/app",
-        "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 2}
+        "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 0}
     assert _changes([_record("p1", "p2")], stored=[*PHASES, _review("ready")]) == []  # queued once
 
 
@@ -67,7 +67,7 @@ def test_a_revise_writes_its_revision_phase_once_then_queues_the_review_again_on
     assert write["task"]["title"] == "Revise ship after initiative review round 1" and "- lib/copy.py: delete it" in write["task"]["body"]
     assert write["task"]["surfaces"] == [] and write["task"]["state"] == "ready"
     assert {k: write["row"][k] for k in ("phase", "kind", "base_ref", "requires", "seq")} == {
-        "phase": "revise-1", "kind": "build", "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 2}
+        "phase": "revise-1", "kind": "build", "base_ref": BRANCH, "requires": ["docker", "repo:app"], "seq": 0}
     building = [*DONE, *_tasks(("revise-1", "revise-1", "ready"))]
     assert _changes([_record("p1", "p2")], building, stored, rounds) == []  # written, not merged: nothing more
     merged = [*DONE, *_tasks(("revise-1", "revise-1", "approved"))]

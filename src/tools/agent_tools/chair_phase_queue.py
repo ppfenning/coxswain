@@ -446,13 +446,18 @@ def plan(facts: Facts, now: str, holds: Collection[str] = ()) -> list[Action]:
     wanted = [w for w in rows(live, queue["lane_prereqs"], held, held_phases, closed, stopped) if _key(w) not in pending]
     withheld_ids = {i for i in queue["phase_initiatives"]
                     if withheld((i, initiative_review.QUEUE_PHASE), held, held_phases, closed, stopped)}
-    reviews = chair_initiative_review.review_changes(
-        queue.get("records") or [], queue.get("tasks") or [], queue["rows"], queue.get("initiative_rounds") or {},
-        lambda repo: requirements([], repo.rstrip("/").rpartition("/")[2], queue["lane_prereqs"]), withheld_ids)
     leaving = {_key(r) for r in queue["rows"] if phase_pick.exhausted(r, now) or (
         r.get("state") in ("waiting", "ready") and withheld(_key(r), held, held_phases, closed, stopped))}
-    placed = placements(wanted, queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
-                        queue.get("priorities") or {}, leaving)
+
+    def place(extra: Sequence[Row]) -> dict[Key, tuple[int, int]]:
+        # One order over the build phases and the review and revision rows, so no two share a (band, seq).
+        return placements([*wanted, *extra], queue["rows"], queue.get("releases") or {}, queue.get("kinds") or {}, now,
+                          queue.get("priorities") or {}, leaving)
+
+    reviews = chair_initiative_review.review_changes(
+        queue.get("records") or [], queue.get("tasks") or [], queue["rows"], queue.get("initiative_rounds") or {},
+        lambda repo: requirements([], repo.rstrip("/").rpartition("/")[2], queue["lane_prereqs"]), withheld_ids, place)
+    placed = place(chair_initiative_review.queue_rows(reviews))
     wanted = ordered(wanted, placed)
     found = [*changes(wanted, queue["rows"], now, held, held_phases, closed, stopped, placed), *quarantine, *reviews]
     out: list[Action] = []
