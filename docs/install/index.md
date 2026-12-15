@@ -225,7 +225,7 @@ On macOS the same `cox upgrade --install-timer` writes a launchd agent,
 the same interval, and prints the `launchctl bootstrap` line that loads it.
 The agent stores no secret. At each launch it reads the env file described
 below, so a new token takes effect on the next run without a reinstall. The
-plist is written with mode 0600.
+plist is written with mode 0644, whatever the umask; it carries no secret.
 
 #### The units' temp directory
 

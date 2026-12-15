@@ -57,7 +57,7 @@ def _facts(
     return {
         **({} if landing is None else {"landing": landing}),
         "lease": {"holder": "a", "host": "h", "epoch": 1, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2},
         "dispatch": {"max_in_flight": 3, "live_runs": 0},
         "approved": [] if approved is None else approved,
         "initiatives": initiatives,

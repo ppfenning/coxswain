@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import types
 from pathlib import Path
@@ -11,7 +12,6 @@ import pytest
 from agent_tools import chair_read_lease, cli, store_cli
 from agent_tools.setup_migrate_hosts import ObservedHost
 
-ORIGINAL_OBSERVE_HOSTS = cli._migrate_observe_hosts
 ORIGINAL_TOOL_DIR = cli._migrate_tool_dir
 ORIGINAL_OBSERVE = cli._migrate_observe
 NAMES = ("coxswain-cartridges", "coxswain-graphs", "coxswain-tools")
@@ -54,6 +54,7 @@ def _coxswain_origin(tmp_path):
 
 FAKE_UV = """#!/bin/sh
 case "$*" in *--check*) exit 0;; esac
+if [ "$1 $2" = "tool dir" ]; then echo "$FAKE_UV_TOOL_DIR"; exit 0; fi
 echo "$*" >> {log}
 if [ "$1" = sync ]; then
   d="$(pwd)/.venv/lib/python3.14/site-packages/coxswain-0.dist-info"
@@ -105,8 +106,8 @@ def layout(tmp_path, monkeypatch):
     monkeypatch.setenv("COXSWAIN_HOME", str(tmp_path / "coxhome"))
     for var in ("AGENT_TOOLS_PROFILE", "XDG_DATA_HOME", "XDG_STATE_HOME"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(cli, "_migrate_observe_hosts", lambda locs: [])
-    monkeypatch.setattr(cli, "_migrate_tool_dir", lambda: None)  # never let a test reach the real uv tool dir
+    # the fake uv prints nothing for `uv tool dir`, so no tool dir is observed and the real one is never reached
+    monkeypatch.delenv("FAKE_UV_TOOL_DIR", raising=False)
     calls = []
 
     def acquire(runs_dir, repo, holder, ttl):
@@ -120,7 +121,6 @@ def layout(tmp_path, monkeypatch):
         lambda runs_dir, repo, holder, epoch: calls.append(("release", repo)) or store_cli.LeaseReleased(),
     )
     monkeypatch.setattr(cli.run_store, "live_lanes", lambda runs_dir, now: [])
-    monkeypatch.setattr(cli.run_store, "hosts", lambda runs_dir: [])
     monkeypatch.setattr(cli.chair_read_lease, "read_lease", lambda runs_dir, now: dict(chair_read_lease.ABSENT))
     monkeypatch.setattr(cli.socket, "gethostname", lambda: "here")
     # The fixture's profile lives in a tracked cartridges checkout. The real observer fills this fact in a sibling
@@ -172,6 +172,134 @@ def test_bare_command_changes_nothing_and_prints_the_closing_line(layout, capsys
     assert f"1. checkout {layout.checkout} at {TAG}" in out and "rewrite_profile_key" in out
     assert out.rstrip().endswith(CLOSING)
     assert tree(layout.installs.parent) == before and not layout.uv_log.exists()
+
+
+def test_the_host_plan_is_printed_only_with_hosts(layout, capsys):
+    assert run() == 0
+    out = capsys.readouterr().out
+    assert "add --hosts to plan them" in out and "rewrite_host_workspace" not in out
+    assert run(hosts=True) == 0
+    assert "add --hosts" not in capsys.readouterr().out
+
+
+def two_stale_hosts(layout):
+    """A store whose hosts table holds two other machines: host-a beats the monorepo checkout but its lane_hosts entry
+    is stale, host-b still beats a component checkout. Returns the runs dir the command reads."""
+    layout.profile.write_text(
+        layout.profile.read_text()
+        + "lane_hosts:\n  - name: host-a\n    ssh: ssh-a\n    workspace_dir: /old/a/ws\n"
+        + "  - name: host-b\n    ssh: ssh-b\n    workspace_dir: /old/b/ws\n"
+    )
+    runs = layout.user / "ws" / "runs"
+    runs.mkdir()
+    rows = [
+        ("host-a", "ssh-a", 4, "active", "2026-12-01T00:00:00Z",
+         json.dumps({"workspace_dir": "/new/a/ws", "repos": ["/new/a/installs/coxswain"]})),
+        ("host-b", "ssh-b", 4, "active", "2026-12-01T00:00:00Z",
+         json.dumps({"workspace_dir": "/new/b/ws", "repos": ["/old/b/coxswain-tools"]})),
+    ]
+    conn = sqlite3.connect(runs / "cox.db")
+    conn.execute("CREATE TABLE hosts (name TEXT, ssh TEXT, capacity INTEGER, state TEXT, beat_at TEXT, versions_json TEXT)")
+    conn.executemany("INSERT INTO hosts VALUES (?, ?, ?, ?, ?, ?)", rows)
+    conn.commit()
+    conn.close()
+    return runs
+
+
+def host_step_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if "rewrite_host_workspace" in line or "remote_migrate" in line]
+
+
+def test_without_hosts_the_hosts_table_is_never_observed(layout, capsys):
+    """`~nobody-here` has no home, so `Path.expanduser` raises while the hosts observer resolves the workspace.
+    The planning step is shared by dry run and apply, and only the observer reads that key before the apply lease."""
+    layout.profile.write_text(layout.profile.read_text().replace(f"workspace_dir: {layout.user}/ws", "workspace_dir: ~nobody-here/ws"))
+    assert run(dry_run=True) == 0
+    assert "add --hosts to plan them" in capsys.readouterr().out
+    with pytest.raises(RuntimeError, match="home directory"):
+        run(dry_run=True, hosts=True)
+
+
+def test_a_dry_run_with_hosts_plans_both_other_hosts_rows(layout, capsys):
+    two_stale_hosts(layout)
+    before = (tree(layout.installs.parent), tree(layout.user))
+    assert run(dry_run=True, hosts=True) == 0
+    out = capsys.readouterr().out
+    assert any(line.startswith("host-a: rewrite_host_workspace:") for line in out.splitlines())
+    assert any(line.startswith("host-b: remote_migrate:") for line in out.splitlines())
+    assert "add --hosts" not in out
+    assert (tree(layout.installs.parent), tree(layout.user)) == before
+
+
+def repos_profile(layout, repos) -> None:
+    (repos / "src" / "graphs").mkdir(parents=True)
+    (repos / "pyproject.toml").write_text('[project]\nname = "coxswain"\n')
+    layout.profile.write_text(
+        "team: demo\n"
+        f"cartridges_dir: {layout.cartridges}\n"
+        f"skills_roots: [{repos}/src/cartridges/skills-plugins]\n"
+        f"harness_dir: {repos}/src/graphs\n"
+        f"umbrella_dir: {repos}\n"
+    )
+    (layout.user / ".config" / "agent-tools" / "home").unlink()
+
+
+def repos_tool(repos, tmp_path, monkeypatch) -> None:
+    """The `coxswain` uv tool editable from `repos`: its receipt in the tool dir the fake `uv tool dir` now names."""
+    tool_dir = tmp_path / "uvtools"
+    (tool_dir / "coxswain").mkdir(parents=True)
+    requirement = f'{{ name = "coxswain", editable = "{repos}", extras = ["postgres"] }}'
+    (tool_dir / "coxswain" / "uv-receipt.toml").write_text(f"[tool]\nrequirements = [{requirement}]\n")
+    monkeypatch.setenv("FAKE_UV_TOOL_DIR", str(tool_dir))
+
+
+def test_a_profile_naming_a_repos_checkout_is_planned_into_the_home_install_checkout(layout, tmp_path, capsys, monkeypatch):
+    repos = tmp_path / "repos" / "coxswain"
+    repos_profile(layout, repos)
+    repos_tool(repos, tmp_path, monkeypatch)
+    assert run(dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert "already final" not in out and "rewrite_setting home_record" in out
+    assert "rewrite_host_workspace" not in out and "remote_migrate" not in out and "add --hosts" in out
+    for key in ("skills_roots", "harness_dir", "umbrella_dir"):
+        assert any(f"rewrite_profile_key {key} " in line and "-> " in line and str(layout.checkout) in line.split(" -> ")[-1]
+                   for line in out.splitlines())
+    assert not [line for line in out.splitlines() if str(repos) in line.split(" -> ")[-1]]
+    installs = [line for line in out.splitlines() if "uv tool install" in line]
+    assert len(installs) == 1 and str(layout.checkout) in installs[0] and str(repos) not in installs[0]
+    assert layout.profile.read_text().count(str(repos)) == 3  # the dry run changed nothing
+
+
+def test_applying_a_repos_checkout_profile_leaves_no_key_naming_the_repos_checkout(layout, tmp_path, monkeypatch):
+    repos = tmp_path / "repos" / "coxswain"
+    repos_profile(layout, repos)
+    assert run(apply=True) == 0
+    text = layout.profile.read_text()
+    assert str(repos) not in text
+    for key in ("harness_dir", "umbrella_dir"):
+        assert f"{key}: {layout.checkout}" in text
+
+
+def test_a_profile_naming_a_team_src_folder_that_is_not_a_monorepo_is_left_alone(layout, tmp_path):
+    line = f"skills_roots: [{tmp_path}/team/src/cartridges/skills]\n"
+    (tmp_path / "team" / "src" / "cartridges" / "skills").mkdir(parents=True)
+    old = f"skills_roots: [{layout.installs}/coxswain-cartridges/skills-plugins]\n"
+    layout.profile.write_text(layout.profile.read_text().replace(old, line))
+    assert line in layout.profile.read_text()
+    assert run(apply=True) == 0
+    assert line in layout.profile.read_text()
+
+
+def test_a_home_install_checkout_wins_over_a_root_install_the_profile_names(layout, tmp_path, capsys):
+    root = tmp_path / "rootinstall"
+    (root / "coxswain").mkdir(parents=True)
+    layout.profile.write_text(layout.profile.read_text().replace(
+        f"harness_dir: {layout.installs}/coxswain-graphs", f"harness_dir: {root}/coxswain-graphs"))
+    assert run(dry_run=True) == 0
+    out = capsys.readouterr().out
+    assert f"checkout {layout.checkout} at {TAG}" in out
+    assert str(root) not in "".join(line.split(" -> ")[-1] for line in out.splitlines() if " -> " in line)
+    assert not [line for line in out.splitlines() if line.startswith(("checkout", "1. checkout")) and str(root) in line]
 
 
 def test_dry_run_behaves_like_the_bare_command(layout, capsys):
@@ -472,7 +600,7 @@ def test_edit_key_refuses_a_json_key_whose_value_is_not_json():
 def test_observed_hosts_fall_back_to_the_profile_when_the_table_is_empty(layout, monkeypatch):
     layout.profile.write_text(layout.profile.read_text() + LANES)
     locs = cli.home_paths.resolve_here(None)
-    found = ORIGINAL_OBSERVE_HOSTS(locs)
+    found = cli._migrate_observe_hosts(locs)
     assert [(h.name, h.ssh, h.source, h.profile_workspace_dir) for h in found] == [
         ("h", "ssh-h", "fallback", "/old/ws"),
         ("k", "ssh-k", "fallback", "/k/ws"),
@@ -597,8 +725,8 @@ def test_dry_run_takes_no_lease(layout):
 
 def test_needs_preflight_ignores_skip_and_print_steps():
     skip, move = {"op": "skip"}, {"op": "move"}
-    assert not cli._migrate_needs_preflight([skip, {"op": "print"}], [], False)
-    assert cli._migrate_needs_preflight([skip, move], [], False)
+    assert not cli._migrate_needs_preflight([skip, {"op": "print"}], [])
+    assert cli._migrate_needs_preflight([skip, move], [])
 
 
 @pytest.fixture

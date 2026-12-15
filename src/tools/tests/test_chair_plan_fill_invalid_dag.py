@@ -22,7 +22,6 @@ def _facts(*initiatives: dict) -> Facts:
             "weekly_fraction": 0.0,
             "hard_stop_fraction": 1.0,
             "launch_cap": 4,
-            "go_degraded": False,
         },
         "dispatch": {"max_in_flight": 4, "live_runs": 0, "hosts": []},
         "approved": [],

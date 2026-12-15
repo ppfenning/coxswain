@@ -46,6 +46,11 @@ def _tasks_of(rows: Sequence[Mapping], initiative: str) -> list[Mapping]:
     return [row for row in rows if row.get("kind", "task") == "task" and row.get("initiative") == initiative]
 
 
+def undropped_tasks(rows: Sequence[Mapping], initiative: str) -> list[Mapping]:
+    """Pure. The initiative's tasks the guard weighs: a dropped one is already removed, so a rerun after a stopped removal passes."""
+    return [row for row in _tasks_of(rows, initiative) if row.get("state") != "dropped"]
+
+
 def remove(
     ws: Path, id: str, reason: str, by: str, now: datetime, rows: Sequence[Mapping], live_runs: Collection[str],
     store: draft_apply.Store, *, dry_run: bool = False,
@@ -61,7 +66,7 @@ def remove(
         return _refuse(f"no intake or initiative named {id}")
     if isinstance(target, route_guard.QueuedIntake):
         return _remove_intake(ws, target.task_id, by, now.date().isoformat(), reason, dry_run)
-    guard = route_guard.initiative_guard(_tasks_of(rows, target.initiative), live_runs)
+    guard = route_guard.initiative_guard(undropped_tasks(rows, target.initiative), live_runs)
     if isinstance(guard, route_guard.Refusal):
         return _refuse(guard.reason)
     return draft_apply.remove(ws / "work", target.initiative, reason, by, store, dry_run=dry_run, clock=lambda: now)

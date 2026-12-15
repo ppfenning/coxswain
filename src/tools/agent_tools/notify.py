@@ -112,7 +112,7 @@ def _trace_names(root: Path, run: str) -> list[str]:
 
 
 def _usage(root: Path, run: str, already_emitted: bool):
-    return None if already_emitted else run_store.usage(root, run)
+    return None if already_emitted else run_store.usage(root, run, raise_on_error=True)
 
 
 def _load_states(path: Path) -> tuple[dict[str, dict], bool]:

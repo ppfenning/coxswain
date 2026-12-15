@@ -48,11 +48,48 @@ def test_a_launch_that_succeeds_records_no_miss() -> None:
     assert row["status"] == "done" and "idea_missing" not in row
 
 
+SYNC_OUTPUT = "routing: launch on host-a failed at sync: updating ~/repos/gone on host-a exited 1: the lane would build on a stale main\n"
+SYNC_LINE = SYNC_OUTPUT.strip()
+
+
+def test_a_sync_failure_is_read_off_the_launch_output_and_a_line_without_updating_exited_is_not() -> None:
+    assert chair_exec.sync_fail_line(f"noise\n{SYNC_OUTPUT}more\n") == SYNC_LINE
+    assert chair_exec.sync_fail_line("routing: launch on host-a failed at sync: exit 23\n") is None
+    assert chair_exec.sync_fail_line("") is None
+
+
+def test_a_sync_failure_is_recorded_on_the_failed_launch_with_the_intake_fingerprint() -> None:
+    [row] = _perform(SYNC_OUTPUT, code=1)
+    assert row["status"] == "failed"
+    assert (row["sync_failed"], row["fingerprint"]) == (SYNC_LINE, "fp-1")
+    assert "idea_missing" not in row
+
+
 def _row(ts: str, status: str = "failed", *, fingerprint: str = "fp-1", missing: bool = True, path: str = PATH) -> dict:
     doc = {"kind": "launch_decompose", "intake_ids": [path], "epoch": 1, "status": status, "ts": ts}
     if missing:
         doc |= {"idea_missing": path, "fingerprint": fingerprint}
     return {"ts": ts, "kind": "launch_decompose", "target": path, "status": status, "action_json": json.dumps(doc)}
+
+
+def _sync_row(ts: str, *, fingerprint: str | None = "fp-1", status: str = "failed") -> dict:
+    doc = {"kind": "launch_decompose", "intake_ids": [PATH], "epoch": 1, "status": status, "ts": ts, "sync_failed": SYNC_LINE}
+    if fingerprint is not None:
+        doc["fingerprint"] = fingerprint
+    return {"ts": ts, "kind": "launch_decompose", "target": PATH, "status": status, "action_json": json.dumps(doc)}
+
+
+def test_sync_failures_count_as_a_run_of_misses_that_a_done_launch_ends() -> None:
+    once = decompose_miss_facts([_sync_row("2026-11-11T10:00:00Z")])
+    assert once == {PATH: DecomposeMiss("2026-11-11-some-idea", SYNC_LINE, 1, "2026-11-11T10:00:00Z", "fp-1", True)}
+    twice = decompose_miss_facts([_sync_row("2026-11-11T10:00:00Z"), _sync_row("2026-11-11T10:05:00Z")])
+    assert twice[PATH].count == 2
+    done = decompose_miss_facts([_sync_row("2026-11-11T10:00:00Z"), _row("2026-11-11T10:05:00Z", status="done", missing=False)])
+    assert done == {}
+
+
+def test_a_sync_failure_recorded_without_a_fingerprint_changes_nothing() -> None:
+    assert decompose_miss_facts([_sync_row("2026-11-11T10:00:00Z", fingerprint=None)]) == {}
 
 
 def test_one_miss_counts_one_and_a_repeat_on_an_unchanged_intake_counts_two() -> None:

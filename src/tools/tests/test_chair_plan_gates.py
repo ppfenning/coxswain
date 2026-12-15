@@ -7,7 +7,7 @@ from agent_tools.release_gate import deferred_initiatives
 def _facts(**overrides) -> Facts:
     base = {
         "lease": {"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [],
@@ -70,7 +70,7 @@ def test_a_held_initiative_with_an_approved_phase_gets_no_land():
 
 
 def test_a_held_initiative_gets_no_land_under_a_hard_stop_either():
-    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False}
+    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5}
     facts = _facts(limits=limits, approved=[_approved("h"), _approved("o")], held_initiatives=["h"])
     assert [(a["kind"], a["initiative"]) for a in plan_tick(facts)] == [("land_phase", "o")]
 

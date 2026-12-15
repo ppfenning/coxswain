@@ -153,6 +153,14 @@ class LandingRecord(TypedDict, total=False):
     created_at: str
     updated_at: str
     error: str
+    # Why the record was last sent back `conflicted`: `conflict` (the parent did not merge) or `checks` (the gate
+    # failed). Read only while the state is `conflicted`; a record stored before the field has none.
+    conflict_cause: str
+    # The initiative branch's tip when the parent's merge conflicted (`_send_back_initiative` writes it, only for a
+    # `conflict` cause). `conflict_requeue` reads it after the record has left `conflicted`, to see whether the branch
+    # has moved since. It is not cleared when the record leaves `conflicted`, so it is stale once the branch tip
+    # differs from it or the land has been requeued; it says where the last conflict was, not that one stands.
+    conflict_tip: str
     landed_pr: str
     held: Hold | None  # set by the lander's reconcile; absent or None means not held
     retried: Hold | None  # a merge hold the sweep lifted to try again: its count, which the next hold counts on
@@ -166,6 +174,7 @@ class StateFields(TypedDict, total=False):
 
     pr: PullRequest | None
     error: str
+    conflict_cause: str
     landed_pr: str
     retired: Retirement
 

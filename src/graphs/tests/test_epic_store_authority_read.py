@@ -80,7 +80,7 @@ def test_the_driver_refuses_an_invalid_value_before_any_work(store_conn, tmp_pat
         epic.run_epic(
             initiative={}, repo=tmp_path, cartridge={}, runner=None, specs={}, run_id=RUN, date="2026-09-25",
             max_parallel=1, ledger_path=tmp_path / "l.jsonl", provider_profile="p", runs_dir=tmp_path / "runs",
-            worktree_root=tmp_path, store=Store(store_conn), work_state="db",
+            worktree_root=tmp_path, store=Store(store_conn), work_state="db", cores=1, environ={},
         )  # fmt: skip
     assert read.work_items(store_conn, INITIATIVE) == []
 

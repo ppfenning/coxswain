@@ -8,7 +8,7 @@ missing evidence). So the lane reads the task's attempts of the phase's current 
 which the plan and the build both read, as the old model's fix loop hands a rebuild the standing critique inside one
 run. The handoff's own `missing` items reach the builder verbatim, in the fix loop's words
 (`lifecycle_propose._handoff_critique`, `_critique`). A failed check reaches it with the end of its output, as the
-`checks` row kept it (`store_steps._tail`: up to three checks, 2,000 characters each, scrubbed), so the builder sees the very
+`checks` row kept it (`store_steps.check_tail`: up to three checks, 2,000 characters each, scrubbed), so the builder sees the very
 errors (E1: `check_types`' two pyright errors, which a name and an exit code alone did not name).
 
 Only the latest verdict on the work counts: the last handoff, or the last checks that judged the change. If it passed,
@@ -68,7 +68,7 @@ def _fenced(text: str) -> str:
 
 
 def _check_line(check: Mapping[str, Any], *, shown: bool) -> str:
-    """One failed check: what it is, then the end of its output as its row kept it (`store_steps._tail`, capped and
+    """One failed check: what it is, then the end of its output as its row kept it (`store_steps.check_tail`, capped and
     scrubbed before it was stored: `artifacts.scrub_tails`), so the build sees the very errors to fix."""
     line = (f"- check `{check.get('name')}` failed (exit {check.get('exit_code')}): run it in your session and change "
             "what it reports, then attach the command and its real output")

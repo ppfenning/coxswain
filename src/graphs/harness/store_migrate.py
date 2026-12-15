@@ -16,6 +16,7 @@ processes on the previous build (a lane's heartbeat, say) keep running.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import os
 import pkgutil
@@ -24,6 +25,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
@@ -59,6 +61,9 @@ _BACKUP_DIR_ENV = "COX_STORE_BACKUP_DIR"
 
 _NAME = re.compile(r"(?:^|\.)store_ddl_(\d{4})$")
 _CREATE = "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, applied_at TEXT, description TEXT)"
+# Taken with pg_advisory_xact_lock when creating schema_version on Postgres so concurrent initializers queue instead
+# of racing CREATE TABLE IF NOT EXISTS in pg_class/pg_type.
+_MIGRATE_LOCK_KEY = 0x636F785F6D6967  # "cox_mig"
 
 Migration = tuple[int, Callable[[Dialect], tuple[str, ...]]]
 
@@ -535,10 +540,19 @@ def _backup_before_migrate(conn: Connection, url: str, current: int, newest: int
     directory = _backup_dir()
     directory.mkdir(parents=True, exist_ok=True)
     dest = directory / _backup_name(conn.dialect, current, newest, now)
-    if conn.dialect.name == "sqlite":
-        _sqlite_backup(conn, dest)
-    else:
-        _pg_dump(url, dest, safe_url)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=directory)
+    os.close(fd)
+    staging = Path(tmp_name)
+    try:
+        if conn.dialect.name == "sqlite":
+            _sqlite_backup(conn, staging)
+        else:
+            _pg_dump(url, staging, safe_url)
+        os.replace(staging, dest)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            staging.unlink()
+        raise
 
 
 def _newer_or_refused(conn: Connection, current: int, newest: int) -> int:
@@ -566,11 +580,19 @@ def migrate(conn: Connection, applied_at: str, modules: Sequence[ModuleType | st
     before = _current_version(conn)
     if before > newest:
         return _newer_or_refused(conn, before, newest)
+    if before == newest:
+        return newest
     for m in ordered[before:]:
         broken = additive_violations(m.statements(conn.dialect), _exemptions(m)) if _declares_additive(m) else ()
         if broken:
             raise MigrationError(f"migration {m.VERSION:04d} declares ADDITIVE but is not: {'; '.join(broken)}")
-    conn.execute(_CREATE)
+    with conn.transaction():
+        for sql in exempt_from_bounds(conn.dialect):
+            conn.execute(sql)
+        if conn.dialect.name == "postgres":
+            conn.query_all(f"SELECT pg_advisory_xact_lock({_MIGRATE_LOCK_KEY})")
+        if not _has_version_table(conn):
+            conn.execute(_CREATE)
     p = conn.dialect.placeholder
     record = f"INSERT INTO schema_version (version, applied_at, description) VALUES ({p}, {p}, {p})"
     for m in ordered[before:]:

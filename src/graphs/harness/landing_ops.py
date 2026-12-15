@@ -299,6 +299,12 @@ def _merge_phase(conn: Connection, repo: Path | str, *, initiative: str, phase: 
 
 
 RECTIFY_OPEN_STATES = frozenset({"todo", "ready", "in_progress", "blocked", "quarantined"})
+RECTIFY_UNSTARTED_STATES = frozenset({"todo", "ready"})
+
+
+def unstarted_rectify_ids(tasks: Sequence[Mapping[str, Any]], phase: str) -> list[str]:
+    """Pure. Ids of the phase's tasks nobody has begun: the ones a cleared conflict leaves with nothing to resolve."""
+    return sorted(str(t["id"]) for t in tasks if str(t.get("phase")) == phase and str(t.get("state")) in RECTIFY_UNSTARTED_STATES)
 
 
 def rectify_task(phase: str, tasks: Sequence[Mapping[str, Any]]) -> tuple[str, bool]:

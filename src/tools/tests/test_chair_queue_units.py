@@ -203,7 +203,7 @@ def test_install_twice_then_uninstall_in_a_sandboxed_home(tmp_path, monkeypatch,
     first = _Recorder({CHAIR_PLIST_LABEL})
     assert cli_chair_units.chair_service_queues(a, first) == 0
     files = [p for p, _t in units.queue_files(platform, home, units.UnitInputs("", "", "", "", "", None))]
-    assert all(p.is_file() and p.stat().st_mode & 0o777 == 0o600 for p in files)
+    assert all(p.is_file() and p.stat().st_mode & 0o777 == 0o644 for p in files)
     assert any(UNIT_NAME in " ".join(c) or CHAIR_PLIST_LABEL in " ".join(c) for c in first.calls)
     if platform == "linux":
         assert cli_chair_units.queue_unit_names(home) == units.instance_names()

@@ -122,8 +122,9 @@ def test_a_check_the_store_never_answers_loses_the_claim_within_its_bound(pg_sto
         abandoned.append(why)
         writes.abandon(why)
 
+    clock = _Clock()
     fence = Fence(lambda: open_store(relay.url(store_url), AT), claim, lines.append,
-                  lambda: lost.append(time.monotonic()), on_silent=on_silent)
+                  lambda: lost.append(time.monotonic()), on_silent=on_silent, monotonic=clock)
     blocked: list[BaseException] = []
 
     def write() -> None:
@@ -138,11 +139,15 @@ def test_a_check_the_store_never_answers_loses_the_claim_within_its_bound(pg_sto
         writer = threading.Thread(target=write)
         writer.start()
         started = time.monotonic()
-        assert not fence.check()
+        assert fence.check()  # no answer within the bound, 48 s of a 48 s lease left: held, the connection dropped
         took = time.monotonic() - started
         assert phase_pick.CHECK_CALL_S - 0.5 < took < phase_pick.CHECK_CALL_S + 1.5, took
+        assert not lost and not fence.lost.is_set() and not abandoned and fence._conn is None
+        clock.t += 40  # 8 s left of the lease read last, within its 12 s margin
+        assert not fence.check()
         assert lost and fence.lost.is_set()
-        assert "the claim could not be read: StoreDeadline: the store did not answer within 3s" in fence.why, fence.why
+        assert "the claim could not be read (StoreDeadline: the store did not answer" in fence.why, fence.why
+        assert "within its 12s margin" in fence.why, fence.why
         writer.join(timeout=2)  # abandoned: the blocked write fails at once, nothing of the lane's waits on the store
         assert not writer.is_alive() and abandoned == [fence.why]
         assert [type(e).__name__ for e in blocked] == ["StoreDeadline"], blocked
@@ -160,6 +165,22 @@ class _Clock:
 
     def __call__(self) -> float:
         return self.t
+
+
+def test_a_reopen_that_takes_the_whole_check_bound_still_reads_the_lease(lane_store):
+    owner = open_store(lane_store, AT)
+    clock = _Clock()
+
+    def slow_open():
+        clock.t += phase_pick.CHECK_CALL_S  # the open spent a whole call
+        return open_store(lane_store, AT)
+
+    fence = Fence(slow_open, _claimed(owner), lambda line: None, lambda: None, monotonic=clock)
+    try:
+        assert fence.check() and fence.checked and not fence.lost.is_set()
+    finally:
+        fence.stop()
+        owner.close()
 
 
 def test_a_busy_store_holds_the_claim_on_the_lease_read_last_until_it_is_within_its_margin(lane_store, monkeypatch):

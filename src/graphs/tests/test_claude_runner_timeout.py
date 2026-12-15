@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import stat
 import subprocess
@@ -15,6 +14,7 @@ import pytest
 
 import runner.claude_code_runner as ccr
 import runner.claude_stream as claude_stream
+from harness.extras_tests import linux_only
 from runner.claude_code_runner import ClaudeCodeRunner, _NodeTimeout
 
 PROFILE = {
@@ -26,34 +26,52 @@ PROFILE = {
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
 
 
-def _stand_in(tmp_path: Path, tool: str) -> tuple[Path, Path]:
-    """A claude that starts `tool` in the background, records its pid, then hangs."""
+def _stand_in(tmp_path: Path, tool: str, delay: float = 0) -> tuple[Path, Path]:
+    """A claude that starts `tool`, waits `delay` seconds, records its pid by rename, then hangs."""
     pidfile = tmp_path / "tool.pid"
     script = tmp_path / "claude"
-    script.write_text(f"#!/bin/sh\n{tool} &\necho $! > {pidfile}\nsleep 600\n", encoding="utf-8")
+    pause = f"sleep {delay}\n" if delay else ""
+    script.write_text(
+        f"#!/bin/sh\n{tool} &\n{pause}echo $! > {pidfile}.tmp\nmv {pidfile}.tmp {pidfile}\nsleep 600\n",
+        encoding="utf-8",
+    )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return script, pidfile
 
 
-def _gone(pid: int) -> bool:
-    """A killed orphan may linger as a zombie until init reaps it; a zombie counts as gone.
+def _read_pid(pidfile: Path, timeout: float = 5.0) -> int:
+    """Poll until the pidfile holds a whole integer; fail naming the file and the wait."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return int(pidfile.read_text(encoding="utf-8").strip())
+        except (FileNotFoundError, ValueError):
+            if time.monotonic() >= deadline:
+                pytest.fail(f"the child never wrote its pid to {pidfile} within {timeout:g}s")
+            time.sleep(0.05)
 
-    Wrong belief: a /proc entry that opens can be read. Reaped between the open
-    and the read, the read fails with ESRCH (ProcessLookupError): gone as well.
-    """
+
+def _stat_says_gone(stat_line: str) -> bool:
+    """State Z after the last `)` is gone: a zombie still has a readable entry."""
+    return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
+
+
+def _gone(pid: int) -> bool:
+    """Read /proc/<pid>/stat; an entry missing or reaped between open and read (ESRCH) is gone."""
     try:
         stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
     except (FileNotFoundError, ProcessLookupError):
         return True
-    return stat_line.rsplit(")", 1)[1].split()[0] == "Z"
+    return _stat_says_gone(stat_line)
 
 
-def test_a_proc_entry_reaped_between_open_and_read_counts_as_gone(monkeypatch) -> None:
-    def reaped(self, *a, **kw):
-        raise ProcessLookupError(3, "No such process")
-
-    monkeypatch.setattr(Path, "read_text", reaped)
-    assert _gone(1)
+@pytest.mark.parametrize(
+    ("stat_line", "gone"),
+    [("123 (sleep) Z 1 123", True), ("123 (sleep) S 1 123", False), ("123 (a b)) Z 1", True)],
+    ids=["zombie", "sleeping", "close-paren-in-name"],
+)
+def test_a_stat_line_is_gone_in_state_z_after_the_last_paren(stat_line: str, gone: bool) -> None:
+    assert _stat_says_gone(stat_line) is gone
 
 
 def _gone_within(pid: int, seconds: float) -> bool:
@@ -64,11 +82,16 @@ def _gone_within(pid: int, seconds: float) -> bool:
 
 
 def _reap_tool(pidfile: Path) -> None:
-    if pidfile.exists():
+    try:
+        text = pidfile.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return
+    if text:
         with suppress(ProcessLookupError):
-            os.kill(int(pidfile.read_text(encoding="utf-8")), signal.SIGKILL)
+            os.kill(int(text), signal.SIGKILL)
 
 
+@linux_only
 def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> None:
     script, pidfile = _stand_in(tmp_path, "sleep 600")
     runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=2)
@@ -78,7 +101,7 @@ def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> Non
         with pytest.raises(_NodeTimeout, match="did not finish within 2s"):
             runner.run(role="plan", schema=SCHEMA, prompt="go")
         elapsed = time.monotonic() - start
-        tool_killed = _gone_within(int(pidfile.read_text(encoding="utf-8")), 2)
+        tool_killed = _gone_within(_read_pid(pidfile), 2)
     finally:
         _reap_tool(pidfile)
 
@@ -86,7 +109,14 @@ def test_a_timeout_kills_a_tool_that_holds_the_pipes_open(tmp_path: Path) -> Non
     assert tool_killed, "the tool claude started outlived the timeout: the group was not killed"
 
 
-@pytest.mark.skipif(shutil.which("setsid") is None, reason="setsid is Linux-only")
+def test_read_pid_fails_naming_the_pidfile_and_the_wait(tmp_path: Path) -> None:
+    pidfile = tmp_path / "never.pid"
+    with pytest.raises(pytest.fail.Exception) as failure:
+        _read_pid(pidfile, timeout=0.3)
+    assert str(failure.value) == f"the child never wrote its pid to {pidfile} within 0.3s"
+
+
+@linux_only
 def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(ccr, "_REAP_SECONDS", 1)
     monkeypatch.setattr(claude_stream, "_REAP_SECONDS", 1)
@@ -98,7 +128,7 @@ def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, mo
         with pytest.raises(_NodeTimeout, match="did not finish within 2s"):
             runner.run(role="plan", schema=SCHEMA, prompt="go")
         elapsed = time.monotonic() - start
-        tool_survived = not _gone(int(pidfile.read_text(encoding="utf-8")))
+        tool_survived = not _gone(_read_pid(pidfile))
     finally:
         _reap_tool(pidfile)
 
@@ -106,8 +136,12 @@ def test_a_tool_that_left_the_group_cannot_hold_the_call_open(tmp_path: Path, mo
     assert elapsed < 7
 
 
-def test_any_other_error_kills_the_group_closes_the_pipes_and_reraises(tmp_path: Path, monkeypatch) -> None:
-    script, pidfile = _stand_in(tmp_path, "sleep 600")
+@linux_only
+@pytest.mark.parametrize("delay", [0, 1], ids=["pid-written-at-once", "pid-written-late"])
+def test_any_other_error_kills_the_group_closes_the_pipes_and_reraises(
+    tmp_path: Path, delay: float, monkeypatch
+) -> None:
+    script, pidfile = _stand_in(tmp_path, "sleep 600", delay=delay)
     runner = ClaudeCodeRunner(PROFILE, claude_bin=str(script), cwd=tmp_path, timeout=60)
     real = subprocess.Popen
     started: list[subprocess.Popen[str]] = []
@@ -129,7 +163,7 @@ def test_any_other_error_kills_the_group_closes_the_pipes_and_reraises(tmp_path:
     try:
         with pytest.raises(RuntimeError, match="interrupted mid-call"):
             runner.run(role="plan", schema=SCHEMA, prompt="go")
-        tool_killed = _gone_within(int(pidfile.read_text(encoding="utf-8")), 2)
+        tool_killed = _gone_within(_read_pid(pidfile), 2)
     finally:
         _reap_tool(pidfile)
 

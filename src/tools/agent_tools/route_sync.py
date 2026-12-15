@@ -256,12 +256,28 @@ def rollup_for(universe: Sequence[Item], scope: str, threshold: Mapping[str, Any
 def link_rollups(items: list[Item], issues: Mapping[str, Mapping[str, Any]]) -> list[Item]:
     """`items` with each roll-up's `issue` set to the one on file titled `<version> fixes` (the lowest number
     when there are several), so a sync never opens a second one. A settled roll-up with none is dropped."""
-    by_title = {}
-    for number in sorted(issues, key=lambda n: (len(n), n), reverse=True):
-        by_title[issues[number].get("title", "")] = number
+    by_repo_title: dict[tuple[str, str], str] = {}
+    by_title: dict[str, str] = {}
+
+    def _sort_key(key: str) -> tuple[int, str]:
+        num = key.rpartition("#")[2] if "#" in key else key
+        return (len(num), num)
+
+    for key in sorted(issues, key=_sort_key, reverse=True):
+        title = issues[key].get("title", "")
+        if "#" in key:
+            repo, _, num = key.rpartition("#")
+            by_repo_title[(repo, title)] = num
+        else:
+            by_title[title] = key
     linked = []
     for item in items:
-        number = by_title.get(item.title) if item.id.startswith(ROLLUP_PREFIX) and item.issue is None else item.issue
+        if item.id.startswith(ROLLUP_PREFIX) and item.issue is None:
+            number = by_repo_title.get((item.repo, item.title))
+            if number is None:
+                number = by_title.get(item.title)
+        else:
+            number = item.issue
         if number is None and item.id.startswith(ROLLUP_PREFIX) and item.state == "done":
             continue
         linked.append(replace(item, issue=number))
@@ -285,7 +301,35 @@ def _fields(item: Item) -> dict | None:
     }
 
 
-def _issue_steps(item: Item, issues: dict) -> tuple[list[dict], str | None]:
+def _lookup(table: Mapping[str, Any], repo: str, issue: str | None) -> Any:
+    """Look up `issue` in `table` by `repo#issue` when repo-qualified keys are present, else bare `issue`."""
+    if issue is None:
+        return None
+    if "#" in issue:
+        return table.get(issue)
+    qualified = f"{repo}#{issue}" if repo else ""
+    if qualified and qualified in table:
+        return table[qualified]
+    if any("#" in k for k in table):
+        return None
+    return table.get(issue)
+
+
+def _step_issue_key(
+    item: Item, issues: Mapping[str, Any], project_items: Mapping[str, Any], multi_repo: bool
+) -> str | None:
+    """The issue key carried on planned steps: `repo#number` whenever multiple repos or qualified maps are in play."""
+    if item.issue is None:
+        return None
+    if "#" in item.issue or not item.repo:
+        return item.issue
+    qualified = f"{item.repo}#{item.issue}"
+    if multi_repo or qualified in issues or qualified in project_items:
+        return qualified
+    return item.issue
+
+
+def _issue_steps(item: Item, issues: dict, key: str | None) -> tuple[list[dict], str | None]:
     """`issue_create` with no issue key, `issue_edit` when the labelled issue
     on file has drifted (its item marker aside, `marked_body`), no step when `item.issue` is not in `issues` (it
     lost the `coxswain` label, or is gone — nothing on file to edit against).
@@ -297,19 +341,19 @@ def _issue_steps(item: Item, issues: dict) -> tuple[list[dict], str | None]:
                  "body": marked_body(item_key(item), item.body), "label": _LABEL, "item_id": item.id,
                  "marker": item.marker_key}
         return [step], None
-    stored = issues.get(item.issue)
+    stored = _lookup(issues, item.repo, item.issue)
     if stored is not None and (stored.get("title") != item.title or unmarked(stored.get("body") or "") != item.body):
-        return [{"kind": "issue_edit", "issue": item.issue, "title": item.title,
-                 "body": marked_body(item_key(item), item.body)}], item.issue
-    return [], item.issue
+        return [{"kind": "issue_edit", "issue": key, "title": item.title,
+                 "body": marked_body(item_key(item), item.body)}], key
+    return [], key
 
 
-def _project_steps(key: str | None, wanted: dict, project_items: dict) -> list[dict]:
+def _project_steps(key: str | None, repo: str, issue: str | None, wanted: dict, project_items: dict) -> list[dict]:
     """`project_add` when no project item exists yet, then a `project_set`
     per differing field. A `None` key (fresh item) never matches, so both
     always plan, carrying `issue: None` for the edge to resolve. A card value
     that is non-empty and differs is carried as `was`, so the report shows it lost."""
-    current = project_items.get(key)
+    current = _lookup(project_items, repo, issue)
     known = current or {}
     add_step = [{"kind": "project_add", "issue": key}] if current is None else []
     set_steps = [{"kind": "project_set", "issue": key, "field": field, "value": value,
@@ -318,14 +362,14 @@ def _project_steps(key: str | None, wanted: dict, project_items: dict) -> list[d
     return add_step + set_steps
 
 
-def _close_steps(item: Item, issues: dict) -> list[dict]:
+def _close_steps(item: Item, issues: dict, key: str | None) -> list[dict]:
     """`issue_close` when the item is `done` or `dropped` and its labelled issue on file is open.
     An initiative card reads Done on the board, but closing its issue is not this sync's call."""
     if item.initiative:
         return []
-    stored = issues.get(item.issue) if item.issue else None
+    stored = _lookup(issues, item.repo, item.issue) if item.issue else None
     is_open = stored is not None and str(stored.get("state", "")).upper() == "OPEN"
-    return [{"kind": "issue_close", "issue": item.issue}] if item.state in _CLOSING and is_open else []
+    return [{"kind": "issue_close", "issue": key}] if item.state in _CLOSING and is_open else []
 
 
 def _link_steps(item: Item, key: str | None, planned_ids: frozenset) -> list[dict]:
@@ -345,18 +389,21 @@ def _milestone_steps(item: Item, key: str | None) -> list[dict]:
     return [{"kind": "milestone_set", "repo": item.repo, "issue": key, "title": item.release}]
 
 
-def _item_steps(item: Item, issues: dict, project_items: dict, planned_ids: frozenset) -> list[dict]:
+def _item_steps(
+    item: Item, issues: dict, project_items: dict, planned_ids: frozenset, multi_repo: bool
+) -> list[dict]:
     wanted = _fields(item)
     if wanted is None and item.state not in _ISSUE_ONLY:
         return [{"kind": "refuse", "item_id": item.id, "detail": f"unknown state: {item.state!r}"}]
     if not item.repo and item.issue is None:
         return [{"kind": "refuse", "item_id": item.id, "detail": "no repository resolves for this item"}]
-    issue_steps, key = _issue_steps(item, issues)
-    project_steps = [] if wanted is None else _project_steps(key, wanted, project_items)
+    step_key = _step_issue_key(item, issues, project_items, multi_repo)
+    issue_steps, key = _issue_steps(item, issues, step_key)
+    project_steps = [] if wanted is None else _project_steps(key, item.repo, item.issue, wanted, project_items)
     writeback = ([{"kind": "writeback", "item_id": item.id, "issue": key, "marker": item.marker_key}]
                  if item.issue is None else [])
     return (issue_steps + project_steps + writeback + _milestone_steps(item, key)
-            + _link_steps(item, key, planned_ids) + _close_steps(item, issues))
+            + _link_steps(item, key, planned_ids) + _close_steps(item, issues, key))
 
 
 SCOPES = ("all", "epics", "initiatives")
@@ -432,13 +479,14 @@ def initiative_facts(items: list[Item], scope: str, threshold: Mapping[str, Any]
     return initiative.issue, all(t.state in _CLOSING for t in others)
 
 
-def _linked_task_steps(item: Item, issues: dict, project_items: dict) -> list[dict]:
+def _linked_task_steps(item: Item, issues: dict, project_items: dict, multi_repo: bool) -> list[dict]:
     """An operator-linked task under a narrowed scope: its fields on a card that already exists, then its close.
     No create, edit, project add, writeback or sub-issue link: sync never makes a task issue in this scope."""
     wanted = _fields(item)
-    card = project_items.get(item.issue)
-    sets = _project_steps(item.issue, wanted, project_items) if wanted is not None and card is not None else []
-    return sets + _close_steps(item, issues)
+    key = _step_issue_key(item, issues, project_items, multi_repo)
+    card = _lookup(project_items, item.repo, item.issue)
+    sets = _project_steps(key, item.repo, item.issue, wanted, project_items) if wanted is not None and card is not None else []
+    return sets + _close_steps(item, issues, key)
 
 
 def plan(items: list[Item], issues: dict, project_items: dict, tracker: str, scope: str = "all") -> list[dict]:
@@ -448,9 +496,11 @@ def plan(items: list[Item], issues: dict, project_items: dict, tracker: str, sco
     if tracker != "github-projects":
         return []
     planned_ids = frozenset(item.id for item in items)
+    multi_repo = len({item.repo for item in items if item.repo}) > 1
     return [step for item in items
-            for step in (_item_steps(item, issues, project_items, planned_ids)
-                         if scope == "all" or item.initiative else _linked_task_steps(item, issues, project_items))]
+            for step in (_item_steps(item, issues, project_items, planned_ids, multi_repo)
+                         if scope == "all" or item.initiative
+                         else _linked_task_steps(item, issues, project_items, multi_repo))]
 
 
 def _sync_made_issue(item: Item, issues: Mapping[tuple[str, str], Mapping[str, Any]],

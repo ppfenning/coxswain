@@ -30,6 +30,8 @@ it says so when the store names no run to mark.
 the same key in the stored row's `extra`. The chair reads epic membership each tick and it changes no ticket, so an edit
 that gives `--epic` and no other option skips `route_guard.initiative_guard`: a started initiative, or one with a live
 run, may change epic. `--epic` with any other option goes through the guard as every other edit does.
+`apply_edit` applies the names rule of `route_names` first, to the title, the body (`--body-file` text included) and the
+note, before any target is resolved: a hit is refused with nothing written, or replaced with `--placeholder-names`.
 """
 
 from __future__ import annotations
@@ -48,6 +50,7 @@ from agent_tools import (
     repo_path,
     route,
     route_guard,
+    route_names,
     route_reach,
     run_store,
     store_cli,
@@ -467,7 +470,7 @@ def _report(text: str, lines: Sequence[str]) -> str:
 
 
 def _edit_task(
-    runs_dir: Path, ws: Path, row: dict, *, title: str | None, body: str | None, body_file: str | None,
+    runs_dir: Path, ws: Path, row: dict, *, title: str | None, body: str | None,
     surfaces: str | None, state: str | None, dry_run: bool, now: str | None, rebuild: bool = False, force: bool = False,
     pr: str | None = None, user_note: str | None = None, initiative_live: Collection[str] = (),
 ) -> EditResult:
@@ -475,12 +478,8 @@ def _edit_task(
     content fields only, as a partial row `upsert_row_detail` merges (never `state`); then the store's row as it now stands,
     through `export_file(force=True)`. The diff is the file on disk against the text the planned row renders.
     On a requeue (`_requeues`) the file on disk is read first: a body or needs that differ from the row are adopted into the
-    planned row, or refused with a diff when `body` or `body_file` also names a body. `user_note` is appended to the body once."""
-    try:
-        new_body = Path(body_file).read_text(encoding="utf-8").removesuffix("\n") if body_file is not None else body
-    except OSError as exc:
-        return EditResult(f"cannot read: {exc}", FAILED)
-    new_row = plan_task_row(row, title=title, body=new_body, surfaces=surfaces, state=state)
+    planned row, or refused with a diff when `body` also names a body. `user_note` is appended to the body once."""
+    new_row = plan_task_row(row, title=title, body=body, surfaces=surfaces, state=state)
     moves = new_row.get("state") != row.get("state")
     allowed = rebuild_allowed(row.get("state"), row.get("extra"), rebuild=rebuild, force=force)
     if moves:
@@ -497,7 +496,7 @@ def _edit_task(
         except OSError as exc:
             return EditResult(f"cannot read: {exc}", FAILED)
         kept = None if on_disk is None else file_edit(row, rel, on_disk)
-        if kept is not None and new_body is not None:
+        if kept is not None and body is not None:
             return EditResult(kept_refusal(row, rel, kept), REFUSED)
         if kept is not None:
             new_row = {**new_row, **kept}
@@ -594,6 +593,27 @@ def pick_ticket(rows: Sequence[Mapping[str, Any]], id: str, initiative: str | No
     return tickets[0]
 
 
+def _with_names(result: EditResult, pairs: Sequence[tuple[str, str]]) -> EditResult:
+    """Pure: an exit 0 `result` with a `host-a for acme-box` line for each (name, placeholder) pair replaced."""
+    lines = [f"{placeholder} for {name}" for name, placeholder in pairs]
+    return EditResult(_report(result.text, lines), result.code) if result.code == DONE else result
+
+
+def _read_gate(
+    body: str | None, body_file: str | None, deny: str, replace: bool, title: str | None, note: str | None
+) -> tuple[dict[str, str], list[tuple[str, str]]] | EditResult:
+    """Edge: the given texts keyed `title`, `body` and `note` and the (name, placeholder) pairs replaced, after the names
+    rule of `route_names` over `title`, the `--body-file` text else `body`, and `note`; or the failure to read the file, or
+    the refusal. A text that was not given is not a key."""
+    try:
+        text = Path(body_file).read_text(encoding="utf-8").removesuffix("\n") if body is None and body_file is not None else body
+    except OSError as exc:
+        return EditResult(f"cannot read: {exc}", FAILED)
+    given = {label: value for label, value in (("title", title), ("body", text), ("note", note)) if value is not None}
+    texts, pairs, refusal = route_names.gate(deny, given, replace)
+    return EditResult(refusal, REFUSED) if refusal else (texts, pairs)
+
+
 def apply_edit(
     runs_dir: Path,
     ws: Path,
@@ -617,10 +637,16 @@ def apply_edit(
     note: str | None = None,
     initiative_live: Collection[str] = (),
     initiative: str | None = None,
+    deny: str = "",
+    placeholder_names: bool = False,
 ) -> EditResult:
     """Edge: edit the queued intake, the initiative or the task ticket named `id`. Exit 0 returns the diff; exit 2 returns the
     reason and writes nothing, whether the options are wrong, the id is unknown, or the guard refuses. With
     `dry_run` the diff is returned and neither the file nor the store is written.
+    `deny` is the regex of `.github/check_clean.py` as a string, never read from the environment here. A title, body,
+    `--body-file` text or note that matches it is refused before anything is written, `dry_run` included, once the options
+    and the target pass; the file is read there, so an unknown id or a bad option speaks before 'cannot read'. With
+    `placeholder_names` the names are replaced instead (`route_names.gate`), and an exit 0 result says which.
     A move to done also records the task's merged PR on its newest run record: `pr`, else the one `gh` finds.
     `after` sets, or with an empty list clears, the ids a queued intake waits on; it is refused anywhere else.
     `link` sets or replaces a queued intake's link with its issue fields, or with an empty string clears all three;
@@ -649,10 +675,14 @@ def apply_edit(
         problem = check_task_options(state, surfaces)
         if problem is not None:
             return EditResult(problem, REFUSED)
-        return _edit_task(
-            runs_dir, ws, dict(ticket), title=title, body=body, body_file=body_file, surfaces=surfaces, state=state, dry_run=dry_run,
-            now=now, rebuild=rebuild, force=force, pr=pr, user_note=note, initiative_live=initiative_live,
-        )
+        gated = _read_gate(body, body_file, deny, placeholder_names, title, note)
+        if isinstance(gated, EditResult):
+            return gated
+        texts, pairs = gated
+        return _with_names(_edit_task(
+            runs_dir, ws, dict(ticket), title=texts.get("title"), body=texts.get("body"), surfaces=surfaces, state=state,
+            dry_run=dry_run, now=now, rebuild=rebuild, force=force, pr=pr, user_note=texts.get("note"), initiative_live=initiative_live,
+        ), pairs)
     if note is not None:
         return EditResult("--note applies to a task ticket, not an intake or an initiative", REFUSED)
     if surfaces is not None or state is not None:
@@ -676,19 +706,25 @@ def apply_edit(
         if isinstance(guard, route_guard.Refusal):
             return EditResult(guard.reason, REFUSED)
         path, is_intake = ws / "work" / id / "initiative.md", False
+    gated = _read_gate(body, body_file, deny, placeholder_names, title, None)
+    if isinstance(gated, EditResult):
+        return gated
+    texts, pairs = gated
+    new_title, new_body = texts.get("title"), texts.get("body")
     try:
-        new_body = Path(body_file).read_text(encoding="utf-8").removesuffix("\n") if body_file is not None else body
-        text = path.read_text(encoding="utf-8")
+        current = path.read_text(encoding="utf-8")
     except OSError as exc:
         return EditResult(f"cannot read: {exc}", FAILED)
-    if route.parse_frontmatter(text)[0] == {}:
+    if route.parse_frontmatter(current)[0] == {}:
         return EditResult(f"{path} has no frontmatter to edit", REFUSED)
     if is_intake and new_body is not None:
-        refusal = intake_reach_refusal(text, new_body, title)
+        refusal = intake_reach_refusal(current, new_body, new_title)
         if refusal is not None:
             return EditResult(refusal, REFUSED)
-    new_text, diff = plan_edit(text, title=title, body=new_body, repo=repo, path=str(path.relative_to(ws)), after=after, link=link, epic=epic)
+    new_text, diff = plan_edit(
+        current, title=new_title, body=new_body, repo=repo, path=str(path.relative_to(ws)), after=after, link=link, epic=epic
+    )
     if dry_run or not diff:
-        return EditResult(diff, DONE)
+        return _with_names(EditResult(diff, DONE), pairs)
     failure = _rewrite(path, runs_dir, is_intake, new_text)
-    return EditResult(diff, DONE) if failure is None else EditResult(failure, FAILED)
+    return _with_names(EditResult(diff, DONE) if failure is None else EditResult(failure, FAILED), pairs)

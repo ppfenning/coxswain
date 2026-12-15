@@ -500,6 +500,16 @@ def test_overlay_never_raises_on_off_ladder_values():
     assert "unset" in route.overlay(profile, None, "low")
 
 
+def test_fit_ceilings_lowers_a_ceiling_above_the_profiles_top_and_keeps_one_at_or_below_it():
+    profile = {"tiers": {"cheap": "haiku", "standard": "sonnet"}, "effort": {"cheap": "low", "standard": "high"}}
+    assert route.fit_ceilings(profile, "deep", "low") == ("standard", "low")
+    assert route.fit_ceilings(profile, "cheap", "high") == ("cheap", "high")
+
+
+def test_fit_ceilings_drops_an_axis_the_profile_does_not_declare():
+    assert route.fit_ceilings({"command": "claude"}, "standard", "low") == (None, None)
+
+
 @pytest.mark.parametrize(
     "environ, kwargs, expected",
     [

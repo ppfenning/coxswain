@@ -19,6 +19,21 @@ description: Headless Claude Code (`claude -p`) on the local login; per-role too
 runner: claude-code
 command: claude            # the binary; must be on PATH and logged in
 
+# A role may run on another provider: `role_providers` maps the role to that
+# provider's profile file (a relative one is read beside this file), and every
+# role not named stays here. This shipped profile routes no role away: every
+# role runs on Claude Code, so a host without a working `agy` is never sent a
+# review it cannot run (owner ruling 2026-12-09). A host opts in to Gemini
+# review by copying this profile (antigravity.yaml beside it, or a path), adding
+#   role_providers: {review_phase: antigravity.yaml, review_charter: antigravity.yaml,
+#                    review_adversary: antigravity.yaml, validate_phase: antigravity.yaml,
+#                    validate_chunk: antigravity.yaml}
+# (the initiative review runs the phase review graph, so it is review_phase),
+# and pointing that host's `provider_profile` at the copy. A role whose profile
+# cannot be loaded stops the run at build time; none falls back.
+# `host_providers: {host-a: {review_charter: antigravity.yaml}}` moves one role
+# on that host only, and overrides `role_providers` there.
+
 tiers:
   cheap:     haiku          # bulk classification, enumeration
   standard:  sonnet         # most nodes

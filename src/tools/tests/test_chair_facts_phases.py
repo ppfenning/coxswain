@@ -2,7 +2,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agent_tools import chair_read_docket, pacing
+from agent_tools import chair_phase_queue, chair_read_docket, pacing
 from agent_tools.chair import lease_holder
 from agent_tools.chair_facts import (
     FactsDeps,
@@ -12,6 +12,7 @@ from agent_tools.chair_facts import (
     read_ticket_items,
     running_initiatives,
 )
+from agent_tools.chair_facts_read import schedule_inputs_from_rows, schedule_phases
 
 NOW = datetime(2026, 11, 6, 12, 0, tzinfo=UTC)
 POLICY = pacing.Policy(
@@ -45,6 +46,49 @@ def test_a_phase_behind_an_unmet_phase_is_not_listed():
     assert [p["phase"] for p in phase_facts(rows, "ticket")] == ["p1"]
 
 
+def _foreign_row(task: str, state: str) -> dict:
+    return {**_row(task, "p1", state, ["i.sh"]), "initiative": "other"}
+
+
+def _status_of(rows: list[dict], foreign: dict[str, str]) -> str:
+    (phase,) = schedule_phases("x", rows, "ticket", frozenset(), foreign)
+    return phase["status"]
+
+
+def test_the_queue_and_the_schedule_both_hold_a_phase_on_an_unfinished_foreign_need():
+    rows = [_row("a", "p1", "ready", ["a.rs"], needs=["other-t1"])]
+    held = {"other-t1": "in_progress"}
+    assert phase_facts(rows, "ticket", frozenset(), held) == []
+    assert _status_of(rows, held) == "blocked"
+    assert schedule_phases("x", rows, "ticket", frozenset(), held)[0]["parents"] == []
+
+
+def test_the_queue_and_the_schedule_both_release_a_phase_once_the_foreign_need_is_done():
+    rows = [_row("a", "p1", "ready", ["a.rs"], needs=["other-t1"])]
+    done = {"other-t1": "done"}
+    assert [p["phase"] for p in phase_facts(rows, "ticket", frozenset(), done)] == ["p1"]
+    assert _status_of(rows, done) == "ready"
+
+
+def test_the_schedule_inputs_read_a_foreign_need_from_the_rows_of_every_initiative():
+    def phases(other_state: str) -> list[str]:
+        items = [_foreign_row("other-t1", other_state), _row("a", "p1", "ready", ["a.rs"], needs=["other-t1"])]
+        dispatch = {"max_in_flight": 1, "live_runs": 0, "hosts": []}
+        inputs = schedule_inputs_from_rows(
+            items, [], [], dispatch, local="host-a", repos={}, land_at={}, live_phases=frozenset()
+        )
+        return [p["status"] for i in inputs["initiatives"] if i["id"] == "x" for p in i["phases"]]
+
+    assert phases("in_progress") == ["blocked"]
+    assert phases("done") == ["ready"]
+
+
+def test_a_need_on_an_id_the_store_no_longer_holds_reads_as_dropped_not_as_unmet_forever():
+    rows = [_row("a", "p1", "ready", ["a.rs"], needs=["purged-t1"])]
+    assert [p["phase"] for p in phase_facts(rows, "ticket", frozenset(), {"other-t1": "in_progress"})] == ["p1"]
+    assert phase_facts(rows, "ticket", frozenset(), None) == []
+
+
 def _docket() -> dict:
     return {"initiatives": [{"id": "x", "started": False, "ready_tasks": [], "landed": []}]}
 
@@ -56,6 +100,19 @@ def test_initiative_facts_carries_phases_only_when_rows_were_read():
     (other,) = initiative_facts(_docket(), set(), rows={"y": TWO_PHASES})
     assert "phases" not in without
     assert "phases" not in other
+
+
+def test_initiative_facts_passes_task_states_to_the_phases_so_a_foreign_need_holds_one():
+    rows = {"x": [_row("a", "p1", "ready", ["a.rs"], needs=["other-t1"])]}
+
+    def queued(other_state: str) -> list[tuple[str, str]]:
+        docket = {"initiatives": [{**_docket()["initiatives"][0], "lane_model": "phase"}]}
+        (facts,) = initiative_facts(docket, set(), rows=rows, task_states={"other-t1": other_state})
+        return [(str(w["initiative"]), str(w["phase"])) for w in chair_phase_queue.rows([facts], lane_prereqs=False)]
+
+    assert queued("ready") == []
+    assert queued("in_progress") == []
+    assert queued("done") == [("x", "p1")]
 
 
 def test_a_scalar_requires_reads_as_one_capability_as_the_docket_reads_it():

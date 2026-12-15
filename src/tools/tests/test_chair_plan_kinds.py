@@ -48,7 +48,7 @@ from tests.test_chair_stall_alarm import _facts as _alarm_facts
 
 _NOW = datetime(2026, 9, 27, 12, 0, tzinfo=UTC)
 
-_LIMITS = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False}
+_LIMITS = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5}
 _RED_MAIN = {
     "initiative": "i", "phase": "p", "repo": "r", "pr": 7, "commit": "abc", "ci": "red", "ci_output": "2 failed",
     "smoke": "pending", "smoke_output": "",

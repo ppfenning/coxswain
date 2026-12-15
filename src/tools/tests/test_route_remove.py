@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_tools import draft_apply, route_remove
+from agent_tools.draft_state import Plan, Refusal
 from agent_tools.store_cli import StateSet
 
 NOW = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
@@ -82,6 +83,42 @@ def test_store_mode_expects_the_real_old_state(tmp_path):
     store = draft_apply.Store("store", rows, lambda i, t, to, by, expected: calls.append((t, to, expected)) or StateSet({}))
     assert route_remove.remove(ws, "demo", "stale", "operator", NOW, INITIATIVE_ROWS, (), store) == 0
     assert calls == [("a", "dropped", "todo"), ("b", "dropped", "ready")]
+
+
+def test_held_by_names_each_worker_and_the_phase_it_holds():
+    assert draft_apply.held_by([("demo/p1", "host-a")]) == "the phase queue is claimed (host-a holds demo/p1); wait for the claim to end, then remove again"
+    assert "host-a holds demo/p1, host-b holds demo/p2" in draft_apply.held_by([("demo/p1", "host-a"), ("demo/p2", "host-b")])
+
+
+def test_finish_outcome_exits_0_when_every_planned_row_finished():
+    assert draft_apply.finish_outcome("remove", "demo", 2, 2) == (0, "remove: demo: finished 2 phase-queue row(s) as removed")
+    assert draft_apply.finish_outcome("decline", "demo", 0, 0) == (0, "decline: demo: finished 0 phase-queue row(s) as removed")
+
+
+def test_finish_outcome_exits_1_and_names_the_rows_claimed_meanwhile():
+    code, message = draft_apply.finish_outcome("remove", "demo", 1, 3)
+    assert code == 1
+    assert message.splitlines()[0] == "remove: demo: finished 1 phase-queue row(s) as removed"
+    assert "2 phase-queue row(s) were claimed before they could be finished" in message.splitlines()[1]
+
+
+DECLINED = "---\ntitle: T\ndraft: false\ndeclined_by: operator\n---\nProse\n"
+UNDECLINED = "---\ntitle: T\ndraft: false\n---\nProse\n"
+
+
+def test_rerun_plan_moves_nothing_for_a_declined_initiative_with_nothing_left_to_drop():
+    for reason in ("no todo ticket to decline", "initiative is not a draft"):
+        assert draft_apply.rerun_plan(DECLINED, Refusal(reason)) == Plan(DECLINED, {}, ())
+
+
+def test_rerun_plan_declines_to_help_an_initiative_never_declined_or_another_refusal():
+    assert draft_apply.rerun_plan(UNDECLINED, Refusal("no todo ticket to decline")) is None
+    assert draft_apply.rerun_plan(DECLINED, Refusal("a decline needs a reason")) is None
+
+
+def test_undropped_tasks_leaves_out_what_a_removal_already_dropped():
+    rows = INITIATIVE_ROWS + [{"kind": "task", "initiative": "demo", "task_id": "c", "state": "dropped"}]
+    assert [row["task_id"] for row in route_remove.undropped_tasks(rows, "demo")] == ["a", "b"]
 
 
 def queued(*names: str) -> list[dict]:

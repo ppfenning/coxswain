@@ -374,6 +374,45 @@ def parent_ref_of(repo: Path, parent: str) -> str:
     return f"origin/{parent}" if lg.rev(repo, f"refs/remotes/origin/{parent}") else parent
 
 
+def _branch_tip(repo: Path, branch: str) -> str | None:
+    """The commit `branch` is at: the local branch, else its copy on origin, else None."""
+    ref = lg.branch_ref(repo, branch)
+    return lg.rev(repo, ref) if ref else None
+
+
+def _fetched_tip(ports: Ports, repo: Path, branch: str) -> str | None:
+    """Edge. The commit `branch` is at once origin's copy is fetched, so a push from another machine is seen: the local
+    branch is brought forward to origin's (`ports.fetch`), never moved back. None when the local branch diverged from
+    origin's (nothing here can say which tip is the one to test) or the branch cannot be read."""
+    if ports.fetch(repo, branch):
+        return None
+    return _branch_tip(repo, branch)
+
+
+def ended_in_conflict(item: Row) -> bool:
+    """Pure. Whether a land item is a failed `initiative_land` that a conflict with the parent ended.
+
+    The conflict error is the one `_open_pr` writes: it starts "merging" and says "conflicted in"."""
+    error = str(item.get("last_error") or "")
+    return (item.get("kind") == ls.INITIATIVE_LAND and item.get("state") == "failed"
+            and error.startswith("merging") and "conflicted in" in error)
+
+
+def conflict_requeue(record: lr.LandingRecord, current_tip: str | None, parent_in_tip: bool = False, cleared: bool = False) -> bool:
+    """Pure. A land that a conflict ended is tried again once its branch moves: any push, as the goal says.
+
+    A record `recheck_conflicted` cleared (`cleared`) requeues whatever the tip. Otherwise the land requeues once the
+    branch left the tip the conflict was met at (`conflict_tip`), or, with none kept, once it holds the parent
+    (`parent_in_tip`). The tip rule does not wait on the record: a re-check that could not probe the merge leaves the
+    record `conflicted`, and the row would stay failed for good. An unreadable branch never requeues."""
+    if cleared:
+        return True
+    if not current_tip:
+        return False
+    seen = record.get("conflict_tip")
+    return current_tip != seen if seen else parent_in_tip
+
+
 def _level_checks(ports: Ports, repo: Path, record: lr.LandingRecord, phase: str,
                   source: str | None = None) -> lg.Checks | None:
     """Level checks for the merged tree, only when the merge joins the phase with work it has not seen. `source` is the
@@ -759,16 +798,81 @@ def _send_back(ports: Ports, record: lr.LandingRecord, phase: str, done: ops.Pha
 
 # -- initiative_land ----------------------------------------------------------------------------------------------
 
+def first_land_on_parent(claimed: Sequence[Row], held: Collection[str], alive: Callable[[str], bool], mine: Row,
+                         now: str) -> str | None:
+    """Pure. The initiative whose land goes before `mine` on this parent of this repo, or None.
+
+    It goes first when its claim is live at `now` and was made earlier (by `claimed_at`, then id). A land whose
+    initiative is in `held`, or whose `claimed_by` is not `alive`, never goes first: a hold keeps it from landing
+    and a dead claimant will not, so waiting behind either waits for nothing."""
+    ahead = [
+        other for other in claimed
+        if other["kind"] == ls.INITIATIVE_LAND and other["repo"] == mine["repo"] and other["parent"] == mine["parent"]
+        and other["id"] != mine["id"] and str(other["initiative"]) not in held and alive(str(other["claimed_by"]))
+        and str(other["lease_until"]) >= now
+        and (str(other["claimed_at"]), str(other["id"])) < (str(mine["claimed_at"]), str(mine["id"]))
+    ]
+    first = min(ahead, key=lambda o: (str(o["claimed_at"]), str(o["id"])), default=None)
+    return None if first is None else str(first["initiative"])
+
+
+def dead_claims(claimed: Sequence[Row], alive: Callable[[str], bool], own: str) -> list[Row]:
+    """Pure. The claimed lands whose claimant is neither `alive` nor `own`: their lander is gone, so each is let go."""
+    return [i for i in claimed if i["kind"] == ls.INITIATIVE_LAND and str(i["claimed_by"]) != own
+            and not alive(str(i["claimed_by"]))]
+
+
+def _operator_hold(meta: Mapping[str, object]) -> str | None:
+    """Pure. The reason of an operator hold (`cox route hold` writes `held: true` and `hold_reason`), else None."""
+    own = meta.get("initiative")
+    if not is_mapping(own) or str(own.get("held")).lower() != "true":
+        return None
+    return str(own.get("hold_reason") or "held by the operator")
+
+
+def _hold_note(ports: Ports, initiative: str) -> str | None:
+    """Why this initiative's land cannot land: a hold on its landing record, else an operator hold. None when neither.
+    A missing or unreadable record is not a hold."""
+    try:
+        record = ls.get_record(ports.conn, initiative)
+    except ls.UnreadableRecord:
+        record = None
+    if record is not None and _held(record):
+        return held_note(record)
+    reason = _operator_hold(ports.meta(initiative))
+    return None if reason is None else f"{initiative} is held: {reason}"
+
+
 def _other_land_on_parent(ports: Ports, mine: Row) -> str | None:
     """Another initiative land holding the same parent branch of the same repo, claimed before this one: it goes first."""
-    now = ports.now()
-    for other in ls.list_items(ports.conn, states=("claimed",)):
-        same = other["kind"] == ls.INITIATIVE_LAND and other["repo"] == mine["repo"] and other["parent"] == mine["parent"]
-        if same and other["id"] != mine["id"] and str(other["lease_until"]) >= now and (
-            (str(other["claimed_at"]), str(other["id"])) < (str(mine["claimed_at"]), str(mine["id"]))
-        ):
-            return str(other["initiative"])
-    return None
+    claimed = ls.list_items(ports.conn, states=("claimed",))
+    held = {str(i["initiative"]) for i in claimed if i["kind"] == ls.INITIATIVE_LAND and _hold_note(ports, str(i["initiative"]))}
+    return first_land_on_parent(claimed, held, ports.worker_alive, mine, ports.now())
+
+
+def release_held_claims(ports: Ports, initiatives: Collection[str]) -> list[str]:
+    """Hand back to `queued` each claimed land of these initiatives that is held (its record or the operator), so a
+    claim on a land that cannot land is not renewed and nothing waits behind it. One log line per claim released."""
+    lines: list[str] = []
+    for item in ls.list_items(ports.conn, states=("claimed",)):
+        if item["kind"] != ls.INITIATIVE_LAND or str(item["initiative"]) not in initiatives:
+            continue
+        note = _hold_note(ports, str(item["initiative"]))
+        if note is not None and ls.release(ports.conn, str(item["id"]), str(item["claimed_by"]), now=ports.now(), error=note):
+            lines.append(f"{item['id']}: released its claim: {note}")
+    return lines
+
+
+def release_dead_claims(ports: Ports, initiatives: Collection[str]) -> list[str]:
+    """Hand back to `queued` each claimed land of these initiatives whose lander process is gone, on this pass and not
+    when its lease runs out. One log line per claim released."""
+    claimed = [i for i in ls.list_items(ports.conn, states=("claimed",)) if str(i["initiative"]) in initiatives]
+    lines: list[str] = []
+    for item in dead_claims(claimed, ports.worker_alive, ports.worker):
+        why = f"{item['claimed_by']} is no longer running"
+        if ls.release(ports.conn, str(item["id"]), str(item["claimed_by"]), now=ports.now(), error=why):
+            lines.append(f"{item['id']}: released its claim: {why}")
+    return lines
 
 
 def land_initiative(ports: Ports, initiative: str, *, merge: bool = True, refresh_when_behind: bool = True) -> Outcome:
@@ -792,6 +896,9 @@ def land_initiative(ports: Ports, initiative: str, *, merge: bool = True, refres
             ls.fail(ports.conn, ident, ports.worker, now=ports.now(), error=detail)
         return Outcome(status, ident, detail, tuple(events))
 
+    # An operator hold lives in the initiative file, never on the landing record, so `_held(record)` below cannot see it.
+    if (operator_hold := _operator_hold(ports.meta(initiative))) is not None:
+        return close("waiting", f"{initiative} is held: {operator_hold}")
     record = ls.get_record(ports.conn, initiative)
     if record is None:
         return close("failed", f"{initiative} has no landing record")
@@ -818,7 +925,7 @@ def land_initiative(ports: Ports, initiative: str, *, merge: bool = True, refres
         return close("waiting", held_note(record), events)
     record, stack_events, below, unknown = _restack(ports, record)
     if unknown is not None:
-        return close("waiting", unknown)
+        return close("waiting", unknown, [*events, *stack_events])
     first = _other_land_on_parent(ports, ls.get_item(ports.conn, ident) or {})
     if first is not None:
         return close("waiting", f"{first} is landing on {record.get('parent')} first")
@@ -968,16 +1075,23 @@ def _restack(ports: Ports, record: lr.LandingRecord) -> tuple[lr.LandingRecord, 
     if below.get("state") != "landed":
         return record, [], record_text(below, "initiative"), None
     new_parent, initiative = str(below.get("parent") or ""), record_text(record, "initiative")
+    retargeted = False
+    if (record.get("pr") or {}).get("url"):
+        repo, branch = ports_repo(ports, record), record_text(record, "branch")
+        if not ports.forge.pr_merged(repo, branch)[0]:
+            ok, why = ports.forge.retarget(repo, branch, new_parent)
+            if not ok:
+                note = f"{initiative}: pull request not retargeted to {new_parent}: {why}"
+                return record, [note], None, note
+            retargeted = True
     updated: lr.LandingRecord = {**record, "parent": new_parent, "updated_at": ports.now()}
     pr = updated.get("pr")
     if pr is not None:
         updated["pr"] = {**pr, "base": new_parent}
     ls.put_record(ports.conn, updated)
     events = [f"{initiative}: {record_text(below, 'initiative')} landed; its parent is now {new_parent}"]
-    if (record.get("pr") or {}).get("url"):
-        ok, why = ports.forge.retarget(ports_repo(ports, record), record_text(record, "branch"), new_parent)
-        events.append(f"{initiative}: pull request retargeted to {new_parent}" if ok
-                      else f"{initiative}: pull request not retargeted to {new_parent}: {why}")
+    if retargeted:
+        events.append(f"{initiative}: pull request retargeted to {new_parent}")
     return updated, events, None, None
 
 
@@ -1070,8 +1184,8 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
     initiative, branch, parent = record_text(record, "initiative"), record_text(record, "branch"), record_text(record, "parent")
     repo, phase = ports_repo(ports, record), lr.INTEGRATE_PHASE
     integrate = ops.phase_branch(initiative, phase)
-    tip, _, why = lg.ensure_branch(repo, integrate, branch)
-    if tip is None:
+    integrate_tip, _, why = lg.ensure_branch(repo, integrate, branch)
+    if integrate_tip is None:
         ports.notify("needs_chair", {"initiative": initiative, "reason": why})
         return [f"{initiative}: could not cut {integrate}: {why}"]
     lg.merge_into(repo, branch=integrate, source=branch, message=f"{initiative}: bring {integrate} up to {branch}")
@@ -1090,9 +1204,84 @@ def _send_back_initiative(ports: Ports, record: lr.LandingRecord, cause: str, de
         return [f"{initiative} cannot land and no integrate task could be filed: {detail}"]
     current = ls.get_record(ports.conn, initiative) or record.copy()
     stored = str(current.get("state") or "building")
-    if lr.initiative_move_allowed(stored, "conflicted"):
-        ls.put_record(ports.conn, lr.with_state(current, "conflicted", ports.now(), error=detail))
+    moved = lr.initiative_move_allowed(stored, "conflicted")
+    branch_tip = _branch_tip(repo, branch) if cause == "conflict" else None
+    if moved or branch_tip:
+        # `conflict_tip` is the branch tip the conflict was met at; the requeue rule reads it once the record is no
+        # longer `conflicted` (`conflict_requeue`).
+        sent = lr.with_state(current, "conflicted", ports.now(), error=detail, conflict_cause=cause) if moved else current
+        ls.put_record(ports.conn, {**sent, **({"conflict_tip": branch_tip} if branch_tip else {})})
     return [f"{initiative} sent back to build: integrate task {task}"]
+
+
+def merge_caused(cause: object) -> bool:
+    """Pure. Whether a `conflicted` record's cause (`conflict_cause`) is its parent's merge, the only cause a fresh
+    merge can clear. One sent back for its gate checks merges cleanly all along: it stays until its integrate task
+    settles. A record stored before the cause was recorded has none, and is taken as merge-caused: the stale merge
+    conflicts of 2026-12-06 are the records this re-check exists for."""
+    return cause in (None, "", "conflict")
+
+
+def recheck_decision(paths: Sequence[str] | None) -> Literal["clear", "keep"]:
+    """Pure. Whether a conflicted record is cleared. `paths` is empty when the merge was clean, the conflicting paths
+    when it was not, None when it could not be tried."""
+    return "clear" if paths is not None and len(paths) == 0 else "keep"
+
+
+def _probe_merge(repo: Path, tip: str, parent_ref: str) -> tuple[str, ...] | None:
+    """Edge. Merge `parent_ref` into `tip` on a throwaway worktree and move no ref. () when it is clean, else the
+    unmerged paths. A worktree that could not be made gives its error text in place of paths. A failure that names no
+    path and prints nothing gives None: the merge could not be tried, and `recheck_decision` keeps the record."""
+    def attempt(tree: Path) -> tuple[bool, str]:
+        merged, out = lg.git(tree, *lg.IDENTITY, *lg.NO_RERERE, "merge", "--no-commit", "--no-ff", parent_ref)
+        return (True, "") if merged else (False, lg.git(tree, "diff", "--name-only", "--diff-filter=U")[1] or out)
+    clean, out = lg.on_scratch(repo, tip, attempt)
+    return () if clean else (tuple(p for p in out.splitlines() if p) or None)
+
+
+def recheck_conflicted(ports: Ports, initiative: str) -> list[str]:
+    """Edge. A record sent back as `conflicted` by a merge of its parent is tried against the parent afresh each pass,
+    on the initiative tip origin holds (`_fetched_tip`; a local branch diverged from origin's waits a pass).
+    Once the parent merges cleanly into the initiative tip the record leaves `conflicted`. While it still conflicts
+    nothing is filed: the integrate task from the first conflict stands. One sent back for its gate checks is not
+    tried at all (`merge_caused`)."""
+    record = ls.get_record(ports.conn, initiative)
+    if record is None or not live(record) or record.get("state") != "conflicted":
+        return []
+    if not merge_caused(record.get("conflict_cause")):
+        return []
+    try:
+        repo = ports_repo(ports, record)
+    except LookupError:
+        return []
+    branch, parent = record_text(record, "branch"), record_text(record, "parent")
+    # Fetched first: the resolution may have been pushed from another machine, and this clone's branch is then stale.
+    tip = _fetched_tip(ports, repo, branch)
+    if tip is None:
+        return []
+    if recheck_decision(_probe_merge(repo, tip, parent_ref_of(repo, parent))) == "keep":
+        return []
+    current = ls.get_record(ports.conn, initiative) or record
+    if current.get("state") != "conflicted" or not lr.initiative_move_allowed("conflicted", "building"):
+        return []
+    ls.put_record(ports.conn, lr.with_state(current, "building", ports.now(), error=""))
+    return [f"{initiative}: {parent} now merges cleanly into {branch}; the conflict is cleared", *_close_integrate(ports, initiative)]
+
+
+def _close_integrate(ports: Ports, initiative: str) -> list[str]:
+    """Edge. A cleared conflict leaves the integrate task and its queue row with nothing to resolve: drop the task nobody
+    began and finish the row nobody holds, so no build runs on the stale conflict markers of the integrate branch."""
+    from harness import store_phases, store_queue
+
+    phase = lr.INTEGRATE_PHASE
+    stored = {str(r["task_id"]) for r in store_queue.read(ports.conn, initiative, "task")}
+    ids = [i for i in ops.unstarted_rectify_ids(ports.tasks(initiative), phase) if i in stored]
+    for ident in ids:
+        store_queue.upsert(ports.conn, {"kind": "task", "initiative": initiative, "task_id": ident, "state": "dropped",
+                                        "updated_at": ports.now(), "updated_by": ports.worker})
+    rows = store_phases.finish_unheld_phase(ports.conn, initiative, phase, ports.worker, "the conflict with the parent cleared")
+    dropped = [f"{initiative}: dropped integrate task {ident}" for ident in ids]
+    return [*dropped, *([f"{initiative}: finished the {phase} row"] if rows else [])]
 
 
 def _finish_landed(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], url: str | None) -> list[str]:
@@ -1218,6 +1407,29 @@ def sweep(ports: Ports, initiatives: Collection[str] | None = None) -> list[str]
         ):
             events.append(f"sweep: queued {initiative} to land")
     return events
+
+
+def requeue_conflict_land(ports: Ports, initiative: str, cleared: bool = False) -> list[str]:
+    """Edge. Queue a failed conflict land again, from nothing (`retry`), once `recheck_conflicted` cleared its record
+    (`cleared`) or its branch moved since the conflict, read after a fetch so a push from another machine counts;
+    see `conflict_requeue`."""
+    record = ls.get_record(ports.conn, initiative)
+    item = ls.get_item(ports.conn, ls.item_id(ls.INITIATIVE_LAND, initiative))
+    if record is None or item is None or not ended_in_conflict(item):
+        return []
+    branch, parent = record_text(record, "branch"), record_text(record, "parent")
+    try:
+        repo = ports_repo(ports, record)
+    except LookupError:
+        return []
+    tip = _fetched_tip(ports, repo, branch)
+    holds_parent = bool(tip) and not record.get("conflict_tip") and lg.is_ancestor(repo, parent_ref_of(repo, parent), str(tip))
+    if not conflict_requeue(record, tip, holds_parent, cleared):
+        return []
+    queued = ls.enqueue(ports.conn, ls.INITIATIVE_LAND, initiative, repo=str(record.get("repo") or ""), parent=parent,
+                        now=ports.now(), reason="sweep", retry=True)
+    why = f"{parent} no longer conflicts with {branch}" if cleared else f"{branch} moved since its conflict"
+    return [f"sweep: requeued {initiative} to land: {why}"] if queued else []
 
 
 def _lift_merge_hold(ports: Ports, record: lr.LandingRecord) -> list[str]:
@@ -1667,6 +1879,26 @@ def plan_pass(ports: Ports) -> list[Lane]:
     return lanes(records, without_retired(queued, table.records), where)
 
 
+DEAD_PHASE_REASON = "every task of the phase is dropped"
+
+
+def dead_phase(item: Row, tasks: Sequence[Row]) -> bool:
+    """Pure. Whether `item` is a phase merge whose phase has tasks and every one of them dropped: nothing is left to merge.
+
+    A row stranded before a removal finished its queue, or queued by a race with one, reads so. A phase with no tasks
+    is not dead here: it is merged, or refused, as before."""
+    if item.get("kind") != ls.PHASE_MERGE:
+        return False
+    mine = lr.phase_tasks(tasks, str(item.get("phase") or ""))
+    return bool(mine) and all(t.get("state") == "dropped" for t in mine)
+
+
+def _finish_dead(ports: Ports, item: Row) -> None:
+    """Edge. Finish a dead phase's merge item as removed, unclaimed and unperformed, and say so in one line."""
+    if ls.finish_removed(ports.conn, str(item["id"]), now=ports.now(), reason=DEAD_PHASE_REASON):
+        ports.log(f"{item['id']}: removed: {item['initiative']} phase {item['phase']}: {DEAD_PHASE_REASON}")
+
+
 def run_lane(ports: Ports, lane: Lane, *, phase_cap: int = 2, land_cap: int = 1, land_batch_size: int = 1) -> list[Outcome]:
     """One repository's share of a pass: sweep its initiatives, tell the chair of its stalled items, reconcile, then
     perform its items, oldest first, within the two caps. The caps count per repository, so no repository waits on
@@ -1679,8 +1911,15 @@ def run_lane(ports: Ports, lane: Lane, *, phase_cap: int = 2, land_cap: int = 1,
     for line in [*queue_alarm(ports, initiatives=mine), *sweep(ports, mine)]:
         ports.log(line)
     for initiative in lane.initiatives:
-        for line in reconcile(ports, initiative):
+        events = reconcile(ports, initiative)
+        cleared = recheck_conflicted(ports, initiative)
+        # After the one re-check of a conflict: a land it ended is tried again once its record cleared.
+        for line in [*events, *cleared, *requeue_conflict_land(ports, initiative, cleared=bool(cleared))]:
             ports.log(line)
+    # After reconcile, which may set a hold; before the lands are chosen: a land held by its record or by the operator
+    # stops in `land_initiative` (it closes as waiting), so the claim let go here is not taken up and run again.
+    for line in [*release_held_claims(ports, mine), *release_dead_claims(ports, mine)]:
+        ports.log(line)
     # An empty refusal whose phase a build run has since merged, or whose initiative landed, is told again next time.
     lander_empty.forget_stale_empty(ports.conn, {i: _phase_states(ports, i) for i in mine})
     outcomes: list[Outcome] = []
@@ -1698,9 +1937,12 @@ def run_lane(ports: Ports, lane: Lane, *, phase_cap: int = 2, land_cap: int = 1,
 
     # A phase merge left waiting (its branch has diverged from origin, a parent phase is not merged) did no work, so it
     # does not use the cap, as a waiting land does not: the oldest items would otherwise sit at the head of the queue
-    # every pass and no later phase would ever be reached.
+    # every pass and no later phase would ever be reached. Nor does one whose every task is dropped, finished as removed.
     worked = 0
     for item in claimable(ls.PHASE_MERGE):
+        if dead_phase(item, ports.tasks(str(item["initiative"]))):
+            _finish_dead(ports, item)  # no work: it neither claims nor uses the cap
+            continue
         if worked >= max(phase_cap, 0):
             break
         if report(perform(ports, item)).status != "waiting":

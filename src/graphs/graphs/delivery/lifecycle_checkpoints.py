@@ -44,11 +44,6 @@ CONTINUATIONS_MAX = 2
 CHECKPOINT_FRACTIONS = (1.0, 2.0)
 
 
-def _is_budget_stop(exc: Exception) -> bool:
-    """Whether a `RunnerError` is the CLI's dollar-ceiling stop, not some other failure."""
-    return "error_max_budget_usd" in str(exc).lower()
-
-
 def _continue_ok(stop: BudgetStop, *, surfaces: list[str], continuations: int,
                  hard_ceiling: float | None = None) -> tuple[bool, str]:
     """Whether a budget-stopped build is worth resuming, and why not when it isn't.
@@ -119,8 +114,7 @@ class _CheckpointContext(NamedTuple):
 def _checkpoint_context(cartridge: Mapping[str, Any], raw_runner: Any, run_id: str, ticket: Any) -> _CheckpointContext:
     """The ticket's named checks and the runner facts a checkpoint reads.
 
-    Read off the raw runner, not the `_Elevated` wrapper, which forwards no
-    attributes: a `getattr` through it finds nothing. `runs_dir` is the same
+    Read off the raw runner directly. `runs_dir` is the same
     attribute `ClaudeCodeRunner` kept for the old per-call `calls.jsonl`
     ledger; nothing reads that ledger any more, so this is its only reader now.
     """
@@ -269,6 +263,9 @@ class _Elevated:
     def __init__(self, inner: NodeRunner, ticket_tiers: Mapping[str, str]) -> None:
         self._inner = inner
         self._ticket_tiers = dict(ticket_tiers)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
     def run(
         self,

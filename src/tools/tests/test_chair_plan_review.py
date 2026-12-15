@@ -33,7 +33,7 @@ def test_plan_tick_carries_a_merged_entry_as_review_landed_stamped_with_the_epoc
 
     facts = {
         "lease": {"holder": "a", "host": "h", "epoch": 3, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.4, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.4, "hard_stop_fraction": 0.9, "launch_cap": 2},
         "dispatch": {"max_in_flight": 3, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [],

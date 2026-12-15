@@ -18,7 +18,7 @@ NOW = datetime(2026, 11, 10, 12, tzinfo=UTC)
 def _tick_facts() -> dict:
     return {
         "lease": {"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [], "initiatives": [], "quarantines": [], "intake": [], "work_store_ready": True,
         "sources_configured": True, "remote_unfetched": {}, "run_exited": {}, "lost_runs": {},

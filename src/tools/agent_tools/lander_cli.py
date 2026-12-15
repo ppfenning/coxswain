@@ -8,6 +8,7 @@ are thin: the logic is in `lander.py`, the effects in `lander_ports.py`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from agent_tools import lander, lander_ports, lander_release, unit_env, unit_tmpdir
+from agent_tools.file_modes import write_unit_text
 from core import landing_record as lr
 from core.jsontypes import is_mapping
 
@@ -94,6 +96,7 @@ class _QueueStatus(TypedDict):
     claimed_by: object
     last_error: object
     reason: object
+    retry: str | None
 
 
 class _UnreadableStatus(TypedDict):
@@ -115,6 +118,15 @@ class _Status(TypedDict):
     retired: list[_RetiredStatus]
     unreadable: list[_UnreadableStatus]
     queue: list[_QueueStatus]
+
+
+_LAND_RETRY = ("merge its parent into the initiative branch and push it; once the branch has moved, "
+               "the next lander pass (`cox lander once`) queues this land again")
+
+
+def retry_text(item: lander.Row) -> str | None:
+    """Pure. How a land that a merge conflict failed is retried; None for any other row, a failed gate check included."""
+    return _LAND_RETRY if lander.ended_in_conflict(item) else None
 
 
 def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row], tasks: Mapping[str, Sequence[lander.Row]],
@@ -145,7 +157,7 @@ def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row]
     queue: list[_QueueStatus] = [
         {"id": i["id"], "kind": i["kind"], "state": i["state"], "waiting": age(str(i.get("queued_at") or ""), now),
          "attempts": i.get("attempts"), "claimed_by": i.get("claimed_by") or None, "last_error": i.get("last_error") or None,
-         "reason": i.get("reason") or None}
+         "reason": i.get("reason") or None, "retry": retry_text(i)}
         for i in items if i["state"] in ("queued", "claimed", "failed")
     ]
     return {"initiatives": initiatives, "retired": retired, "unreadable": [{"initiative": u.initiative, "why": u.why} for u in unreadable],
@@ -176,6 +188,8 @@ def status_lines(status: _Status) -> list[str]:
         holder = f", held by {item['claimed_by']}" if item["state"] == "claimed" and item.get("claimed_by") else ""
         error = f": {item['last_error']}" if item.get("last_error") else ""
         lines.append(f"{item['id']}: {item['state']}, waiting {item['waiting']}, {item['attempts']} attempt(s){holder}{error}")
+        if item.get("retry"):
+            lines.append(f"  {item['retry']}")
     if not status["queue"]:
         lines.append("the land queue is empty")
     return lines
@@ -262,26 +276,35 @@ def cmd_run(a: argparse.Namespace) -> int:
         return 2
     ws, profile = found
     ports = lander_ports.build(ws, profile)
-    print(f"lander: {ports.worker} on {ws}, every {a.interval:g}s")
-    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker), lambda: _caps(profile), wait=False)
+    worker = ports.worker
+    print(f"lander: {worker} on {ws}, every {a.interval:g}s")
+    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=worker), lambda: _caps(profile), wait=False)
     told: str | None = None
+    reconnect = False
     try:
         while True:
             failure: str | None = None
             try:
+                if reconnect or getattr(ports.conn, "broken", False):
+                    with contextlib.suppress(Exception):
+                        ports.conn.close()
+                    ports = lander_ports.build(ws, profile, worker=worker)
+                    reconnect = False
                 lander.run_once(ports, run_lanes=lanes)
             except KeyboardInterrupt:
                 raise
             except Exception as exc:  # one bad pass must not end the loop: the next pass reads everything again
                 failure = f"pass failed: {type(exc).__name__}: {exc}"
                 print(f"lander: {failure}")
+                reconnect = True
             told = tell_pass_failure(ports, told, failure)
             time.sleep(a.interval)
     except KeyboardInterrupt:
         return 0
     finally:
         lanes.close()
-        ports.conn.close()
+        with contextlib.suppress(Exception):
+            ports.conn.close()
 
 
 def tell_pass_failure(ports: lander.Ports, told: str | None, failure: str | None) -> str | None:
@@ -407,8 +430,7 @@ def cmd_service(a: argparse.Namespace) -> int:
         text = cli._lander_unit_text(a, ws)
         if text is None:
             return 2
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        write_unit_text(path, text)
         print(path)
         print("\n".join(systemctl_lines()))
         return 0

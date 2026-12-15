@@ -1,6 +1,13 @@
 import json
 
-from devtools.release_required_checks import Judgement, judge, render_missing, required_names
+from devtools.release_required_checks import (
+    Judgement,
+    is_not_protected,
+    judge,
+    render_missing,
+    required_names,
+    ruleset_required_names,
+)
 
 
 def reported(**buckets: str) -> str:
@@ -77,3 +84,25 @@ def test_render_missing_is_one_line_with_whole_seconds_and_every_name():
     message = render_missing(["ci", "docs"], 600.0)
     assert message == "required checks not reported within 600s: ci, docs"
     assert "\n" not in message
+
+
+def test_ruleset_required_names_extracts_and_dedupes_required_status_checks():
+    rules = json.dumps([
+        {"type": "deletion"},
+        {"type": "pull_request", "parameters": {"required_approving_review_count": 0}},
+        {"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": "test"}, {"context": "lint"}, {"context": "test"}]}},
+    ])
+    assert ruleset_required_names(rules) == ["test", "lint"]
+    assert ruleset_required_names("[]") == []
+    assert ruleset_required_names('[{"type": "deletion"}]') == []
+    assert ruleset_required_names("{}") is None
+    assert ruleset_required_names("not json") is None
+    assert ruleset_required_names('[{"type": "required_status_checks", "parameters": {}}]') is None
+
+
+def test_is_not_protected_recognizes_404_and_not_protected_only_on_nonzero_rc():
+    assert is_not_protected(1, "gh: Branch not protected (HTTP 404)")
+    assert is_not_protected(1, "gh: Not Found (HTTP 404)")
+    assert not is_not_protected(1, "gh: HTTP 500")
+    assert not is_not_protected(0, "404")

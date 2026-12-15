@@ -15,6 +15,7 @@ class DecomposeMiss:
     count: int  # consecutive misses
     last_miss_at: str  # ISO UTC
     fingerprint: str  # changes when the intake's content, status or idea path changes
+    sync_failed: bool = False  # the launch failed at repo sync; `idea_path` then holds the sync-failure line, which names the repo
 
 
 def _parse(iso: str) -> datetime:
@@ -27,6 +28,7 @@ def next_miss(
     idea_path: str,
     fingerprint: str,
     now_iso: str,
+    sync_failed: bool = False,
 ) -> DecomposeMiss:
     count = prev.count + 1 if prev is not None and prev.fingerprint == fingerprint else 1
     return DecomposeMiss(
@@ -35,6 +37,7 @@ def next_miss(
         count=count,
         last_miss_at=now_iso,
         fingerprint=fingerprint,
+        sync_failed=sync_failed,
     )
 
 
@@ -46,9 +49,13 @@ def backoff_seconds(count: int, tick_seconds: int) -> int:
 def is_skipped(miss: DecomposeMiss, current_fingerprint: str, now_iso: str, tick_seconds: int) -> bool:
     if current_fingerprint != miss.fingerprint:
         return False
+    wait = backoff_seconds(miss.count, tick_seconds)
     if miss.count >= MISS_ESCALATE_AT:
-        return True
-    until = _parse(miss.last_miss_at) + timedelta(seconds=backoff_seconds(miss.count, tick_seconds))
+        if not miss.sync_failed:
+            return True
+        # A sync failure reads the same whether the repo is gone or the host blipped, so it retries after the cap.
+        wait = MISS_BACKOFF_CAP_SECONDS
+    until = _parse(miss.last_miss_at) + timedelta(seconds=wait)
     return _parse(now_iso) < until
 
 
@@ -57,6 +64,12 @@ def needs_escalation(miss: DecomposeMiss, reported: bool) -> bool:
 
 
 def escalation_reason(miss: DecomposeMiss) -> str:
+    if miss.sync_failed:
+        return (
+            f"Intake {miss.intake_id} could not sync its repo ({miss.idea_path}) "
+            f"{miss.count} times in a row; decompose retries it after a backoff, and a fix to the host or repo "
+            f"is what makes it land."
+        )
     return (
         f"Intake {miss.intake_id} missed its idea file {miss.idea_path} "
         f"{miss.count} times in a row; decompose is skipped until the intake changes."

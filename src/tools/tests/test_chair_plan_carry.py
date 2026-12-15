@@ -8,7 +8,7 @@ _RELAUNCHING = {"initiatives": [_initiative("a")], "run_exited": {"a": True}}
 
 
 def _limits(**fields) -> dict:
-    return {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False, **fields}
+    return {"hard_stop": False, "weekly_fraction": 0.5, "hard_stop_fraction": 0.9, "launch_cap": 5, **fields}
 
 
 def test_a_stranded_phase_gives_one_carry_phase_and_no_land_for_that_phase():

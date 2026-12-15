@@ -56,7 +56,9 @@ Rules, in plan order:
    worktrees are repaired there. Nothing is deleted.
 
 A 0.47 install made with `cox install --root <X>` is migrated where it sits: `install_locations` makes `<X>` the
-installs folder, and no home record is written, since that install is not under the home.
+installs folder, and no home record is written, since that install is not under the home. When the home already
+holds an install checkout, `<X>` is a development checkout and the home's installs folder is migrated instead; profile
+values under a foreign umbrella checkout then move into the install checkout.
 
 A host already in the monorepo layout plans one skip step, so a second run plans nothing. Every step is a dict
 with `op`, a one-sentence `why`, and the fields of its op.
@@ -281,6 +283,49 @@ def _key_steps(
     return [_step("rewrite_profile_key", f"{key} still points into a component checkout.", key=key, old=value, new=new)]
 
 
+_COMPONENT_DIR = re.compile("/(" + "|".join(re.escape(sub) for sub in SUBDIRS.values()) + r")(?=/|\Z)")
+_FOREIGN_KEYS = ("skills_roots", "harness_dir")
+
+
+def _component_hits(settings: Mapping[str, Any], user_home: str) -> list[tuple[int, str, str]]:
+    """`(offset, <sub>, path)` for each absolute path in `skills_roots` and `harness_dir` that names a component dir."""
+    expanded = [_expand_all(settings.get(key), user_home) for key in _FOREIGN_KEYS]
+    values = [item for value in expanded for item in (value if isinstance(value, list) else [value])]
+    return [
+        (m.start(), m.group(1), v) for v in values if isinstance(v, str) and v.startswith("/") and (m := _COMPONENT_DIR.search(v))
+    ]
+
+
+def foreign_candidates(settings: Mapping[str, Any], user_home: str) -> tuple[str, ...]:
+    """The folders above a `src/<component>` that `skills_roots` or `harness_dir` name, `crew` excluded: the folders
+    the edge must show to be coxswain checkouts before `_foreign_pairs` may pair them without an `umbrella_dir`."""
+    found = _component_hits(settings, user_home)
+    return tuple(dict.fromkeys(posixpath.normpath(v[:at]) for at, sub, v in found if sub != SUBDIRS[CREW] and v[:at]))
+
+
+def _foreign_pairs(
+    settings: Mapping[str, Any], user_home: str, checkout: str, confirmed: frozenset[str]
+) -> tuple[tuple[str, str], ...]:
+    """`(X/<sub>, checkout/<sub>)` where X is the profile's own `umbrella_dir`, when it is not `checkout`, and a
+    profile path lies in X/<sub>; `<sub>` is the first component subdirectory the path names. A path under any other
+    tree, such as a team's own `crew` folder, is not a coxswain checkout and is not paired. When `umbrella_dir` is
+    missing, relative or already `checkout`, X is the folder above the first `src/<component>` a path names, and a
+    folder is paired in that fallback only when it is in `confirmed`, the folders the edge showed to be coxswain
+    checkouts; `crew` alone does not name one then."""
+    umbrella = _expand_all(settings.get("umbrella_dir"), user_home)
+    found = _component_hits(settings, user_home)
+    if isinstance(umbrella, str) and umbrella.startswith("/") and posixpath.normpath(umbrella) != checkout:
+        root = posixpath.normpath(umbrella)
+        pairs = [(f"{root}/{sub}", f"{checkout}/{sub}") for at, sub, v in found if v[:at] == root]
+    else:
+        pairs = [
+            (f"{posixpath.normpath(v[:at])}/{sub}", f"{checkout}/{sub}")
+            for at, sub, v in found
+            if sub != SUBDIRS[CREW] and v[:at] and posixpath.normpath(v[:at]) != checkout and posixpath.normpath(v[:at]) in confirmed
+        ]
+    return tuple(dict.fromkeys(pairs))
+
+
 def _setting_steps(
     settings: Mapping[str, Any],
     home_record: str | None,
@@ -289,11 +334,16 @@ def _setting_steps(
     retired: tuple[tuple[str, str], ...],
     home_spellings: Sequence[str] = (),
     profile_tracked: bool | None = None,
+    confirmed: frozenset[str] = frozenset(),
 ) -> list[Step]:
-    """Profile keys under a component checkout move into the checkout; `umbrella_dir` names the checkout; a
-    `repo_map` value naming a retired checkout follows it; the home record names the home."""
+    """Profile keys under a component checkout, or under a foreign umbrella checkout, move into the checkout;
+    `umbrella_dir` names the checkout; a `repo_map` value naming a retired checkout follows it; the home record
+    names the home."""
     user_home = posixpath.dirname(locs.config)
-    pairs = tuple((posixpath.join(locs.installs, name), posixpath.join(checkout, SUBDIRS[name])) for name in RETIRED)
+    pairs = (
+        *((posixpath.join(locs.installs, name), posixpath.join(checkout, SUBDIRS[name])) for name in RETIRED),
+        *_foreign_pairs(settings, user_home, checkout, confirmed),
+    )
     keys = [
         step
         for key in SETTING_KEYS
@@ -474,10 +524,15 @@ def profile_install_folder(harness_dir: Any, user_home: str) -> str | None:
     return next((path[: -len(s)] for s in suffixes if path.endswith(s) and len(path) > len(s)), None)
 
 
-def install_locations(locs: Locations, folder: str | None, umbrella_present: bool) -> Locations:
+def install_locations(
+    locs: Locations, folder: str | None, umbrella_present: bool, home_checkout_present: bool
+) -> Locations:
     """The locations the migration works in. A 0.47 install made with `cox install --root <X>` keeps its checkouts
-    under `<X>`, not the home: when the profile names such a folder and `<X>/coxswain` is there, the install is
-    migrated where it sits (`installs` becomes `<X>`). Anything else migrates the home's installs folder."""
+    under `<X>`, not the home: when the profile names such a folder, `<X>/coxswain` is there and the home has no
+    install checkout, the install is migrated where it sits (`installs` becomes `<X>`). A home install checkout
+    wins: the profile folder is then a development checkout, and the home's installs folder is migrated."""
+    if home_checkout_present:
+        return locs
     return replace(locs, installs=folder) if folder and folder != locs.installs and umbrella_present else locs
 
 
@@ -496,7 +551,7 @@ def migrate_plan(observed: dict[str, Any], locs: Locations, home_spellings: Sequ
     rest = [
         *_setting_steps(
             observed.get("settings", {}), observed.get("home_record"), locs, paths.checkout, tuple(moved.items()),
-            home_spellings, observed.get("provider_profile_tracked"),
+            home_spellings, observed.get("provider_profile_tracked"), frozenset(observed.get("foreign_checkouts", ())),
         ),
         *_link_steps(observed["cartridge_links"], locs),
         *market_runs,

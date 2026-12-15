@@ -47,6 +47,17 @@ before what it depends on exists.
   `smoke/` that runs it (named by its path, which `pytest` runs), never a
   helper's return value. The logic sits in pure functions whose unit tests
   pass example inputs, with no mocks.
+- **Every task body carries a line starting How this is proven.** The line
+  names the smoke case that proves the task by its path under `smoke/`, an
+  existing file or a new one marked `(new)`, and says the case runs the real
+  command and is one the phase smoke selects, not one behind the forge mark.
+  Where no smoke case can reach the change, such as a skill text or a pure
+  function with no entry point of its own, the line names the unit test file
+  that carries literal-input cases instead, and says no monkeypatch of the
+  code's own seams is used. A task that adds a smoke file lists its path in
+  `surfaces`, and `smoke/timings.json` is a surface of that task as well.
+  The line names a path, never a command, so checks and done-criteria still
+  name no command beyond pytest, git status and git diff.
 - **`surfaces` are paths, not prose.** Each entry is a file path in the
   checkout — one that already exists, or one marked `(new)` under a
   directory that already exists — never a description of an area. That
@@ -100,6 +111,11 @@ before what it depends on exists.
   the files done and the surfaces untouched. That list is the seam: the done
   files become one task, the untouched surfaces another, and the second
   `needs` the first when it consumes what the first produced.
+- **Names in an initiative's evidence are for the operator.** Real hostnames
+  and other real names in the evidence are for the operator to read. A task
+  body, and the code and tests it asks for, use placeholders such as host-a
+  and host-b. Never copy a real name into a task body or a surface. The
+  privacy check refuses a real name in code, fixtures and tests.
 
 ## Failure modes
 

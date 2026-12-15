@@ -17,7 +17,7 @@ def _init(id: str, started: bool = False, surfaces: list[str] | None = None) -> 
 def _facts(**over) -> Facts:
     base = {
         "lease": {"holder": "h", "host": "x", "epoch": 1, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.0, "hard_stop_fraction": 1.0, "launch_cap": 4, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.0, "hard_stop_fraction": 1.0, "launch_cap": 4},
         "dispatch": REMOTE,
         "approved": [],
         "initiatives": [],

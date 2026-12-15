@@ -462,11 +462,12 @@ def discover_runs(runs_dir: Path) -> list[str]:
     run that only the run store knows (usage rows or phase manifests) is a run too."""
     usage_ids = {p.name[: -len(".usage.json")] for p in runs_dir.glob("*.usage.json")}
     launched_ids = {p.name[: -len(".launched.json")] for p in runs_dir.glob("*.launched.json")}
+    calls_ids = {p.name[: -len(".calls.jsonl")] for p in runs_dir.glob("*.calls.jsonl")}
     task_ids = {p.name for p in runs_dir.glob("*") if p.is_dir() and (p / "tasks").is_dir()}
     node_ids = {p.name.split(":", 1)[0] for p in runs_dir.glob("*:*.json")}
     trace_ids = {p.name.removesuffix("-trace") for p in runs_dir.glob("*-trace") if p.is_dir()}
     store_ids = set(run_store.usages(runs_dir)) | set(run_store.all_phase_manifests(runs_dir))
-    return sorted(usage_ids | launched_ids | task_ids | node_ids | trace_ids | store_ids)
+    return sorted(usage_ids | launched_ids | calls_ids | task_ids | node_ids | trace_ids | store_ids)
 
 
 _NODE_INDEX = {name: i for i, name in enumerate(NODE_ORDER)}
@@ -770,9 +771,10 @@ def load_run(
     launched = _read_json(runs_dir / f"{run_id}.launched.json", unparsed)
     calls_jsonl = _read_calls_jsonl(runs_dir / f"{run_id}.calls.jsonl", unparsed) if usage is None else None
     traces = (
-        _read_traces(runs_dir / f"{run_id}-trace", unparsed) if usage is None and calls_jsonl is None else []
+        _read_traces(runs_dir / f"{run_id}-trace", unparsed) if usage is None and not calls_jsonl else []
     )
-    call_traces = _read_call_traces(runs_dir, run_id, usage, unparsed) if usage is not None else {}
+    trace_usage = usage if usage is not None else ({"calls": calls_jsonl} if calls_jsonl else None)
+    call_traces = _read_call_traces(runs_dir, run_id, trace_usage, unparsed) if trace_usage is not None else {}
     node_paths = sorted(runs_dir.glob(f"{run_id}:*.json"), key=_node_sort_key)
     node_records = (
         [
@@ -806,6 +808,17 @@ def load_run(
         "calls_jsonl": calls_jsonl or [],
         "unparsed": unparsed,
     }
+
+
+def _usage_from_calls_jsonl(calls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Synthesize a usage dict from `<run>.calls.jsonl` rows when `<run>.usage.json` is absent."""
+    stamps = [c["ts"] for c in calls if isinstance(c.get("ts"), str) and c["ts"]]
+    summary: dict[str, Any] = {
+        **run_store.summarize(calls),
+        "started_at": min(stamps) if stamps else None,
+        "ended_at": max(stamps) if stamps else None,
+    }
+    return {"calls": list(calls), "summary": summary}
 
 
 def bindable(value: Any) -> Any:
@@ -897,25 +910,30 @@ def ingest(
         log_events = from_log(run_id, loaded["log_lines"])
         profile, profile_source = provider_profile_source(run_id, ledger_rows, loaded["node_records"])
         profile_sources.append(profile_source)
-        started_at = ((loaded["usage"] or {}).get("summary") or {}).get("started_at")
+        effective_usage = (
+            loaded["usage"]
+            if loaded["usage"] is not None
+            else (_usage_from_calls_jsonl(loaded["calls_jsonl"]) if loaded["calls_jsonl"] else None)
+        )
+        started_at = ((effective_usage or {}).get("summary") or {}).get("started_at")
         profile_sha = resolve_provider_profile_sha(cartridges_repo, profile, started_at)
         sha_resolutions.append(profile_sha is not None)
         run = run_row(
-            run_id, loaded["usage"], loaded["node_records"], loaded["launched"],
+            run_id, effective_usage, loaded["node_records"], loaded["launched"],
             host=host, provider_profile=profile, provider_profile_sha=profile_sha,
         )
         calls = (
             recovered_call_rows(run_id, loaded["traces"])
-            if loaded["usage"] is None and loaded["traces"]
+            if effective_usage is None and loaded["traces"]
             # "" mirrors recovered_call_rows: extract_failure_class's log_excerpt must be
             # scoped to one call, and load_run has no per-call log slice, only the whole
             # run's — passing that would misclassify every call in a run by any other
             # call's log line (e.g. one call's budget_stop bleeding onto another's).
             else fill_failure_classes(
-                call_rows(run_id, loaded["usage"]),
+                call_rows(run_id, effective_usage),
                 loaded["call_traces"],
                 "",
-                [call_trace_key(c) for c in (loaded["usage"] or {}).get("calls") or []],
+                [call_trace_key(c) for c in (effective_usage or {}).get("calls") or []],
             )
         )
         tasks = [

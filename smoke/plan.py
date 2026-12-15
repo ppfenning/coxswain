@@ -831,12 +831,39 @@ def lane_env_lines(text: str) -> tuple[str, str] | None:
     return (lines[0], lines[1]) if len(lines) == 2 else None
 
 
-def team_cartridge_text(team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = ()) -> str:
+def level_checks(out: str) -> tuple[dict[str, str], ...]:
+    """The epic level check that writes `workers=[<value>]` to `out`: the worker count its spawn environment holds,
+    empty when the harness set none."""
+    return ({"name": "level-workers", "cmd": f'echo "workers=[${{PYTEST_XDIST_AUTO_NUM_WORKERS-}}]" > {out}'},)
+
+
+def team_cartridge_text(
+    team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = (), phase_prs: str | None = None
+) -> str:
     """A team cartridge over `base`: the smoke skills bound, worktrees under `worktree_root`, and `checks` run on each
-    built task. JSON is YAML, so the cartridge loader reads it as written."""
+    built task. `phase_prs` sets `landing_areas.phase_prs` when given. JSON is YAML, so the cartridge loader reads it
+    as written."""
     landing: dict[str, object] = {"worktree_root": worktree_root, "checks": [dict(c) for c in checks]}
+    if phase_prs is not None:
+        landing["phase_prs"] = phase_prs
     return json.dumps({"team": team, "extends": "base", "version": 1, "skills": SMOKE_SKILLS, "landing_areas": landing},
                       indent=2) + "\n"
+
+
+def gh_creates(log_text: str) -> list[dict[str, object]]:
+    """The `gh pr create` calls in a recording shim's log, in order, as `{base, head, draft}`. The log holds one JSON
+    list of arguments per line; any other call, and any line that is not such a list, is skipped."""
+    creates: list[dict[str, object]] = []
+    for line in log_text.splitlines():
+        try:
+            args = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(args, list) or args[:2] != ["pr", "create"]:
+            continue
+        value = {a: args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--base", "--head")}
+        creates.append({"base": value.get("--base"), "head": value.get("--head"), "draft": "--draft" in args})
+    return creates
 
 
 def skill_plugin_files(skills: Mapping[str, str] = SMOKE_SKILLS) -> dict[str, str]:
@@ -1037,30 +1064,6 @@ def split_node_id(node: str) -> tuple[str, str]:
     if not (sep and path and name) or "::" in name:
         raise ValueError(f"not a module-level test node id: {node!r}")
     return path, name
-
-
-def _mark_names(node: ast.expr) -> set[str]:
-    """The `pytest.mark.<name>` marks `node` carries: one mark, a call of one, or a list or tuple of them."""
-    if isinstance(node, ast.List | ast.Tuple):
-        return {name for element in node.elts for name in _mark_names(element)}
-    target = node.func if isinstance(node, ast.Call) else node
-    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Attribute) and target.value.attr == "mark":
-        return {target.attr}
-    return set()
-
-
-def unmarked_tests(source: str, mark: str) -> frozenset[str]:
-    """The module-level test functions of `source` that do not carry `mark`, neither from the module's `pytestmark` nor
-    from a decorator of their own."""
-    tree = ast.parse(source)
-    module = {name for statement in tree.body if isinstance(statement, ast.Assign)
-              and any(isinstance(target, ast.Name) and target.id == "pytestmark" for target in statement.targets)
-              for name in _mark_names(statement.value)}
-    if mark in module:
-        return frozenset()
-    return frozenset(statement.name for statement in tree.body
-                     if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef) and statement.name.startswith("test_")
-                     and mark not in {name for decorator in statement.decorator_list for name in _mark_names(decorator)})
 
 
 def callers_of(source: str, function: str) -> frozenset[str]:

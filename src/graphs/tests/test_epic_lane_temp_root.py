@@ -13,7 +13,14 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_epic_driver import cart, drive, git, initiative, repo  # noqa: F401 -- cart and repo are fixtures
+from test_epic_driver import (  # noqa: F401 -- cart and repo are fixtures
+    CHECKS_ENVIRON,
+    cart,
+    drive,
+    git,
+    initiative,
+    repo,
+)
 
 from harness import cli
 from harness.checks import run_checks
@@ -72,7 +79,8 @@ def test_an_epic_lane_runs_the_suite_as_a_hand_run_does(repo, cart, tmp_path, ho
     cart["landing_areas"]["worktree_root"] = str(home / "worktrees")
     cart["landing_areas"]["checks"] = [CHECK]
 
-    result, _ = drive(repo, cart, tmp_path, work=initiative(two_phases=False))
+    environ = {**CHECKS_ENVIRON, "HOME": str(home)}
+    result, _ = drive(repo, cart, tmp_path, work=initiative(two_phases=False), environ=environ)
 
     assert not result["quarantined"], [q["reason"] for q in result["quarantined"]]
     assert result["totals"]["phases_complete"] == 1

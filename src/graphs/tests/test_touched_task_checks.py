@@ -113,7 +113,7 @@ def _new_model_checks(tmp_path: Path) -> list:
     ctx = Ctx(repo=tmp_path, cartridge={"landing_areas": {"land_checks": "ci"}}, runner=None, specs={}, run_id="r1",
               date="2026-11-21", max_parallel=1, ledger_path=tmp_path / "ledger", provider_profile="p",
               runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt", assume=None, fix_attempts=None,
-              initiative_id="i", default_ref="main", repo_checks=parsed, check_levels=True)
+              initiative_id="i", default_ref="main", environ={}, repo_checks=parsed, check_levels=True)
     return list(ctx.checks)
 
 

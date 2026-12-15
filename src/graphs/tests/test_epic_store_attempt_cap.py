@@ -189,7 +189,7 @@ def test_a_malformed_rescue_failed_row_is_kept_so_a_rescue_never_repeats(tmp_pat
     ctx = epic.Ctx(
         repo=tmp_path, cartridge={}, runner=None, specs={}, run_id=f"{INITIATIVE}-2", date="2026-11-18", max_parallel=1,
         ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
-        assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main", store=store,
+        assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main", environ={}, store=store,
     )
     (row,) = epic_execute._stored_rescues(ctx, "t1-probe")
     assert (row["run_id"], row["kind"], row["cause"]) == (f"{INITIATIVE}-1", "rescue_failed", None)
@@ -205,7 +205,7 @@ def _records_ctx(tmp_path, store: Store) -> epic.Ctx:
     return epic.Ctx(
         repo=tmp_path, cartridge={}, runner=None, specs={}, run_id=f"{INITIATIVE}-3", date="2026-11-18", max_parallel=1,
         ledger_path=tmp_path / "ledger", provider_profile="p", runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt",
-        assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main", store=store,
+        assume=None, fix_attempts=None, initiative_id=INITIATIVE, default_ref="main", environ={}, store=store,
     )
 
 

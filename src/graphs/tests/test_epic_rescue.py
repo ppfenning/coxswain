@@ -48,7 +48,7 @@ def _setup(repo: Path, cart: dict, tmp_path: Path, patch: str, attempts: list[di
         repo=repo, cartridge=cart, runner=None, specs={}, run_id="rescue-1", date="2026-09-26",
         max_parallel=1, ledger_path=tmp_path / "ledger.jsonl", provider_profile=PROFILE, runs_dir=tmp_path / "runs",
         worktree_root=tmp_path / "worktrees", assume=assume, fix_attempts=None, initiative_id="demo-initiative",
-        default_ref="main", store=store,
+        default_ref="main", environ={}, store=store,
     )  # fmt: skip
     item = {**workstore.read_item(path), "attempts": attempts if attempts is not None else [HARNESS]}
     return ctx, item, path

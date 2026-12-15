@@ -495,6 +495,25 @@ def test_the_lane_env_file_is_read_as_its_two_lines():
     assert plan.lane_env_lines("/only/one\n") is None
 
 
+def test_the_gh_shim_log_reads_back_each_create_in_order_with_its_draft_flag():
+    log = (
+        '["pr", "view", "epic/x/p1", "--json", "url"]\n'
+        '["pr", "create", "--title", "t", "--body", "b", "--head", "epic/x/p1", "--base", "main", "--draft"]\n'
+        "not json\n"
+        '["pr", "create", "--title", "t", "--body", "b", "--head", "epic/x/p2", "--base", "epic/x/p1"]\n'
+    )
+    assert plan.gh_creates(log) == [
+        {"base": "main", "head": "epic/x/p1", "draft": True},
+        {"base": "epic/x/p1", "head": "epic/x/p2", "draft": False},
+    ]
+    assert plan.gh_creates("") == []
+
+
+def test_the_team_cartridge_carries_phase_prs_only_when_asked():
+    assert "phase_prs" not in plan.team_cartridge_text("acme", "/w")
+    assert '"phase_prs": "stacked"' in plan.team_cartridge_text("acme", "/w", phase_prs="stacked")
+
+
 def test_the_skill_plugin_holds_a_manifest_and_one_body_per_bound_skill():
     files = plan.skill_plugin_files({"plan": "p:plan", "build": "p:build"})
     assert sorted(files) == [".claude-plugin/plugin.json", "skills/build/SKILL.md", "skills/plan/SKILL.md"]
@@ -679,30 +698,6 @@ def test_the_shards_partition_every_file_heaviest_first():
     shards = plan.shard_files(weights, 3)
     assert shards == (("smoke/test_a.py",), ("smoke/test_b.py",), ("smoke/test_c.py", "smoke/test_d.py", "smoke/test_e.py"))
     assert plan.shard_files(dict(reversed(weights.items())), 3) == shards  # the order the files came in does not matter
-
-
-MARKED_SOURCE = '''
-import pytest
-
-@pytest.mark.forge
-def test_on_the_forge(): ...
-
-@pytest.mark.parametrize("x", [1])
-def test_on_git(x): ...
-
-@pytest.mark.forge(reason="api")
-async def test_also_on_the_forge(): ...
-
-def helper(): ...
-'''
-
-
-def test_unmarked_tests_reads_decorators_and_the_modules_pytestmark():
-    assert plan.unmarked_tests(MARKED_SOURCE, "forge") == {"test_on_git"}
-    assert plan.unmarked_tests("import pytest\npytestmark = pytest.mark.forge\ndef test_a(): ...\n", "forge") == set()
-    listed = "import pytest\npytestmark = [pytest.mark.slow, pytest.mark.forge]\ndef test_a(): ...\n"
-    assert plan.unmarked_tests(listed, "forge") == set()
-    assert plan.unmarked_tests(listed, "other") == {"test_a"}
 
 
 def test_a_node_id_splits_into_its_file_and_its_module_level_test():

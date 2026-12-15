@@ -9,11 +9,13 @@ computed once at the edge, so the coupling rule's import disjunct stays pure.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from graphs.delivery.pytest_marks import only_marked
 from graphs.delivery.repo_layout import foreign_repo
 from graphs.delivery.repo_layout import repo_key as layout_repo_key
 
@@ -21,6 +23,8 @@ __all__ = [
     "IdeaHeal",
     "Problem",
     "heal_idea_reach",
+    "how_proven_files",
+    "how_proven_problems",
     "idea_reach_problems",
     "idea_reach_refusal",
     "lint_refusal_text",
@@ -534,6 +538,57 @@ def _contract_problems(tasks: Sequence[Mapping[str, Any]]) -> list[Problem]:
     ]
 
 
+_HOW_PROVEN = re.compile(r"^\W*How this is proven\b.*$", re.IGNORECASE | re.MULTILINE)
+_PY_PATH = re.compile(r"(?P<path>[\w./-]+\.py)\b`?(?P<new> \(new\))?")
+_HOW_PROVEN_FIX = (
+    "add a line starting How this is proven that names a smoke case under smoke/ the phase smoke selects, "
+    "or a unit test file"
+)
+
+
+def _names_a_case(path: str) -> bool:
+    return path.startswith("smoke/") or posixpath.basename(path).startswith("test_")
+
+
+def _how_proven_paths(body: str) -> list[tuple[str, bool]]:
+    """The `.py` paths of a body's How this is proven line, each with whether it is marked `(new)`; none without a line."""
+    line = _HOW_PROVEN.search(body)
+    return [] if line is None else [(m.group("path"), m.group("new") is not None) for m in _PY_PATH.finditer(line.group(0))]
+
+
+def how_proven_files(tasks: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    """The existing test files the How this is proven lines of `tasks` name: the ones a caller reads into `sources`."""
+    return frozenset(
+        path
+        for task in tasks
+        for path, new in _how_proven_paths(str(task.get("body") or ""))
+        if not new and _names_a_case(path)
+    )
+
+
+def _how_proven_detail(body: str, sources: Mapping[str, str]) -> str | None:
+    if _HOW_PROVEN.search(body) is None:
+        return "the body has no line starting How this is proven"
+    paths = _how_proven_paths(body)
+    named = [(path, new) for path, new in paths if _names_a_case(path)]
+    if not named:
+        return "How this is proven names no smoke case or test file"
+    missing = [path for path, new in named if not new and path not in sources]
+    forge = [path for path, new in named if path.startswith("smoke/") and path in sources and only_marked(sources[path], "forge")]
+    return (
+        f"How this is proven names {missing[0]}, which does not exist" if missing
+        else f"How this is proven names {forge[0]}, which the phase smoke does not select (forge mark)" if forge
+        else None
+    )
+
+
+def how_proven_problems(tasks: Sequence[Mapping[str, Any]], sources: Mapping[str, str]) -> list[Problem]:
+    """A task whose body lacks a How this is proven line, or whose line names a test file that is absent from `sources`
+    (path to source of each existing test file) or a smoke case with only forge-marked tests."""
+    details = [(task, _how_proven_detail(str(task.get("body") or ""), sources)) for task in tasks]
+    return [Problem(str(task["id"]), "how_proven", detail, _HOW_PROVEN_FIX) for task, detail in details if detail]
+
+
 def lint_tickets(
     tasks: Sequence[Mapping[str, Any]],
     tree: Sequence[Mapping[str, Any]],
@@ -543,12 +598,14 @@ def lint_tickets(
     reach_allow: Sequence[str] = (),
     texts: Mapping[str, str] | None = None,
     max_files_per_task: int = _DEFAULT_MAX_FILES,
+    sources: Mapping[str, str] | None = None,
 ) -> list[Problem]:
     # ticket_references imports Problem from this module, so it is imported here to avoid a cycle.
     from graphs.delivery.ticket_references import references_problems
 
     fixed_tasks = list(tasks)
     return [
+        *(how_proven_problems(fixed_tasks, sources) if sources is not None else []),
         *_reach_problems(fixed_tasks, tree, repo, reach_allow),
         *_coupling_problems(fixed_tasks, tree),
         *_grant_problems(fixed_tasks, grants),

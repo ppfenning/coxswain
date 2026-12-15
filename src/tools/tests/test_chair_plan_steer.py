@@ -9,7 +9,7 @@ _NOW = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
 def _facts(**overrides) -> Facts:
     base = {
         "lease": {"holder": "a", "host": "h", "epoch": 7, "mine": True, "released": False, "stale": False},
-        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False},
+        "limits": {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5},
         "dispatch": {"max_in_flight": 5, "live_runs": 0, "hosts": []},
         "approved": [],
         "initiatives": [],
@@ -58,7 +58,7 @@ def test_a_kept_relaunch_claims_its_surfaces_so_an_overlapping_unstarted_initiat
 
 def test_a_steer_clear_takes_no_lane_from_the_launches_after_it():
     # launch_cap 2: the relaunch of x takes one lane, so one remains; y's steer_clear must not take it from z.
-    limits = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2, "go_degraded": False}
+    limits = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 2}
     facts = _facts(
         limits=limits,
         initiatives=[
@@ -144,6 +144,6 @@ def test_a_head_that_launches_gets_no_stuck_action_and_the_hard_stop_gets_none_e
     live = _facts(run_exited={"a": True}, initiatives=[_initiative("a", True, ["f"]), _initiative("b", False, ["f"])])
     assert [a["kind"] for a in plan_tick(live, _NOW) if a.get("initiative") == "a"] == ["clear_branches", "relaunch"]
     assert _stuck(plan_tick(live, _NOW)) == []
-    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False}
+    limits = {"hard_stop": True, "weekly_fraction": 0.95, "hard_stop_fraction": 0.9, "launch_cap": 5}
     stopped = _facts(limits=limits, run_exited={"a": False}, initiatives=[_initiative("a", True, ["f"]), _initiative("b", False, ["f"])])
     assert _stuck(plan_tick(stopped, _NOW)) == []

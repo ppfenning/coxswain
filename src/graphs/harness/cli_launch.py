@@ -384,8 +384,19 @@ def _child_pids(
 
 
 def _terminate_children() -> None:
+    own_pgid = os.getpgrp()
     for pid in _child_pids(pgrep=_pgrep_children):
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            try:
+                pgid = os.getpgid(pid)
+            except PermissionError:
+                pgid = own_pgid
+            if pgid != own_pgid:
+                try:
+                    os.killpg(pgid, signal.SIGTERM)
+                    continue
+                except (ProcessLookupError, PermissionError):
+                    pass
             os.kill(pid, signal.SIGTERM)
 
 
@@ -781,6 +792,7 @@ def _run_rescue(
         fix_attempts=args.fix_attempts,
         repo_checks=repo_checks(agent_checks),
         lane_workers=lane_workers_from(os.environ, os.cpu_count() or 1),
+        environ=os.environ,
         store=store,
         epoch=epoch,
         lease_name=lease_name,

@@ -2,7 +2,8 @@
 
 Each function takes an open `Connection`. Times are UTC strings (`%Y-%m-%dT%H:%M:%SZ`), which compare in order as
 text. A queue item moves `queued -> claimed -> done | failed`, and back to `queued` when it is enqueued again or
-its failed attempt is to be retried; a `claimed` item whose `lease_until` has passed may be claimed again.
+its failed attempt is to be retried; a `claimed` item whose `lease_until` has passed may be claimed again. An item
+nobody holds may instead be finished `removed` (`finish_removed`): its work is gone, so nothing claims it.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from harness.store_dialect import Connection, insert_ignore, json_text, upsert
 PHASE_MERGE = "phase_merge"
 INITIATIVE_LAND = "initiative_land"
 ITEM_KINDS = (PHASE_MERGE, INITIATIVE_LAND)
-ITEM_STATES = ("queued", "claimed", "done", "failed")
+ITEM_STATES = ("queued", "claimed", "done", "failed", "removed")
 
 _RECORD_COLUMNS = ("initiative", "repo", "state", "record_json", "created_at", "updated_at")
 _ITEM_COLUMNS = (
@@ -139,37 +140,29 @@ def list_items(conn: Connection, states: Sequence[str] | None = None) -> list[di
     return [item for item in map(_item, rows) if states is None or item["state"] in states]
 
 
-def requeued_at(state: str, queued_at: str, now: str) -> str:
-    """Pure. When an item that is queued again counts as queued from. A `failed` item keeps its first queueing, so an
-    item that fails on every pass still ages, and the queue alarm sees it; one that was `done` is new work."""
-    return queued_at if state == "failed" and queued_at else now
-
-
 def enqueue(conn: Connection, kind: str, initiative: str, *, repo: str, now: str, phase: str = "", parent: str = "",
-            reason: str = "") -> bool:
-    """Queue one item. True when this call queued it: a new item, or one that was `done` or `failed`.
+            reason: str = "", retry: bool = False) -> bool:
+    """Queue one item. True when this call queued it: a new item, or one that was `done`, `failed` or `removed`.
 
     An item already `queued` or `claimed` is left alone, so an event and the sweep may both name it. Queueing again
-    keeps `attempts` and `last_error`, so a retried item still shows its history, and a `failed` item keeps its
-    `queued_at` (`requeued_at`)."""
+    keeps `attempts` and `last_error`, so a retried item still shows its history, and a `failed` item keeps its first
+    `queued_at` (when non-empty) so it continues to age. With `retry`, the item starts over: `attempts` is 0 and
+    `last_error` is empty."""
     ident = item_id(kind, initiative, phase)
     p = conn.dialect.placeholder
-    with conn.transaction():
-        found = get_item(conn, ident)
-        if found is None:
-            row = (ident, kind, initiative, phase, repo, parent, "queued", reason, now, "", "", "", 0, "", now)
-            conn.execute(
-                f"INSERT INTO land_queue ({', '.join(_ITEM_COLUMNS)}) VALUES ({', '.join([p] * len(_ITEM_COLUMNS))})", row
-            )
-            return True
-        if found["state"] in ("queued", "claimed"):
-            return False
-        conn.execute(
-            f"UPDATE land_queue SET state = 'queued', reason = {p}, queued_at = {p}, repo = {p}, parent = {p}, "
-            f"claimed_by = '', claimed_at = '', lease_until = '', updated_at = {p} WHERE id = {p}",
-            (reason, requeued_at(str(found["state"]), str(found.get("queued_at") or ""), now), repo, parent, now, ident),
-        )
-        return True
+    row = (ident, kind, initiative, phase, repo, parent, "queued", reason, now, "", "", "", 0, "", now)
+    fresh = "attempts = 0, last_error = '', " if retry else ""
+    sql = (
+        f"INSERT INTO land_queue ({', '.join(_ITEM_COLUMNS)}) VALUES ({', '.join([p] * len(_ITEM_COLUMNS))}) "
+        "ON CONFLICT (id) DO UPDATE SET "
+        "state = 'queued', reason = excluded.reason, "
+        "queued_at = CASE WHEN land_queue.state = 'failed' AND land_queue.queued_at <> '' "
+        "THEN land_queue.queued_at ELSE excluded.queued_at END, "
+        "repo = excluded.repo, parent = excluded.parent, "
+        f"claimed_by = '', claimed_at = '', lease_until = '', {fresh}updated_at = excluded.updated_at "
+        "WHERE land_queue.state NOT IN ('queued', 'claimed')"
+    )
+    return conn.execute(sql, row) == 1
 
 
 def claim(conn: Connection, ident: str, worker: str, *, now: str, lease_until: str) -> bool:
@@ -224,6 +217,18 @@ def drop_queued(conn: Connection, ident: str, *, now: str, reason: str) -> bool:
         f"UPDATE land_queue SET state = 'done', reason = {p}, lease_until = '', updated_at = {p} "
         f"WHERE id = {p} AND state = 'queued'",
         (reason, now, ident),
+    )
+    return changed == 1
+
+
+def finish_removed(conn: Connection, ident: str, *, now: str, reason: str) -> bool:
+    """Finish an item nobody holds as `removed`, keeping why: a `queued` one, or a `claimed` one whose lease has lapsed.
+    False when there was none: a live claim is its worker's to close, and a closed item stays as it is."""
+    p = conn.dialect.placeholder
+    changed = conn.execute(
+        f"UPDATE land_queue SET state = 'removed', reason = {p}, lease_until = '', updated_at = {p} "
+        f"WHERE id = {p} AND (state = 'queued' OR (state = 'claimed' AND lease_until < {p}))",
+        (reason, now, ident, now),
     )
     return changed == 1
 

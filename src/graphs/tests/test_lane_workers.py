@@ -1,9 +1,15 @@
+from pathlib import Path
+
+from harness import lane_plan
+from harness.epic_branches import checks_env, scratch_dir
+from harness.epic_context import Ctx
 from harness.lane_workers import (
     LANE_CAPACITY_VAR,
     XDIST_VAR,
     check_env,
     lane_workers,
     lane_workers_from,
+    task_gate_workers,
     workers_env,
 )
 
@@ -35,21 +41,41 @@ def test_a_stated_capacity_gives_the_worker_count():
     assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 12) == 4
 
 
-def test_an_absent_capacity_is_none():
-    assert lane_workers_from({}, 12) is None
+def test_an_unusable_capacity_is_none():
+    for stated in ({}, {LANE_CAPACITY_VAR: ""}, {LANE_CAPACITY_VAR: "abc"}, {LANE_CAPACITY_VAR: "0"}):
+        assert lane_workers_from(stated, 12) is None
 
 
-def test_an_empty_capacity_is_none():
-    assert lane_workers_from({LANE_CAPACITY_VAR: ""}, 12) is None
+def test_the_incident_lane_gives_each_task_one_worker_and_the_gate_four():
+    """2026-12-01: 14 cores, 3 lanes, `hosts.threads` 0, so 4 tasks at once."""
+    threads = lane_plan.threads(0, 14, 3)
+    assert task_gate_workers(14, 3, threads) == (1, 4)
 
 
-def test_a_non_numeric_capacity_is_none():
-    assert lane_workers_from({LANE_CAPACITY_VAR: "abc"}, 12) is None
+def test_one_task_at_a_time_gets_the_same_share_as_the_gate():
+    assert task_gate_workers(14, 3, 1) == (4, 4)
 
 
-def test_a_capacity_below_one_is_none():
-    assert lane_workers_from({LANE_CAPACITY_VAR: "0"}, 12) is None
-    assert lane_workers_from({LANE_CAPACITY_VAR: "-2"}, 12) is None
+def test_the_lanes_of_a_machine_never_ask_for_more_workers_than_it_has_cores():
+    assert task_gate_workers(6, 3, 2) == (1, 2)
+    assert task_gate_workers(36, 3, 3) == (4, 12)
+    assert task_gate_workers(4, 3, 2) == (1, 1)  # one worker is the floor, even past the cores
+
+
+def test_parallel_tasks_share_the_cores_when_no_capacity_is_stated():
+    assert lane_workers_from({}, 12, 3) == 4
+
+
+def test_a_capacity_of_zero_still_divides_by_the_parallel_tasks():
+    assert lane_workers_from({LANE_CAPACITY_VAR: "0"}, 12, 3) == 4
+
+
+def test_capacity_and_parallel_tasks_multiply_into_the_divisor():
+    assert lane_workers_from({LANE_CAPACITY_VAR: "3"}, 36, 3) == 4
+
+
+def test_one_task_and_no_capacity_is_none():
+    assert lane_workers_from({}, 12, 1) is None
 
 
 def test_workers_env_sets_the_xdist_variable():
@@ -80,12 +106,46 @@ def test_check_env_keeps_an_operator_set_value():
     assert check_env({XDIST_VAR: "16"}, 20, 5) == {XDIST_VAR: "16"}
 
 
-def test_check_env_takes_a_capacity_read_from_the_lane_variable():
-    environ = {LANE_CAPACITY_VAR: "5"}
-    assert check_env(environ, 20, int(environ[LANE_CAPACITY_VAR]))[XDIST_VAR] == "4"
-
-
 def test_check_env_does_not_mutate_its_input():
     environ = {"HOME": "/h"}
     check_env(environ, 20, 5)
     assert environ == {"HOME": "/h"}
+
+
+def _ctx(tmp_path: Path, environ: dict[str, str], **fields) -> Ctx:
+    return Ctx(
+        repo=tmp_path, cartridge={}, runner=None, specs={}, run_id="run-1", date="2026-12-02", max_parallel=3,
+        ledger_path=tmp_path / "ledger.jsonl", provider_profile="p", runs_dir=tmp_path / "runs",
+        worktree_root=tmp_path / "worktrees", assume=None, fix_attempts=0, initiative_id="init", default_ref="main",
+        environ=environ, **fields,
+    )
+
+
+def test_checks_env_gives_a_gate_check_the_gate_share(tmp_path):
+    ctx = _ctx(tmp_path, {}, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "5"
+
+
+def test_checks_env_falls_back_to_the_task_share_for_a_gate_check_when_no_gate_share_is_stated(tmp_path):
+    """14 cores, no capacity, 3 parallel tasks: the task share is 4, so a level check is capped at 4, never `-n auto`'s 14."""
+    ctx = _ctx(tmp_path, {}, lane_workers=lane_workers_from({}, 14, 3), gate_workers=lane_workers_from({}, 14))
+    assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "4"
+
+
+def test_checks_env_names_no_worker_count_and_keeps_the_lane_tmpdir_when_no_share_is_stated(tmp_path):
+    ctx = _ctx(tmp_path, {"HOME": "/h"}, lane_workers=None, gate_workers=None)
+    scratch = str(scratch_dir(ctx, "p1", "t1"))
+    for env in (checks_env(ctx, {}, "p1", "t1"), checks_env(ctx, {}, "p1", "t1", gate=True)):
+        assert XDIST_VAR not in env and "PYTEST_ADDOPTS" not in env
+        assert env == {"HOME": "/h", "TMPDIR": scratch}
+
+
+def test_checks_env_gives_a_task_check_the_task_share_not_the_gate_share(tmp_path):
+    ctx = _ctx(tmp_path, {}, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "2"
+
+
+def test_checks_env_keeps_an_operators_worker_count_in_every_call(tmp_path):
+    ctx = _ctx(tmp_path, {XDIST_VAR: "7"}, lane_workers=2, gate_workers=5)
+    assert checks_env(ctx, {}, "p1", "t1")[XDIST_VAR] == "7"
+    assert checks_env(ctx, {}, "p1", "t1", gate=True)[XDIST_VAR] == "7"

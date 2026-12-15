@@ -4,7 +4,7 @@ from agent_tools.chair_plan import plan_tick
 from agent_tools.chair_types import Facts
 
 _NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
-_LIMITS = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5, "go_degraded": False}
+_LIMITS = {"hard_stop": False, "weekly_fraction": 0.1, "hard_stop_fraction": 0.9, "launch_cap": 5}
 _REASON = "released by the approval hold while merged on its phase branch; restoring to approved"
 
 
