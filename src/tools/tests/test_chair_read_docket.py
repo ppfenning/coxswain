@@ -1,5 +1,11 @@
 from agent_tools import queue_rows, route
-from agent_tools.chair_read_docket import _held_needs, docket_from_builder, docket_from_rows, work_store_ready
+from agent_tools.chair_read_docket import (
+    _held_needs,
+    docket_from_builder,
+    docket_from_rows,
+    without_dropped_needs,
+    work_store_ready,
+)
 
 
 def _item(id: str, state: str, needs: tuple[str, ...] = (), initiative: str = "alpha", phase: str = "p1") -> dict:
@@ -239,7 +245,8 @@ def test_parity_the_same_board_as_rows_and_as_files_gives_the_same_initiatives()
         _item("t9", "approved", initiative="delta"),
     ]
     rows = [_row(i["id"], i["state"], tuple(i["needs"]), i["initiative"], i["phase"]) for i in items]
-    assert docket_from_rows(rows, NOW) == docket_from_builder(route.initiative_summaries(items), items, 0, 4)["initiatives"]
+    unblocked = without_dropped_needs(items)
+    assert docket_from_rows(rows, NOW) == docket_from_builder(route.initiative_summaries(unblocked), unblocked, 0, 4)["initiatives"]
 
 
 def test_initiatives_order_by_priority_descending_then_id():

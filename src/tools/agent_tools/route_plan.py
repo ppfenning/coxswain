@@ -491,19 +491,34 @@ def intake_input_from_row(row: Mapping) -> dict:
     return {"id": row["task_id"], "body": row["body"], "state": row["state"]}
 
 
+def dropped_needs_named(task_rows: Sequence[Mapping], plan_tasks: Sequence[Mapping]) -> list[str]:
+    """Sorted ids of dropped task rows that a task of `plan_tasks` names in its needs, in any initiative."""
+    dropped = {str(r["task_id"]) for r in task_rows if r.get("kind") == "task" and r.get("state") == "dropped"}
+    return sorted({n for t in plan_tasks for n in t.get("needs") or [] if n in dropped})
+
+
 def plan_writes(
-    plan: Mapping, intake_row: Mapping, existing: Sequence[Mapping], lane_model: str = queue_rows.DEFAULT_LANE_MODEL,
+    plan: Mapping,
+    intake_row: Mapping,
+    existing: Sequence[Mapping],
+    lane_model: str = queue_rows.DEFAULT_LANE_MODEL,
+    task_rows: Sequence[Mapping] = (),
 ) -> tuple[list[dict], str | None]:
     """`(rows, failure)`: the initiative row, ticket rows and stamped intake row to upsert, in that order.
 
     A plan with no tasks gives no rows and the `decompose_empty` reason. A row the store holds past ready
     is left out, so a rerun never resets it. `existing` is the store's rows for the plan's initiative.
+    A plan whose task needs a task that `task_rows` (every initiative's task rows) holds as dropped gives no rows
+    and a failure naming those ids: a dropped task never lands, so that need could never be met.
     A non-zero intake priority is set on the initiative and task rows; the intake row keeps its own.
     `lane_model` is stamped on a new initiative row; one the store already holds keeps the model it was decomposed under.
     """
     outcome = decompose_empty.empty_outcome(len(plan["tasks"]), list(plan.get("lint", [])), False)
     if outcome["empty"]:
         return [], f"routing: {outcome['reason']}"
+    dropped = dropped_needs_named(task_rows, plan["tasks"])
+    if dropped:
+        return [], f"routing: plan needs dropped task(s) {', '.join(dropped)}; need a live task or none"
     started = {(r["kind"], r["task_id"]) for r in existing if r.get("state") not in _UNSTARTED_STATES}
     value = _row_priority(intake_row)
     inherit = {"initiative", "task"} if value else set()
@@ -591,7 +606,8 @@ def decompose_into_rows(
         return 2, [f"routing: intake {intake_id} is a draft; ready it with `cox route ready {intake_id}`"]
     plan = run(intake_input_from_row(intake))
     existing = run_store.read_queue(runs_dir, plan["id"]) if plan["tasks"] else []
-    rows, failure = plan_writes(plan, intake, existing, lane_model)
+    task_rows = run_store.read_queue(runs_dir, kind="task") if plan["tasks"] else []
+    rows, failure = plan_writes(plan, intake, existing, lane_model, task_rows)
     if failure is not None:
         return 1, [failure]
     for row in rows:

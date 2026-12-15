@@ -598,14 +598,15 @@ def docket_by_land_at(
     `route.initiative_summaries` takes one land_at, so it runs once per initiative. An id missing from `land_at` reads ticket."""
     from core.landing import DEFAULT_LAND_AT  # lazy: core sits beside agent_tools in one venv
 
+    unblocked = chair_read_docket.without_dropped_needs(items)
     summaries = [
         summary
-        for initiative in sorted({str(i["initiative"]) for i in items})
+        for initiative in sorted({str(i["initiative"]) for i in unblocked})
         for summary in route.initiative_summaries(
-            [i for i in items if i["initiative"] == initiative], land_at=land_at.get(initiative, DEFAULT_LAND_AT)
+            [i for i in unblocked if i["initiative"] == initiative], land_at=land_at.get(initiative, DEFAULT_LAND_AT)
         )
     ]
-    return chair_read_docket.docket_from_builder(summaries, list(items), busy_lanes, max_in_flight, land_at)
+    return chair_read_docket.docket_from_builder(summaries, unblocked, busy_lanes, max_in_flight, land_at)
 
 
 def initiative_facts(

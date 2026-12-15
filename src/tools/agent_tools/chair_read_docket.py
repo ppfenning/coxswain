@@ -79,6 +79,14 @@ def _land_at_of(land_at: Mapping[str, str] | None, initiative: str) -> str:
     return route.DEFAULT_LAND_AT if land_at is None else land_at.get(initiative, "initiative")
 
 
+def without_dropped_needs(items: Sequence[Row]) -> list[dict[str, object]]:
+    """Copies of `items` whose needs lack the id of every dropped item, in any initiative; other needs keep their order.
+
+    A dropped task never lands, so a need on it could never be met. Every reader of needs takes its items through here."""
+    dropped = {str(i["id"]) for i in items if i["state"] == "dropped"}
+    return [{**i, "needs": [n for n in str_items(i["needs"]) if n not in dropped]} for i in items]
+
+
 def _initiative_row(summary: Row, items: Sequence[Row], land_at: str = route.DEFAULT_LAND_AT) -> DocketInitiative:
     own = [i for i in items if i["initiative"] == summary["id"]]
     landed = {str(i["id"]) for i in own if route.is_met_need(i, land_at=land_at)}
@@ -251,14 +259,17 @@ def docket_from_rows(
         None if land_at is None
         else {str(i["initiative"]): land_at.get(str(i["initiative"]), route.DEFAULT_LAND_AT) for i in items}
     )
-    summaries = route.initiative_summaries(items) if judged is None else _summaries_by_land_at(items, judged)
+    # The builder counts a need on a task of another initiative as unmet even when that task is dropped, so
+    # the summaries and the rows are both built from items with dropped ids already removed from needs.
+    unblocked = without_dropped_needs(items)
+    summaries = route.initiative_summaries(unblocked) if judged is None else _summaries_by_land_at(unblocked, judged)
     unclaimed: list[DocketInitiative] = [
         {
             **i,
             "ready_tasks": [t for t in i["ready_tasks"] if (i["id"], t["id"]) not in claimed],
             "waiting_tasks": [t for t in i["waiting_tasks"] if (i["id"], t["id"]) not in claimed],
         }
-        for i in _initiative_rows(summaries, items, judged)
+        for i in _initiative_rows(summaries, unblocked, judged)
     ]
     for entry in unclaimed:
         if entry["id"] in phase_lane:
@@ -318,7 +329,8 @@ def read_docket(
     """Edge: the builder over the workspace `ws` and its store. `mode` is `work_state.work_state_mode`'s answer."""
     items = docket_work_items(ws, mode, files, store_rows)
     busy = busy_lane_count(ws / "runs", now().strftime("%Y-%m-%dT%H:%M:%SZ"))
-    return docket_from_builder(route.initiative_summaries(items), items, busy, max_in_flight)
+    unblocked = without_dropped_needs(items)
+    return docket_from_builder(route.initiative_summaries(unblocked), unblocked, busy, max_in_flight)
 
 
 def docket_source(ws: Path, mode: str, max_in_flight: int) -> Callable[[], Docket]:
