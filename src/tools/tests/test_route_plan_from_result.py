@@ -1,6 +1,6 @@
 import copy
 
-from agent_tools import queue_rows, route
+from agent_tools import queue_rows, route, route_plan
 
 INTAKE = {
     "kind": "intake", "initiative": "", "task_id": "I1", "phase": "", "state": "queued",
@@ -72,6 +72,28 @@ def test_task_with_needs_is_written_ready_and_initiative_stays_todo():
     assert tasks["t2"]["needs"] == ["t1"]
     assert {t["state"] for t in tasks.values()} == {"ready"}
     assert next(r for r in rows if r["kind"] == "initiative")["state"] == "todo"
+
+
+def _task_row(task_id: str, state: str, initiative: str = "old") -> dict:
+    return {"kind": "task", "initiative": initiative, "task_id": task_id, "state": state}
+
+
+def test_dropped_needs_named_lists_sorted_dropped_ids_the_plan_needs_in_any_initiative():
+    rows = [_task_row("z", "dropped"), _task_row("m", "dropped"), _task_row("live", "ready"), _task_row("x", "dropped")]
+    tasks = [{"id": "t", "needs": ["z", "live", "m"]}, {"id": "u"}]
+    assert route_plan.dropped_needs_named(rows, tasks) == ["m", "z"]
+    assert route_plan.dropped_needs_named(rows, [{"id": "t", "needs": ["live"]}]) == []
+
+
+def test_plan_writes_refuses_a_need_on_a_dropped_task_and_names_it():
+    plan = route.plan_from_result(RESULT, "init-a", "A", "about A")
+    plan["tasks"][1]["needs"] = ["t1", "gone"]
+    rows, failure = route.plan_writes(plan, INTAKE, [], task_rows=[_task_row("gone", "dropped")])
+    assert rows == []
+    assert failure == "routing: plan needs dropped task(s) gone; need a live task or none"
+    live_rows, live_failure = route.plan_writes(plan, INTAKE, [], task_rows=[_task_row("gone", "ready")])
+    assert live_failure is None
+    assert len(live_rows) == 4
 
 
 INITIATIVE = "---\nid: init-a\ntitle: A\nrepo: /old\nintake: intake/n.md\n---\n\nbody\n"
