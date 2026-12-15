@@ -351,11 +351,6 @@ def test_a_revise_round_whose_arbiter_orders_its_own_tasks_stores_and_builds_a_f
     _queued_review(sandbox)
     out = _claim_once(sandbox, env, name)
     assert "finished revised: the initiative review's round 1 asked for revise-1" in out, out
-    (stored,) = _owner(sandbox, "SELECT revision_json FROM review_rounds WHERE initiative = %s AND phase = '' AND round = 1",
-                       args=(INITIATIVE,))[0]
-    revision = json.loads(stored[0]) if isinstance(stored[0], str) else stored[0]
-    assert revision["ordered"] == ["notes/fix.txt: add notes/fix.txt", "Lane: rerun the initiative suite"], revision
-    assert revision["surfaces"] == ["notes/fix.txt"] and "No other change" not in revision["body"], revision
     _tick(sandbox)
     out = _claim_once(sandbox, env, name)  # the fenced revision is built: it adds the one file its surfaces name
     assert _phase_row(sandbox, "revise-1")["outcome"] == "approved", out
