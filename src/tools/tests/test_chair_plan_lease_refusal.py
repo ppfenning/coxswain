@@ -121,3 +121,29 @@ def test_a_live_holder_withholds_a_started_initiatives_relaunch():
     held = _facts(initiatives=started, lease_refusals=_streak(60, 60), running=_alive())
     assert _kinds(held) == []
     assert _kinds(_facts(initiatives=started, lease_refusals=_streak(60, 60))) == ["clear_branches", "relaunch"]
+
+
+def test_production_numbered_holder_run_matches_live_initiative_and_ignores_awaiting_land():
+    running = [{"id": "a", "repo": "r-a", "surfaces": [], "live": True, "state": "running"}]
+    assert _kinds(_facts(lease_refusals=_streak(60, 60, "a-1"), running=running)) == []
+    facts = _facts(lease_refusals=_streak(130, 10, "a-1"), running=running)
+    assert "launch_epic" not in _kinds(facts)
+    assert len(_stuck(facts)) == 1
+
+    awaiting = [{"id": "a", "repo": "r-a", "surfaces": [], "live": False, "state": "awaiting_land"}]
+    facts_awaiting = _facts(lease_refusals=_streak(130, 10, "a-1"), running=awaiting)
+    assert _kinds(facts_awaiting) == ["launch_epic"]
+    assert _stuck(facts_awaiting) == []
+
+
+def test_phase_holder_run_matches_only_that_live_phase():
+    live_p1 = [{"id": "a", "phase": "p1", "repo": "r-a", "surfaces": [], "live": True, "state": "running"}]
+    assert _kinds(_facts(lease_refusals=_streak(60, 60, "a.p1-1"), running=live_p1)) == []
+    facts_p1 = _facts(lease_refusals=_streak(130, 10, "a.p1-1"), running=live_p1)
+    assert "launch_epic" not in _kinds(facts_p1)
+    assert len(_stuck(facts_p1)) == 1
+
+    live_p2 = [{"id": "a", "phase": "p2", "repo": "r-a", "surfaces": [], "live": True, "state": "running"}]
+    facts_p2 = _facts(lease_refusals=_streak(130, 10, "a.p1-1"), running=live_p2)
+    assert _kinds(facts_p2) == ["launch_epic"]
+    assert _stuck(facts_p2) == []

@@ -45,6 +45,20 @@ def test_escalated_miss_stays_skipped_past_cap() -> None:
     assert is_skipped(_miss(3), "fp1", "2026-11-11T13:00:00Z", 60)
 
 
+def test_an_escalated_sync_failure_is_skipped_until_the_backoff_cap() -> None:
+    miss = DecomposeMiss("intake-1", "failed at sync: updating ~/repos/a", 3, T0, "fp1", sync_failed=True)
+    assert is_skipped(miss, "fp1", "2026-11-11T11:59:59Z", 60)
+
+
+def test_an_escalated_sync_failure_on_an_unchanged_intake_is_eligible_again_after_the_backoff_cap() -> None:
+    miss = DecomposeMiss("intake-1", "failed at sync: updating ~/repos/a", 3, T0, "fp1", sync_failed=True)
+    assert not is_skipped(miss, "fp1", "2026-11-11T12:00:00Z", 60)
+
+
+def test_an_escalated_idea_file_miss_stays_skipped_at_the_backoff_cap() -> None:
+    assert is_skipped(_miss(3), "fp1", "2026-11-11T12:00:00Z", 60)
+
+
 def test_changed_fingerprint_is_never_skipped() -> None:
     assert not is_skipped(_miss(3), "fp2", T0, 60)
 

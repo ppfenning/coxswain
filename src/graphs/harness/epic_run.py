@@ -42,6 +42,14 @@ from harness.epic_records import (
     store_fresh,
     unlanded_tasks,
 )
+from harness.epic_stacked import (
+    declared_graph,
+    hold_reason,
+    open_stacked_pr,
+    opened_parents,
+    recorded_prs,
+    stacks_phase_prs,
+)
 from harness.epic_triage import close_runner
 from harness.epic_types import EpicItem, PhaseRecord, Quarantine, TaskEntry, as_list, as_mapping
 from harness.lane_workers import lane_workers_from
@@ -199,7 +207,8 @@ def run_epic(
         # honest about what the arm just did.
         items = [EpicItem(**item) for item in initiative.get("items") or []]
         mirror_read(ctx, items)
-        if is_initiative(ctx.land_at):
+        if is_initiative(ctx.land_at) and not stacks_phase_prs(ctx):
+            # Stacked phase PRs have no initiative branch and no landing record; every phase lands as its own PR.
             # Before any phase: the initiative branch is cut from its parent and recorded, so every phase forks from it.
             ctx = replace(ctx, initiative_branch=start_initiative(ctx, initiative))
             # Then the branch takes its parent forward, so no phase builds on an old base (H4.2).
@@ -431,6 +440,24 @@ def _run_lanes(
     serialised: dict[str, str] = {}
     why_stopped: list[str] = []
 
+    stacked = stacks_phase_prs(ctx)
+    stack_graph = declared_graph(declared_phases(initiative, items), parents)
+
+    def stack_phase(phase: str, record: PhaseRecord) -> PhaseRecord:
+        """A built phase opens its own draft PR, based on its stacked parent's branch; the phase then counts complete."""
+        # A parent's PR is in its record when this run opened it; else the forge is asked, so a resumed run, or a
+        # parent outside this run, holds the child only while no PR exists.
+        opened = opened_parents(ctx, phase, stack_graph, recorded_prs(phases))
+        hold = hold_reason(phase, stack_graph, opened)
+        pr, why = (None, hold) if hold else open_stacked_pr(ctx, phase, stack_graph)
+        record = PhaseRecord(**record)
+        if pr is None:
+            record.update(status="awaiting_land", reason=f"phase {phase} is built; its PR was not opened: {why}")
+            return record
+        record.pop("awaiting_tasks", None)
+        record.update(status="complete", reason=f"PR opened against {pr['base']}", phase_pr=pr)
+        return record
+
     def settle(phase: str, record: PhaseRecord) -> None:
         record = {**record, "wave": wave_of.get(phase), "lane": lane_of.get(phase)}
         if record["status"] == "awaiting_land" and adopt_done(phase):
@@ -441,7 +468,9 @@ def _run_lanes(
             record.update(status="complete", reason="every task in the phase is done in the store")
         if phase in serialised:
             record["serialised"] = serialised[phase]
-        if record["status"] in ("complete", "awaiting_land") and is_initiative(ctx.land_at):
+        if record["status"] in ("complete", "awaiting_land") and stacked:
+            record = stack_phase(phase, record)
+        elif record["status"] in ("complete", "awaiting_land") and is_initiative(ctx.land_at):
             # A built phase merges into the initiative branch here, locally: that is "phase complete", and only then
             # may the phases that need it start. Its tasks stay approved; they are done when the initiative lands.
             merge = merge_into_initiative(ctx, phase, items)

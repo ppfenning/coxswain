@@ -247,6 +247,23 @@ def test_phases_whose_merge_breaks_the_suite_open_no_pull_request_until_a_fix_pa
     assert pr["url"] and _origin_tip(sandbox, clone, INIT) == fixed, pr
 
 
+def test_an_initiative_that_adds_a_smoke_file_the_suite_did_not_select_gets_a_review_that_sees_its_row(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    note = "smoke/test_note.py"
+    seen = launchable.answers.with_name("prompts.jsonl")
+    added = plan.new_file_patch("notes/a.txt", "a") + plan.new_file_patch(note, "def test_note(): pass")
+    launchable.scripted({**_plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=APPROVE),
+                         "build@a": {**_build("a", "notes/a.txt"), "patch": added, "files_touched": ["notes/a.txt", note]},
+                         "@prompts": str(seen)})
+    tip = _phases_built_and_merged(sandbox, env, name, clone)
+    _queued_review(sandbox)
+    _claim_once(sandbox, env, name)
+    calls = [json.loads(line) for line in seen.read_text(encoding="utf-8").splitlines()]
+    (prompt,) = [c["prompt"] for c in calls if c["role"] == "review_phase" and c["task"] == "initiative-review-1"]
+    assert f"- {note}: passed (lane-run)" in prompt, prompt
+    assert _rounds(sandbox) == [(1, "approve", tip)]
+
+
 def test_an_initiative_review_that_asks_only_for_fat_at_the_cap_approves_and_files_the_fat_as_an_intake(review_machine):
     sandbox, name, env, launchable, clone = review_machine
     fat = {"verdict": "revise", "rationale": "the goal is met",
@@ -308,6 +325,35 @@ def test_fat_a_phase_left_at_its_cap_and_the_initiative_review_lists_again_is_fi
     # The initiative review was shown p1's fat and listed the same fat: the one intake is the phase's, not a second.
     intakes = sorted(p.name for p in (sandbox.workspace / "intake").glob("*cleanup-after-*.md"))
     assert len(intakes) == 1 and "phase-p1" in intakes[0], intakes
+
+
+def test_a_revise_round_whose_arbiter_orders_its_own_tasks_stores_and_builds_a_fenced_revision_from_them(review_machine):
+    sandbox, name, env, launchable, clone = review_machine
+    skills = {**plan.SMOKE_SKILLS, "review_adversary": "smoke-skills:review-adversary", "arbitrate": "smoke-skills:arbitrate"}
+    path = launchable.cartridges / TEAM / "cartridge.yaml"
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "skills": skills}, indent=2) + "\n",
+                    encoding="utf-8")
+    for relative, body in plan.skill_plugin_files(skills).items():
+        (launchable.skills / relative).parent.mkdir(parents=True, exist_ok=True)
+        (launchable.skills / relative).write_text(body, encoding="utf-8")
+    quiet = {"verdict": "approve", "objections": [], "strongest_objection": "none"}
+    contradicting = {**REVISE, "findings": [{"charter_principle": "", "file": "notes/a.txt",
+                                             "detail": "No other change is requested"}]}
+    arbiter = {"verdict": "revise", "sided_with": "charter", "reasoning": (
+        "The two notes break the suite together.\n\nRevision tasks:\n\n- notes/fix.txt: add notes/fix.txt\n\n"
+        "- Lane: rerun the initiative suite\n")}
+    launchable.scripted({**_plan_answers(p1_review_1=APPROVE, p2_review_1=APPROVE, initiative_review_1=contradicting,
+                                         revise_1_review_1=APPROVE),
+                         "build@revise-1": _build("fix", "notes/fix.txt"), "arbitrate@initiative-review-1": arbiter,
+                         **{f"review_adversary@{task}": quiet for task in
+                            ("p1-review-1", "p2-review-1", "initiative-review-1", "revise-1-review-1")}})
+    _phases_built_and_merged(sandbox, env, name, clone)
+    _queued_review(sandbox)
+    out = _claim_once(sandbox, env, name)
+    assert "finished revised: the initiative review's round 1 asked for revise-1" in out, out
+    _tick(sandbox)
+    out = _claim_once(sandbox, env, name)  # the fenced revision is built: it adds the one file its surfaces name
+    assert _phase_row(sandbox, "revise-1")["outcome"] == "approved", out
 
 
 @pytest.fixture

@@ -837,12 +837,33 @@ def level_checks(out: str) -> tuple[dict[str, str], ...]:
     return ({"name": "level-workers", "cmd": f'echo "workers=[${{PYTEST_XDIST_AUTO_NUM_WORKERS-}}]" > {out}'},)
 
 
-def team_cartridge_text(team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = ()) -> str:
+def team_cartridge_text(
+    team: str, worktree_root: str, checks: Sequence[Mapping[str, str]] = (), phase_prs: str | None = None
+) -> str:
     """A team cartridge over `base`: the smoke skills bound, worktrees under `worktree_root`, and `checks` run on each
-    built task. JSON is YAML, so the cartridge loader reads it as written."""
+    built task. `phase_prs` sets `landing_areas.phase_prs` when given. JSON is YAML, so the cartridge loader reads it
+    as written."""
     landing: dict[str, object] = {"worktree_root": worktree_root, "checks": [dict(c) for c in checks]}
+    if phase_prs is not None:
+        landing["phase_prs"] = phase_prs
     return json.dumps({"team": team, "extends": "base", "version": 1, "skills": SMOKE_SKILLS, "landing_areas": landing},
                       indent=2) + "\n"
+
+
+def gh_creates(log_text: str) -> list[dict[str, object]]:
+    """The `gh pr create` calls in a recording shim's log, in order, as `{base, head, draft}`. The log holds one JSON
+    list of arguments per line; any other call, and any line that is not such a list, is skipped."""
+    creates: list[dict[str, object]] = []
+    for line in log_text.splitlines():
+        try:
+            args = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(args, list) or args[:2] != ["pr", "create"]:
+            continue
+        value = {a: args[i + 1] for i, a in enumerate(args[:-1]) if a in ("--base", "--head")}
+        creates.append({"base": value.get("--base"), "head": value.get("--head"), "draft": "--draft" in args})
+    return creates
 
 
 def skill_plugin_files(skills: Mapping[str, str] = SMOKE_SKILLS) -> dict[str, str]:
@@ -1060,3 +1081,32 @@ def forge_users(fixtures_by_test: Mapping[str, Iterable[str]], marked: Iterable[
     would start the sandbox forge in a run that deselects the forge tests."""
     skip = set(marked)
     return sorted(node for node, names in fixtures_by_test.items() if node not in skip and fixture in set(names))
+
+
+# The `gh project field-list` answer the fake `gh` below prints: the State column with its options, and the text columns.
+FIELDS = {"fields": [
+    {"id": "F_STATE", "name": "State", "options": [{"id": f"O_{name.upper()}", "name": name}
+                                                    for name in ("Queued", "Decomposed", "Ready", "Running", "Quarantined", "Landed")]},
+    *({"id": f"F_{name.upper()}", "name": name} for name in ("Phase", "Run", "Cost", "Gate", "PR")),
+]}
+
+# A `gh` that answers the calls `route_sync_gh` makes and appends each argv to {log}; issue numbers count up from 41.
+FAKE_GH = """#!/bin/sh
+printf '%s\\n' "$*" >> {log}
+case "$1 $2" in
+  "auth status") exit 0 ;;
+  "issue list") echo '[]' ;;
+  "issue create")
+    n=$(( $(cat {count} 2>/dev/null || echo 40) + 1 ))
+    echo "$n" > {count}
+    echo "https://github.com/acme/app/issues/$n" ;;
+  "pr list") echo '[]' ;;
+  "project view") echo '{{"id": "PVT_1"}}' ;;
+  "project field-list") cat {fields} ;;
+  "project item-list") echo '{{"items": []}}' ;;
+  "project item-add") echo '{{"id": "PVTI_1"}}' ;;
+  "api graphql") echo '{{"data": {{"node": {{"parent": null}}}}}}' ;;
+  api*) echo "NODE_1" ;;
+esac
+exit 0
+"""

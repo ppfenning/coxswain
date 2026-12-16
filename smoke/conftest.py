@@ -612,6 +612,22 @@ def make_launchable(sandbox: Sandbox, repo_path: Path, tmp_path: Path, extra: di
     return Launchable(sandbox=sandbox, cartridges=cartridges, skills=skills, worktrees=worktrees)
 
 
+DECOMPOSE_SKILLS = {**plan.SMOKE_SKILLS, "decompose": "smoke-skills:decompose", "review_adversary": "smoke-skills:review-adversary"}
+
+
+def decompose_ready(launchable: Launchable) -> None:
+    """The team cartridge with one lane and the decompose graph's roles bound, and the scripted runner's answers."""
+    path = launchable.cartridges / TEAM / "cartridge.yaml"
+    cartridge = json.loads(path.read_text(encoding="utf-8"))
+    arms = {"write_kinds": {"item_create": {"apply_arm": "workstore"}}}
+    policy = {"dispatch": {"max_in_flight": 1}}
+    path.write_text(json.dumps({**cartridge, **arms, "policy": policy, "skills": DECOMPOSE_SKILLS}, indent=2) + "\n", encoding="utf-8")
+    for relative, body in plan.skill_plugin_files(DECOMPOSE_SKILLS).items():
+        (launchable.skills / relative).parent.mkdir(parents=True, exist_ok=True)
+        (launchable.skills / relative).write_text(body, encoding="utf-8")
+    launchable.scripted(json.loads((ROOT / "src" / "graphs" / "fixtures" / "decompose-run.json").read_text(encoding="utf-8")))
+
+
 @pytest.fixture
 def logged_in_launchable(launchable: Launchable) -> Launchable:
     """The `launchable` sandbox with this machine's host row written, its login stated as ok, through the store CLI

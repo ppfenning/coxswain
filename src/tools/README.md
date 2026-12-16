@@ -123,7 +123,7 @@ cox route status [--profile PROFILE] [--json] [--all]   what is queued or runnin
 cox route file [--profile PROFILE] [--repo REPO] [--title TITLE] [--body BODY] [--phase PHASE] [--intake] [--from-intake FROM_INTAKE] [--force] [--link LINK] [--after AFTER] [--draft] [--ready] [--epic EPIC] [--priority PRIORITY] [--target-release TARGET_RELEASE] [--kind KIND] [--placeholder-names]   file a new ticket for the harness
 cox route priority [INITIATIVE] [--profile PROFILE] [--set N] [--up] [--down] [--top] [--bottom]   move an initiative or a queued intake up or down the launch order
 cox route schedule [--profile PROFILE] [--explain INITIATIVE] [--should-jump INITIATIVE]   project the whole queue as one schedule
-cox route pull [--profile PROFILE] [--source SOURCE] [--dry-run]   file intake tickets from a source, once per link
+cox route pull [--profile PROFILE] [--source SOURCE] [--dry-run] [--label NAME]   file intake tickets from a source, once per link
 cox route lint INITIATIVE_DIR [--repo REPO]   static ticket lint over a filed initiative, work-shape.md §3
 cox route groups [--profile PROFILE]   print the newest plans/intake-groups/<date>.md file, work-shape.md §5
 cox route cartridges publish|fetch [--sha SHA] [--replace] [--into INTO] [--profile PROFILE]   publish this machine's cartridges to the store, or write a published snapshot here
@@ -137,6 +137,7 @@ cox route decline INITIATIVE --reason REASON [--by BY] [--profile PROFILE]   dec
 cox route edit ID [--title TITLE] [--body BODY] [--body-file BODY_FILE] [--note NOTE] [--repo REPO] [--initiative INITIATIVE] [--surfaces SURFACES] [--state STATE] [--pr PR] [--rebuild] [--force] [--link LINK] [--after AFTER] [--epic EPIC] [--placeholder-names] [--dry-run] [--profile PROFILE]   change a queued intake, an initiative or a task ticket
 cox route epic ACTION ID [--title TITLE] [--target-branch TARGET_BRANCH] [--dry-run] [--profile PROFILE]   create an epic definition file: `route epic new <id>`
 cox route remove [ID...] [--match GLOB] --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   remove queued intakes or initiatives that have no live run
+cox route retire INITIATIVE --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   retire a launched initiative: close its queued phases and land, keep its branches
 cox route hold ID --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   hold a queued intake or an initiative so the chair skips it until released; for an intake, an alias for draft with a reason
 cox route release ID [--dry-run] [--profile PROFILE]   release a held intake or initiative back to the queue; an intake moves to ready
 cox route ready ID [--dry-run] [--profile PROFILE]   move a queued intake to ready so the chair can pick it up
@@ -154,9 +155,9 @@ cox route chair converse send KIND [ARGS...] [--profile PROFILE] [--sender SENDE
 cox route chair converse ask KIND [SUBJECT] [--profile PROFILE] [--sender SENDER] [--wait WAIT]   ask the chair a question and wait a bounded time for its answer
 cox route chair converse state [--profile PROFILE]   print the directives in force, the epics the chair last saw, and recent events
 cox route sync [--profile PROFILE] [--item ITEM] [--project PROJECT] [--workspace WORKSPACE] [--dry-run] [--prune-out-of-scope]   mirror the work store onto the profile's tracker
-cox route launch epic [--profile PROFILE] --initiative INITIATIVE [--repo REPO] [--fix-attempts FIX_ATTEMPTS] [--base BASE] [--dry-run] [--run-id RUN_ID] [--on ON] [--local] [--include-blocked] [--phase PHASE] [--lane-worker LANE_WORKER] [--claim-epoch CLAIM_EPOCH] [--cartridge-sha CARTRIDGE_SHA] [--tier-ceiling cheap|standard|deep] [--effort-ceiling low|high] [--fit-ceilings] [--force] [--no-claim] [--label LABEL] [--cartridges-dir PATH]   launch the run of one filed initiative (the epic graph; epic is its historical name)
+cox route launch epic [--profile PROFILE] --initiative INITIATIVE [--repo REPO] [--fix-attempts FIX_ATTEMPTS] [--base BASE] [--dry-run] [--run-id RUN_ID] [--on ON] [--local] [--include-blocked] [--phase PHASE] [--lane-worker LANE_WORKER] [--claim-epoch CLAIM_EPOCH] [--cartridge-sha CARTRIDGE_SHA] [--queue-lease QUEUE_LEASE] [--queue-holder QUEUE_HOLDER] [--queue-epoch QUEUE_EPOCH] [--tier-ceiling cheap|standard|deep] [--effort-ceiling low|high] [--fit-ceilings] [--force] [--no-claim] [--label LABEL] [--cartridges-dir PATH]   launch the run of one filed initiative (the epic graph; epic is its historical name)
 cox route launch decompose [--profile PROFILE] --idea PATH --initiative-id INITIATIVE_ID [--task-ids ordinal] [--local] [--detach] [--dry-run] [--queue-lease QUEUE_LEASE] [--queue-holder QUEUE_HOLDER] [--queue-epoch QUEUE_EPOCH] [--run-id RUN_ID] [--tier-ceiling cheap|standard|deep] [--effort-ceiling low|high] [--fit-ceilings] [--force] [--no-claim] [--label LABEL] [--cartridges-dir PATH]   launch the decompose graph against an idea
-cox route launch rescue [--profile PROFILE] --initiative INITIATIVE --task TASK [--repo REPO] [--base BASE] [--dry-run] [--run-id RUN_ID] [--tier-ceiling cheap|standard|deep] [--effort-ceiling low|high] [--fit-ceilings] [--force] [--no-claim] [--label LABEL]   launch the rescue graph against a task
+cox route launch rescue [--profile PROFILE] --initiative INITIATIVE --task TASK [--repo REPO] [--base BASE] [--dry-run] [--run-id RUN_ID] [--queue-lease QUEUE_LEASE] [--queue-holder QUEUE_HOLDER] [--queue-epoch QUEUE_EPOCH] [--tier-ceiling cheap|standard|deep] [--effort-ceiling low|high] [--fit-ceilings] [--force] [--no-claim] [--label LABEL]   launch the rescue graph against a task
 cox route launch cos [--profile PROFILE] [--dry-run] [--tier-ceiling cheap|standard|deep] [--effort-ceiling low|high] [--fit-ceilings] [--force] [--no-claim] [--label LABEL]   launch the cos graph
 cox route launch sweep --idea IDEA --initiative-id INITIATIVE_ID [--label LABEL] [--dry-run]   launch the sweep graph against an idea
 cox chair run [--once] [--interval INTERVAL] [--dry-run] [--as-holder] [--max-overruns MAX_OVERRUNS] [--label LABEL] [--profile PROFILE]   beat, gather, plan, perform and report every tick until interrupted
@@ -179,9 +180,10 @@ cox lander service [--install] [--status] [--interval INTERVAL] [--environment-f
 cox lander release INITIATIVE [--profile PROFILE]   lift a new-model merge hold so the next pass tries the merge again
 cox worker run [--name NAME] [--capability TOKEN] [--lanes LANES] [--lease-s SECONDS] [--profile PROFILE]   claim and run phases until interrupted
 cox worker once [--name NAME] [--capability TOKEN] [--lanes LANES] [--lease-s SECONDS] [--profile PROFILE]   one claim pass, then run what it claimed to its end
-cox worker status [--json] [--profile PROFILE]   every queued phase with its claim, and every registered worker
+cox worker status [--json] [--profile PROFILE]   every queued phase with its claim and every registered worker, a draining one with the claims it still holds
 cox worker service [--install] [--status] [--environment-file ENVIRONMENT_FILE] [--lanes LANES] [--name NAME] [--capability TOKEN] [--profile PROFILE]   write or show the systemd user unit or launchd agent; never runs the service manager
 cox worker checkout URL DEST [--branch BRANCH] [--base BASE] [--json]   clone a repository here, borrowing objects from this machine's git mirror
+cox worker restart [NAME] [--unit UNIT] [--when-idle] [--timeout SECONDS] [--profile PROFILE]   drain this host, wait for its lanes to end, restart the worker, then activate the host
 cox worker forget NAME [--force] [--profile PROFILE]   mark a dead worker's row stopping, so the next start of its name takes it over
 cox worker reopen INITIATIVE/PHASE --reason REASON [--by BY] [--dry-run] [--profile PROFILE]   put a new-model phase that finished failed back to ready, for another try
 cox host add NAME --ssh SSH --capacity CAPACITY [--weight WEIGHT] [--capabilities CAPABILITIES]   add or update a host in the table
@@ -196,6 +198,10 @@ cox host beat [NAME]   record this machine's versions and claude login in the ta
 cox host login NAME {true,false,none} [--reason REASON] [--failures FAILURES]   store a host's login state without touching its beat time
 cox host doctor NAME   the table's line for a host, then its doctor over ssh
 cox host sync NAME   bring a host's checkouts to the commits this machine runs (fetch, then fast-forward or check out)
+cox proxy serve [--accounts ACCOUNTS] [--tokens TOKENS] [--host HOST] [--port PORT] [--upstream UPSTREAM] [--token-url TOKEN_URL] [--profile PROFILE]   forward a lane's provider requests with the account's credential; the first path segment names the provider
+cox proxy enroll NAME [--tokens TOKENS] [--profile PROFILE] [--host-store HOST_STORE]   issue a listed lane host a token and print it once
+cox proxy revoke NAME [--tokens TOKENS]   remove a host's token; its requests are refused from the next one
+cox proxy probe   print whether this host's proxy answers its token now, as one JSON object
 cox router select --role ROLE [--db DB] [--profile PROFILE] [--json]   the effective tier for a role under the profile's router: off|shadow|on flag
 cox steward propose [--db DB] [--profile PROFILE] [--json]   write each candidate clearing the evidence bar as a new intake file; never edits a provider profile
 cox steward draft [--profile PROFILE] [--json]   write each grounded proposal in intake as a draft initiative under work/, list those that exist or could not be grounded
@@ -254,6 +260,14 @@ with no `issue:` never gets one, and the run prints `route sync: left N
 settled item(s) without an issue`. An item that already has an issue, hand-set
 or not, keeps syncing as before. Set `tracker_backfill: true` in the profile
 to create issues for settled items too. `tracker_scope: all` is unchanged.
+
+`tracker_project: org-a/7` in the profile names the Projects board `cox route
+sync` adds each issue to, as `<org>/<number>`. It is off unless set: with no
+value, sync finds or creates the board by owner and title as before. A
+cartridge's `policy.tracker_project` wins over the profile's, and `--project`
+wins over both. A configured board is never created and its number is not
+written to the sidecar. A value that is not `<org>/<number>` is a profile
+error, and a bad cartridge value makes the sync exit 2 with the reason.
 
 `cox route sync --prune-out-of-scope --dry-run` lists the open task issues
 and cards outside a narrowed scope; without `--dry-run` it closes each issue

@@ -9,8 +9,7 @@ marker, a landing directory the launch does not read, or a run that never passes
 import json
 
 from smoke import plan
-from smoke.conftest import TEAM
-from smoke.test_chair_launch_queue import _decompose_ready
+from smoke.conftest import TEAM, decompose_ready
 
 INSTALLER = "deploy/installer.sh"
 FIRST = {
@@ -46,7 +45,7 @@ def _decompose_beta(launchable, other: dict[str, str]) -> dict:
     """Run decompose for initiative beta with `other` as alpha's only task; the one task it plans."""
     sandbox = launchable.sandbox
     sandbox.write("work/alpha/p1/alpha-t1.md", plan.work_item_text(other, "Other initiative's task"))
-    _decompose_ready(launchable)
+    decompose_ready(launchable)
     _bind_planned_landing(launchable, "work")
     result = sandbox.home / "decompose.result.json"
     argv = [str(sandbox.install.python), str(sandbox.install.root / "shell.py"), "decompose", *launchable.harness_flags(),

@@ -1091,6 +1091,7 @@ def _run_graph(
                 intake_root=docket_args["intake_root"],
                 ledger_path=args.ledger,
                 alerts=alerts,
+                repo=getattr(args, "repo", None) or getattr(args, "target_repo", None),
             )
         except (ContractViolation, RunnerError, CosError) as exc:
             print(f"coxswain failed: {exc}", file=sys.stderr)

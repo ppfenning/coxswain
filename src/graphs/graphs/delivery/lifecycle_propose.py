@@ -66,9 +66,9 @@ Deferred (see graphs/lifecycle-propose.md): intake queue, verification, retro.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from difflib import SequenceMatcher
-from typing import Any
+from typing import Any, NamedTuple
 
 from graphs._contract import (
     epic_shape,
@@ -80,7 +80,14 @@ from graphs._contract import (
 )
 from graphs.delivery.clean_gate import clean_gate_outcome
 from graphs.delivery.h10_gate import with_h10
-from graphs.delivery.lifecycle_checkpoints import _Asking, _checkpoint_context, _Elevated, _escalate, _resume_build
+from graphs.delivery.lifecycle_checkpoints import (
+    _Asking,
+    _checkpoint_context,
+    _CheckpointContext,
+    _Elevated,
+    _escalate,
+    _resume_build,
+)
 from graphs.delivery.lifecycle_patch import _build_output_valid, _change_facts, _hints, _patch_sections, patch_parses
 from graphs.delivery.lifecycle_plan import _Author, _plan_attack, _plan_competition, _plan_gate
 from graphs.delivery.lifecycle_review import (
@@ -100,6 +107,7 @@ from graphs.delivery.lifecycle_review import (
 from graphs.delivery.lifecycle_schemas import BUILD_SCHEMA, PLAN_SCHEMA, SCOPE_SCHEMA
 from runner.decision_source import DecisionSource
 from runner.protocol import BudgetStop, NodeRunner
+from runner.tier_resolution import Hints
 
 __all__ = ["GRAPH_NAME", "review_is_placeholder", "run"]
 
@@ -124,6 +132,172 @@ def _ticket_text(ticket: Any, title: Any, body: Any) -> str:
 # rarely re-emits it byte-identically, and "it changed a comment" is not the
 # objection falling.
 NO_PROGRESS_RATIO = 0.98
+
+
+class _ValidatedBuild(NamedTuple):
+    """Outcome of a build call plus its one-shot truncation and output-validity reprompts."""
+
+    build: dict[str, Any] | None
+    continuations: int
+    previous_checkpoint_patch: str | None
+    checkpoint_reason: str | None
+    continuation_refused: str | None
+    stop: BudgetStop | None
+    invalid_kind: str | None
+    invalid_detail: str | None
+
+
+def _call_build(
+    runner: NodeRunner,
+    *,
+    context: list[str],
+    ticket: Any,
+    budget_usd: float | None,
+    surfaces: list[str],
+    continuations: int,
+    checkpoint: _CheckpointContext,
+    previous_checkpoint_patch: str | None,
+    prompt: str,
+    tier: str | None = "standard",
+    hints: Hints | None = None,
+    resume_tier: str = "standard",
+) -> tuple[dict[str, Any] | None, int, str, BudgetStop | None, str | None, str | None]:
+    """Run one build call, resuming through `_resume_build` on `BudgetStop`."""
+    try:
+        if hints is not None:
+            build = runner.run(
+                role="build",
+                hints=hints,
+                thread=str(ticket),
+                task=str(ticket),
+                schema=BUILD_SCHEMA,
+                context=context,
+                budget_usd=budget_usd,
+                prompt=prompt,
+            )
+        else:
+            build = runner.run(
+                role="build",
+                tier=tier,
+                thread=str(ticket),
+                task=str(ticket),
+                schema=BUILD_SCHEMA,
+                context=context,
+                budget_usd=budget_usd,
+                prompt=prompt,
+            )
+    except BudgetStop as exc:
+        resumed, continuations, reason, stop, previous_checkpoint_patch, checkpoint_reason = _resume_build(
+            runner,
+            context=context,
+            ticket=ticket,
+            budget_usd=budget_usd,
+            surfaces=surfaces,
+            stop=exc,
+            continuations=continuations,
+            checkpoint=checkpoint,
+            previous_checkpoint_patch=previous_checkpoint_patch,
+            tier=resume_tier,
+        )
+        return resumed, continuations, reason, stop, previous_checkpoint_patch, checkpoint_reason
+    return dict(build), continuations, "", None, previous_checkpoint_patch, None
+
+
+def _validated_build(
+    runner: NodeRunner,
+    *,
+    context: list[str],
+    ticket: Any,
+    ticket_text: str,
+    budget_usd: float | None,
+    surfaces: list[str],
+    continuations: int,
+    checkpoint: _CheckpointContext,
+    previous_checkpoint_patch: str | None,
+    base_prompt: str,
+    invalid_prompt_fn: Callable[[str], str],
+    build_tier: str = "standard",
+) -> _ValidatedBuild:
+    """Run a build call and enforce `patch_parses` and `_build_output_valid` with one reprompt each."""
+    build, continuations, reason, stop, previous_checkpoint_patch, checkpoint_reason = _call_build(
+        runner,
+        context=context,
+        ticket=ticket,
+        budget_usd=budget_usd,
+        surfaces=surfaces,
+        continuations=continuations,
+        checkpoint=checkpoint,
+        previous_checkpoint_patch=previous_checkpoint_patch,
+        prompt=base_prompt,
+        tier=build_tier,
+        resume_tier=build_tier,
+    )
+    if build is None:
+        return _ValidatedBuild(
+            None, continuations, previous_checkpoint_patch, checkpoint_reason, reason or None, stop, None, None
+        )
+
+    # A patch that does not parse is asked again once, with the reason
+    # attached, and never chased further: the second answer is final.
+    truncation = patch_parses(build.get("patch") or "")
+    if truncation is not None:
+        build, continuations, reason, stop, previous_checkpoint_patch, checkpoint_reason = _call_build(
+            runner,
+            context=context,
+            ticket=ticket,
+            budget_usd=budget_usd,
+            surfaces=surfaces,
+            continuations=continuations,
+            checkpoint=checkpoint,
+            previous_checkpoint_patch=previous_checkpoint_patch,
+            prompt=f"{base_prompt} {truncation}",
+            tier=build_tier,
+            resume_tier=build_tier,
+        )
+        if build is None:
+            return _ValidatedBuild(
+                None, continuations, previous_checkpoint_patch, checkpoint_reason, reason or None, stop, None, None
+            )
+        truncation = patch_parses(build.get("patch") or "")
+        if truncation is not None:
+            return _ValidatedBuild(
+                build, continuations, previous_checkpoint_patch, None, None, None, "patch_truncated", truncation
+            )
+
+    # A patch whose files diverge from `files_touched`, or whose contract
+    # commands are missing or unevidenced, is asked again once, named.
+    invalid = _build_output_valid(build, ticket_text)
+    if invalid is not None:
+        build, continuations, reason, stop, previous_checkpoint_patch, checkpoint_reason = _call_build(
+            runner,
+            context=context,
+            ticket=ticket,
+            budget_usd=budget_usd,
+            surfaces=surfaces,
+            continuations=continuations,
+            checkpoint=checkpoint,
+            previous_checkpoint_patch=previous_checkpoint_patch,
+            prompt=invalid_prompt_fn(invalid),
+            tier=None,
+            hints=_hints(str(build.get("patch") or "")),
+            resume_tier=build_tier,
+        )
+        if build is None:
+            return _ValidatedBuild(
+                None, continuations, previous_checkpoint_patch, checkpoint_reason, reason or None, stop, None, None
+            )
+        truncation = patch_parses(build.get("patch") or "")
+        if truncation is not None:
+            return _ValidatedBuild(
+                build, continuations, previous_checkpoint_patch, None, None, None, "patch_truncated", truncation
+            )
+        invalid = _build_output_valid(build, ticket_text)
+        if invalid is not None:
+            return _ValidatedBuild(
+                build, continuations, previous_checkpoint_patch, None, None, None, "build_output_invalid", invalid
+            )
+
+    return _ValidatedBuild(build, continuations, previous_checkpoint_patch, None, None, None, None, None)
 
 
 def _infra_result(
@@ -331,126 +505,58 @@ def _run(
     checkpoint = _checkpoint_context(cartridge, raw_runner, run_id, ticket)
     previous_checkpoint_patch: str | None = None
     checkpoint_reason: str | None = None
-    try:
-        build = runner.run(
-            role="build",
-            tier="standard",
-            thread=str(ticket),
-            task=str(ticket),
-            schema=BUILD_SCHEMA,
-            context=context,
-            budget_usd=build_budget_usd,
-            prompt=(
-                f"Carry out this plan and return the change as a unified diff.\n\n"
-                f"Ticket: {ticket_text}\nPlan: {plan}\n\nReturn the patch only — it is applied "
-                "by the shell into a worktree, never by you. No tags, no fences, no trailing "
-                "markup of any kind — the text is fed to `git apply` verbatim and a stray "
-                "`</patch>` fails the checks. Include the deterministic "
-                "commands you ran and their output."
-            ),
-        )
-    except BudgetStop as exc:
-        resumed, continuations, reason, stop, previous_checkpoint_patch, checkpoint_reason = _resume_build(
-            runner, context=context, ticket=ticket, budget_usd=build_budget_usd,
-            surfaces=surfaces, stop=exc, continuations=continuations,
-            checkpoint=checkpoint, previous_checkpoint_patch=previous_checkpoint_patch,
-        )
-        if resumed is None:
-            if checkpoint_reason is not None:
-                build = {"patch": stop.partial_patch or "", "summary": "", "files_touched": [], "commands_run": []}
-            else:
-                # There is no reviewed build yet to keep — nothing to idle. The
-                # reason travels on the exception itself, since no result is
-                # returned for a `continuation_refused` field to live on.
-                raise BudgetStop(
-                    role=stop.role,
-                    thread=stop.thread,
-                    session=stop.session,
-                    spent_usd=stop.spent_usd,
-                    partial_patch=stop.partial_patch,
-                    detail=f"{stop.detail} — continuation refused: {reason}",
-                ) from stop
+    initial_prompt = (
+        f"Carry out this plan and return the change as a unified diff.\n\n"
+        f"Ticket: {ticket_text}\nPlan: {plan}\n\nReturn the patch only — it is applied "
+        "by the shell into a worktree, never by you. No tags, no fences, no trailing "
+        "markup of any kind — the text is fed to `git apply` verbatim and a stray "
+        "`</patch>` fails the checks. Include the deterministic "
+        "commands you ran and their output."
+    )
+    initial_outcome = _validated_build(
+        runner,
+        context=context,
+        ticket=ticket,
+        ticket_text=ticket_text,
+        budget_usd=build_budget_usd,
+        surfaces=surfaces,
+        continuations=continuations,
+        checkpoint=checkpoint,
+        previous_checkpoint_patch=previous_checkpoint_patch,
+        base_prompt=initial_prompt,
+        invalid_prompt_fn=lambda reason: (
+            f"Carry out this plan and return the change as a unified diff.\n\n"
+            f"Ticket: {ticket_text}\nPlan: {plan}\n\n{reason} Return the patch only — it is "
+            "applied by the shell into a worktree, never by you."
+        ),
+        build_tier="standard",
+    )
+    continuations = initial_outcome.continuations
+    previous_checkpoint_patch = initial_outcome.previous_checkpoint_patch
+    checkpoint_reason = initial_outcome.checkpoint_reason
+    if initial_outcome.build is None:
+        stop = initial_outcome.stop
+        assert stop is not None
+        if checkpoint_reason is not None:
+            build: dict[str, Any] = {"patch": stop.partial_patch or "", "summary": "", "files_touched": [], "commands_run": []}
         else:
-            build = resumed
-
-    # A patch that does not parse is asked again once, with the reason
-    # attached, and never chased further: the second answer is final.
-    truncation = patch_parses(build.get("patch") or "") if checkpoint_reason is None else None
-    if truncation is not None:
-        try:
-            build = runner.run(
-                role="build",
-                tier="standard",
-                thread=str(ticket),
-                task=str(ticket),
-                schema=BUILD_SCHEMA,
-                context=context,
-                budget_usd=build_budget_usd,
-                prompt=(
-                    f"Carry out this plan and return the change as a unified diff.\n\n"
-                    f"Ticket: {ticket_text}\nPlan: {plan}\n\nReturn the patch only — it is applied "
-                    "by the shell into a worktree, never by you. No tags, no fences, no trailing "
-                    "markup of any kind — the text is fed to `git apply` verbatim and a stray "
-                    "`</patch>` fails the checks. Include the deterministic "
-                    f"commands you ran and their output. {truncation}"
-                ),
-            )
-        except BudgetStop as exc:
-            resumed, continuations, reason, stop, previous_checkpoint_patch, checkpoint_reason = _resume_build(
-                runner, context=context, ticket=ticket, budget_usd=build_budget_usd,
-                surfaces=surfaces, stop=exc, continuations=continuations,
-                checkpoint=checkpoint, previous_checkpoint_patch=previous_checkpoint_patch,
-            )
-            if resumed is None:
-                if checkpoint_reason is not None:
-                    build = {"patch": stop.partial_patch or "", "summary": "", "files_touched": [], "commands_run": []}
-                else:
-                    raise BudgetStop(
-                        role=stop.role,
-                        thread=stop.thread,
-                        session=stop.session,
-                        spent_usd=stop.spent_usd,
-                        partial_patch=stop.partial_patch,
-                        detail=f"{stop.detail} — continuation refused: {reason}",
-                    ) from stop
-            else:
-                build = resumed
-        truncation = patch_parses(build.get("patch") or "") if checkpoint_reason is None else None
-    patch_truncated = truncation is not None
-
-    # A patch whose files diverge from `files_touched`, or whose contract
-    # commands are missing or unevidenced, is asked again once, named.
-    invalid = None if (patch_truncated or checkpoint_reason is not None) else _build_output_valid(build, ticket_text)
-    if invalid is not None:
-        try:
-            build = runner.run(
-                role="build", hints=_hints(str(build.get("patch") or "")),
-                thread=str(ticket), task=str(ticket), schema=BUILD_SCHEMA,
-                context=context, budget_usd=build_budget_usd,
-                prompt=(
-                    f"Carry out this plan and return the change as a unified diff.\n\n"
-                    f"Ticket: {ticket_text}\nPlan: {plan}\n\n{invalid} Return the patch only — it is "
-                    "applied by the shell into a worktree, never by you."
-                ),
-            )
-        except BudgetStop as exc:
-            resumed, continuations, reason, stop, previous_checkpoint_patch, checkpoint_reason = _resume_build(
-                runner, context=context, ticket=ticket, budget_usd=build_budget_usd,
-                surfaces=surfaces, stop=exc, continuations=continuations,
-                checkpoint=checkpoint, previous_checkpoint_patch=previous_checkpoint_patch,
-            )
-            if resumed is None:
-                if checkpoint_reason is not None:
-                    build = {"patch": stop.partial_patch or "", "summary": "", "files_touched": [], "commands_run": []}
-                else:
-                    raise BudgetStop(
-                        role=stop.role, thread=stop.thread, session=stop.session, spent_usd=stop.spent_usd,
-                        partial_patch=stop.partial_patch, detail=f"{stop.detail} — continuation refused: {reason}",
-                    ) from stop
-            else:
-                build = resumed
-        invalid = _build_output_valid(build, ticket_text) if checkpoint_reason is None else None
-    build_output_invalid = invalid is not None
+            # There is no reviewed build yet to keep — nothing to idle. The
+            # reason travels on the exception itself, since no result is
+            # returned for a `continuation_refused` field to live on.
+            raise BudgetStop(
+                role=stop.role,
+                thread=stop.thread,
+                session=stop.session,
+                spent_usd=stop.spent_usd,
+                partial_patch=stop.partial_patch,
+                detail=f"{stop.detail} — continuation refused: {initial_outcome.continuation_refused}",
+            ) from stop
+    else:
+        build = initial_outcome.build
+    patch_truncated = initial_outcome.invalid_kind == "patch_truncated"
+    truncation = initial_outcome.invalid_detail if patch_truncated else None
+    build_output_invalid = initial_outcome.invalid_kind == "build_output_invalid"
+    invalid = initial_outcome.invalid_detail if build_output_invalid else None
     frozen = patch_truncated or build_output_invalid or checkpoint_reason is not None
 
     # A hit on the clean check is a build fault the builder can fix, so it is
@@ -534,7 +640,11 @@ def _run(
     # until someone blinks.
     fix_attempts = args.get("fix_attempts")
     fix_attempts = DEFAULT_FIX_ATTEMPTS if fix_attempts is None else int(fix_attempts)
-    attempts = 1
+    attempts: int = 1
+    # Loop cap budget tracked separately from `attempts`: non-blocking retry
+    # handoffs cost 0.5 against the cap while `attempts` stays the exact integer
+    # build count across rounds, proposals, evidence, and the store.
+    attempt_budget: float = 1.0
     # Both reviewers abstaining is a harness fault, not a task to rebuild
     # against — the loop never gets a chance to start. A patch truncated twice
     # is the same shape: nothing to send back and revise.
@@ -555,7 +665,7 @@ def _run(
     # so the escalation is told on the record, as an evidence row, not to the call.
     escalation: str | None = None
 
-    while verdict != "approve" and attempts <= fix_attempts and not review_quarantine and not frozen:
+    while verdict != "approve" and attempt_budget <= fix_attempts and not review_quarantine and not frozen:
         # Every claim raised so far, not merely the last round's. Re-raising an
         # objection from two rounds ago is no more progress than re-raising the
         # one from the last.
@@ -566,62 +676,76 @@ def _run(
         # gap or a clean-check hit, and never a third attempt. A ticket tier for
         # build overrides it.
         escalate = (
-            int(attempts) == 1 and verdict == "revise" and not prior_handoff and not prior_clean
+            attempts == 1 and verdict == "revise" and not prior_handoff and not prior_clean
             and "build" not in ticket_tiers
         )
         retry_tier = _escalate("standard") if escalate else "standard"
         if escalate:
             escalation = f"escalated: attempt 2 after revise (standard -> {retry_tier})"
 
-        try:
-            retry = runner.run(
-                role="build",
-                tier=retry_tier,
-                thread=str(ticket),
-                task=str(ticket),
-                schema=BUILD_SCHEMA,
-                context=context,
-                budget_usd=build_budget_usd,
-                prompt=(
-                    "This change was sent back. Start from the previous patch — apply it "
-                    "first, then change only what the critique requires — and return a new "
-                    "unified diff of the whole change.\n\n"
-                    f"Ticket: {ticket_text}\nPlan: {plan}\n\n"
-                    f"Previous patch (apply this first; do not redo the work it already did):\n"
-                    f"{build.get('patch')}\n\n"
-                    f"Standing critique:\n{critique}\n\n"
-                    "Every objection above must actually fall — a patch that leaves one "
-                    "of them standing is not a fix, and saying it is addressed is not the "
-                    "same as addressing it. Return the patch only — it is applied by the "
-                    "shell into a worktree, never by you. No tags, no fences, no trailing "
-                    "markup of any kind — the text is fed to `git apply` verbatim and a "
-                    "stray `</patch>` fails the checks. Include the deterministic "
-                    "commands you ran and their output."
-                ),
-            )
-        except BudgetStop as exc:
-            resumed, continuations, reason, _stop, previous_checkpoint_patch, stop_checkpoint_reason = _resume_build(
-                runner, context=context, ticket=ticket, budget_usd=build_budget_usd,
-                surfaces=surfaces, stop=exc, continuations=continuations, tier=retry_tier,
-                checkpoint=checkpoint, previous_checkpoint_patch=previous_checkpoint_patch,
-            )
-            if resumed is None:
-                # The retry spent the budget without returning a patch, and a
-                # continuation was refused (or a checkpoint revised). `build`
-                # and `review` still describe the last patch actually
-                # reviewed — that is the thing worth keeping, not an
-                # exception that loses it along with everything the run
-                # already earned.
-                attempts += 1
-                if stop_checkpoint_reason is not None:
-                    stopped = "checkpoint"
-                    checkpoint_reason = stop_checkpoint_reason
-                else:
-                    stopped = "budget"
-                    continuation_refused = reason
-                break
-            retry = resumed
+        retry_prompt = (
+            "This change was sent back. Start from the previous patch — apply it "
+            "first, then change only what the critique requires — and return a new "
+            "unified diff of the whole change.\n\n"
+            f"Ticket: {ticket_text}\nPlan: {plan}\n\n"
+            f"Previous patch (apply this first; do not redo the work it already did):\n"
+            f"{build.get('patch')}\n\n"
+            f"Standing critique:\n{critique}\n\n"
+            "Every objection above must actually fall — a patch that leaves one "
+            "of them standing is not a fix, and saying it is addressed is not the "
+            "same as addressing it. Return the patch only — it is applied by the "
+            "shell into a worktree, never by you. No tags, no fences, no trailing "
+            "markup of any kind — the text is fed to `git apply` verbatim and a "
+            "stray `</patch>` fails the checks. Include the deterministic "
+            "commands you ran and their output."
+        )
+        retry_outcome = _validated_build(
+            runner,
+            context=context,
+            ticket=ticket,
+            ticket_text=ticket_text,
+            budget_usd=build_budget_usd,
+            surfaces=surfaces,
+            continuations=continuations,
+            checkpoint=checkpoint,
+            previous_checkpoint_patch=previous_checkpoint_patch,
+            base_prompt=retry_prompt,
+            invalid_prompt_fn=lambda reason, base=retry_prompt: f"{base}\n\n{reason}",
+            build_tier=retry_tier,
+        )
+        continuations = retry_outcome.continuations
+        previous_checkpoint_patch = retry_outcome.previous_checkpoint_patch
         attempts += 1
+        attempt_budget += 1.0
+        if retry_outcome.build is None:
+            # The retry spent the budget without returning a patch, and a
+            # continuation was refused (or a checkpoint revised). `build`
+            # and `review` still describe the last patch actually
+            # reviewed — that is the thing worth keeping, not an
+            # exception that loses it along with everything the run
+            # already earned.
+            if retry_outcome.checkpoint_reason is not None:
+                stopped = "checkpoint"
+                checkpoint_reason = retry_outcome.checkpoint_reason
+            else:
+                stopped = "budget"
+                continuation_refused = retry_outcome.continuation_refused
+            break
+        retry = retry_outcome.build
+        if retry_outcome.invalid_kind is not None:
+            build = retry
+            facts = _change_facts(build)
+            if retry_outcome.invalid_kind == "patch_truncated":
+                review = _patch_truncated_review(retry_outcome.invalid_detail or "")
+            else:
+                review = {
+                    "verdict": "revise",
+                    "rationale": "build_output_invalid",
+                    "findings": [{"charter_principle": "harness fault", "detail": retry_outcome.invalid_detail, "file": ""}],
+                }
+            adversary, arbitration, verdict, review_placeholder, review_quarantine = None, None, "revise", False, False
+            stopped = retry_outcome.invalid_kind
+            break
 
         # No progress: a revise arbitration is judged by whether its scoped
         # files' own diff text moved, not the whole patch; no scope means any file.
@@ -652,12 +776,12 @@ def _run(
         # a retry that still carries the hit is flagged again, with no reviewer paid.
         gate_finding, clean_status = clean_gate_outcome(build.get("patch") or "", checkpoint.checks, checkpoint.repo_dir)
         clean_finding = with_h10(gate_finding, build.get("patch") or "")
-        clean_gate_row = _clean_gate_row(int(attempts), clean_finding, clean_status) or clean_gate_row
+        clean_gate_row = _clean_gate_row(attempts, clean_finding, clean_status) or clean_gate_row
         prior_clean = clean_finding is not None
         if clean_finding is not None:
             review, adversary, arbitration = _clean_critique(clean_finding), None, None
             verdict, review_placeholder, review_quarantine = "revise", False, False
-            rounds.append(round_summary(int(attempts), "clean check", review, adversary, arbitration, verdict))
+            rounds.append(round_summary(attempts, "clean check", review, adversary, arbitration, verdict))
             prior_handoff = False
             continue
         try:
@@ -668,13 +792,13 @@ def _run(
                 # for a change the shuttle has already refused to hand over.
                 if not handoff.get("complete"):
                     review, adversary, arbitration, verdict, review_placeholder, review_quarantine = _handoff_critique(handoff)
-                    rounds.append(round_summary(int(attempts), "handoff", review, adversary, arbitration, verdict))
+                    rounds.append(round_summary(attempts, "handoff", review, adversary, arbitration, verdict))
                     any_review_placeholder = any_review_placeholder or review_placeholder
                     prior_handoff = True
                     # No reviewer has seen this build yet, so the round costs
-                    # half an attempt, not a whole one — two of these plus a
-                    # real review round must not exhaust the cap first.
-                    attempts -= 0.5
+                    # half an attempt against the loop cap, not a whole one — two of
+                    # these plus a real review round must not exhaust the cap first.
+                    attempt_budget -= 0.5
                     continue
             prior_handoff = False
             tier = review_tier(cartridge, change_facts=facts, surfaces=surfaces, patterns=patterns)
@@ -687,10 +811,10 @@ def _run(
                 facts=facts,
                 handoff=handoff,
                 tier=tier,
-                attempt=int(attempts),
+                attempt=attempts,
                 task_id=ticket,
             )
-            rounds.append(round_summary(int(attempts), "review", review, adversary, arbitration, verdict))
+            rounds.append(round_summary(attempts, "review", review, adversary, arbitration, verdict))
         except _NodeFailure as exc:
             return _infra_result(run_id=run_id, date=date, ticket=ticket, scope=scope, build=build, handoff=handoff, exc=exc)
         any_review_placeholder = any_review_placeholder or review_placeholder

@@ -129,10 +129,12 @@ def named_failed(results: Sequence[Mapping[str, object]]) -> bool:
 
 
 def skips_only(result: Mapping[str, object]) -> bool:
-    """Whether a check result checked nothing: pytest's "no tests ran", or a run whose counts hold skips and no pass."""
+    """Whether a check result checked nothing: pytest's "no tests ran", or a run whose counts hold skips and no pass.
+    A run whose counts show a failure or an error checked something and is never a skip."""
     counts = result.get("counts")
     counted = counts if isinstance(counts, Mapping) else {}
-    return result.get("outcome") == "skipped" or (bool(counted.get("skipped")) and not counted.get("passed"))
+    no_failure = not counted.get("failed") and not counted.get("error")
+    return no_failure and (result.get("outcome") == "skipped" or (bool(counted.get("skipped")) and not counted.get("passed")))
 
 
 def outcome(results: Sequence[Mapping[str, object]], prefix: str = _PREFIX) -> Smoke:

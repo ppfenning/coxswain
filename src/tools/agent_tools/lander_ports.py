@@ -7,6 +7,7 @@ point. Nothing here decides anything about landing.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import socket
@@ -78,7 +79,11 @@ def connect(runs_dir: Path) -> Connection:
     from harness.store_migrate import default_modules, migrate
 
     conn = open_url(run_store.store_url_for(runs_dir))
-    migrate(conn, now_stamp(), default_modules())
+    try:
+        migrate(conn, now_stamp(), default_modules())
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 
@@ -188,6 +193,19 @@ def task_rows(store_rows: Sequence[Mapping[str, object]], files: Mapping[str, Ma
     return rows
 
 
+def head_issue(rows: Sequence[Mapping[str, object]]) -> str | None:
+    """Pure. The issue number on the initiative's own store row, as a string, or None when it has none."""
+    head = next((r for r in rows if r.get("kind") == "initiative"), None)
+    return file_issue(_extra((head or {}).get("extra")))
+
+
+def file_issue(fields: Mapping[str, object]) -> str | None:
+    """Pure. The `issue:` of an initiative file's front matter as a string, or None when it has none or is not a number.
+    A workspace whose board is its files has no initiative row, so the sync writes the number only here."""
+    issue = fields.get("issue")
+    return str(issue) if issue and str(issue).isdigit() else None
+
+
 def pr_merged_verdict(listed: Sequence[Mapping[str, object]] | str) -> tuple[bool, str]:
     """Pure. Whether the branch's pull request merged, from the forge's listing of every PR whose head it is."""
     if isinstance(listed, str):
@@ -229,7 +247,14 @@ class Forge:
         return self._forge().merge(repo, step)
 
     def pr_state(self, url: str) -> Mapping[str, object]:
-        return self._forge().pr_state(url)
+        return forge.pr_state(self._module, url)
+
+    def pr_url(self, repo: Path, number: int) -> str | None:
+        fn = getattr(self._module, "pr_url", None)
+        if not callable(fn):
+            return None
+        url = fn(repo, number)
+        return url if isinstance(url, str) and url else None
 
     def pr_merged(self, repo: Path, branch: str) -> tuple[bool, str]:
         # Through the registry's dispatcher: the local forge has no pull requests to list, and says so.
@@ -275,10 +300,13 @@ class Forge:
 
     def retarget(self, repo: Path, branch: str, base: str) -> tuple[bool, str]:
         """Point the open pull request from `branch` at a new base: how a stack's layer moves down when the one below lands."""
+        fn = self._optional("retarget")
+        if fn is not None:
+            return fn(repo, branch, base)
         edit = getattr(self._module, "_gh_on_open_pr", None)
-        if edit is None:
-            return False, "this forge cannot retarget a pull request"
-        return edit(repo, branch, ["edit", "--base", base])
+        if edit is not None:
+            return edit(repo, branch, ["edit", "--base", base])
+        return False, "this forge cannot retarget a pull request"
 
 
 def fetch_branch(repo: Path, branch: str) -> str | None:
@@ -548,8 +576,9 @@ def initiatives_in(ws: Path) -> list[str]:
 
 
 def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None, log: Callable[[str], None] = print,
-          conn: Connection | None = None, forge_module: ForgeModule | None = None) -> lander.Ports:
-    """Edge. The ports for the workspace `ws` under routing profile `profile`."""
+          conn: Connection | None = None, forge_module: ForgeModule | None = None, profile_path: str | None = None) -> lander.Ports:
+    """Edge. The ports for the workspace `ws` under routing profile `profile`, read from the file `profile_path`
+    (None: the env var, then the default path)."""
     from agent_tools import cli
     from core import workstore
     from core.cartridge import OVERLAY_ALLOWED_KEYS
@@ -669,6 +698,33 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
             log(f"lander: {initiative} was not split: {type(exc).__name__}: {exc}")
             return None
 
+    unsynced: set[str] = set()  # initiatives whose sync exited 0 with no issue; guarded by WORKSPACE_WRITES
+
+    def sync_issue(initiative: str) -> str | None:
+        """Run the one-item route sync for the initiative, then read its issue back from the store row.
+        With no tracker configured nothing runs. Only a sync that exited 0 and found no issue (the scope does not
+        cover the item) is not repeated by this process; a failed sync is retried on the next open.
+        The sync prints to the live stdout, and its lines also reach `said`, so the log names the cause.
+        Redirecting stdout would swap `sys.stdout` under the other lanes."""
+        if cli._resolved_tracker(dict(profile), runs_dir) == "none":
+            return None
+        said: list[str] = []
+        sync = argparse.Namespace(item=f"initiative:{initiative}", workspace=str(ws), dry_run=False, project=None,
+                                  profile=profile_path, said=said)
+        with WORKSPACE_WRITES:
+            if initiative in unsynced:
+                log(f"lander: {initiative} is not synced again: an earlier route sync exited 0 and found no issue")
+                return None
+            code = cli._route_sync(sync)
+            issue = head_issue(store_queue.read(store, initiative)) or file_issue(_frontmatter(work / initiative / "initiative.md"))
+            if issue is None and code == 0:
+                unsynced.add(initiative)
+        if code != 0:
+            log(f"lander: route sync of {initiative} exited {code}: {said[-1] if said else 'no output'}")
+        elif issue is None:
+            log(f"lander: route sync of {initiative} exited 0 and found no issue; it is not synced again by this process")
+        return issue
+
     def notify(kind: str, fields: Mapping[str, object]) -> None:
         initiative = str(fields.get("initiative") or "")
         subject = f"{initiative}" + (f" phase {fields['phase']}" if fields.get("phase") else "") + ": " if initiative else ""
@@ -687,7 +743,7 @@ def build(ws: Path, profile: Mapping[str, object], *, worker: str | None = None,
         conn=store, worker=name, now=now_stamp, tasks=tasks, meta=meta, forge=Forge(module), checks=checks,
         mark_merged=lambda initiative, task, tip: None,  # the landing record is the one place that says a phase merged
         mark_done=mark_done, file_rectify=file_rectify, split_blocked=split_blocked, notify=notify, repo=repo_of,
-        fetch=fetch_branch, log=log, resolve_conflict=conflict_resolver(profile, ws),
+        fetch=fetch_branch, sync_issue=sync_issue, log=log, resolve_conflict=conflict_resolver(profile, ws),
         worker_alive=lambda worker: worker_alive(worker, socket.gethostname(), pid_exists),
     ))
     return ports_ref[0]

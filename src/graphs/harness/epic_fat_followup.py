@@ -4,6 +4,9 @@
 `FAT_LEFT`. The lane then hands those findings (`review_fat.deferred_fat`) to the edge here. The pure core makes the
 follow-up mapping `agent_tools.follow_up_intake.file_follow_up` reads. The harness never imports the tools package, so
 the function arrives on `Ctx.file_follow_up`, passed in by the composition root as `DecomposePorts.file_follow_up` is.
+
+The intake names the repository the initiative's phase row recorded, as recorded (the tilde form), never the lane's
+own clone under the worktree root, which is removed once the initiative lands.
 """
 
 from __future__ import annotations
@@ -42,13 +45,17 @@ def fat_follow_up(phase: str, initiative_id: str, repo: str, deferred_fat: objec
     }
 
 
-def file_phase_fat_follow_up(ctx: Ctx, phase: str, deferred_fat: object) -> str | None:
+def file_phase_fat_follow_up(ctx: Ctx, phase: str, deferred_fat: object, repo: str) -> str | None:
     """Edge. File a cap approval's `deferred_fat` as an intake waiting on the initiative; its relative path, or None.
 
-    None after one printed line when the filing failed or the run was given no filing function. The phase's
-    approval is never read or changed here."""
-    follow_up = fat_follow_up(phase, ctx.initiative_id, str(ctx.repo), deferred_fat)
+    `repo` is the repository the initiative recorded, passed on as given; the context's checkout is never filed.
+    None after one printed line when the initiative recorded no repo, the filing failed or the run was given no
+    filing function. The phase's approval is never read or changed here."""
+    follow_up = fat_follow_up(phase, ctx.initiative_id, repo, deferred_fat)
     if follow_up is None:
+        return None
+    if not repo:
+        print(f"fat follow-up: {follow_up['title']!r} not filed: the initiative recorded no repo")
         return None
     if ctx.file_follow_up is None:
         print(f"fat follow-up: {follow_up['title']!r} was not filed: this run has no filing function")

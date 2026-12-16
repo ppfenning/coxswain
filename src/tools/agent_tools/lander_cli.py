@@ -8,6 +8,7 @@ are thin: the logic is in `lander.py`, the effects in `lander_ports.py`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -95,6 +96,7 @@ class _QueueStatus(TypedDict):
     claimed_by: object
     last_error: object
     reason: object
+    retry: str | None
 
 
 class _UnreadableStatus(TypedDict):
@@ -102,19 +104,45 @@ class _UnreadableStatus(TypedDict):
     why: str
 
 
+class _RetiredStatus(TypedDict):
+    initiative: str
+    branch: str | None
+    parent: str | None
+    reason: str
+    by: str
+    at: str
+
+
 class _Status(TypedDict):
     initiatives: list[_InitiativeStatus]
+    retired: list[_RetiredStatus]
     unreadable: list[_UnreadableStatus]
     queue: list[_QueueStatus]
+
+
+_LAND_RETRY = ("merge its parent into the initiative branch and push it; once the branch has moved, "
+               "the next lander pass (`cox lander once`) queues this land again")
+
+
+def retry_text(item: lander.Row) -> str | None:
+    """Pure. How a land that a merge conflict failed is retried; None for any other row, a failed gate check included."""
+    return _LAND_RETRY if lander.ended_in_conflict(item) else None
 
 
 def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row], tasks: Mapping[str, Sequence[lander.Row]],
                 now: str, unreadable: Sequence[lr.Unreadable] = ()) -> _Status:
     """Pure. What `cox lander status` shows: each live initiative's derived state and phases, each landing-record row
-    that does not read (`core.landing_record.Unreadable`) with why, and each open queue item."""
+    that does not read (`core.landing_record.Unreadable`) with why, each retired initiative apart from them, and each
+    open queue item."""
     initiatives: list[_InitiativeStatus] = []
+    retired: list[_RetiredStatus] = []
     for record in records:
         initiative = lander.record_text(record, "initiative")
+        if record.get("state") == "retired":
+            why: lr.Retirement = record.get("retired") or {}
+            retired.append({"initiative": initiative, "branch": record.get("branch"), "parent": record.get("parent"),
+                            "reason": why.get("reason") or "", "by": why.get("by") or "", "at": why.get("at") or ""})
+            continue
         rows = list(tasks.get(initiative) or [])
         state = lr.initiative_state(record, rows) if rows else str(record.get("state") or "")
         if state == "landed":
@@ -129,10 +157,10 @@ def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row]
     queue: list[_QueueStatus] = [
         {"id": i["id"], "kind": i["kind"], "state": i["state"], "waiting": age(str(i.get("queued_at") or ""), now),
          "attempts": i.get("attempts"), "claimed_by": i.get("claimed_by") or None, "last_error": i.get("last_error") or None,
-         "reason": i.get("reason") or None}
+         "reason": i.get("reason") or None, "retry": retry_text(i)}
         for i in items if i["state"] in ("queued", "claimed", "failed")
     ]
-    return {"initiatives": initiatives, "unreadable": [{"initiative": u.initiative, "why": u.why} for u in unreadable],
+    return {"initiatives": initiatives, "retired": retired, "unreadable": [{"initiative": u.initiative, "why": u.why} for u in unreadable],
             "queue": queue}
 
 
@@ -148,6 +176,11 @@ def status_lines(status: _Status) -> list[str]:
             lines.append(f"  held: {row['held']}")
     if not status["initiatives"]:
         lines.append("no initiative is in flight")
+    if status["retired"]:
+        lines.append("retired:")
+        for entry in status["retired"]:
+            who = f" (by {entry['by']} at {entry['at']})" if entry["by"] or entry["at"] else ""
+            lines.append(f"  {entry['initiative']} on {entry['branch']} -> {entry['parent']}: {entry['reason']}{who}")
     for row in status["unreadable"]:
         lines.append(f"{row['initiative']}: landing record cannot be read, left as it is: {row['why']}")
     lines.append("")
@@ -155,6 +188,8 @@ def status_lines(status: _Status) -> list[str]:
         holder = f", held by {item['claimed_by']}" if item["state"] == "claimed" and item.get("claimed_by") else ""
         error = f": {item['last_error']}" if item.get("last_error") else ""
         lines.append(f"{item['id']}: {item['state']}, waiting {item['waiting']}, {item['attempts']} attempt(s){holder}{error}")
+        if item.get("retry"):
+            lines.append(f"  {item['retry']}")
     if not status["queue"]:
         lines.append("the land queue is empty")
     return lines
@@ -223,8 +258,9 @@ def cmd_once(a: argparse.Namespace) -> int:
     if found is None:
         return 2
     ws, profile = found
-    ports = lander_ports.build(ws, profile)
-    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker), lambda: _caps(profile), wait=True)
+    path = a.profile  # `once` and `run` both declare `--profile` with a None default
+    ports = lander_ports.build(ws, profile, profile_path=path)
+    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker, profile_path=path), lambda: _caps(profile), wait=True)
     try:
         outcomes = lander.run_once(ports, run_lanes=lanes)
     finally:
@@ -240,27 +276,37 @@ def cmd_run(a: argparse.Namespace) -> int:
     if found is None:
         return 2
     ws, profile = found
-    ports = lander_ports.build(ws, profile)
-    print(f"lander: {ports.worker} on {ws}, every {a.interval:g}s")
-    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker), lambda: _caps(profile), wait=False)
+    path = a.profile  # `once` and `run` both declare `--profile` with a None default
+    ports = lander_ports.build(ws, profile, profile_path=path)
+    worker = ports.worker
+    print(f"lander: {worker} on {ws}, every {a.interval:g}s")
+    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=worker, profile_path=path), lambda: _caps(profile), wait=False)
     told: str | None = None
+    reconnect = False
     try:
         while True:
             failure: str | None = None
             try:
+                if reconnect or getattr(ports.conn, "broken", False):
+                    with contextlib.suppress(Exception):
+                        ports.conn.close()
+                    ports = lander_ports.build(ws, profile, worker=worker, profile_path=path)
+                    reconnect = False
                 lander.run_once(ports, run_lanes=lanes)
             except KeyboardInterrupt:
                 raise
             except Exception as exc:  # one bad pass must not end the loop: the next pass reads everything again
                 failure = f"pass failed: {type(exc).__name__}: {exc}"
                 print(f"lander: {failure}")
+                reconnect = True
             told = tell_pass_failure(ports, told, failure)
             time.sleep(a.interval)
     except KeyboardInterrupt:
         return 0
     finally:
         lanes.close()
-        ports.conn.close()
+        with contextlib.suppress(Exception):
+            ports.conn.close()
 
 
 def tell_pass_failure(ports: lander.Ports, told: str | None, failure: str | None) -> str | None:
