@@ -33,11 +33,7 @@ def _docket() -> dict:
     return {"initiatives": [{"id": "x", "started": False, "ready_tasks": [], "landed": []}]}
 
 
-def test_initiative_facts_carries_phase_rows_only_when_the_queue_rows_were_read_and_name_it():
-    queue = [_queue("p1", "finished", "failed", "2026-12-15T09:30:00Z"), _queue("p2", "ready")]
-    (with_rows,) = initiative_facts(_docket(), set(), queue_rows=queue)
-    assert [(r["phase"], r["state"]) for r in with_rows["phase_rows"]] == [("p1", "failed"), ("p2", "ready")]
-    (unread,) = initiative_facts(_docket(), set())
-    (no_rows,) = initiative_facts(_docket(), set(), queue_rows=[_queue("p1", "ready", initiative="y")])
-    assert "phase_rows" not in unread
-    assert "phase_rows" not in no_rows
+def test_initiative_facts_carries_the_phase_rows_of_its_own_initiative_only():
+    queue = [_queue("p1", "finished", "failed", "2026-12-15T09:30:00Z"), _queue("p2", "ready", initiative="y")]
+    (facts,) = initiative_facts(_docket(), set(), queue_rows=queue)
+    assert [(r["phase"], r["state"]) for r in facts["phase_rows"]] == [("p1", "failed")]

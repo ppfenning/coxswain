@@ -101,3 +101,23 @@ def test_a_failed_phase_is_reopened_by_the_operator_and_the_next_claim_builds_on
     assert sandbox.git(repo.origin, "rev-parse", INIT) == init_sha
     done = _reopen(sandbox, "once more")
     assert done.returncode == 1 and "finished approved; there is nothing to retry" in done.stdout, done.stdout
+
+
+def _launch_reasons(sandbox) -> str:
+    """One pass of the real launch worker; the why-not-launched reasons it leaves beside the runs."""
+    profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    if "queues: [launch]" not in profile.read_text(encoding="utf-8"):
+        profile.write_text(profile.read_text(encoding="utf-8") + "chair:\n  queues: [launch]\n", encoding="utf-8")
+    passed = sandbox.cox("chair", "worker", "--kind", "launch", "--once", timeout=180)
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    return (sandbox.workspace / "runs" / "chair.unlaunched.json").read_text(encoding="utf-8")
+
+
+def test_the_launch_worker_leaves_the_failed_phase_reason_until_the_operator_reopens_it(lane_machine):
+    sandbox, *_ = lane_machine
+    _fail(sandbox)
+    failed = _launch_reasons(sandbox)
+    assert f"phase {PHASE} finished failed" in failed and ": the operator decides (cox worker reopen)" in failed, failed
+    assert _reopen(sandbox, "try again").returncode == 0
+    reopened = _launch_reasons(sandbox)
+    assert "waits for a phase worker" in reopened and "the operator decides" not in reopened, reopened
