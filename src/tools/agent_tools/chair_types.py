@@ -261,6 +261,9 @@ class InitiativeFacts(TypedDict):
     land_at: NotRequired[str]  # the land_at (ticket, level or task) resolved this tick; old fixtures omit it
     phases: NotRequired[list[PhaseFacts]]  # the phases that can start a lane now; absent means none can, or the initiative's rows were not read
     lane_model: NotRequired[str]  # `phase` when its row was stamped so at decompose (the tick loop never launches it); absent means `task`
+    # Its phase queue rows that are not done, as dicts of phase, state (ready, waiting, claimed, failed or quarantined),
+    # finished_at (the row's last write, empty unless it finished) and outcome (empty unless failed). Absent means none, or the rows were not read.
+    phase_rows: NotRequired[list[dict[str, str]]]
 
 
 class QuarantineFacts(TypedDict):

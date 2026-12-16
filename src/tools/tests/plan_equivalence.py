@@ -40,6 +40,7 @@ from agent_tools.chair_plan import (
     _login_needs_chair_actions,
     _needs_chair_only,
     _no_host,
+    _phase_withheld,
     _planned_schedule,
     _schedule_update,
     _steer_deferred,
@@ -93,7 +94,6 @@ from agent_tools.chair_plan import (
     waiting_initiatives,
 )
 from agent_tools.chair_types import Action, Facts
-from agent_tools.queue_rows import launchable_by_tick
 
 _KEY = "plan_equivalence_calls"
 
@@ -213,8 +213,8 @@ def legacy_plan_as_holder(raw_facts: Facts, now: datetime | None, held: frozense
         "its launch was refused on a held lease": lease_held,
         "it is held or deferred to a later release": gated,
         "its last runs ended the same way": no_progress,
-        # F2 (#1277), carried into the legacy copy so it compares the split, not F2's rule.
-        "waits for a phase worker": frozenset(i["id"] for i in facts["initiatives"] if not launchable_by_tick(i)),
+        # F2 (#1277), carried into the legacy copy so it compares the split, not F2's rule. The reason follows the phase rows.
+        **_phase_withheld(facts["initiatives"]),
     }
     withheld = frozenset[str]().union(*withheld_by.values())
     claimed = claimed_by(recover_actions, facts)

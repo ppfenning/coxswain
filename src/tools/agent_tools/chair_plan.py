@@ -1128,6 +1128,34 @@ def _placement_hints(facts: Facts, schedule: Schedule | None) -> dict[str, chair
     }
 
 
+_PHASE_WAITS = "waits for a phase worker"
+_LIVE_PHASE_STATES = ("ready", "waiting", "claimed")
+
+
+def phase_row_reason(rows: Sequence[Mapping[str, str]]) -> str:
+    """Why a phase-model initiative is not launched by the tick, from its open phase rows (`phase_rows` facts).
+
+    A ready, waiting or claimed row means a phase worker will move it, so the initiative waits. With none live, the first
+    failed row names its phase and finish time and hands the decision to the operator; else a quarantined one is named.
+    No rows reads as waiting: absent `phase_rows` means no open phase or a queue the tick could not read, and the
+    initiative then reads as it did before the rows were consulted."""
+    if any(r["state"] in _LIVE_PHASE_STATES for r in rows):
+        return _PHASE_WAITS
+    failed = next((r for r in rows if r["state"] == "failed"), None)
+    if failed is not None:
+        return f"phase {failed['phase']} finished failed {failed['finished_at']}: the operator decides (cox worker reopen)"
+    quarantined = next((r for r in rows if r["state"] == "quarantined"), None)
+    if quarantined is not None:
+        return f"phase {quarantined['phase']} quarantined"
+    return _PHASE_WAITS
+
+
+def _phase_withheld(initiatives: Sequence[InitiativeFacts]) -> dict[str, frozenset[str]]:
+    """Reason to the ids of the phase-model initiatives it names, one entry per distinct `phase_row_reason`."""
+    reasons = {i["id"]: phase_row_reason(i.get("phase_rows", [])) for i in initiatives if not launchable_by_tick(i)}
+    return {why: frozenset(iid for iid, w in reasons.items() if w == why) for why in dict.fromkeys(reasons.values())}
+
+
 def _unlaunched_actions(
     facts: Facts,
     launches: Sequence[Action],
@@ -1463,8 +1491,9 @@ def plan_launch_kind(basis: TickBasis, gates: LaunchGates) -> LaunchPlan:
         "its launch was refused on a held lease": basis.lease_held,
         "it is held or deferred to a later release": basis.gated,
         "its last runs ended the same way": gates.no_progress,
-        # A `phase` initiative is the phase worker's to claim (F5); the tick's launch_epic leaves it alone.
-        "waits for a phase worker": frozenset(i["id"] for i in facts["initiatives"] if not launchable_by_tick(i)),
+        # A `phase` initiative is the phase worker's to claim (F5); the tick's launch_epic leaves it alone. Its reason
+        # is the one its phase rows support: waiting for a worker, or a failed or quarantined phase an operator decides.
+        **_phase_withheld(facts["initiatives"]),
     }
     withheld = frozenset[str]().union(*withheld_by.values())
     claimed = claimed_by(list(gates.recover_actions), facts)

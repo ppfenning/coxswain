@@ -253,7 +253,8 @@ def _worker_chores(kind: str, deps: chair_run.RunDeps, runs_dir: Path) -> object
     if kind == "housekeeping":
         return chair_worker_chores.housekeeping_chores(deps, stamp, lambda: chair_worker_chores.workspace_head(runs_dir.parent))
     if kind == "launch":
-        return chair_worker_chores.launch_chores(deps)
+        # `RunDeps.runs_dir` is unset on a worker's deps, and `publish_reasons` writes nothing without it.
+        return chair_worker_chores.launch_chores(dataclasses.replace(deps, runs_dir=runs_dir))
     if kind == "watch":
         return chair_worker_chores.watch_chores(deps)
     return None

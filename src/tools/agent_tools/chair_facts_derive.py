@@ -38,6 +38,7 @@ from agent_tools.chair_facts_read import (
     limits_facts,
     merge_queue_fact,
     phase_facts,
+    phase_row_facts,
     quarantine_facts,
     run_host_facts,
     run_ordinal,
@@ -618,6 +619,7 @@ def initiative_facts(
     claimed: Collection[tuple[str, str]] = (),
     live_phases: Collection[tuple[str, str]] = (),
     task_states: Mapping[str, str] | None = None,
+    queue_rows: Sequence[Row] | None = None,
 ) -> list[InitiativeFacts]:
     """The docket's initiatives with no live run, so a live run is never relaunched.
 
@@ -625,7 +627,8 @@ def initiative_facts(
 
     `repo`, `ready_surfaces`, `land_at` and `phases` ride along only when their source was read, `lane_model` only when
     the docket entry holds one; `rows` is each initiative's ticket rows. `phases` leaves out a phase in `live_phases` and a task in `claimed` (initiative, task id), and is absent
-    when no phase can start a lane, so an initiative with no phase rows reads as it did."""
+    when no phase can start a lane, so an initiative with no phase rows reads as it did.
+    `phase_rows` rides along when `queue_rows` (the stored `phase_queue` rows the tick read) is given and the initiative has some."""
     from core.landing import DEFAULT_LAND_AT  # lazy: core sits beside agent_tools in one venv
 
     def phases_entry(initiative: str) -> list[PhaseFacts]:
@@ -662,6 +665,8 @@ def initiative_facts(
         shown = phases_entry(i["id"])
         if shown:
             facts["phases"] = shown
+        if queue_rows is not None and (stored := phase_row_facts(queue_rows, i["id"])):
+            facts["phase_rows"] = stored
         return facts
 
     return [entry(i) for i in docket["initiatives"] if i["id"] not in live]
@@ -1244,6 +1249,7 @@ def gather_facts(
     ready_ids = {i["id"]: {t["id"] for t in i["ready_tasks"]} for i in ready}
     problems = dag_problems(items) if deps.tickets is not None else {}
     live_phase_pairs = [(p[0], p[1]) for p in deps.live_phases()] if deps.live_phases is not None else []
+    stored_queue = deps.phase_queue() if deps.phase_queue is not None else None  # read once; `phase_queue` fact and `phase_rows` share it
     leased = {(str(r["initiative"]), str(r["task_id"])) for r in rows if r["kind"] == "task" and chair_read_docket.is_claimed(r, now_iso)}
     initiatives: list[InitiativeFacts] = [
         {**i, "dag_problem": problems[i["id"]]} if i["id"] in problems else i
@@ -1256,6 +1262,7 @@ def gather_facts(
             leased,
             live_phase_pairs,
             states_by_id(items),
+            stored_queue["rows"] if stored_queue is not None and stored_queue["readable"] else None,
         )
     ]
     newest_run_host = dict(deps.newest_run_host()) if deps.newest_run_host is not None else {}
@@ -1447,7 +1454,7 @@ def gather_facts(
         facts["host_load_ceiling"] = ceiling
     if deps.phase_records is not None:
         facts["phase_records"] = list(deps.phase_records(approved))
-    if deps.phase_queue is not None and (stored_queue := deps.phase_queue()) is not None:
+    if stored_queue is not None:
         facts["phase_queue"] = stored_queue
     if deps.live_phases is not None:
         facts["live_phases"] = [LivePhase(initiative=i, phase=p) for i, p in live_phase_pairs]
