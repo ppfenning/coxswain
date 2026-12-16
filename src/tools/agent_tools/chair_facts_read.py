@@ -745,6 +745,33 @@ def phase_facts(
     ]
 
 
+_PHASE_ROW_STATES = {"ready": "ready", "waiting": "waiting", "claimed": "claimed", "built": "claimed"}
+_FINISHED_STATES = {"failed": "failed", "quarantined": "quarantined"}
+
+
+def phase_row_facts(rows: Sequence[Row], initiative: str) -> list[dict[str, str]]:
+    """The stored `phase_queue` rows of one initiative as plain entries, in the order given.
+
+    A finished row says failed or quarantined by its outcome; an approved or cancelled one, and the initiative review's
+    row, add none. A built row is a claimed one a worker still holds. `finished_at` is the row's `updated_at`."""
+    def state_of(row: Row) -> str | None:
+        if row.get("state") == "finished":
+            return _FINISHED_STATES.get(str(row.get("outcome") or ""))
+        return _PHASE_ROW_STATES.get(str(row.get("state") or ""))
+
+    mine = [r for r in rows if str(r.get("initiative")) == initiative and r.get("kind") != "initiative_review"]
+    return [
+        {
+            "phase": str(r.get("phase")),
+            "state": state,
+            "finished_at": str(r.get("updated_at") or "") if r.get("state") == "finished" else "",
+            "outcome": str(r.get("outcome") or "") if state == "failed" else "",
+        }
+        for r in mine
+        if (state := state_of(r)) is not None
+    ]
+
+
 def with_landing_merged(items: Sequence[Row], records: Sequence[LandingRecord], land_at: Mapping[str, str]) -> list[Row]:
     """Pure. `items` with the merged flag of each approved task set from the landing record, for initiatives at `initiative`.
 
