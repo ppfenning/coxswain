@@ -35,6 +35,7 @@ from agent_tools import (
 )
 from agent_tools.chair_read_housekeeping import read_last_housekeeping
 from agent_tools.chair_read_lease import lease_record
+from agent_tools.dash_feed_sections import _routing_profile
 
 NO_PROFILE = "no provider profile given; the lake panels read the operator's profile, never defaults"
 
@@ -239,18 +240,6 @@ def schema_1(
         "chair_lease": _chair_lease(lease_row, now),
         "housekeeping": _housekeeping_v1(last_run_at, now),
     }
-
-
-def _routing_profile() -> dict | None:
-    """Edge. The routing profile `cox dash --feed` hands `gather_feed`, read from `$AGENT_TOOLS_PROFILE` or `DEFAULT_PROFILE`;
-    None when it is missing or does not parse."""
-    text = _read(Path(os.environ.get("AGENT_TOOLS_PROFILE") or DEFAULT_PROFILE).expanduser())
-    if text is None:
-        return None
-    try:
-        return dict(route.parse_profile(text))
-    except route.ProfileError:
-        return None
 
 
 def _machines(runs_dir: Path, work_dir: Path, now: str, profile: Mapping[str, Any] | None) -> tuple[list[dict], str | None]:

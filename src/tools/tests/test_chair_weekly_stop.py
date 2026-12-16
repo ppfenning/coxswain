@@ -9,7 +9,7 @@ from agent_tools import chair_cap, chair_capacity
 from agent_tools.chair_status import weekly_stop_line
 from agent_tools.cli_chair_units import _qu_weekly_stop_line
 from agent_tools.cli_doctor import _doctor_pacing_rows
-from agent_tools.cli_usage import _resolved_pacing_policy
+from agent_tools.cli_usage import _resolved_pacing_policy, resolve_pacing
 
 CARTRIDGE = "policy:\n  pacing:\n    weekly_hard_stop_fraction: 0.98\n    hard_stop_fraction: 0.9\n"
 
@@ -127,3 +127,13 @@ def test_doctor_is_quiet_for_a_cartridge_value_with_no_file_or_a_matching_file(t
 def test_doctor_is_silent_without_a_declared_policy_or_a_profile(tmp_path: Path) -> None:
     assert _doctor_pacing_rows(_profile(tmp_path / "other", "policy:\n  dispatch:\n    max_in_flight: 2\n")) == []
     assert _doctor_pacing_rows(None) == []
+
+
+def test_status_line_and_doctor_row_agree_on_a_stale_file(tmp_path: Path) -> None:
+    profile = _profile(tmp_path, CARTRIDGE)
+    _file(tmp_path, {"weekly_hard_stop_fraction": 0.93})
+    runs = tmp_path / "ws" / "runs"
+    read = resolve_pacing(runs, profile)
+    assert _qu_weekly_stop_line(runs, profile) == weekly_stop_line(read.policy.weekly_hard_stop_fraction, read.source, read.ignored)
+    (row,) = _doctor_pacing_rows(profile)
+    assert read.source == "cartridge" and "cartridge 0.98 wins over policy.pacing.json 0.93" in row["detail"]
