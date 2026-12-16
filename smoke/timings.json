@@ -88,6 +88,7 @@
 "smoke/test_route_launch_fetch_lock.py": 15.0,
 "smoke/test_route_remove_phase_queue.py": 5.0,
 "smoke/test_route_retire.py": 5.0,
+"smoke/test_route_sync_project.py": 5.0,
 "smoke/test_route_write_commands.py": 5.3,
 "smoke/test_runs_clean_scope.py": 7.9,
 "smoke/test_runs_write_commands.py": 8.1,
