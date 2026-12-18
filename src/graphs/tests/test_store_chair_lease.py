@@ -84,3 +84,37 @@ def test_a_fenced_insert_that_commits_after_its_late_row_adds_no_second_row(stor
     ]
     kl.record_late(store_conn, "chair-a", _ACTION)  # and the other order: a late row after the fenced one
     assert len(_rows(store_conn)) == 1
+
+
+def test_touch_fenced_and_touch_late_update_standing_alarm_and_respect_lease(store_conn):
+    import json
+
+    first = {
+        "ts": "2026-11-20T12:00:00Z",
+        "epoch": 1,
+        "kind": "needs_chair",
+        "status": "recorded",
+        "cause": "review",
+        "reason": "needs review",
+        "task_id": "t1",
+    }
+    assert kl.acquire(store_conn, NAME, "a", 60) == 1
+    assert kl.touch_fenced(store_conn, NAME, "a", 1, first) == (True, False)
+    assert kl.record_fenced(store_conn, NAME, "a", 1, "chair-a", first) is True
+
+    second = {**first, "ts": "2026-11-20T12:01:00Z"}
+    assert kl.touch_fenced(store_conn, NAME, "a", 1, second) == (True, True)
+    (raw_json,) = store_conn.query_one("SELECT action_json FROM chair_actions")
+    assert json.loads(str(raw_json))["last_seen"] == "2026-11-20T12:01:00Z"
+    assert len(_rows(store_conn)) == 1
+
+    _expire(store_conn)
+    third = {**first, "ts": "2026-11-20T12:02:00Z"}
+    assert kl.touch_fenced(store_conn, NAME, "a", 1, third) == (False, False)
+    (raw_json,) = store_conn.query_one("SELECT action_json FROM chair_actions")
+    assert json.loads(str(raw_json))["last_seen"] == "2026-11-20T12:01:00Z"
+
+    assert kl.touch_late(store_conn, third) is True
+    (raw_json,) = store_conn.query_one("SELECT action_json FROM chair_actions")
+    assert json.loads(str(raw_json))["last_seen"] == "2026-11-20T12:02:00Z"
+    assert kl.touch_late(store_conn, {**third, "reason": "changed"}) is False
