@@ -7049,8 +7049,8 @@ positional arguments:
                         landing record under it; a dry run unless --apply
     backlog             mark the tasks a hand-folded pull request carried as
                         done, once it has merged; a dry run unless --apply
-    service             write or show the systemd user unit; never runs
-                        systemctl
+    service             write, remove or show the systemd user unit or the
+                        launchd agent; never runs systemctl or launchctl
     release             lift a new-model merge hold so the next pass tries the
                         merge again
 
@@ -7126,14 +7126,20 @@ options:
                        tools/profile.yaml or $AGENT_TOOLS_PROFILE)
 </code></pre></div>
 <h2 id="service">service</h2>
-<div class="highlight"><pre><span></span><code>usage: cox lander service [-h] [--install] [--status] [--interval INTERVAL]
+<div class="highlight"><pre><span></span><code>usage: cox lander service [-h] [--install | --uninstall] [--status]
+                          [--platform {linux,darwin}] [--interval INTERVAL]
                           [--environment-file ENVIRONMENT_FILE]
                           [--profile PROFILE]
 
 options:
   -h, --help            show this help message and exit
-  --install             write the unit and print the systemctl lines to run
-  --status              print the unit as it is on disk
+  --install             write the unit or agent and print the systemctl or
+                        launchctl line to run
+  --uninstall           remove the unit or agent this platform's install wrote
+  --status              print the unit or agent as it is on disk
+  --platform {linux,darwin}
+                        which service manager's file to use (default: this
+                        machine's)
   --interval INTERVAL   seconds between passes (default: 30)
   --environment-file ENVIRONMENT_FILE
                         an EnvironmentFile for the unit (default: the chair's)
