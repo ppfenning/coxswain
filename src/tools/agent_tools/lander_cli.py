@@ -154,8 +154,18 @@ class _UnreadableStatus(TypedDict):
     why: str
 
 
+class _RetiredStatus(TypedDict):
+    initiative: str
+    branch: str | None
+    parent: str | None
+    reason: str
+    by: str
+    at: str
+
+
 class _Status(TypedDict):
     initiatives: list[_InitiativeStatus]
+    retired: list[_RetiredStatus]
     unreadable: list[_UnreadableStatus]
     queue: list[_QueueStatus]
 
@@ -172,10 +182,17 @@ def retry_text(item: lander.Row) -> str | None:
 def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row], tasks: Mapping[str, Sequence[lander.Row]],
                 now: str, unreadable: Sequence[lr.Unreadable] = ()) -> _Status:
     """Pure. What `cox lander status` shows: each live initiative's derived state and phases, each landing-record row
-    that does not read (`core.landing_record.Unreadable`) with why, and each open queue item."""
+    that does not read (`core.landing_record.Unreadable`) with why, each retired initiative apart from them, and each
+    open queue item."""
     initiatives: list[_InitiativeStatus] = []
+    retired: list[_RetiredStatus] = []
     for record in records:
         initiative = lander.record_text(record, "initiative")
+        if record.get("state") == "retired":
+            why: lr.Retirement = record.get("retired") or {}
+            retired.append({"initiative": initiative, "branch": record.get("branch"), "parent": record.get("parent"),
+                            "reason": why.get("reason") or "", "by": why.get("by") or "", "at": why.get("at") or ""})
+            continue
         rows = list(tasks.get(initiative) or [])
         state = lr.initiative_state(record, rows) if rows else str(record.get("state") or "")
         if state == "landed":
@@ -193,7 +210,7 @@ def status_rows(records: Sequence[lr.LandingRecord], items: Sequence[lander.Row]
          "reason": i.get("reason") or None, "retry": retry_text(i)}
         for i in items if i["state"] in ("queued", "claimed", "failed")
     ]
-    return {"initiatives": initiatives, "unreadable": [{"initiative": u.initiative, "why": u.why} for u in unreadable],
+    return {"initiatives": initiatives, "retired": retired, "unreadable": [{"initiative": u.initiative, "why": u.why} for u in unreadable],
             "queue": queue}
 
 
@@ -209,6 +226,11 @@ def status_lines(status: _Status) -> list[str]:
             lines.append(f"  held: {row['held']}")
     if not status["initiatives"]:
         lines.append("no initiative is in flight")
+    if status["retired"]:
+        lines.append("retired:")
+        for entry in status["retired"]:
+            who = f" (by {entry['by']} at {entry['at']})" if entry["by"] or entry["at"] else ""
+            lines.append(f"  {entry['initiative']} on {entry['branch']} -> {entry['parent']}: {entry['reason']}{who}")
     for row in status["unreadable"]:
         lines.append(f"{row['initiative']}: landing record cannot be read, left as it is: {row['why']}")
     lines.append("")
@@ -286,8 +308,9 @@ def cmd_once(a: argparse.Namespace) -> int:
     if found is None:
         return 2
     ws, profile = found
-    ports = lander_ports.build(ws, profile)
-    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker), lambda: _caps(profile), wait=True)
+    path = a.profile  # `once` and `run` both declare `--profile` with a None default
+    ports = lander_ports.build(ws, profile, profile_path=path)
+    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=ports.worker, profile_path=path), lambda: _caps(profile), wait=True)
     try:
         outcomes = lander.run_once(ports, run_lanes=lanes)
     finally:
@@ -303,10 +326,11 @@ def cmd_run(a: argparse.Namespace) -> int:
     if found is None:
         return 2
     ws, profile = found
-    ports = lander_ports.build(ws, profile)
+    path = a.profile  # `once` and `run` both declare `--profile` with a None default
+    ports = lander_ports.build(ws, profile, profile_path=path)
     worker = ports.worker
     print(f"lander: {worker} on {ws}, every {a.interval:g}s")
-    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=worker), lambda: _caps(profile), wait=False)
+    lanes = Lanes(lambda: lander_ports.build(ws, profile, worker=worker, profile_path=path), lambda: _caps(profile), wait=False)
     told: str | None = None
     reconnect = False
     try:
@@ -316,7 +340,7 @@ def cmd_run(a: argparse.Namespace) -> int:
                 if reconnect or getattr(ports.conn, "broken", False):
                     with contextlib.suppress(Exception):
                         ports.conn.close()
-                    ports = lander_ports.build(ws, profile, worker=worker)
+                    ports = lander_ports.build(ws, profile, worker=worker, profile_path=path)
                     reconnect = False
                 lander.run_once(ports, run_lanes=lanes)
             except KeyboardInterrupt:

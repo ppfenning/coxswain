@@ -1,4 +1,5 @@
 from agent_tools.chair_initiative_review import review_changes
+from agent_tools.chair_phase_queue import placements
 from harness import phase_pick
 
 REVIEW = {"phase": "initiative", "state": "ready", "initiative": "init"}
@@ -29,7 +30,8 @@ def _changes(sibling_state: str | None) -> list[dict]:
     stored = [{"initiative": "init", "phase": "initiative", "kind": "initiative_review", "state": "waiting"}]
     if sibling_state:
         stored.append({"initiative": "init", "phase": "fix-1", "kind": "build", "state": sibling_state, "seq": 1})
-    return review_changes([record], tasks, stored, {}, lambda repo: [])
+    return review_changes([record], tasks, stored, {}, lambda repo: [], (),
+                          lambda rows: placements(rows, stored, {}, {}, "2026-12-15T10:00:00Z"))
 
 
 def _releases(changes: list[dict]) -> list[tuple]:

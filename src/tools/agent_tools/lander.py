@@ -305,6 +305,13 @@ def without_unreadable(items: Sequence[Row], unreadable: Sequence[lr.Unreadable]
     return [i for i in items if str(i["initiative"]) not in bad]
 
 
+def without_retired(items: Sequence[Row], records: Sequence[lr.LandingRecord]) -> list[Row]:
+    """Pure. The queue items a pass may work: none of a retired initiative. Retire drops what is queued, but an item
+    queued after it (a phase merge) must still never move the initiative's branch or edit its record."""
+    retired = {record_text(r, "initiative") for r in records if r.get("state") == "retired"}
+    return [i for i in items if str(i["initiative"]) not in retired]
+
+
 def pass_failure_notice(told: str | None, failure: str | None) -> tuple[str | None, str | None]:
     """Pure. (what is remembered as told, the reason to tell or None) after a pass that failed with `failure`, or
     succeeded (None). A failure is told once while it repeats; a different one is told; a pass that succeeds clears
@@ -357,8 +364,8 @@ def published(record: lr.LandingRecord) -> bool:
 
 
 def live(record: lr.LandingRecord) -> bool:
-    """Pure. A record the lander still works: not landed, and landing as an initiative (not per task, not an epic)."""
-    return record.get("state") != "landed" and record.get("land_at") not in ("task", "epic")
+    """Pure. A record the lander still works: not landed, not retired, and landing as an initiative (not per task, not an epic)."""
+    return record.get("state") not in ("landed", "retired") and record.get("land_at") not in ("task", "epic")
 
 
 def parent_ref_of(repo: Path, parent: str) -> str:
@@ -1140,6 +1147,28 @@ def _filed_epic(ports: Ports, found: lr.Unreadable) -> str | None:
     return str(epic) if epic else None
 
 
+def meta_with_issue(meta: LandMeta, issue: str | None) -> LandMeta:
+    """Pure. `meta` with the initiative's own `issue` set, so the pull request's reference reads `Closes #n`. None leaves it as is."""
+    if issue is None:
+        return meta
+    return {**meta, "initiative": {**(meta.get("initiative") or {}), "issue": issue}}
+
+
+# The lander opens two kinds of pull request and no other: an initiative's (`lander_pr.push_and_open`, reached from
+# `_open_pr`) and an epic stack's (`ports.forge.open_pr` in the epic roll-up, whose body lists member initiatives and
+# carries no item). A phase is merged into `init/<initiative>` locally and has no pull request, so this is the one link.
+def _synced_meta(ports: Ports, initiative: str, meta: LandMeta) -> LandMeta:
+    """`meta` carrying the issue the sync port finds, asked only when the initiative has none. A failed sync is logged and never blocks the pull request."""
+    if (meta.get("initiative") or {}).get("issue"):
+        return meta
+    try:
+        found = ports.sync_issue(initiative)
+    except Exception as exc:
+        ports.log(f"lander: {initiative}: its issue was not synced: {type(exc).__name__}: {exc}")
+        return meta
+    return meta_with_issue(meta, found)
+
+
 def _open_pr(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], meta: LandMeta, repo: Path,
              branch: str, parent: str, note: str = "", approved: str = "") -> tuple[lr.LandingRecord, list[str]] | Outcome:
     """Refresh onto the parent, run the gate checks, push, and open the one pull request (or find the one already open).
@@ -1154,6 +1183,7 @@ def _open_pr(ports: Ports, record: lr.LandingRecord, tasks: Sequence[Row], meta:
                        tuple(_send_back_initiative(ports, record, "conflict", refreshed.detail, refreshed.paths)))
     if not refreshed.ok:
         return Outcome("failed", ident, refreshed.detail)
+    meta = _synced_meta(ports, initiative, meta)
     if approved:
         held = store_lease.acquire(ports.conn, ops.branch_lease(initiative), ports.worker, ports.now(), LAND_CLAIM_SECONDS)
         if not held.ok:
@@ -1868,7 +1898,8 @@ def plan_pass(ports: Ports) -> list[Lane]:
             where[record_text(record, "initiative")] = str(ports_repo(ports, record))
         except LookupError:
             continue
-    return lanes(records, without_unreadable(ls.claimable(ls.list_items(ports.conn), ports.now()), table.unreadable), where)
+    queued = without_unreadable(ls.claimable(ls.list_items(ports.conn), ports.now()), table.unreadable)
+    return lanes(records, without_retired(queued, table.records), where)
 
 
 DEAD_PHASE_REASON = "every task of the phase is dropped"

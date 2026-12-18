@@ -452,3 +452,70 @@ def test_host_login_with_json_that_is_not_an_object_exits_two_with_one_line_and_
     assert (code, out) == (2, "")
     assert len(err.splitlines()) == 1 and err.startswith("error: the login ")
     assert run(url, "host", "list")[1] == before
+
+
+def test_touch_action_refreshes_last_seen_on_identical_standing_needs_chair(url, run):
+    first = {
+        "ts": "2026-12-10T00:01:00Z",
+        "epoch": 4,
+        "kind": "needs_chair",
+        "status": "recorded",
+        "cause": "review",
+        "reason": "needs review",
+        "task_id": "t1",
+    }
+    second = {**first, "ts": "2026-12-10T00:05:00Z"}
+    assert run(url, "record-action", "--holder", "chair-a", json.dumps(first))[0] == 0
+
+    code, out, err = run(url, "touch-action", "--holder", "chair-a", json.dumps(second))
+    assert (code, out, err) == (0, "touched chair action needs_chair t1\n", "")
+
+    rows = with_conn(url, lambda c: c.query_all("SELECT ts, action_json FROM chair_actions"))
+    assert len(rows) == 1
+    assert rows[0][0] == "2026-12-10T00:01:00Z"
+    body = json.loads(str(rows[0][1]))
+    assert body["last_seen"] == "2026-12-10T00:05:00Z"
+
+
+def test_touch_action_exits_precondition_when_reason_differs_closed_missing_no_run_or_other_kind(url, run):
+    base = {
+        "ts": "2026-12-10T00:01:00Z",
+        "epoch": 4,
+        "kind": "needs_chair",
+        "status": "recorded",
+        "cause": "review",
+        "reason": "first",
+        "task_id": "t1",
+    }
+    # Missing target
+    code, out, err = run(url, "touch-action", "--holder", "chair-a", json.dumps(base))
+    assert (code, out) == (3, "") and err.startswith("error: ") and len(err.splitlines()) == 1
+    assert with_conn(url, lambda c: c.query_all("SELECT COUNT(*) FROM chair_actions")) == [(0,)]
+
+    # Seed open alarm
+    assert run(url, "record-action", "--holder", "chair-a", json.dumps(base))[0] == 0
+
+    # Changed reason
+    changed = {**base, "ts": "2026-12-10T00:02:00Z", "reason": "second"}
+    code, out, err = run(url, "touch-action", "--holder", "chair-a", json.dumps(changed))
+    assert (code, out) == (3, "") and len(err.splitlines()) == 1
+
+    # Non-needs_chair kind
+    other = {"ts": "2026-12-10T00:02:00Z", "epoch": 4, "kind": "land", "status": "done", "task_id": "t1"}
+    code, out, err = run(url, "touch-action", "--holder", "chair-a", json.dumps(other))
+    assert (code, out) == (3, "") and len(err.splitlines()) == 1
+
+    # no_run cause
+    no_run = {**base, "ts": "2026-12-10T00:03:00Z", "cause": "no_run", "reason": "no run"}
+    assert run(url, "record-action", "--holder", "chair-a", json.dumps(no_run))[0] == 0
+    code, out, err = run(url, "touch-action", "--holder", "chair-a", json.dumps({**no_run, "ts": "2026-12-10T00:04:00Z"}))
+    assert (code, out) == (3, "") and len(err.splitlines()) == 1
+
+    # Closed by landed land
+    assert run(url, "record-action", "--holder", "chair-a", json.dumps(base))[0] == 0
+    closed = {"ts": "2026-12-10T00:05:00Z", "epoch": 4, "kind": "land", "status": "landed", "task_id": "t1"}
+    assert run(url, "record-action", "--holder", "chair-a", json.dumps(closed))[0] == 0
+    re_sent = {**base, "ts": "2026-12-10T00:06:00Z"}
+    code, out, err = run(url, "touch-action", "--holder", "chair-a", json.dumps(re_sent))
+    assert (code, out) == (3, "") and len(err.splitlines()) == 1
+    assert with_conn(url, lambda c: c.query_all("SELECT COUNT(*) FROM chair_actions")) == [(3,)]
