@@ -22,6 +22,11 @@ def record_action_argv(holder: str, line: str) -> list[str]:
     return ["record-action", "--holder", holder, line]
 
 
+def touch_action_argv(holder: str, line: str) -> list[str]:
+    """Pure: the store_cli arguments, after the module, that touch an open standing alarm."""
+    return ["touch-action", "--holder", holder, line]
+
+
 def recorder(
     runs_dir: Path,
     epoch: Callable[[], int],
@@ -31,7 +36,8 @@ def recorder(
 ) -> Callable[[Mapping[str, object]], None]:
     """Edge: a `record(action)` that appends `action_line(action, epoch(), now())` plus a newline to runs_dir / ACTION_LOG.
 
-    The append comes first and always. A `store` then records the same line; a failed write is one stderr line.
+    The append comes first and always. A `store` then records the same line (trying `touch-action` first for
+    `needs_chair` except `no_run`, falling back to `record-action` on non-zero exit); a failed write is one stderr line.
     """
 
     def record(action: Mapping[str, object]) -> None:
@@ -40,6 +46,10 @@ def recorder(
         append_line(runs_dir / ACTION_LOG, entry, sync=False)  # the log is not a record of truth: no fsync
         if store is None:
             return
+        if action.get("kind") == "needs_chair" and str(action.get("cause") or "") != "no_run":
+            touch_code, _ = store(touch_action_argv(holder, line))
+            if touch_code == 0:
+                return
         code, output = store(record_action_argv(holder, line))
         if code != 0:
             print(f"chair: action not recorded in the store: {' '.join(output.split())[:120]}", file=sys.stderr)

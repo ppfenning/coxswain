@@ -13,7 +13,7 @@ from typing import NamedTuple, TextIO, cast
 
 import yaml
 
-from harness import store_api
+from harness import alarm_standing, store_api
 from harness.cli import profile_storage_url, read_provider_profile
 from harness.store_api import db_errors, open_errors
 from harness.store_dialect import Connection, Json, JsonObject, insert_ignore, json_text
@@ -200,6 +200,11 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--holder", required=True, type=_non_empty, help="the lease holder that took the action")
     record.add_argument("action_json", metavar="json", help="the action line: an object with ts, epoch, kind and status")
 
+    touch = commands.add_parser("touch-action", help="refresh last_seen on an open identical needs_chair row")
+    add_common_args(touch, top=False)
+    touch.add_argument("--holder", required=True, type=_non_empty, help="the lease holder that took the action")
+    touch.add_argument("action_json", metavar="json", help="the action line: an object with ts, epoch, kind and status")
+
     regen = commands.add_parser(
         "regenerate-states", help="report, or with --apply fix, ticket files whose state: differs from the store"
     )
@@ -340,6 +345,52 @@ def _record_action(conn: Connection, holder: str, action: Mapping[str, object], 
     return EXIT_OK
 
 
+def touch_action_on(conn: Connection, action: Mapping[str, object]) -> tuple[bool, str]:
+    """Edge: refresh `last_seen` on an open identical `needs_chair` row for `action`'s target."""
+    target = action_target(action)
+    if action.get("kind") != "needs_chair" or str(action.get("cause") or "") == "no_run":
+        return False, target
+    p = conn.dialect.placeholder
+    with conn.transaction():
+        raw_rows = conn.query_all(
+            f"SELECT ts, holder, kind, target, status, reason, action_json "
+            f"FROM chair_actions WHERE target = {p} ORDER BY ts ASC",
+            (target,),
+        )
+        rows = [
+            {
+                "ts": r[0],
+                "holder": r[1],
+                "kind": r[2],
+                "target": r[3],
+                "status": r[4],
+                "reason": r[5],
+                "action_json": r[6],
+            }
+            for r in raw_rows
+        ]
+        standing = alarm_standing.standing_alarm(action, rows)
+        if standing is None:
+            return False, target
+        updated = alarm_standing.touched_action_json(standing["action_json"], str(action["ts"]))
+        conn.execute(
+            f"UPDATE chair_actions SET action_json = {p} "
+            f"WHERE ts = {p} AND holder = {p} AND kind = {p} AND target = {p}",
+            (updated, standing["ts"], standing["holder"], standing["kind"], standing["target"]),
+        )
+    return True, target
+
+
+def _touch_action(conn: Connection, action: Mapping[str, object], out: TextIO, err: TextIO) -> int:
+    """Edge: touch an open standing `needs_chair` row, or print one stderr line and exit `EXIT_PRECONDITION`."""
+    touched, target = touch_action_on(conn, action)
+    if touched:
+        print(f"touched chair action needs_chair {target}", file=out)
+        return EXIT_OK
+    print(f"error: no standing needs_chair alarm for {target or action.get('kind')}", file=err)
+    return EXIT_PRECONDITION
+
+
 def _host_login(conn: Connection, name: str, login: JsonObject, err: TextIO) -> int:
     """Edge: write through update_host_login only; silent on success, one stderr line on an unknown host."""
     return EXIT_OK if update_host_login(conn, name, login) else _fail(f"no host {name}", err)
@@ -455,7 +506,7 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None, err: Text
         return _fail("--store-url or --runs-dir is required", err)
     if args.command == "regenerate-states" and not (args.work_dir / args.initiative).is_dir():
         return _fail(f"no directory {args.work_dir / args.initiative}", err)
-    action = parse_action(args.action_json) if args.command == "record-action" else None
+    action = parse_action(args.action_json) if args.command in ("record-action", "touch-action") else None
     if isinstance(action, str):
         return _fail(action, err)
     login = parse_login(args.login_json) if args.command == "host" and args.action == "login" else None
@@ -472,6 +523,8 @@ def main(argv: Sequence[str] | None = None, out: TextIO | None = None, err: Text
         if args.command == "regenerate-states":
             return _regenerate(conn, args, out, err)
         if action is not None:
+            if args.command == "touch-action":
+                return _touch_action(conn, action, out, err)
             return _record_action(conn, args.holder, action, out)
         if login is not None:
             return _host_login(conn, args.name, login, err)

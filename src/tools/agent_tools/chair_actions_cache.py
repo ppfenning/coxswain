@@ -6,9 +6,12 @@ two small queries: how many rows the window holds now, and the rows at or after 
 `ts`. The new rows are added by primary key; then, if the kept rows number what the store counts, they are the window.
 
 That rests on `chair_actions` being insert-only: `store_cli record-action` inserts and skips a key already there, and
-nothing updates or deletes a row. Kept rows that are all still in the store and as many as the store counts are exactly
-the store's rows. Any other shape reads the whole window again, as every tick did before: a count that does not match (a
-row written with a `ts` older than the bound, a row deleted by hand), a new window date, an unreadable `ts`, or a failed
+nothing deletes a row or changes a key column. `store_cli touch-action` (and `store_chair_lease.touch_fenced` /
+`touch_late`) may update an open `needs_chair` row's `action_json` (`last_seen`) in place, leaving its primary key and
+the row count unchanged so the cache's top-up and count check stay sound (`last_seen` read through a kept window can be
+one pass behind). Kept rows that are all still in the store and as many as the store counts are exactly the store's
+rows. Any other shape reads the whole window again, as every tick did before: a count that does not match (a row
+written with a `ts` older than the bound, a row deleted by hand), a new window date, an unreadable `ts`, or a failed
 query.
 
 The change counters are not used: they trail a write by up to a minute, and the tick after a write must see it.
