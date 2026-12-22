@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from agent_tools import chair_approval_restore, chair_plan, chair_steer_cycle
+from agent_tools.chair_phase_queue import phase_wait_reasons
 from agent_tools.chair_plan import (
     _LAUNCHES,
     STRANDED_CAUSE,
@@ -214,7 +215,7 @@ def legacy_plan_as_holder(raw_facts: Facts, now: datetime | None, held: frozense
         "it is held or deferred to a later release": gated,
         "its last runs ended the same way": no_progress,
         # F2 (#1277), carried into the legacy copy so it compares the split, not F2's rule.
-        "waits for a phase worker": frozenset(i["id"] for i in facts["initiatives"] if not launchable_by_tick(i)),
+        **phase_wait_reasons(facts, frozenset(i["id"] for i in facts["initiatives"] if not launchable_by_tick(i))),
     }
     withheld = frozenset[str]().union(*withheld_by.values())
     claimed = claimed_by(recover_actions, facts)

@@ -28,7 +28,7 @@ from agent_tools.chair_decompose_streak import stalled_reason
 from agent_tools.chair_idle_ready import plan_idle_ready
 from agent_tools.chair_idle_stall import diagnose, is_stalled
 from agent_tools.chair_no_progress import plan_no_progress
-from agent_tools.chair_phase_queue import phase_model_ids, withhold_old_model
+from agent_tools.chair_phase_queue import phase_model_ids, phase_wait_reasons, withhold_old_model
 from agent_tools.chair_phase_queue import plan as plan_phase_queue
 from agent_tools.chair_plan_fill import (
     HostSlot,
@@ -1464,7 +1464,8 @@ def plan_launch_kind(basis: TickBasis, gates: LaunchGates) -> LaunchPlan:
         "it is held or deferred to a later release": basis.gated,
         "its last runs ended the same way": gates.no_progress,
         # A `phase` initiative is the phase worker's to claim (F5); the tick's launch_epic leaves it alone.
-        "waits for a phase worker": frozenset(i["id"] for i in facts["initiatives"] if not launchable_by_tick(i)),
+        # Each reason is the one its stored phase rows support (`phase_wait_reasons`): a failed phase is the operator's.
+        **phase_wait_reasons(facts, frozenset(i["id"] for i in facts["initiatives"] if not launchable_by_tick(i))),
     }
     withheld = frozenset[str]().union(*withheld_by.values())
     claimed = claimed_by(list(gates.recover_actions), facts)

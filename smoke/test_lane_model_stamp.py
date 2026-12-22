@@ -11,6 +11,7 @@ import pytest
 
 from smoke import plan
 from smoke.conftest import TEAM
+from smoke.test_phase_lane import _owner
 
 INITIATIVE = "work/ship/initiative.md"
 TASK = "work/ship/p1/t1.md"
@@ -63,3 +64,23 @@ def test_status_names_a_phase_initiative_and_the_chair_plans_no_launch_for_it(la
     else:
         assert HEADING not in status.stdout, status.stdout
         assert "waits for a phase worker" not in tick.stdout, tick.stdout
+
+
+FAILED_AT = "2026-12-01T10:00:00Z"
+FAILED_ROW = (
+    "INSERT INTO phase_queue (initiative, phase, kind, repo, base_ref, branch, requires_json, state, outcome, reason, "
+    "band, seq, budget_usd, queued_at, ready_at, claimed_by, claim_epoch, run_id, claimed_at, heartbeat_at, "
+    "lease_until, attempts, updated_at, updated_by, cartridge_sha) VALUES (%s, 'p1', 'build', 'app', '', '', '[]', "
+    "'finished', 'failed', 'ran out', 1, 0, 0, %s, %s, '', 0, '', '', '', '', 3, %s, 'smoke-op', '')"
+)
+
+
+def test_the_chair_names_a_phase_initiative_whose_only_phase_failed_as_the_operators(launchable):
+    sandbox = launchable.sandbox
+    _with_lane_model(launchable, "phase")
+    assert _fill(launchable).returncode == 0
+    assert _owner(sandbox, FAILED_ROW, args=("ship", FAILED_AT, FAILED_AT, FAILED_AT))[0] == 1
+    tick = sandbox.cox("chair", "run", "--once", "--dry-run", timeout=180)
+    assert tick.returncode == 0, tick.stdout + tick.stderr
+    assert f"phase p1 finished failed {FAILED_AT}: the operator decides (cox worker reopen)" in tick.stdout, tick.stdout
+    assert "waits for a phase worker" not in tick.stdout, tick.stdout

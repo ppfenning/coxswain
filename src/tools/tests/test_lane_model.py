@@ -185,6 +185,41 @@ def test_the_tick_names_a_phase_initiative_as_waiting_for_a_phase_worker():
     assert {a["initiative"]: a["reason"] for a in actions if a["kind"] == "unlaunched"} == {"a": "waits for a phase worker"}
 
 
+FAILED_WHEN = "2026-12-01T10:00:00Z"
+FAILED = f"phase p1 finished failed {FAILED_WHEN}: the operator decides (cox worker reopen)"
+
+
+def _row(state: str, outcome: str = "", phase: str = "p1") -> dict:
+    return {"initiative": "a", "phase": phase, "state": state, "outcome": outcome, "updated_at": FAILED_WHEN}
+
+
+def _unlaunched_reason(*rows: dict) -> str:
+    queue = {"rows": list(rows), "readable": True, "lane_prereqs": True, "phase_initiatives": ["a"], "closed": []}
+    facts = _tick_facts(initiatives=[{**_unstarted("a"), "lane_model": "phase"}], phase_queue=queue)
+    (reason,) = [a["reason"] for a in plan_tick(facts, NOW) if a["kind"] == "unlaunched"]
+    return reason
+
+
+def test_a_phase_initiative_whose_only_phase_failed_reads_as_the_operators_to_reopen():
+    assert _unlaunched_reason(_row("finished", "failed")) == FAILED
+
+
+def test_a_failed_phase_beside_a_ready_one_still_waits_for_a_phase_worker():
+    assert _unlaunched_reason(_row("finished", "failed"), _row("ready", phase="p2")) == "waits for a phase worker"
+
+
+def test_a_ready_row_reads_waits_for_a_phase_worker():
+    assert _unlaunched_reason(_row("ready")) == "waits for a phase worker"
+
+
+def test_a_quarantined_phase_with_no_live_one_reads_quarantined():
+    assert _unlaunched_reason(_row("finished", "quarantined", phase="p3")) == "phase p3 quarantined"
+
+
+def test_a_failed_phase_outranks_a_quarantined_one_when_none_is_live():
+    assert _unlaunched_reason(_row("finished", "quarantined", phase="p0"), _row("finished", "failed")) == FAILED
+
+
 # The launch stub: the chair decides the model once, when it writes `initiative.md`.
 
 

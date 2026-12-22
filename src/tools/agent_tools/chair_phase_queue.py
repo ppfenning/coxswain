@@ -71,6 +71,8 @@ BAND = 1  # every other phase
 _SEQ_STRIDE = 1000  # phases per initiative the docket order (`rows`, before `order`) leaves room for
 _UNSEEN = "~"  # sorts after every stamp: an initiative with no first-queued time goes last in its band
 _REOPENED = frozenset({"approved", "quarantined"})
+WAITS_FOR_WORKER = "waits for a phase worker"  # the reason a phase-model initiative a worker may still claim is not launched
+_LIVE_STATES = frozenset({"waiting", "ready", "claimed", "built"})  # `built`: an older worker's parked row, claimable again
 RETIRED = "retired"  # the landing record state `cox route retire` leaves; one of `core.landing_record.INITIATIVE_STATES`
 RUN_LOST_CAUSE = "run_lost"  # the needs_chair cause that tells the operator a claim's run was lost
 GAVE_UP_CAUSE = "lane_gave_up"  # the needs_chair cause: a phase's lost lanes spent the episode's refunds
@@ -95,6 +97,26 @@ def phase_model_ids(facts: Facts) -> frozenset[str]:
     queue = facts.get("phase_queue")
     stored = frozenset(queue["phase_initiatives"]) if queue is not None else frozenset[str]()
     return stored | frozenset(i["id"] for i in facts.get("initiatives") or [] if not launchable_by_tick(i))
+
+
+def _wait_reason(mine: Sequence[Row]) -> str:
+    if any(r.get("state") in _LIVE_STATES for r in mine):
+        return WAITS_FOR_WORKER
+    failed = next((r for r in mine if r.get("state") == "finished" and r.get("outcome") == "failed"), None)
+    if failed is not None:
+        return f"phase {failed.get('phase')} finished failed {failed.get('updated_at')}: the operator decides (cox worker reopen)"
+    quarantined = next((r for r in mine if r.get("state") == "finished" and r.get("outcome") == "quarantined"), None)
+    return WAITS_FOR_WORKER if quarantined is None else f"phase {quarantined.get('phase')} quarantined"
+
+
+def phase_wait_reasons(facts: Facts, ids: Collection[str]) -> dict[str, frozenset[str]]:
+    """Why each phase-model initiative in `ids` is not launched by the tick, from its stored phase rows, as reason to the
+    ids it names. A live row (`_LIVE_STATES`) keeps `waits for a phase worker`; with none, the first failed phase in claim
+    order reads as the operator's to reopen, then the first quarantined one; no row at all keeps the default."""
+    queue = facts.get("phase_queue")
+    stored = queue["rows"] if queue is not None else []
+    reasons = {i: _wait_reason([r for r in stored if r.get("initiative") == i]) for i in ids}
+    return {why: frozenset(i for i, w in reasons.items() if w == why) for why in sorted(set(reasons.values()))}
 
 
 def withhold_old_model(actions: Sequence[Action], phase_ids: Collection[str]) -> list[Action]:
