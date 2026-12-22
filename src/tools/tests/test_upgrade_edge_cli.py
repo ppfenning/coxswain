@@ -109,7 +109,7 @@ def world(tmp_path: Path, monkeypatch) -> World:
     root = tmp_path / "installs"
     (root / "coxswain" / ".git").mkdir(parents=True)
     (root / "coxswain" / "manifest.toml").write_text(MANIFEST)
-    (tmp_path / "profile.yaml").write_text("upgrade_channel: edge\n")
+    (tmp_path / "profile.yaml").write_text("upgrade_channel: edge\nservice_platform: linux\n")
     w = World(root)
     monkeypatch.setattr(cli, "_edge_run", w.run)
     monkeypatch.setattr(cli, "_upgrade_move", w.move)
@@ -483,3 +483,35 @@ def test_edge_upgrade_refuses_when_is_active_times_out_for_single_unit(world: Wo
     assert _upgrade(tmp_path) == 2
     assert "refusing: systemctl --user is-active gave no state for coxswain-chair.service" in capsys.readouterr().out
     assert world.moves == []
+
+
+def test_edge_units_restart_and_states_select_launchd_on_darwin(tmp_path: Path, monkeypatch):
+    from agent_tools import cli_install
+
+    home = tmp_path / "darwin-home"
+    agents_dir = home / "Library" / "LaunchAgents"
+    agents_dir.mkdir(parents=True)
+    (agents_dir / "coxswain-chair.plist").write_text("<plist/>")
+    (agents_dir / "coxswain-lander.plist").write_text("<plist/>")
+    monkeypatch.setenv("HOME", str(home))
+
+    assert cli_install._edge_units("darwin") == ["coxswain-chair", "coxswain-lander"]
+    calls: list[list[str]] = []
+
+    def fake_launchctl(argv: list) -> tuple[int, str]:
+        calls.append(list(argv))
+        target = argv[-1]
+        if argv[:2] == ["launchctl", "print"]:
+            return (0, "") if target.endswith("/coxswain-lander") else (113, "")
+        return (0, "")
+
+    monkeypatch.setattr(cli_install, "_edge_run", fake_launchctl)
+    assert cli_install._edge_unit_states(["coxswain-chair", "coxswain-lander"], "darwin") == {
+        "coxswain-chair": "inactive",
+        "coxswain-lander": "active",
+    }
+    calls.clear()
+    assert cli_install._edge_restart(["coxswain-chair", "coxswain-lander"], "darwin") is None
+    assert [c for c in calls if c[:2] == ["launchctl", "kickstart"]] == [
+        ["launchctl", "kickstart", "-k", f"gui/{cli_install.os.getuid()}/coxswain-lander"],
+    ]

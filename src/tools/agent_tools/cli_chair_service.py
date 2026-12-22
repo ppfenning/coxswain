@@ -20,7 +20,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from agent_tools import unit_tmpdir
+from agent_tools import docker_path, unit_tmpdir
 from agent_tools.cli import _CHAIR_RUN_INTERVAL, build_parser
 from agent_tools.cli_chair import _chair_once_exit, _chair_run_deps, _chair_unwired_sources
 from agent_tools.cli_common import _profile_path, _read_text_or_none
@@ -139,14 +139,28 @@ def _chair_worker(a: argparse.Namespace) -> int:
         return chair_queue.bounded(opened, limit, otherwise)
 
     def record_store(argv: list[str]) -> tuple[int, str]:
-        """An action's row, fenced on the kind lease. The effect has already run when its row is written, so a lease
-        lost in between does not drop the row: it is written unfenced and marked `late` (`store_chair_lease.late`).
+        """An action's row, fenced on the kind lease. `touch-action` refreshes `last_seen` on an open standing
+        `needs_chair` alarm without adding a row; `record-action` inserts the row (or marks `late` if the lease was
+        lost in between).
 
         A fenced insert that overran its bound may still commit on its daemon thread after the late row is written.
         Both rows carry one `CHAIR_ACTION_KEY` (ts, holder, kind, target; `late` changes only the reason) and both
         inserts skip an existing key, so whichever commits second adds nothing: one action, one row."""
         epoch = held.epoch
         action = json.loads(argv[-1])
+        if argv and argv[0] == "touch-action":
+            held_ok, touched = (
+                on_store(
+                    lambda c: store_chair_lease.touch_fenced(c, name, holder, epoch, action),
+                    (False, False),
+                )
+                if epoch is not None
+                else (False, False)
+            )
+            if held_ok:
+                return (0, "") if touched else (3, "no standing alarm")
+            late_touched = on_store(lambda c: store_chair_lease.touch_late(c, action), False)
+            return (0, "") if late_touched else (3, "no standing alarm")
         kept = epoch is not None and on_store(
             lambda c: store_chair_lease.record_fenced(c, name, holder, epoch, argv[2], action), False
         )
@@ -320,8 +334,8 @@ def _make_agent_tmpdir(plist_text: str) -> None:
             Path(found[0]).mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
-def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Path,
-                       unit: str = "chair service") -> _ChairUnitInputs | _ChairUnitRefusal:
+def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Path, unit: str = "chair service",
+                       platform: str = sys.platform) -> _ChairUnitInputs | _ChairUnitRefusal:
     """Edge-light. Resolves cox, the profile, PATH, the env file and TMPDIR, or says why not; writes
     nothing, and prints only a warning to stderr when the profile's `lane_tmpdir` was refused for the default.
     A `label` of None means the unit has none, so there is no label to check: the worker unit has no `--label`.
@@ -347,6 +361,7 @@ def _chair_unit_inputs(label: str | None, env_file: str | None, profile_path: Pa
         str(install_root.harness_python(harness_dir).parent) if harness_dir else "",
         os.environ.get("PATH", ""),
     )
+    unit_path_value = docker_path.path_with_docker(unit_path_value, platform, Path.home())
     # systemd does not expand `~/` in WorkingDirectory=, and the unit does not inherit this shell's
     # $AGENT_TOOLS_PROFILE, so every path is absolute and the profile is pinned in ExecStart.
     values = {
@@ -385,18 +400,18 @@ def _chair_unit_text(label: str, interval: int | str, env_file: str | None, prof
     )
 
 
-def _lander_unit_text(a: argparse.Namespace, ws: Path) -> str | None:
+def _lander_unit_text(a: argparse.Namespace, ws: Path, platform: str) -> str | None:
     """Edge-light. The lander's unit text, built from the same resolved cox, PATH and profile as the chair's; None after
     printing why when systemd would read one of them differently from this shell."""
     from agent_tools import lander_cli
 
     env_file = _chair_service_environment_file(a)
-    resolved = _chair_unit_inputs("lander", env_file, _profile_path(a))
+    resolved = _chair_unit_inputs("lander", env_file, _profile_path(a), platform=platform)
     if isinstance(resolved, _ChairUnitRefusal):
         print(resolved.message)
         return None
-    return lander_cli.unit_text(resolved.cox, str(ws), int(a.interval), resolved.profile, resolved.path, env_file,
-                                resolved.tmpdir)
+    build = lander_cli.plist_text if platform == "darwin" else lander_cli.unit_text
+    return build(resolved.cox, str(ws), int(a.interval), resolved.profile, resolved.path, env_file, resolved.tmpdir)
 
 
 def _chair_service_install(a: argparse.Namespace, path: Path) -> int:

@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Collection
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from agent_tools import chair_service, unit_env
+from agent_tools import chair_service, docker_path, unit_env
 
 if TYPE_CHECKING:
     from agent_tools.home import Locations
@@ -215,7 +216,7 @@ def _workspace_steps(workspace: str) -> list:
 def chair_service_steps(
     platform: str, home: str, cox_path: str | None, workspace: str, profile_file: str,
     exists: bool = False, force: bool = False, env_file: str | None = None, env_exports: tuple[int, ...] = (),
-    tmpdir: str | None = None,
+    tmpdir: str | None = None, docker_dirs: Collection[str] = (),
 ) -> list:
     """The chair service file write and the activation lines the user runs, or one skip step saying why not.
     An existing file is kept unless `force`: it may carry a label, interval or env file this default lacks.
@@ -235,6 +236,7 @@ def chair_service_steps(
     if exists and not force:
         return [{**skip, "why": "exists; pass --force-profile to rewrite"}]
     path = chair_service.path_value(cox_path, "", "", _CHAIR_DEFAULT_PATH)
+    path = docker_path.append_dir(path, docker_path.extra_dir(platform, home, path, docker_dirs))
     target = str(chair_service.service_file(platform, PurePosixPath(home)))
     if platform == "linux":
         values = {
@@ -297,6 +299,7 @@ def install_plan(
     chair_env_file: str | None = None,
     chair_env_exports: tuple[int, ...] = (),
     chair_tmpdir: str | None = None,
+    chair_docker_dirs: Collection[str] = (),
 ) -> list:
     """Ordered setup steps for the one checkout `<installs>/coxswain`. With
     `locations`, the installs folder and the profile path come from the
@@ -367,7 +370,7 @@ def install_plan(
 
     steps.extend(chair_service_steps(
         platform, home, cox_path, workspace, profile_file, chair_service_exists, force_profile,
-        chair_env_file, chair_env_exports, chair_tmpdir))
+        chair_env_file, chair_env_exports, chair_tmpdir, chair_docker_dirs))
 
     if workspace:
         steps.append(catalog_link_step(workspace, paths.cartridges))

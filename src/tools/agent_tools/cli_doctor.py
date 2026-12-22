@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-from agent_tools import smoke_warm
+from agent_tools import docker_path, smoke_warm
 from agent_tools.cli_chair_service import (
     _chair_default_environment_file,
     _profile_tmpdir,
@@ -361,6 +361,22 @@ def _chair_unit_facts() -> dict:
     return facts
 
 
+def _lander_unit_facts(profile: Mapping | None) -> dict:
+    """Edge. Whether the lander's own platform unit and the other platform's unit exist in the home folder."""
+    from agent_tools import lander_cli
+
+    platform = lander_cli.service_platform(lander_cli.profile_platform(profile), sys.platform)
+    other = "linux" if platform == "darwin" else "darwin"
+    home = Path.home()
+    return {
+        "lander_unit": {
+            "platform": platform,
+            "own_exists": lander_cli.service_path(platform, home).is_file(),
+            "other_exists": lander_cli.service_path(other, home).is_file(),
+        },
+    }
+
+
 def _proxy_fact(workspace: str) -> dict | None:
     """Edge. The proxy record this machine's last beat stored in its hosts row; None when there is no such row or the
     beat named no proxy. It reads the store and probes nothing."""
@@ -379,6 +395,7 @@ def _gather_doctor_facts(profile_path: Path, repo: Path) -> dict:
     facts.update(_git_and_forge_facts(profile or {}))
     facts["plugins_tools"] = _tools_plugin_facts()
     facts.update(_chair_unit_facts())
+    facts.update(_lander_unit_facts(profile))
     facts["claude_token"] = setup_token.token_fact(claude_token.token_path(str(Path.home())))
     if profile is None:
         return facts
@@ -665,7 +682,7 @@ def _drop_ins(unit_dir: Path, *names: str) -> dict[str, str]:
 def _doctor_tmpdir_units(home: Path) -> list[tuple[str, str, list[tuple[str, str]]]]:
     """Edge. Each installed unit that runs lane work, as (name, text, its `*.conf` drop-ins as (name, text)): the
     chair's tick unit, each queue worker's instance of the template (its template's and its own drop-ins) and the
-    lander's on systemd; the chair's and the queue workers' agents on launchd."""
+    lander's on systemd; the chair's, the queue workers' and the lander's agents on launchd."""
     from agent_tools import chair_queue_units, chair_service, lander_cli
 
     template = chair_queue_units.template_path(home)
@@ -675,6 +692,7 @@ def _doctor_tmpdir_units(home: Path) -> list[tuple[str, str, list[tuple[str, str
         *((chair_queue_units.instance_name(kind), None, template_text) for kind in chair_queue_units.QUEUE_KINDS),
         (lander_cli.UNIT_NAME, lander_cli.unit_path(home), None),
         (chair_service.CHAIR_PLIST_NAME, chair_service.chair_plist_path(home), None),
+        (lander_cli.LANDER_PLIST_NAME, lander_cli.plist_path(home), None),
         *((f"{chair_queue_units.plist_label(k)}.plist", chair_queue_units.plist_path(home, k), None)
           for k in chair_queue_units.QUEUE_KINDS),
     ]
@@ -996,6 +1014,8 @@ def _install_facts(a: argparse.Namespace) -> dict:
     service_file = chair_service.service_file(sys.platform, Path(service_home)) if service_home else None
     chair_env_file = None if a.root else _chair_default_environment_file()
     chair_env_text = _read_text_or_none(Path(chair_env_file)) if chair_env_file else None
+    cox_path = shutil.which("cox")
+    chair_base_path = chair_service.path_value(cox_path or "", "", "", setup_install._CHAIR_DEFAULT_PATH)
     return {
         "tool_extras": setup_receipts.read_tool_extras(tool_dir, setup_install.TOOL),
         "root": root,
@@ -1019,11 +1039,12 @@ def _install_facts(a: argparse.Namespace) -> dict:
         "weekly_ceiling_usd": a.weekly_ceiling_usd,
         "platform": sys.platform,
         "home": service_home,
-        "cox_path": shutil.which("cox"),
+        "cox_path": cox_path,
         "chair_service_exists": service_file is not None and service_file.exists(),
         "chair_env_file": chair_env_file,
         "chair_env_exports": tuple(chair_service.export_lines(chair_env_text or "")),
         "chair_tmpdir": None if a.root else _profile_tmpdir(Path(profile_file))[0],
+        "chair_docker_dirs": docker_path.dirs_with_docker(sys.platform, service_home, chair_base_path) if service_home else (),
     }
 
 
