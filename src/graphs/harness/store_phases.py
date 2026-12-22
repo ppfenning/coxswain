@@ -616,11 +616,13 @@ class Reopened:
     after: Row | None
 
 
-def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: str, *, dry_run: bool = False) -> Reopened:
+def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: str, *, dry_run: bool = False,
+                 force: bool = False) -> Reopened:
     """Edge. `cox worker reopen`: put a phase that finished failed back to ready with its attempts at
     0, through the chair's own `reopen` write (`_apply`), which ends its last review episode; `by` and `why` become
     the row's `updated_by` and reason (`phase_reopen.reason`). Decided on the row as read, locked until the write
-    commits (`phase_reopen.verdict`): nothing is written for any other verdict, nor with `dry_run`."""
+    commits (`phase_reopen.verdict`): nothing is written for any other verdict, nor with `dry_run`. `force` also
+    takes a phase that finished quarantined, the operator's own triage decision, and the reason says so."""
     p = conn.dialect.placeholder
     lock = " FOR UPDATE" if conn.dialect.name == "postgres" else ""
     with conn.transaction():
@@ -628,10 +630,10 @@ def reopen_phase(conn: Connection, initiative: str, phase: str, by: str, why: st
         found = conn.query_one(f"SELECT {', '.join(PHASE_COLUMNS)} FROM phase_queue WHERE initiative = {p} "
                                f"AND phase = {p}{lock}", (initiative, phase))
         prior = None if found is None else _decode(PHASE_COLUMNS, found)
-        verdict = phase_reopen.verdict(prior)
+        verdict = phase_reopen.verdict(prior, force)
         if verdict != "reopen" or prior is None or dry_run:
             return Reopened(verdict, prior, prior)
-        if not _apply(conn, phase_reopen.change(prior, by, why), by, now):
+        if not _apply(conn, phase_reopen.change(prior, by, why, force), by, now):
             raise RuntimeError(f"the reopen of {initiative}/{phase} matched no row under its own lock")
         return Reopened(verdict, prior, get_row(conn, initiative, phase))
 

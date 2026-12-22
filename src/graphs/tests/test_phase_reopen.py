@@ -27,6 +27,38 @@ def test_only_a_finished_failed_row_is_reopened(row, verdict):
     assert phase_reopen.verdict(row) == verdict
 
 
+@pytest.mark.parametrize(("row", "verdict"), [
+    (_row(), "reopen"),
+    (_row(outcome="quarantined"), "reopen"),  # the operator's own triage decision
+    (_row(outcome="approved"), "approved"),
+    (_row(outcome="revised"), "other"),
+    (_row(state="claimed", outcome=""), "claimed"),
+    (_row(state="ready", outcome=""), "already"),
+    (_row(state="cancelled", outcome=""), "other"),
+    (None, "absent"),
+])
+def test_force_reopens_a_quarantined_row_and_nothing_else_that_is_refused(row, verdict):
+    assert phase_reopen.verdict(row, True) == verdict
+
+
+def test_a_forced_reopen_says_so_in_the_reason_and_an_unforced_one_is_unchanged():
+    assert phase_reopen.reason("pat", "triaged", True) == "reopened by pat (forced, operator triage decision): triaged"
+    assert phase_reopen.reason("pat", "triaged") == "reopened by pat: triaged"
+    forced = phase_reopen.change(_row(outcome="quarantined"), "pat", "triaged", True)
+    assert forced["reason"] == "reopened by pat (forced, operator triage decision): triaged"
+    assert "forced" not in str(phase_reopen.change(_row(), "pat", "triaged")["reason"])
+
+
+def test_a_forced_note_says_the_chairs_own_reopen_is_bypassed_and_a_refusal_points_at_force():
+    after = _row(state="ready", outcome="", attempts=0, reason="reopened by pat (forced, operator triage decision): x")
+    prior = _row(outcome="quarantined")
+    assert "forced: the chair's own reopen of a quarantined phase is bypassed" in phase_reopen.note(
+        "ship", "p1", "reopen", prior, after, True)
+    assert "bypassed" not in phase_reopen.note("ship", "p1", "reopen", _row(), after, True)
+    refused = phase_reopen.note("ship", "p1", "quarantined", prior, None)
+    assert "triage owns it" in refused and "--force" in refused and refused.endswith("nothing changed")
+
+
 def test_the_change_is_the_chairs_reopen_at_the_epoch_read_keeping_the_rows_requirements_and_place():
     assert phase_reopen.change(_row(), "pat", "the flaky\n check   is fixed") == {
         "op": "reopen", "initiative": "ship", "phase": "p1", "requires": ["docker", "repo:app"], "band": 1,

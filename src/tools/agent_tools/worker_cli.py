@@ -1,7 +1,7 @@
 """`cox worker`: run the phase worker on this machine, or look at the phase queue and the workers.
 
 `run` claims and runs phases until interrupted; `once` makes one claim pass and runs what it claimed to its end;
-`status` prints the queue and the registry; `reopen` retries a phase that finished failed (`harness.phase_reopen`);
+`status` prints the queue and the registry; `reopen` retries a phase that finished failed, or with `--force` quarantined (`harness.phase_reopen`);
 `checkout` clones a repository through this machine's mirror (`harness.worktree.clone_worktree`), so a machine
 joining as a worker gets the checkout its `repo:` token needs.
 The handlers are thin: the loop is `worker.py`, the effects `worker_ports.py`, the store `harness.store_phases`.
@@ -182,9 +182,9 @@ def _os_user() -> str:
 
 
 def cmd_reopen(a: argparse.Namespace) -> int:
-    """`cox worker reopen INITIATIVE/PHASE --reason WHY`: put a phase that finished failed back to ready
-    (`store_phases.reopen_phase`). Exit 0 when it is ready afterwards (reopened now, or ready already), 1 when it was
-    refused, 2 on a bad target or no profile."""
+    """`cox worker reopen INITIATIVE/PHASE --reason WHY [--force]`: put a phase that finished failed back to ready
+    (`store_phases.reopen_phase`); `--force` also takes one that finished quarantined. Exit 0 when it is ready
+    afterwards (reopened now, or ready already), 1 when it was refused, 2 on a bad target or no profile."""
     key = phase_reopen.target(str(a.target))
     if key is None:
         print(f"worker: {a.target!r} is not INITIATIVE/PHASE; nothing changed")
@@ -193,16 +193,18 @@ def cmd_reopen(a: argparse.Namespace) -> int:
     if ws is None:
         return 2
     by = str(a.by or _os_user())
+    force = bool(getattr(a, "force", False))
     store = worker_ports.Store(ws / "runs")
     try:
-        done = store.call(lambda c: store_phases.reopen_phase(c, *key, by, str(a.reason), dry_run=bool(a.dry_run)))
+        done = store.call(lambda c: store_phases.reopen_phase(c, *key, by, str(a.reason), dry_run=bool(a.dry_run),
+                                                              force=force))
     finally:
         store.close()
     if a.dry_run and done.verdict == "reopen":
         print(f"worker: dry run: {key[0]}/{key[1]} is finished {(done.prior or {}).get('outcome')}; it would be "
-              f"ready with 0 attempts, \"{phase_reopen.reason(by, str(a.reason))}\"; nothing written")
+              f"ready with 0 attempts, \"{phase_reopen.reason(by, str(a.reason), force)}\"; nothing written")
     else:
-        print(phase_reopen.note(*key, done.verdict, done.prior, done.after))
+        print(phase_reopen.note(*key, done.verdict, done.prior, done.after, force))
     return 0 if done.verdict in ("reopen", "already") else 1
 
 

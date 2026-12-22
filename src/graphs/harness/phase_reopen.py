@@ -10,11 +10,13 @@ from the tasks' trailers there (`lane_progress.resume_plan`) and builds only wha
 
 A phase finished quarantined is refused: triage owns it. Its review's quarantine reaches its tasks through the
 chair (`chair_phase_queue.quarantines`), and the chair reopens the row itself once triage readies them; an operator's
-reopen would race that write and give the tasks two owners.
+reopen would race that write and give the tasks two owners. `--force` is the operator's own triage decision and the
+only way past that refusal: it reopens a quarantined row, and the row's reason says it was forced. It reopens nothing
+else: a claimed, approved or unqueued row stays refused with it.
 
 `verdict` decides on the row as the store holds it, locked (`store_phases.reopen_phase`), so the write is the
-decision's: a claimed row, an approved or quarantined one and a phase with no queue row (not on the new model) are
-refused; a row already `ready` is left as it is, so a repeat changes nothing. Everything here is pure.
+decision's: a claimed row, an approved or quarantined one (unless forced) and a phase with no queue row (not on the
+new model) are refused; a row already `ready` is left as it is, so a repeat changes nothing. Everything here is pure.
 """
 
 from __future__ import annotations
@@ -41,8 +43,9 @@ def target(text: str) -> tuple[str, str] | None:
     return (initiative, phase) if initiative and phase else None
 
 
-def verdict(row: Row | None) -> Verdict:
-    """What `cox worker reopen` does with the queue row `row` (None when the phase has none)."""
+def verdict(row: Row | None, force: bool = False) -> Verdict:
+    """What `cox worker reopen` does with the queue row `row` (None when the phase has none). `force` reopens a row
+    finished quarantined and nothing else that is refused."""
     if row is None:
         return "absent"
     state, outcome = row.get("state"), row.get("outcome")
@@ -50,38 +53,40 @@ def verdict(row: Row | None) -> Verdict:
         return "already"
     if state == "claimed":
         return "claimed"
-    if state == "finished" and outcome in REOPENABLE:
+    if state == "finished" and (outcome in REOPENABLE or (force and outcome == "quarantined")):
         return "reopen"
     if state == "finished" and outcome in ("approved", "quarantined"):
         return cast("Verdict", outcome)
     return "other"
 
 
-def reason(by: str, why: str) -> str:
-    """The row's reason after the reopen: who reopened it and why, on one line."""
-    return f"reopened by {by}: {' '.join(why.split())}"
+def reason(by: str, why: str, force: bool = False) -> str:
+    """The row's reason after the reopen: who reopened it and why, on one line; a forced one says so."""
+    how = " (forced, operator triage decision)" if force else ""
+    return f"reopened by {by}{how}: {' '.join(why.split())}"
 
 
-def change(row: Row, by: str, why: str) -> dict[str, object]:
+def change(row: Row, by: str, why: str, force: bool = False) -> dict[str, object]:
     """The `reopen` change (`store_phases.apply_changes`) for a row `verdict` reopens: its own requirements and place
     kept, at the epoch it was read at, so a claim since would make it match nothing."""
     raw = row.get("requires_json")
     requires = [str(r) for r in cast("Sequence[object]", raw)] if isinstance(raw, list) else []
     return {"op": "reopen", "initiative": row.get("initiative"), "phase": row.get("phase"), "requires": requires,
             "band": row.get("band", 1), "seq": row.get("seq", 0), "epoch": row.get("claim_epoch", 0),
-            "reason": reason(by, why)}
+            "reason": reason(by, why, force)}
 
 
-def note(initiative: str, phase: str, found: Verdict, prior: Row | None, after: Row | None) -> str:
+def note(initiative: str, phase: str, found: Verdict, prior: Row | None, after: Row | None, force: bool = False) -> str:
     """What `cox worker reopen` says it did, or why it did nothing."""
     key = f"{initiative}/{phase}"
     was = prior or {}
     if found == "reopen":
         now = after or {}
+        forced = "; forced: the chair's own reopen of a quarantined phase is bypassed" if force and was.get("outcome") == "quarantined" else ""
         return (f"worker: {key} was finished {was.get('outcome')} (epoch {was.get('claim_epoch')}, "
                 f"{was.get('attempts')} attempt(s): {was.get('reason') or 'no reason recorded'}); it is "
                 f"{now.get('state')} now with {now.get('attempts')} attempts, \"{now.get('reason')}\", and a new review "
-                "episode; the next claim resumes from the tasks already on the phase branch")
+                f"episode{forced}; the next claim resumes from the tasks already on the phase branch")
     return {
         "already": f"worker: {key} is ready already ({was.get('attempts')} attempt(s)); nothing changed",
         "absent": f"worker: {key} has no phase queue row: it is not a phase on the new model; nothing changed",
@@ -89,7 +94,7 @@ def note(initiative: str, phase: str, found: Verdict, prior: Row | None, after: 
                    "changed",
         "approved": f"worker: {key} finished approved; there is nothing to retry; nothing changed",
         "quarantined": f"worker: {key} finished quarantined: triage owns it, and the chair reopens it once its tasks "
-                       "are ready again; nothing changed",
+                       "are ready again (`--force` is your own triage decision); nothing changed",
         "other": f"worker: {key} is {was.get('state')}{' ' + str(was['outcome']) if was.get('outcome') else ''}, "
                  "not finished failed; the chair moves it; nothing changed",
     }[found]

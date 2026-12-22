@@ -742,3 +742,24 @@ def test_reopen_refuses_a_claimed_an_approved_and_an_unqueued_phase_and_a_dry_ru
     assert store_phases.reopen_phase(conn, "ship", "p9", "pat", "x").verdict == "absent"
     assert store_phases.reopen_phase(conn, "ship", "p2", "pat", "x", dry_run=True).verdict == "reopen"
     assert {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")} == before
+
+
+def test_a_forced_reopen_takes_a_quarantined_phase_records_force_and_refuses_the_rest(conn):
+    store_phases.apply_changes(conn, [_change(), _change("p2", seq=1), _change("p3", seq=2)], "chair-loop")
+    quarantined = store_phases.claim_next(conn, "w1", [], 1)
+    store_phases.finish(conn, quarantined, "w1", "quarantined", "goal missed")
+    approved = store_phases.claim_next(conn, "w1", [], 1)
+    store_phases.finish(conn, approved, "w1", "approved", "the phase review approved it in round 1")
+    store_phases.claim_next(conn, "w1", [], 1)  # p3, held
+    before = {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")}
+    assert store_phases.reopen_phase(conn, "ship", "p1", "pat", "triaged").verdict == "quarantined"
+    assert store_phases.reopen_phase(conn, "ship", "p1", "pat", "triaged", force=True, dry_run=True).verdict == "reopen"
+    assert store_phases.reopen_phase(conn, "ship", "p2", "pat", "x", force=True).verdict == "approved"
+    assert store_phases.reopen_phase(conn, "ship", "p3", "pat", "x", force=True).verdict == "claimed"
+    assert {p: store_phases.get_row(conn, "ship", p) for p in ("p1", "p2", "p3")} == before  # nothing written yet
+    done = store_phases.reopen_phase(conn, "ship", "p1", "pat", "triaged", force=True)
+    assert done.verdict == "reopen"
+    row = store_phases.get_row(conn, "ship", "p1")
+    assert done.after == row
+    assert (row["state"], row["outcome"], row["attempts"], row["updated_by"]) == ("ready", "", 0, "pat")
+    assert row["reason"] == "reopened by pat (forced, operator triage decision): triaged"

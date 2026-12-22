@@ -418,12 +418,22 @@ CREATE TABLE chair_actions AS SELECT * FROM (VALUES
   ('2026-09-21T10:00:00Z', 3, 'me@box1:1', 'land', 'i/a', 'landed', '', '{}'),
   ('2026-09-21T10:00:00Z', 3, 'me@box1:1', 'land', 'i/b', 'failed', 'merge', '{}')
 ) AS t(ts, epoch, holder, kind, target, status, reason, action_json);
-CREATE TABLE node_calls AS SELECT * FROM (VALUES
-  ('2026-09-14T11:00:00Z', 2.0),
-  ('2026-09-15T11:00:00Z', 3.0),
-  ('2026-09-21T11:00:00Z', 1.0)
-) AS t(ts, cost_usd);
 """
+
+
+def _fleet_weeks():
+    """The Mondays (naive UTC) of last week and this one: the weekly-spend SQL keeps only the last 12 weeks from now,
+    so the spend rows are placed from the clock, not at fixed dates that age out of the window."""
+    today = datetime.datetime.now(datetime.UTC).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
+    this_week = today - datetime.timedelta(days=today.weekday())
+    return this_week - datetime.timedelta(days=7), this_week
+
+
+def _fleet_node_calls():
+    last, this = _fleet_weeks()
+    stamps = [(last, 2.0), (last + datetime.timedelta(days=1), 3.0), (this, 1.0)]
+    rows = ", ".join(f"('{(day + datetime.timedelta(hours=11)).isoformat()}Z', {cost})" for day, cost in stamps)
+    return f"CREATE TABLE node_calls AS SELECT * FROM (VALUES {rows}) AS t(ts, cost_usd);"
 
 
 def _fleet_rows(name):
@@ -431,6 +441,7 @@ def _fleet_rows(name):
     duckdb = pytest.importorskip("duckdb")
     con = duckdb.connect()
     con.execute(FLEET_STORE)
+    con.execute(_fleet_node_calls())
     (sql,) = [d["sql"] for d in SPECS["datasets"] if d["name"] == name]
     return con.execute(bootstrap.STORE_FORM.sub(lambda m: m[1], sql)).fetchall()
 
@@ -444,8 +455,8 @@ def test_the_fleet_sql_runs_over_literal_rows_in_duckdb():
     assert [(r[0], r[1]) for r in _fleet_rows("fleet_needs_chair_by_cause")] == [("conflict", 1)]
     weekly = _fleet_rows("fleet_weekly_spend")
     assert [round(r[1], 2) for r in weekly] == [5.0, 1.0]
-    assert weekly[0][0] == datetime.datetime.fromisoformat("2026-09-14T00:00:00")
-    assert weekly[1][0] == datetime.datetime.fromisoformat("2026-09-21T00:00:00")
+    last_week, this_week = _fleet_weeks()
+    assert (weekly[0][0], weekly[1][0]) == (last_week, this_week)
     assert not [d for d in SPECS["datasets"] if d["name"] == "fleet_drafts_waiting_approval"]
 
 

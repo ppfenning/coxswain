@@ -586,6 +586,7 @@ WORKER_REOPEN = commands.Command(
         commands.Arg(("--reason",), {"required": True, "help": "why it is tried again; recorded on the phase's row"}),
         commands.Arg(("--by",), {"help": "who reopens it; default the OS user"}),
         commands.Arg(("--dry-run",), {"action": "store_true", "help": "say what would change and write nothing"}),
+        commands.Arg(("--force",), {"action": "store_true", "help": "reopen a phase that finished quarantined: your own triage decision, recorded as forced on its row"}),
         commands.Arg(("--profile",), {"help": "the routing profile (default: ~/.config/agent-tools/profile.yaml or $AGENT_TOOLS_PROFILE)"}),
     ),
     "agent_tools.cli:_worker_reopen", False, (), defaults={"profile": None},
@@ -595,8 +596,9 @@ WORKER_REOPEN = commands.Command(
         "0 attempts, the reason and who reopened it are recorded on the row, and its review starts a new episode. "
         "Nothing on the phase branch is touched, so the next claim builds only the tasks still missing. Reopening a "
         "failed initiative-review row starts a new episode too, so its round cap starts again from zero.\n"
-        "A quarantined phase is refused: triage owns it, and the chair reopens it once its tasks are ready again. A "
-        "claimed phase, an approved one and a phase that is not on the new model are refused too. A phase already "
-        "ready is left as it is."
+        "A quarantined phase is refused: triage owns it, and the chair reopens it once its tasks are ready again. "
+        "--force is your own triage decision: it reopens a quarantined phase and records on its row that it was forced. "
+        "A claimed phase, an approved one and a phase that is not on the new model are refused even with it. A phase "
+        "already ready is left as it is."
     ),
 )
