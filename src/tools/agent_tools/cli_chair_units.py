@@ -274,7 +274,7 @@ def _qu_unit_states(platform: str, home: Path, run: Runner) -> dict[str, str] | 
 
 def _qu_needs_you(profile: Mapping[str, object] | None, runs_dir: Path, now: datetime) -> list[str]:
     """Edge. The needs-you lines of the quarantines older than a day (`chair_phase_queue.needs_you`); none when the
-    phase queue cannot be read."""
+    phase queue cannot be read. It never fetches: a read-only status reads the ref the chair's last tick left."""
     from agent_tools import chair_phase_queue, chair_read_phase_queue, run_store
     from agent_tools.cli_runs import _repo_for
     from harness import store_api
@@ -285,7 +285,7 @@ def _qu_needs_you(profile: Mapping[str, object] | None, runs_dir: Path, now: dat
     ws = Path(str((profile or {}).get("workspace_dir") or ".")).expanduser()
     repo_for = _repo_for(ws, os.path.expanduser("~"))
     rounds, commits = chair_read_phase_queue.quarantine_facts(
-        run_store.store_url_for(runs_dir), stored, lambda initiative: repo_for({"initiative": initiative}))
+        run_store.store_url_for(runs_dir), stored, lambda initiative: repo_for({"initiative": initiative}), fetch=False)
     return chair_phase_queue.needs_you(stored, rounds, commits, now)
 
 

@@ -61,11 +61,12 @@ def quarantined_phases(rows: Sequence[Mapping[str, object]]) -> list[tuple[str, 
 
 
 def cap_commits(rounds: Mapping[str, Sequence[Mapping[str, object]]], repo_of: Callable[[str], str],
-                git: GitRun = run_git) -> dict[str, list[dict[str, object]]]:
+                git: GitRun = run_git, fetch: bool = True) -> dict[str, list[dict[str, object]]]:
     """Edge. For each `<initiative>/<phase>` of `rounds` that ends on a cap quarantine whose final review is not
     granted yet (`cap_tip_moved.cap_quarantine`), the commits its branch gained since, as origin holds it: fetched into
     the initiative's repository (`repo_of`) as `refs/remotes/origin/epic/<initiative>/<phase>`, then listed
-    (`cap_tip_moved.log_args`). A phase with no repository, or whose fetch or log fails, is left out: nothing moved."""
+    (`cap_tip_moved.log_args`). A phase with no repository, or whose fetch or log fails, is left out: nothing moved.
+    With `fetch` False nothing is fetched and the log reads the ref the last fetch left (a read-only status)."""
     out: dict[str, list[dict[str, object]]] = {}
     for key, rows in sorted(rounds.items()):
         initiative, _, phase = key.rpartition("/")
@@ -76,7 +77,7 @@ def cap_commits(rounds: Mapping[str, Sequence[Mapping[str, object]]], repo_of: C
         clone = repo_path.expand(recorded, os.path.expanduser("~"))
         branch = landing_ops.phase_branch(initiative, phase)
         remote = f"refs/remotes/origin/{branch}"
-        fetched, _ = git(["-C", clone, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{remote}"])
+        fetched = git(["-C", clone, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:{remote}"])[0] if fetch else 0
         listed, text = git(["-C", clone, *cap_tip_moved.log_args(quarantine, remote)]) if fetched == 0 else (1, "")
         if listed == 0:
             out[key] = [{"sha": c.sha, "at": c.at, "trailers": {k: list(v) for k, v in c.trailers.items()}}
@@ -85,14 +86,16 @@ def cap_commits(rounds: Mapping[str, Sequence[Mapping[str, object]]], repo_of: C
 
 
 def quarantine_facts(url: str, stored: Sequence[Mapping[str, object]], repo_of: Callable[[str], str],
+                     fetch: bool = True,
                      ) -> tuple[dict[str, list[dict[str, object]]], dict[str, list[dict[str, object]]]]:
     """Edge. The review rounds of each phase of `stored` finished quarantined, keyed `<initiative>/<phase>`, and the
-    commits each cap quarantine's branch gained since (`cap_commits`). A store that cannot be read gives no rounds."""
+    commits each cap quarantine's branch gained since (`cap_commits`, fetching only when `fetch`). A store that
+    cannot be read gives no rounds."""
     from harness import store_api
 
     held = store_api.quarantined_rounds(url, quarantined_phases(stored))
     rounds = held if not isinstance(held, (store_api.Failed, store_api.NotAvailable)) else {}
-    return rounds, cap_commits(rounds, repo_of)
+    return rounds, cap_commits(rounds, repo_of, fetch=fetch)
 
 
 def read_phase_queue(runs_dir: Path, profile: Mapping[str, object], work_rows: Sequence[Mapping[str, object]],

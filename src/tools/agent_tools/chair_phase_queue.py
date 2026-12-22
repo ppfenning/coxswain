@@ -429,6 +429,16 @@ def _commit(row: Row) -> cap_tip_moved.Commit:
     return cap_tip_moved.Commit(str(row.get("sha") or ""), str(row.get("at") or ""), trailers)
 
 
+def _moved(row: Row, rounds: Mapping[str, Sequence[Row]],
+           commits: Mapping[str, Sequence[Row]]) -> tuple[cap_tip_moved.CapQuarantine, list[cap_tip_moved.Commit]] | None:
+    """The cap quarantine `row`'s rounds end on and the commits its branch holds, only when its tip moved since."""
+    initiative, phase = _key(row)
+    key = f"{initiative}/{phase}"
+    quarantine = cap_tip_moved.cap_quarantine(rounds.get(key) or ())
+    listed = [_commit(c) for c in commits.get(key) or ()]
+    return (quarantine, listed) if quarantine is not None and cap_tip_moved.tip_moved(quarantine, listed, initiative, phase) else None
+
+
 def final_reviews(stored: Sequence[Row], rounds: Mapping[str, Sequence[Row]],
                   commits: Mapping[str, Sequence[Row]]) -> list[dict[str, object]]:
     """The `final_review` changes (`review_loop.FINAL_REVIEW_OP`): one for each row finished quarantined whose rounds
@@ -439,13 +449,10 @@ def final_reviews(stored: Sequence[Row], rounds: Mapping[str, Sequence[Row]],
     out: list[dict[str, object]] = []
     for row in sorted(stored, key=_key):
         initiative, phase = _key(row)
-        key = f"{initiative}/{phase}"
-        if row.get("state") != "finished" or row.get("outcome") != "quarantined" or key not in rounds:
+        moved = _moved(row, rounds, commits) if row.get("state") == "finished" and row.get("outcome") == "quarantined" else None
+        if moved is None:
             continue
-        quarantine = cap_tip_moved.cap_quarantine(rounds[key])
-        listed = [_commit(c) for c in commits.get(key) or ()]
-        if quarantine is None or not cap_tip_moved.tip_moved(quarantine, listed, initiative, phase):
-            continue
+        quarantine, listed = moved
         tip = listed[0].sha[:12] if listed else ""
         out.append({"op": review_loop.FINAL_REVIEW_OP, "initiative": initiative, "phase": phase,
                     "epoch": row.get("claim_epoch", 0), "round": quarantine.round,
@@ -479,10 +486,7 @@ def needs_you(stored: Sequence[Row], rounds: Mapping[str, Sequence[Row]], commit
             continue
         if age is None or age <= QUARANTINE_AGE_S:
             continue
-        quarantine = cap_tip_moved.cap_quarantine(rounds.get(key) or ())
-        moved = quarantine is not None and cap_tip_moved.tip_moved(
-            quarantine, [_commit(c) for c in commits.get(key) or ()], initiative, phase)
-        flag = f" [tip moved: `cox worker reopen {key}` queues its final review]" if moved else ""
+        flag = f" [tip moved: `cox worker reopen {key}` queues its final review]" if _moved(row, rounds, commits) else ""
         out.append(f"{key}: quarantined {int(age // 86400)}d ago{flag}: {row.get('reason') or 'no reason recorded'}")
     return out
 

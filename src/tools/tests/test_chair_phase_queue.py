@@ -528,6 +528,18 @@ def test_cap_commits_lists_the_commits_a_cap_quarantine_s_branch_gained_and_leav
     assert chair_read_phase_queue.cap_commits({"other/p1": CAP_ROUNDS}, _repo, _git(log=(0, moved))) == {}  # no repo
 
 
+def test_cap_commits_without_a_fetch_reads_the_ref_the_last_fetch_left():
+    seen: list[list[str]] = []
+
+    def git(argv):
+        seen.append(argv)
+        return (0, "h4\x1f2026-11-20T09:30:00Z\x1fCox-Initiative: ship\nCox-Phase: p1\n\x1e") if "log" in argv else (0, "")
+
+    found = chair_read_phase_queue.cap_commits({"ship/p1": CAP_ROUNDS}, _repo, git, fetch=False)
+    assert found == {"ship/p1": [{"sha": "h4", "at": "2026-11-20T09:30:00Z", "trailers": OURS}]}
+    assert not [argv for argv in seen if "fetch" in argv]
+
+
 def test_a_quarantine_older_than_a_day_shows_under_needs_you_flagged_when_its_tip_moved():
     now = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
     row = {"initiative": "ship", "phase": "p1", "state": "finished", "outcome": "quarantined",
