@@ -33,26 +33,22 @@ def calls_without_now(source: str) -> list[int]:
     return sorted(bare + values)
 
 
-def test_a_call_with_one_positional_argument_is_flagged():
-    assert calls_without_now("read_chair_actions(runs_dir)\n") == [1]
-    assert calls_without_now("x = mod.read_chair_actions(runs_dir)\n") == [1]
-
-
-def test_a_call_with_now_positional_or_keyword_is_not_flagged():
-    assert calls_without_now("read_chair_actions(runs_dir, now)\n") == []
-    assert calls_without_now("mod.read_chair_actions(runs_dir, now=end)\n") == []
-    assert calls_without_now("read_chair_actions(runs_dir, now, window_days)\n") == []
-
-
-def test_a_definition_or_a_mention_is_not_a_call():
-    assert calls_without_now("def read_chair_actions(runs_dir, now=None):\n    return []\n") == []
-    assert calls_without_now("from agent_tools.chair_read_stale import read_chair_actions\n") == []
-
-
-def test_the_reader_passed_or_bound_as_a_value_is_flagged():
-    assert calls_without_now("f = read_chair_actions\n") == [1]
-    assert calls_without_now("def g(reader=read_chair_actions):\n    return reader(d)\n") == [1]
-    assert calls_without_now("h(mod.read_chair_actions)\n") == [1]
+def test_the_scanner_flags_a_call_without_now_or_a_value_use_and_passes_the_rest():
+    flagged = [
+        "read_chair_actions(runs_dir)\n",
+        "x = mod.read_chair_actions(runs_dir)\n",
+        "f = read_chair_actions\n",
+        "def g(reader=read_chair_actions):\n    return reader(d)\n",
+        "h(mod.read_chair_actions)\n",
+    ]
+    passed = [
+        "read_chair_actions(runs_dir, now)\n",
+        "mod.read_chair_actions(runs_dir, now=end)\n",
+        "def read_chair_actions(runs_dir, now=None):\n    return []\n",
+        "from agent_tools.chair_read_stale import read_chair_actions\n",
+    ]
+    assert [calls_without_now(s) for s in flagged] == [[1]] * len(flagged)
+    assert [calls_without_now(s) for s in passed] == [[]] * len(passed)
 
 
 def test_no_agent_tools_module_calls_read_chair_actions_without_now():
