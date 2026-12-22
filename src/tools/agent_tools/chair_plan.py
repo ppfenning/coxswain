@@ -30,7 +30,6 @@ from agent_tools.chair_idle_stall import diagnose, is_stalled
 from agent_tools.chair_no_progress import plan_no_progress
 from agent_tools.chair_phase_queue import phase_model_ids, withhold_old_model
 from agent_tools.chair_phase_queue import plan as plan_phase_queue
-from agent_tools.chair_phase_reason import phase_withheld
 from agent_tools.chair_plan_fill import (
     HostSlot,
     best_host,
@@ -1129,9 +1128,32 @@ def _placement_hints(facts: Facts, schedule: Schedule | None) -> dict[str, chair
     }
 
 
+_PHASE_WAITS = "waits for a phase worker"
+_LIVE_PHASE_STATES = ("ready", "waiting", "claimed")
+
+
+def phase_row_reason(rows: Sequence[Mapping[str, str]]) -> str:
+    """Why a phase-model initiative is not launched by the tick, from its open phase rows (`phase_rows` facts).
+
+    A ready, waiting or claimed row means a phase worker will move it, so the initiative waits. With none live, the first
+    failed row names its phase and finish time and hands the decision to the operator; else a quarantined one is named.
+    No rows reads as waiting: absent `phase_rows` means no open phase or a queue the tick could not read, and the
+    initiative then reads as it did before the rows were consulted."""
+    if any(r["state"] in _LIVE_PHASE_STATES for r in rows):
+        return _PHASE_WAITS
+    failed = next((r for r in rows if r["state"] == "failed"), None)
+    if failed is not None:
+        return f"phase {failed['phase']} finished failed {failed['finished_at']}: the operator decides (cox worker reopen)"
+    quarantined = next((r for r in rows if r["state"] == "quarantined"), None)
+    if quarantined is not None:
+        return f"phase {quarantined['phase']} quarantined"
+    return _PHASE_WAITS
+
+
 def _phase_withheld(initiatives: Sequence[InitiativeFacts]) -> dict[str, frozenset[str]]:
-    """Reason to the ids of the phase-model initiatives no tick launches, as `chair_phase_reason` reads their rows."""
-    return phase_withheld([i for i in initiatives if not launchable_by_tick(i)])
+    """Reason to the ids of the phase-model initiatives it names, one entry per distinct `phase_row_reason`."""
+    reasons = {i["id"]: phase_row_reason(i.get("phase_rows", [])) for i in initiatives if not launchable_by_tick(i)}
+    return {why: frozenset(iid for iid, w in reasons.items() if w == why) for why in dict.fromkeys(reasons.values())}
 
 
 def _unlaunched_actions(
