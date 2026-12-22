@@ -418,11 +418,10 @@ CREATE TABLE chair_actions AS SELECT * FROM (VALUES
   ('2026-09-21T10:00:00Z', 3, 'me@box1:1', 'land', 'i/a', 'landed', '', '{}'),
   ('2026-09-21T10:00:00Z', 3, 'me@box1:1', 'land', 'i/b', 'failed', 'merge', '{}')
 ) AS t(ts, epoch, holder, kind, target, status, reason, action_json);
-CREATE TABLE node_calls AS SELECT * FROM (VALUES
-  ('2026-09-14T11:00:00Z', 2.0),
-  ('2026-09-15T11:00:00Z', 3.0),
-  ('2026-09-21T11:00:00Z', 1.0)
-) AS t(ts, cost_usd);
+CREATE TABLE node_calls AS SELECT
+  strftime(date_trunc('week', CAST(now() AT TIME ZONE 'UTC' AS TIMESTAMP)) + INTERVAL 11 HOUR - offset_days * INTERVAL 1 DAY,
+           '%Y-%m-%dT%H:%M:%SZ') AS ts, cost_usd
+FROM (VALUES (14, 2.0), (13, 3.0), (7, 1.0)) AS t(offset_days, cost_usd);
 """
 
 
@@ -444,8 +443,9 @@ def test_the_fleet_sql_runs_over_literal_rows_in_duckdb():
     assert [(r[0], r[1]) for r in _fleet_rows("fleet_needs_chair_by_cause")] == [("conflict", 1)]
     weekly = _fleet_rows("fleet_weekly_spend")
     assert [round(r[1], 2) for r in weekly] == [5.0, 1.0]
-    assert weekly[0][0] == datetime.datetime.fromisoformat("2026-09-14T00:00:00")
-    assert weekly[1][0] == datetime.datetime.fromisoformat("2026-09-21T00:00:00")
+    # the fixture's weeks sit two and one weeks before the current one, so the 12-week window keeps them on any date
+    assert weekly[0][0].weekday() == 0 and weekly[0][0].time() == datetime.time(0)
+    assert weekly[1][0] - weekly[0][0] == datetime.timedelta(weeks=1)
     assert not [d for d in SPECS["datasets"] if d["name"] == "fleet_drafts_waiting_approval"]
 
 

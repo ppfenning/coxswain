@@ -714,10 +714,12 @@ def _merge_back(step: dict, directory: str, run, sleep, now) -> tuple[bool, str]
     rq_ok, rq_out = _await_required(default, branch, directory, run, sleep, now)
     if not rq_ok:
         return False, rq_out if branch in rq_out else f"{branch}: {rq_out}"
-    for argv, cwd in ((release.pr_merge_argv(branch, "merge"), directory),
-                      (release.checkout_ref_argv(directory, default), None),
-                      (release.pull_argv(directory, default), None)):
-        rc, out = run(argv, cwd)
+    for attempt in (lambda: release_required_checks.merge_with_retry(
+                        lambda: run(release.pr_merge_argv(branch, "merge"), directory),
+                        lambda: _await_required(default, branch, directory, run, sleep, now)),
+                    lambda: run(release.checkout_ref_argv(directory, default), None),
+                    lambda: run(release.pull_argv(directory, default), None)):
+        rc, out = attempt()
         if rc != 0:
             return False, out.strip()
     return True, f"{branch} merged into {default}"

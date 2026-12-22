@@ -68,3 +68,23 @@ def judge(required: list[str], reported_json: str) -> Judgement:
 
 def render_missing(names: list[str] | tuple[str, ...], timeout_s: float) -> str:
     return f"required checks not reported within {int(timeout_s)}s: {', '.join(names)}"
+
+
+def is_policy_refusal(output: str) -> bool:
+    """True when `gh pr merge` was refused for base-branch policy, which a pending required check causes."""
+    text = output.lower()
+    return "not mergeable" in text or "base branch policy" in text
+
+
+def merge_with_retry(merge, rewait, attempts: int = 3) -> tuple[int, str]:
+    """`merge() -> (rc, out)`; a policy refusal runs `rewait() -> (ok, detail)` and merges again, `attempts` merges at most.
+    A failed re-wait, a refusal on the last attempt and any other failure return at once."""
+    rc, out = merge()
+    for _ in range(attempts - 1):
+        if rc == 0 or not is_policy_refusal(out):
+            break
+        ok, detail = rewait()
+        if not ok:
+            return 1, detail
+        rc, out = merge()
+    return rc, out

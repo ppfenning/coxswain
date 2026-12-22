@@ -1,6 +1,6 @@
 import json
 
-from devtools import cli, release
+from devtools import cli, release, release_required_checks
 
 BRANCH = "release/2026.11.0"
 PROTECTED = (0, json.dumps({"checks": [{"context": "build"}]}))
@@ -25,14 +25,17 @@ class Clock:
         self.t += seconds
 
 
-def _stub(protection, polls):
-    """A runner serving the protection answer, then each checks answer in order (the last repeats)."""
-    calls, queue = [], list(polls)
+def _stub(protection, polls, merges=()):
+    """A runner serving the protection answer, then each checks answer in order (the last repeats).
+    `merges` are the `gh pr merge` answers in order (the last repeats); none means every merge succeeds."""
+    calls, queue, merge_queue = [], list(polls), list(merges)
 
     def run(argv, cwd):
         calls.append(argv)
         if argv[:2] == ["gh", "api"]:
             return protection
+        if argv[:3] == ["gh", "pr", "merge"] and merge_queue:
+            return merge_queue.pop(0) if len(merge_queue) > 1 else merge_queue[0]
         if argv[:3] == ["gh", "pr", "checks"] and "--json" in argv:
             return queue.pop(0) if len(queue) > 1 else queue[0]
         if argv[:3] == ["gh", "pr", "checks"]:
@@ -46,8 +49,8 @@ def _stub(protection, polls):
     return calls, run
 
 
-def _merge_back(protection, polls, clock):
-    calls, run = _stub(protection, polls)
+def _merge_back(protection, polls, clock, merges=()):
+    calls, run = _stub(protection, polls, merges)
     step = {"kind": "merge_back", "component": "dash", "branch": BRANCH}
     ok, detail = cli._merge_back(step, "/d", run, clock.sleep, clock.now)
     return ok, detail, calls, clock.sleeps
@@ -111,3 +114,58 @@ def test_missing_prints_one_waiting_line_and_head_none_polls_current_branch(caps
     assert cli._await_required("main", None, "/d", run, clock.sleep, clock.now) == (True, "green")
     assert clock.sleeps == [15, 15] and len(capsys.readouterr().out.strip().splitlines()) == 1
     assert calls[1] == release.pr_checks_json_argv()
+
+
+REFUSED = (1, "Pull request #7 is not mergeable: the base branch policy prohibits the merge.")
+_PASS, _PENDING = _reported(("build", "pass")), _reported(("build", "pending"))
+
+
+def _merges(calls):
+    return [argv for argv in calls if argv[:3] == ["gh", "pr", "merge"]]
+
+
+def test_a_refused_merge_rewaits_for_the_checks_and_merges_again():
+    ok, detail, calls, sleeps = _merge_back(PROTECTED, [_PASS, _PENDING, _PASS], Clock(), [REFUSED, (0, "")])
+    assert ok and detail == f"{BRANCH} merged into main"
+    assert len(_merges(calls)) == 2 and sleeps == [15]
+    assert calls.count(release.pr_checks_json_argv(BRANCH)) == 3 and calls.count(release.required_checks_argv("main")) == 2
+
+
+def test_a_refusal_with_every_check_concluded_fails_after_the_attempt_bound():
+    ok, detail, calls, sleeps = _merge_back(PROTECTED, [_PASS], Clock(), [REFUSED])
+    assert not ok and "not mergeable" in detail and len(_merges(calls)) == 3 and sleeps == []
+
+
+def test_a_merge_failure_without_a_policy_refusal_is_not_retried():
+    ok, detail, calls, _ = _merge_back(PROTECTED, [_PASS], Clock(), [(1, "gh: HTTP 500")])
+    assert not ok and "HTTP 500" in detail and len(_merges(calls)) == 1
+
+
+def test_policy_refusal_reads_both_phrasings_in_any_case():
+    assert release_required_checks.is_policy_refusal("Pull request #7 is Not Mergeable")
+    assert release_required_checks.is_policy_refusal("the base branch policy prohibits the merge")
+    assert not release_required_checks.is_policy_refusal("gh: HTTP 500")
+
+
+def _scripted(answers):
+    queue = list(answers)
+    return lambda: queue.pop(0)
+
+
+def test_merge_with_retry_stops_at_the_first_merge_that_lands():
+    assert release_required_checks.merge_with_retry(_scripted([(0, "ok")]), _scripted([])) == (0, "ok")
+    assert release_required_checks.merge_with_retry(
+        _scripted([(1, "base branch policy"), (0, "ok")]), _scripted([(True, "green")])) == (0, "ok")
+
+
+def test_merge_with_retry_gives_up_after_the_bound_with_the_last_refusal():
+    refused = (1, "not mergeable")
+    assert release_required_checks.merge_with_retry(
+        _scripted([refused] * 2), _scripted([(True, "green")]), attempts=2) == refused
+
+
+def test_merge_with_retry_returns_a_failed_rewait_and_an_unrelated_failure_at_once():
+    assert release_required_checks.merge_with_retry(
+        _scripted([(1, "not mergeable")]), _scripted([(False, "required checks failed: build")])
+    ) == (1, "required checks failed: build")
+    assert release_required_checks.merge_with_retry(_scripted([(1, "HTTP 500")]), _scripted([])) == (1, "HTTP 500")
