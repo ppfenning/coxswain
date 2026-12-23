@@ -14,6 +14,7 @@ from typing import TypedDict
 
 from core import workstore
 from core.jsontypes import is_dict, is_mapping
+from core.landing_record import INTEGRATE_PHASE
 from graphs.delivery.budget_estimate import estimate_budget
 from graphs.delivery.lifecycle_propose import DEFAULT_FIX_ATTEMPTS
 from harness import lane_smoke, pool_edge, warm_pool
@@ -60,6 +61,7 @@ from harness.epic_phase_branch import trace_evidence
 from harness.epic_records import epic_log, record_steps, save_task_result, wait_if_paused_here
 from harness.epic_types import BuildRecord, PhaseRecord, as_list, as_mapping
 from harness.escalate import touched_paths
+from harness.integrate_scope import integrate_lane_checks
 from harness.integration_scope import scope_integration
 from harness.invoke import Invocation, invoke_graphs
 from harness.lane_database import database_name, lane_env
@@ -199,6 +201,16 @@ def _lane_checks(
     except Exception as exc:  # fail open: whatever broke, the full list still runs
         return everything(f"import map failed: {type(exc).__name__}: {exc}")
     return list(scoped.checks), scoped.selection
+
+
+def _build_checks(
+    ctx: Ctx, worktree: Path, phase: str
+) -> tuple[list[dict[str, object]], dict[str, object]]:
+    """The checks a task's build is judged by. A rectify build is judged against the initiative's parent, so the
+    branch's own work runs whole on the merged tree; every other phase against its phase branch."""
+    if phase == INTEGRATE_PHASE and ctx.parent_ref:
+        return integrate_lane_checks(worktree, ctx.parent_ref, ctx.checks)
+    return _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
 
 
 def _tests_run(results: Sequence[Mapping[str, object]]) -> int:
@@ -539,7 +551,7 @@ def _build_task_checked(
         _fold_patch(ctx, worktree, phase, result)
 
     if ctx.checks:
-        scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
+        scoped, selection = _build_checks(ctx, worktree, phase)
         results, timeout_rows = _scaled_gate_checks(
             worktree, scoped, env=env, level_checks=ctx.level_checks, scale=worker_timeout_scale(),
             **_checks_log(ctx, phase, task)
@@ -711,7 +723,7 @@ def _style_fix(ctx: Ctx, *, phase: str, task: str, result: Mapping[str, object],
     build_field = result.get("build")
     if is_dict(build_field) and folded:
         build_field["patch"] = folded + "\n"
-    scoped, selection = _lane_checks(worktree, ctx.phase_branch(phase), ctx.checks)
+    scoped, selection = _build_checks(ctx, worktree, phase)
     try:
         results, timeout_rows = _scaled_gate_checks(
             worktree, scoped, env=_lane_checks_env(ctx, phase, task), level_checks=ctx.level_checks,

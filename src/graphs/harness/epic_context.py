@@ -152,6 +152,8 @@ class Ctx:
     # Why the initiative branch does not hold its parent's current tip, when a run that needs it asked and could
     # not have it (a conflict, a held lease). None when it holds it, or when nothing in the initiative needs it.
     parent_behind: str | None = None
+    # The ref the initiative's parent was taken forward from: what a rectify build judges its integrate branch against.
+    parent_ref: str | None = None
     # The run's runner before any phase took its view of it. A rebuild from a last attempt takes a view on that
     # attempt's tree, and a view is never stacked on another phase's view.
     shared_runner: Any = None

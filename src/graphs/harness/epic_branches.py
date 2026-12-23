@@ -421,6 +421,8 @@ def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
     if forward is None:
         return None
     parent, parent_ref, merged = forward
+    # Bends A3: the caller replaces `parent_behind` from this return value on the same Ctx, so the ref is set in place.
+    object.__setattr__(ctx, "parent_ref", parent_ref)
     integrate, unfiled = _file_integrate(ctx, items, parent, parent_ref, merged.paths) if merged.status == "conflict" else (None, "")
     reason = behind_parent(
         merged.status, merged.detail, merged.paths, parent=parent, branch=str(ctx.initiative_branch), integrate=integrate, unfiled=unfiled,
