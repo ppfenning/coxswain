@@ -10,24 +10,36 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import TypedDict
 
-from agent_tools import lander, lander_ports, lander_release, unit_env, unit_tmpdir
+from agent_tools import (
+    chair_queue_units,
+    chair_service,
+    lander,
+    lander_ports,
+    lander_release,
+    unit_env,
+    unit_tmpdir,
+    worker_service,
+)
 from agent_tools.file_modes import write_unit_text
 from core import landing_record as lr
 from core.jsontypes import is_mapping
 
 RUN_INTERVAL_S = 30.0  # the poll floor: an event wakes nothing yet, so this is how soon a built phase is merged
 UNIT_NAME = "coxswain-lander.service"
+LANDER_PLIST_NAME = "coxswain-lander.plist"
+PLIST_LABEL = "coxswain-lander"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
-def unit_path(home: Path) -> Path:
+def unit_path[Home: PurePath](home: Home) -> Home:
     return home / ".config/systemd/user" / UNIT_NAME
 
 
@@ -57,6 +69,44 @@ def unit_text(cox: str, workspace_dir: str, interval: int, profile: str | None =
 
 def systemctl_lines() -> list[str]:
     return ["systemctl --user daemon-reload", f"systemctl --user enable --now {UNIT_NAME}"]
+
+
+def plist_path[Home: PurePath](home: Home) -> Home:
+    return home / "Library/LaunchAgents" / LANDER_PLIST_NAME
+
+
+def service_platform(requested: str | None, running: str) -> str:
+    """`requested` when given, else `darwin` on a Mac and `linux` anywhere else."""
+    if requested is not None:
+        return requested
+    return "darwin" if running == "darwin" else "linux"
+
+
+def profile_platform(profile: Mapping[str, object] | None) -> str | None:
+    """The profile's `service_platform` (`linux` or `darwin`), or None when it names none: the `requested` platform
+    `service_platform` takes when no `--platform` was given, so the install, doctor and upgrade agree on one."""
+    value = (profile or {}).get("service_platform")
+    return value if value in ("linux", "darwin") else None
+
+
+def service_path[Home: PurePath](platform: str, home: Home) -> Home:
+    return plist_path(home) if platform == "darwin" else unit_path(home)
+
+
+def launchctl_lines(path: PurePath) -> list[str]:
+    return [f"launchctl bootstrap gui/$(id -u) {path}"]
+
+
+def plist_text(cox: str, workspace_dir: str, interval: int, profile: str | None = None, path: str = "",
+               environment_file: str | None = None, tmpdir: str | None = None) -> str:
+    """Pure. The lander's launchd agent, the worker agent's sibling: the same builder and the same restart throttle.
+    The agent sources `environment_file` at each launch."""
+    profile_args = ["--profile", profile] if profile is not None else []
+    program = chair_service.program_arguments(
+        environment_file, [cox, "lander", "run", "--interval", str(interval), *profile_args])
+    return chair_queue_units.agent_plist_text(
+        PLIST_LABEL, program, workspace_dir, path, tmpdir,
+        (("ExitTimeOut", worker_service.STOP_TIMEOUT_S), ("ThrottleInterval", worker_service.RESTART_SEC)))
 
 
 def _parse(stamp: str) -> datetime:
@@ -420,21 +470,34 @@ def cmd_backlog(a: argparse.Namespace) -> int:
 
 
 def cmd_service(a: argparse.Namespace) -> int:
-    """Writes or shows the unit. Never runs systemctl: it prints the two lines to run."""
+    """Writes, removes or shows the unit (linux) or launchd agent (darwin): `--platform`, else the profile's
+    `service_platform`, else this machine's. Never runs systemctl or launchctl: it prints
+    the lines to run."""
     from agent_tools import cli
 
-    path = unit_path(Path.home())
+    profile: dict[str, object] | None = cli._doctor_profile(cli._read_text_or_none(cli._profile_path(a)))
+    platform = service_platform(getattr(a, "platform", None) or profile_platform(profile), sys.platform)
+    path = service_path(platform, Path.home())
+    if getattr(a, "uninstall", False):
+        if not path.exists():
+            print(f"no unit at {path}: nothing to remove")
+            return 0
+        path.unlink()
+        print(f"removed {path}")
+        return 0
     if a.install:
         found = _workspace(a)
         if found is None:
             return 2
         ws, _profile = found
-        text = cli._lander_unit_text(a, ws)
+        text = cli._lander_unit_text(a, ws, platform)
         if text is None:
             return 2
+        if platform == "darwin":
+            cli._make_agent_tmpdir(text)  # launchd has no ExecStartPre to make the lane TMPDIR
         write_unit_text(path, text)
         print(path)
-        print("\n".join(systemctl_lines()))
+        print("\n".join(launchctl_lines(path) if platform == "darwin" else systemctl_lines()))
         return 0
     text = cli._read_text_or_none(path)
     print(f"no unit at {path}" if text is None else text, end="" if text else "\n")

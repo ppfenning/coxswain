@@ -103,13 +103,12 @@ def test_all_three_units_read_the_one_env_file_that_setup_unit_env_writes(machin
         done = _cox(machine, *args, extra_env={"COXSWAIN_STORE_DOUBLE": "sqlite"}, umask=umask)
         assert done.returncode == 0, (args, done.stdout + done.stderr)
         assert "tok-smoke-1" not in done.stdout + done.stderr
-    # The chair and lander installs write systemd user units on every platform; the upgrade install writes a launchd
-    # agent on darwin instead, which has no EnvironmentFile= and sources the env file through its ProgramArguments.
+    # On darwin the lander and the upgrade write launchd agents, which source the env file in ProgramArguments.
     unit_dir = home / ".config" / "systemd" / "user"
     line = f"EnvironmentFile=-{env_file}"
-    units = ["coxswain-chair.service", "coxswain-lander.service"]
+    units = ["coxswain-chair.service"]
     if sys.platform != "darwin":
-        units.append("coxswain-upgrade.service")
+        units += ["coxswain-lander.service", "coxswain-upgrade.service"]
     for name in units:
         assert (unit_dir / name).read_text().splitlines().count(line) == 1, name
         assert stat.S_IMODE((unit_dir / name).stat().st_mode) == 0o644, name

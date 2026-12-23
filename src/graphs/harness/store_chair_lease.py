@@ -15,10 +15,22 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from harness import phase_pick, store_lease
-from harness.store_cli import CHAIR_ACTION_COLUMNS, CHAIR_ACTION_KEY, action_row
+from harness.store_cli import CHAIR_ACTION_COLUMNS, CHAIR_ACTION_KEY, action_row, touch_action_on
 from harness.store_dialect import POSTGRES, Connection, insert_ignore
 
-__all__ = ["acquire", "holds", "late", "leases", "record_fenced", "record_late", "release", "renew", "store_now"]
+__all__ = [
+    "acquire",
+    "holds",
+    "late",
+    "leases",
+    "record_fenced",
+    "record_late",
+    "release",
+    "renew",
+    "store_now",
+    "touch_fenced",
+    "touch_late",
+]
 
 
 def store_now(conn: Connection) -> str:
@@ -97,3 +109,22 @@ def record_late(conn: Connection, holder: str, action: Mapping[str, object]) -> 
     row = action_row(holder, late(action))
     with conn.transaction():
         conn.execute(insert_ignore(conn.dialect, "chair_actions", CHAIR_ACTION_COLUMNS, CHAIR_ACTION_KEY), list(row.values()))
+
+
+def touch_fenced(
+    conn: Connection, name: str, lease_holder: str, epoch: int, action: Mapping[str, object]
+) -> tuple[bool, bool]:
+    """Edge. Refresh `last_seen` on an open identical `needs_chair` row only while `lease_holder` holds `name` at `epoch`.
+    Returns `(held, touched)`."""
+    with conn.transaction():
+        if not _held(conn, name, lease_holder, epoch):
+            return False, False
+        touched, _ = touch_action_on(conn, action)
+    return True, touched
+
+
+def touch_late(conn: Connection, action: Mapping[str, object]) -> bool:
+    """Edge. Refresh `last_seen` on an open identical `needs_chair` row without the lease fence."""
+    with conn.transaction():
+        touched, _ = touch_action_on(conn, action)
+    return touched

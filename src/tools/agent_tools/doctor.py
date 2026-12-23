@@ -16,7 +16,7 @@ from agent_tools.setup_migrate import cartridge_link_target
 from agent_tools.setup_migrate_hosts import ObservedHost, is_migrated
 from agent_tools.store_probe import OBJECT_STORE, POSTGRES, ProbeResult
 
-__all__ = ["artifacts_rows", "cartridge_snapshot_row", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
+__all__ = ["artifacts_rows", "cartridge_snapshot_row", "checks", "editable_source", "exit_code", "extras_row", "freshness_rows", "home_rows", "lander_unit_row", "lane_host_paths_row", "parquet_line", "render", "running_install_row", "store_rows", "unit_path_entries", "worker_role_rows"]
 
 _MISSING = object()
 _SKIPPED = "skipped: no profile"
@@ -391,15 +391,40 @@ def _unit_path_row(facts: Mapping) -> dict:
     return {"check": "chair unit PATH", "ok": True, "detail": f"{len(entries)} entries{origin}"}
 
 
+_LANDER_UNIT = "lander unit"
+_LANDER_UNIT_FILES = {"linux": "coxswain-lander.service", "darwin": "coxswain-lander.plist"}
+
+
+def lander_unit_row(facts: Mapping) -> dict:
+    """Advisory check for the lander's service file on the configured platform. Independent of the profile, so it never
+    cascades, and passes as `"not gathered"` when `facts` omits `"lander_unit"`. Fails only when the other platform's
+    file exists alone and does nothing here."""
+    info = facts.get("lander_unit", _MISSING)
+    if info is _MISSING or not isinstance(info, Mapping):
+        return {"check": _LANDER_UNIT, "ok": True, "detail": "not gathered"}
+    platform = "darwin" if info.get("platform") == "darwin" else "linux"
+    other = "linux" if platform == "darwin" else "darwin"
+    own_file, other_file = _LANDER_UNIT_FILES[platform], _LANDER_UNIT_FILES[other]
+    if info.get("own_exists"):
+        return {"check": _LANDER_UNIT, "ok": True, "detail": f"{own_file} installed"}
+    if info.get("other_exists"):
+        return {
+            "check": _LANDER_UNIT,
+            "ok": False,
+            "detail": f"{other_file} does nothing on {platform}; run cox lander service --install",
+        }
+    return {"check": _LANDER_UNIT, "ok": True, "detail": "not installed"}
+
+
 def checks(facts: Mapping) -> list[dict]:
     """Judge a Facts mapping. Returns rows `{"check", "ok", "detail"}` in a
     fixed check order: git, forge, profile, profile paths, harness venv, core
     importable, cartridge (and one warn row per cartridge deprecation), project overlay, skills, provider, claude token,
-    proxy, plugins, store, workspace, schema, cast, chair unit PATH. A fact that was never gathered fails as "not
-    checked", except `cast`, `claude token` and `proxy`, which pass when ungathered; a profile that fails to parse
-    fails every row after it as "skipped: no profile"; an empty collection
-    where paths, skill roots or workspace dirs belong fails naming that
-    nothing was configured to check, rather than passing vacuously."""
+    proxy, plugins, store, workspace, schema, cast, chair unit PATH, lander unit. A fact that was never gathered fails as
+    "not checked", except `cast`, `claude token`, `proxy`, `chair unit PATH` and `lander unit`, which pass when
+    ungathered; a profile that fails to parse fails every row after it as "skipped: no profile"; an empty collection
+    where paths, skill roots or workspace dirs belong fails naming that nothing was configured to check, rather than
+    passing vacuously."""
     profile_row, cascade, parsed = _profile_row(facts)
     return [
         _git_row(facts),
@@ -422,6 +447,7 @@ def checks(facts: Mapping) -> list[dict]:
         _schema_row(facts, cascade),
         _cast_row(facts, cascade),
         _unit_path_row(facts),
+        lander_unit_row(facts),
     ]
 
 
