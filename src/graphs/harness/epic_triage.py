@@ -507,7 +507,7 @@ def newest_attempt_text(attempts: Sequence[Mapping[str, object]]) -> str:
 
 def build_attempts(attempts: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
     """The attempts that count toward the cap: `infra`, `rescue_failed` and `interrupted` are not builds."""
-    not_a_build = {"infra", rescue_select.RESCUE_KIND, INTERRUPTED_KIND}
+    not_a_build = {"infra", "needs_you", rescue_select.RESCUE_KIND, INTERRUPTED_KIND}
     return [a for a in attempts if a.get("kind") not in not_a_build]
 
 

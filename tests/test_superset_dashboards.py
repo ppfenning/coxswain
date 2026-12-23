@@ -419,11 +419,17 @@ CREATE TABLE chair_actions AS SELECT * FROM (VALUES
   ('2026-09-21T10:00:00Z', 3, 'me@box1:1', 'land', 'i/b', 'failed', 'merge', '{}')
 ) AS t(ts, epoch, holder, kind, target, status, reason, action_json);
 CREATE TABLE node_calls AS SELECT * FROM (VALUES
-  ('2026-09-14T11:00:00Z', 2.0),
-  ('2026-09-15T11:00:00Z', 3.0),
-  ('2026-09-21T11:00:00Z', 1.0)
+  (strftime(date_trunc('week', now() AT TIME ZONE 'UTC') - INTERVAL 7 DAY + INTERVAL 11 HOUR, '%Y-%m-%dT%H:%M:%SZ'), 2.0),
+  (strftime(date_trunc('week', now() AT TIME ZONE 'UTC') - INTERVAL 6 DAY + INTERVAL 11 HOUR, '%Y-%m-%dT%H:%M:%SZ'), 3.0),
+  (strftime(date_trunc('week', now() AT TIME ZONE 'UTC') + INTERVAL 11 HOUR, '%Y-%m-%dT%H:%M:%SZ'), 1.0)
 ) AS t(ts, cost_usd);
 """
+
+
+def _this_monday() -> datetime.datetime:
+    """The Monday 00:00 UTC of the current week, naive, as the dataset's week column reads it."""
+    now = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
+    return (now - datetime.timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def _fleet_rows(name):
@@ -444,8 +450,8 @@ def test_the_fleet_sql_runs_over_literal_rows_in_duckdb():
     assert [(r[0], r[1]) for r in _fleet_rows("fleet_needs_chair_by_cause")] == [("conflict", 1)]
     weekly = _fleet_rows("fleet_weekly_spend")
     assert [round(r[1], 2) for r in weekly] == [5.0, 1.0]
-    assert weekly[0][0] == datetime.datetime.fromisoformat("2026-09-14T00:00:00")
-    assert weekly[1][0] == datetime.datetime.fromisoformat("2026-09-21T00:00:00")
+    assert weekly[0][0] == _this_monday() - datetime.timedelta(days=7)
+    assert weekly[1][0] == _this_monday()
     assert not [d for d in SPECS["datasets"] if d["name"] == "fleet_drafts_waiting_approval"]
 
 

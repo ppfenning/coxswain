@@ -114,7 +114,7 @@ _OUT_OF_APPROVED = frozenset({"done", "ready"})
 # No transition rule here makes quarantined reachable: the store's export is the only way in.
 _OUT_OF_QUARANTINED = frozenset({"ready"})
 DEFAULT_PRIORITY = 3
-ATTEMPT_KINDS = ("refused", "no_work", "unverified", "infra")
+ATTEMPT_KINDS = ("refused", "no_work", "unverified", "infra", "needs_you")
 TIERS = ("cheap", "standard", "deep")
 LAND_AT = ("initiative", "task", "ticket", "level")  # `ticket` is the alias of `initiative`; `level` is retired and reads as it
 

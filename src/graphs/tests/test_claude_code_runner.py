@@ -730,14 +730,13 @@ _RUNAWAY = {"role_ceiling_usd": {"build": 6.0}}
 @pytest.mark.parametrize(
     ("extra", "role", "call", "node_cap", "sent"),
     [
-        pytest.param(_TIER_AND_ROLE, "build", {}, None, "0.6000", id="role-budget-beats-its-tier"),
-        pytest.param({}, "plan", {}, None, None, id="no-budget-no-ceiling"),
-        pytest.param(_TIER_AND_ROLE, "build", {"budget_usd": 2.5}, None, "2.5000", id="call-budget-overrides-role"),
-        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, "build", {}, None, "0.6000", id="slice-stops-at-guide-under-runaway"),
-        pytest.param(_RUNAWAY, "build", {}, None, None, id="runaway-ceiling-sends-no-limit"),
-        pytest.param({"budget_usd": {"standard": 0.35}, **_RUNAWAY}, "plan", {}, None, "0.3500", id="tier-budget-when-role-has-no-runaway"),
-        pytest.param(_RUNAWAY, "build", {}, 2.0, "2.0000", id="operator-cap-below-ceiling-binds"),
-        pytest.param({"budget_usd": {"standard": 0.35}}, "plan", {}, 2.0, "0.3500", id="operator-cap-above-ceiling-leaves-it"),
+        pytest.param(_TIER_AND_ROLE, "build", {}, None, None, id="role-guide-sends-no-limit"),
+        pytest.param({}, "plan", {}, None, None, id="no-guide-no-limit"),
+        pytest.param(_TIER_AND_ROLE, "build", {"budget_usd": 2.5}, None, None, id="call-guide-sends-no-limit"),
+        pytest.param({"budget_usd": {"standard": 0.35}}, "plan", {}, None, None, id="tier-guide-sends-no-limit"),
+        pytest.param(_RUNAWAY, "build", {}, 2.0, None, id="operator-cap-does-not-kill-an-unchecked-call"),
+        pytest.param(_TIER_AND_ROLE, "build", {"thread": "T-1", "checkpoint_fractions": (1.0, 2.0)}, None, "0.6000", id="checkpoint-slice-ends-at-the-guide"),
+        pytest.param(_TIER_AND_ROLE, "build", {"thread": "T-1", "checkpoint_fractions": (1.0, 2.0)}, 0.4, "0.4000", id="operator-cap-below-a-checkpoint-binds"),
     ],
 )
 def test_the_dollar_ceiling_sent_to_the_cli(fake_claude, tmp_path, extra, role, call, node_cap, sent) -> None:
@@ -750,41 +749,39 @@ def test_the_dollar_ceiling_sent_to_the_cli(fake_claude, tmp_path, extra, role, 
 
 
 @pytest.mark.parametrize(
-    ("extra", "thread_ceiling", "spent", "argv_kwargs", "left"),
+    ("extra", "spent", "argv_kwargs", "left"),
     [
-        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, None, 5.8, {}, "6.4000", id="resumed-slice-is-spent-plus-the-guide"),
+        pytest.param({"role_budget_usd": {"build": 0.6}, **_RUNAWAY}, 5.8, {}, None, id="resumed-session-without-checkpoints-sends-no-limit"),
         pytest.param(
-            {"budget_usd": {"standard": 1.6}}, None, 0.6, {"checkpoint_fractions": (1.0,), "checkpoint_index": 0}, "1.0000",
+            {"budget_usd": {"standard": 1.6}}, 0.6, {"checkpoint_fractions": (1.0,), "checkpoint_index": 0}, "1.0000",
             id="checkpoint-target-sends-what-is-left",
         ),
     ],
 )
-def test_what_is_left_of_a_ceiling_is_sent_on_a_resumed_session(fake_claude, tmp_path, extra, thread_ceiling, spent, argv_kwargs, left) -> None:
+def test_what_is_left_of_a_checkpoint_is_sent_on_a_resumed_session(fake_claude, tmp_path, extra, spent, argv_kwargs, left) -> None:
     script, _, _ = fake_claude
     runner = ClaudeCodeRunner({**PROFILE, **extra}, claude_bin=str(script), cwd=tmp_path)
-    if thread_ceiling is not None:
-        runner.thread_ceiling_usd = thread_ceiling
-    argv = runner._argv(model="sonnet", tier="standard", tools=[], schema=SCHEMA, system="", role="build", spent_usd=spent, **argv_kwargs)
-    assert argv[argv.index("--max-budget-usd") + 1] == left
+    argv = runner._argv(model="sonnet", tier="standard", tools=[], schema=SCHEMA, system="", role="build", spent_usd=spent, thread="T-1", **argv_kwargs)
+    assert (argv[argv.index("--max-budget-usd") + 1] if "--max-budget-usd" in argv else None) == left
 
 
-@pytest.mark.parametrize(
-    ("thread_ceiling", "spent", "message"),
-    [
-        pytest.param(None, 6.1, r"runaway ceiling \$6.00 reached", id="runaway-ceiling"),
-        pytest.param({"T-1": (2.40, "task")}, 2.40, r"task budget reached \(\$2\.40 = 1\.5 x budget\): split the task", id="task-budget"),
-    ],
-)
-def test_a_thread_at_its_ceiling_stops_without_calling_the_cli_and_names_it(fake_claude, tmp_path, thread_ceiling, spent, message) -> None:
+def test_a_session_past_the_runaway_figure_is_still_called_and_finishes(fake_claude, tmp_path) -> None:
     script, record, _ = fake_claude
-    runner = ClaudeCodeRunner({**PROFILE, **_RUNAWAY}, claude_bin=str(script), cwd=tmp_path)
-    if thread_ceiling is not None:
-        runner.thread_ceiling_usd = thread_ceiling
+    runner = ClaudeCodeRunner({**PROFILE, "role_ceiling_usd": {"build": 30.0}}, claude_bin=str(script), cwd=tmp_path)
     state = runner._thread("T-1", "build")
-    state["calls"], state["spent_usd"] = 3, spent
-    with pytest.raises(BudgetStop, match=message):
-        runner.run(role="build", schema=SCHEMA, prompt="again", thread="T-1", task="t1")
-    assert not record.exists()
+    state["calls"], state["spent_usd"] = 3, 31.0
+    result = runner.run(role="build", schema=SCHEMA, prompt="again", thread="T-1", task="t1")
+    assert result["ok"] is True
+    assert "--max-budget-usd" not in recorded(fake_claude)["argv"]
+
+
+def test_a_non_build_role_past_its_guide_is_sent_no_limit_and_finishes(fake_claude, tmp_path, conn) -> None:
+    runner = runner_for(fake_claude, tmp_path, runs_dir=tmp_path / "runs", run_id="r2", store=Store(conn))
+    result = runner.run(role="review", schema=SCHEMA, prompt="go", budget_usd=0.005)
+    argv = recorded(fake_claude)["argv"]
+    assert result["ok"] is True and "--max-budget-usd" not in argv
+    (row,) = _ledger_lines(conn, "r2")
+    assert row["ok"] is True and row["over_guide"] is True and row["role"] == "review"
 
 
 def test_a_thread_already_past_its_checkpoint_stops_there_without_calling_the_cli(fake_claude, tmp_path) -> None:
@@ -831,7 +828,7 @@ def test_a_bounds_row_sets_the_ceiling_and_the_checkpoint_fractions_or_the_defau
         runner.cost_level = level
     runner.run(role="build", schema=SCHEMA, prompt="go")
     argv = recorded(fake_claude)["argv"]
-    assert argv[argv.index("--max-budget-usd") + 1] == f"{ceiling:.4f}"
+    assert "--max-budget-usd" not in argv
     call = runner.calls[-1]
     assert (call["ceiling_usd"], call["ceiling_source"]) == (ceiling, source)
     assert (call["checkpoint_fractions"], call["checkpoint_source"]) == (fractions, fractions_source)
@@ -1829,7 +1826,7 @@ def test_a_stop_past_the_last_checkpoint_is_the_plain_final_ceiling_stop(sequenc
         runner.run(role="build", schema=SCHEMA, prompt="build more", thread="T", checkpoint_fractions=(1.0,))
 
     second = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[1])
-    assert second[second.index("--max-budget-usd") + 1] == "1.0000", "0.50 spent plus the 0.50 guide"
+    assert "--max-budget-usd" not in second, "a session past its last checkpoint is sent no limit"
     assert past.value.checkpoint_index is None
     assert past.value.num_turns == 24
 
@@ -1854,6 +1851,19 @@ def test_a_role_ceiling_does_not_clamp_the_next_checkpoint_or_turn_it_into_a_kil
         "what is left of 2.0x the guide after the first call's $1.00, whatever the role ceiling says"
     assert second.value.checkpoint_index == 1, "a stop at a checkpoint target is a checkpoint, not a runaway kill"
     assert "runaway ceiling" not in second.value.detail
+
+
+def test_over_guide_alerts_name_the_cost_and_the_guide_of_a_finished_call_only() -> None:
+    from runner.claude_cost import over_guide_alerts
+
+    calls = [
+        {"task_id": "t1", "role": "build", "cost_usd": 3.4, "ceiling_usd": 2.0, "over_guide": True},
+        {"task_id": "t2", "role": "build", "cost_usd": 1.0, "ceiling_usd": 2.0, "over_guide": False},
+        {"task_id": "t9", "role": "build", "cost_usd": 9.0, "ceiling_usd": 2.0, "over_guide": True},
+    ]
+    assert over_guide_alerts(calls, {"t1", "t2"}) == [
+        ("t1", "needs you: build call for t1 finished at $3.40, over its $2.00 guide; nothing was stopped")
+    ]
 
 
 _GUIDE_ROW = {"role": "build", "model": "sonnet", "strict": 0.5, "moderate": 0.5, "liberal": 0.5}
@@ -1958,7 +1968,7 @@ def test_a_resumed_thread_sends_spent_plus_the_ceiling(sequenced_claude, tmp_pat
     runner.run(role="build", schema=SCHEMA, prompt="retry", thread="T", checkpoint_fractions=PLAIN_SLICE)
 
     third = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[2])
-    assert third[third.index("--max-budget-usd") + 1] == "1.9700", "0.97 spent plus the 1.00 ceiling"
+    assert "--max-budget-usd" not in third, "a resumed session with no checkpoint left is sent no limit"
 
 
 def test_an_explicit_budget_on_the_resume_is_added_to_spent_too(sequenced_claude, tmp_path, repo) -> None:
@@ -1974,7 +1984,7 @@ def test_an_explicit_budget_on_the_resume_is_added_to_spent_too(sequenced_claude
     runner.run(role="build", schema=SCHEMA, prompt="retry", thread="T", budget_usd=2.5, checkpoint_fractions=PLAIN_SLICE)
 
     third = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[2])
-    assert third[third.index("--max-budget-usd") + 1] == "3.4700", "0.97 spent plus the 2.50 override"
+    assert "--max-budget-usd" not in third, "an explicit budget is a guide on a resume, not a limit"
 
 
 def test_next_spent_is_the_reported_session_total() -> None:
@@ -2009,7 +2019,7 @@ def test_a_resumed_thread_records_the_rise_and_budgets_on_the_session_total(sequ
     assert [c["cost_usd"] for c in runner.calls[:2]] == [0.30, pytest.approx(0.15)]
     assert [r["cost_usd"] for r in _ledger_lines(conn, "r1")[:2]] == [0.30, pytest.approx(0.15)]
     third = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[2])
-    assert third[third.index("--max-budget-usd") + 1] == "1.4500", "0.45 session total plus the 1.00 ceiling"
+    assert "--max-budget-usd" not in third
 
 
 def test_a_resumed_budget_stop_ledgers_the_rise_not_the_session_total(sequenced_claude, tmp_path, conn) -> None:
@@ -2060,7 +2070,7 @@ def test_a_resumed_success_without_a_total_keeps_the_session_total(sequenced_cla
 
     assert [c["cost_usd"] for c in runner.calls] == [0.30, None, pytest.approx(0.15)]
     third = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[2])
-    assert third[third.index("--max-budget-usd") + 1] == "1.3000", "the missing total did not reset 0.30 to 0"
+    assert "--max-budget-usd" not in third
 
 
 # ── the ledger sees every billed attempt, not just the one that returns ─────
@@ -2231,8 +2241,7 @@ def test_a_successful_resume_replaces_spend_with_the_reported_session_total(sequ
     runner.run(role="build", schema=SCHEMA, prompt="again", thread="T", checkpoint_fractions=PLAIN_SLICE)
 
     fourth = json.loads(argv_log.read_text(encoding="utf-8").splitlines()[3])
-    assert fourth[fourth.index("--max-budget-usd") + 1] == "1.0200", \
-        "call 3's 0.02 is a fresh session, so its total replaces the stop's 0.97, plus the 1.00 ceiling"
+    assert "--max-budget-usd" not in fourth, "a resumed session with no checkpoint left is sent no limit"
 
 
 def test_a_threaded_budget_stop_carries_the_scratch_as_a_partial_patch(sequenced_claude, tmp_path, repo) -> None:
@@ -2348,7 +2357,7 @@ def test_a_retry_resends_the_same_budget_override(sequenced_claude, tmp_path) ->
     runner.run(role="arbitrate", schema=SCHEMA, prompt="decide", budget_usd=2.5)
     calls = [json.loads(line) for line in argv_log.read_text(encoding="utf-8").splitlines()]
     assert len(calls) == 2
-    assert all(argv[argv.index("--max-budget-usd") + 1] == "2.5000" for argv in calls)
+    assert not any("--max-budget-usd" in argv for argv in calls)
 
 
 # ── the sandbox boundary is told to the node, not discovered by hitting it ──

@@ -16,7 +16,7 @@ from core.manifest import append_ledger, build_manifest, gate_diff
 from core.phase_hold import phase_holds
 from graphs._contract import proposal
 from graphs.delivery.repo_layout import repo_key
-from harness import rescue_select
+from harness import courier_adapter, rescue_select
 from harness.base_check import stale_base_stop
 from harness.base_sync import fetch_origin, merge_in
 from harness.cause_rule import is_auth_failure
@@ -142,7 +142,7 @@ from harness.epic_triage import (
     triage_failure_hold,
     triage_initiative_context,
 )
-from harness.epic_types import BuildRecord, EpicItem, PhaseRecord, Quarantine, as_list, as_mapping
+from harness.epic_types import BuildRecord, EpicItem, PhaseRecord, Quarantine, TaskEntry, as_list, as_mapping
 from harness.escalate import escalate_self_modification
 from harness.gate import apply_arm_for, gate
 from harness.handoff import plan_context
@@ -153,6 +153,7 @@ from harness.store_steps import with_checks
 from harness.surface_heal import malformed_surfaces, notes_out_of_surfaces
 from harness.ticket_check import check_ticket, ticket_lookups
 from harness.worktree import registry_lock
+from runner.claude_cost import over_guide_alerts
 
 
 class _Assembled(TypedDict, total=False):
@@ -171,14 +172,6 @@ class _TaskExtras(TypedDict, total=False):
 def _attempts(task: Mapping[str, object]) -> list[Mapping[str, object]]:
     """The task's attempts, each as a mapping."""
     return [as_mapping(a) for a in as_list(task.get("attempts"))]
-
-
-def over_build_cap(budget: float, cap: object) -> bool:
-    """Pure. A task's `budget_usd` above `policy.build_budget_usd_max`. A cap that is not a number raises TypeError, as
-    comparing against it always did: a cap never fails open."""
-    if isinstance(cap, bool) or not isinstance(cap, int | float):
-        raise TypeError(f"policy.build_budget_usd_max must be a number, not {type(cap).__name__} {cap!r}")
-    return budget > cap
 
 
 def run_phase_tasks(
@@ -208,6 +201,7 @@ def run_phase_tasks(
     pr_ref = ctx.pr_branch_ref() if is_initiative(ctx.land_at) and (stacked or ctx.initiative_branch) else None
     base_ref = pr_ref or (ctx.phase_branch(parent) if parent else ctx.default_ref)
     quarantined: list[Quarantine] = []
+    task_records: list[TaskEntry] = []
     assembled: _Assembled = {"assembled_from": list(parents)} if len(parents) > 1 and not pr_ref else {}
     record: PhaseRecord = {
         "phase": phase,
@@ -218,7 +212,7 @@ def run_phase_tasks(
         "land_at": ctx.land_at,
         "status": "partial",
         "rebased": False,
-        "task_records": [],
+        "task_records": task_records,
         "quarantined": quarantined,
         "batch": [],
         "cleared_worktrees": [],
@@ -706,13 +700,6 @@ def run_phase_tasks(
                     prior_results[str(task["id"])] = saved
     record["reused_tasks"] = [str(r.get("ticket")) for r in reused]
 
-    # `build_budget_usd_max` is a guide: a task asking for more is noted, never refused.
-    cap = as_mapping(ctx.cartridge.get("policy")).get("build_budget_usd_max")
-    for task in to_run:
-        if (budget := task.get("budget_usd")) is not None and cap is not None and over_build_cap(budget, cap):
-            print(f"  build budget: {task['id']} budget_usd {budget} is above the guide {cap}; building anyway")
-    within_budget = list(to_run)
-
     # A surface naming a file the task creates but lacking `(new)` is healed, not
     # refused: the marker and a lint note are added, written back so a relaunch
     # does not heal again, and the build goes on with the healed task. Only a
@@ -721,7 +708,7 @@ def run_phase_tasks(
     # `quarantine_task`, and no model call is made.
     # Judged against the fetched default branch, not the checkout, which may be stale.
     surface_paths = frozenset[str]()
-    if any(task.get("surfaces") for task in within_budget):
+    if any(task.get("surfaces") for task in to_run):
         listed = default_branch_paths(ctx)
         surface_paths = listed if listed is not None else working_tree_paths(ctx.repo)
     refused_ids: set[str] = set()
@@ -732,7 +719,7 @@ def run_phase_tasks(
     # quarantines: when the commit cannot be read, the check raises, is logged, and the task builds unchanged.
     commit = default_branch_commit(ctx) if surface_paths else ""
     defined, search = ticket_lookups(str(ctx.repo), commit, git_stdout)
-    for task in (t for t in within_budget if t.get("surfaces")):
+    for task in (t for t in to_run if t.get("surfaces")):
         task_id = str(task["id"])
         bad = malformed_surfaces([str(s) for s in as_list(task["surfaces"])])
         if bad:
@@ -770,7 +757,7 @@ def run_phase_tasks(
         label = "ticket check" if checked != prepared else "surfaces"
         extra = f", {len(corrections)} correction(s)" if corrections else ""
         print(f"  {label}: {task_id} healed ({', '.join(changed) or 'surfaces unchanged'}){extra}")
-    runnable = [healed_by_id.get(str(t["id"]), t) for t in within_budget if str(t["id"]) not in refused_ids]
+    runnable = [healed_by_id.get(str(t["id"]), t) for t in to_run if str(t["id"]) not in refused_ids]
 
     # A task the driver quarantined before carries its reasons — and, when one
     # was saved, its last patch — into the ticket body, so the planner and the
@@ -885,6 +872,8 @@ def run_phase_tasks(
                 wrong_repository_reason(failed, missing, elsewhere) if elsewhere else stale_base_reason(failed, missing)
             )
             kind = "stale_base" if missing else invoke_failure_kind(failure)
+            # Decision: `needs_you` is accepted as a quarantine kind. The task is held with its patch kept and
+            # the operator reads the cost; `quarantine_task` records it like `infra`, which spends no attempt.
             quarantined.append(
                 quarantine_task(
                     ctx, by_id, phase=phase, task=failed,
@@ -896,6 +885,10 @@ def run_phase_tasks(
         first_auth = next((f for f in failures if is_auth_failure(f)), None)
         if first_auth is not None:
             record["stopped"] = f"the runner cannot authenticate: {first_auth[:200]}"
+    # A finished call over its guide is never stopped; it is alerted on here, with its cost and its guide.
+    for alert_task, alert in over_guide_alerts(list(getattr(ctx.runner, "calls", ())), set(by_id)):
+        print(f"  {alert}")
+        courier_adapter.send(f"coxswain://task/{alert_task}", "chair", alert)
     # Every result — fresh or reused — is saved under THIS run, so the next
     # resume has one place to look and the record of what ran is complete.
     results = [*reused, *results]
@@ -933,7 +926,7 @@ def run_phase_tasks(
             # call `task_outcome` "rejected" — the same label a patch two
             # reviewers actually declined gets, for a patch nothing judged.
             reason = f"{HARNESS_FAULT_PREFIX} {detail}"
-            record["task_records"].append(
+            task_records.append(
                 {
                     "id": task,
                     "phase": phase,
@@ -957,7 +950,7 @@ def run_phase_tasks(
         # reading a stale verdict rather than the loop that actually decided.
         refused = unapproved(result)
         if refused is not None:
-            record["task_records"].append(
+            task_records.append(
                 {
                     "id": task,
                     "phase": phase,
@@ -1021,7 +1014,7 @@ def run_phase_tasks(
 
         test_database: _TaskExtras = {"test_database": build["test_database"]} if "test_database" in build else {}
         refix: _TaskExtras = {"refix": fixed} if (fixed := build.get("refix")) else {}
-        record["task_records"].append(
+        task_records.append(
             {
                 "id": task,
                 "phase": phase,
@@ -1195,7 +1188,7 @@ def run_phase_tasks(
                     reason=f"validate_chunk unsatisfied: {gaps}", kind="unverified",
                 )
             )
-            for task_record in record["task_records"]:
+            for task_record in task_records:
                 if task_record["id"] == task:
                     task_record["status"] = "quarantined"
                     task_record["quarantine"] = f"validate_chunk unsatisfied: {gaps}"
@@ -1237,14 +1230,14 @@ def run_phase_tasks(
             # Auto-cleared: NO gate diff and NO ledger row. Autonomy is spent by
             # acting; a row here would let a kind ratchet itself up on its own
             # say-so, which is the self-report the ledger exists to disbelieve.
-            record["rebased"] = record["rebased"] or (applied and slot == "rebase")
+            record["rebased"] = record.get("rebased", False) or (applied and slot == "rebase")
             continue
 
         decision, edited = decided.get(id(item), ("refused", False))
         applied = False
         if decision == "approved":
             applied, _ = execute_cleared(ctx, item, slot=slot, subject=subject, phase=phase, state=state, by_id=by_id)
-            record["rebased"] = record["rebased"] or (applied and slot == "rebase")
+            record["rebased"] = record.get("rebased", False) or (applied and slot == "rebase")
         # Built here rather than by `gate.apply_decisions`, which cannot know
         # about a branch this driver created: `applied` is what actually
         # happened, so an approved merge that conflicted records `skipped`.
@@ -1279,7 +1272,7 @@ def run_phase_tasks(
     # `merged=True` and report it `landed`.
     quarantined_by_task = {q["id"]: q["reason"] for q in state.quarantined if q.get("grain") == "task"}
 
-    for task_record in record["task_records"]:
+    for task_record in task_records:
         task = task_record["id"]
         task_record["draft"] = ctx.draft_branch(phase, task) if state.landed.get(task) else None
         task_record["merged"] = bool(state.merged.get(task))
@@ -1328,11 +1321,11 @@ def run_phase_tasks(
                             item["merged_commit"] = state.commits[task]
                         if task in state.handoffs:
                             item["handoff"] = state.handoffs[task]
-            for task_record in record["task_records"]:
+            for task_record in task_records:
                 if task_record["id"] == task:
                     task_record["state"] = "approved"
 
-    record_tasks(ctx, phase, record["task_records"], quarantined)
+    record_tasks(ctx, phase, task_records, quarantined)
 
     record["status"], reason = phase_status(
         verdict,
@@ -1353,7 +1346,7 @@ def run_phase_tasks(
     if record["status"] == "complete":
         run_level_checks(ctx, phase, record)
     if record["status"] == "complete":
-        run_level_integration(ctx, phase, str(record["base"]), record)
+        run_level_integration(ctx, phase, base_ref, record)
 
     # docs/design/landing-model.md §5: one style_pass over the assembled phase
     # diff, run only once validate_phase itself has said the goal is met — a

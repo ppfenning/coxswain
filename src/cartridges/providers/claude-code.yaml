@@ -166,8 +166,9 @@ role_budget_usd:
 # Roles a graph asks "standard" for that are extraction, not judgment. The
 # profile may run them cheap; changing this resets streaks like any profile edit.
 # A runaway checkpoint per role, never a kill: the budgets above are guides, and a call past its guide finishes.
-# This figure is far above a normal task's cost; a session that has already spent it is not started again
-# without a person. The weekly usage percentage bounds the rest.
+# This figure is far above a normal task's cost. It is read between turns, as a go/no-go checkpoint: a build
+# session that has spent it is not resumed, and its partial work is kept for a person. No call is killed by it.
+# The weekly usage percentage bounds the rest.
 role_ceiling_usd:
   build: 30.0
 

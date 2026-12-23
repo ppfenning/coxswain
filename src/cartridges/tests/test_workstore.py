@@ -151,6 +151,12 @@ def test_record_attempt_with_kind_and_patch_kept_carries_both(tmp_path: Path) ->
     }
 
 
+def test_a_needs_you_attempt_is_kept_in_the_item_file_with_its_patch_flag(tmp_path: Path) -> None:
+    path = task(tmp_path, "p1", "t1")
+    after = record_attempt(path, run="run-1", phase="p1", reason="needs you: spent $3.41", ts="t", kind="needs_you", patch_kept=True)
+    assert [(a["kind"], a["patch_kept"]) for a in after["attempts"]] == [("needs_you", True)]
+
+
 def test_record_attempt_with_no_kind_carries_neither_key(tmp_path: Path) -> None:
     path = task(tmp_path, "p1", "t1")
     after = record_attempt(path, run="run-1", phase="p1", reason="quarantined: timeout", ts="t")

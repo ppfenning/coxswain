@@ -506,7 +506,7 @@ def _on_body(attempts: Sequence[Row], key: Key) -> list[Row]:
 # attempt carries: a rescue_failed attempt may name code or review. The kinds are the ones the epic's cap skips
 # (`harness.epic.build_attempts`).
 _NOT_A_FAILURE = frozenset({HARNESS_CAUSE, RESCUE_FAILED_CAUSE})
-_NOT_A_BUILD = frozenset({"rescue_failed", "infra", "interrupted"})
+_NOT_A_BUILD = frozenset({"rescue_failed", "infra", "needs_you", "interrupted"})
 
 
 def task_failures(attempts: Sequence[Row], key: Key) -> int:

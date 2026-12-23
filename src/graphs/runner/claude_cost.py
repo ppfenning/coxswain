@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -162,6 +162,19 @@ def over_guide(cost_usd: float | None, guide_usd: float | None) -> bool:
     return cost_usd is not None and guide_usd is not None and cost_usd > guide_usd
 
 
+def over_guide_alerts(calls: Sequence[Mapping[str, Any]], task_ids: Collection[str]) -> list[tuple[str, str]]:
+    """(task id, needs-you line) for each finished call of one of `task_ids` that cost more than its guide."""
+    return [
+        (
+            str(call["task_id"]),
+            f"needs you: {call.get('role')} call for {call['task_id']} finished at ${float(call['cost_usd']):.2f}, "
+            f"over its ${float(call['ceiling_usd']):.2f} guide; nothing was stopped",
+        )
+        for call in calls
+        if call.get("task_id") in task_ids and call.get("over_guide")
+    ]
+
+
 def guide_sentence(guide_usd: float | None) -> str:
     """The one prompt sentence that gives a call its guide in dollars; empty when there is none."""
     if guide_usd is None:
@@ -179,7 +192,6 @@ def _call_fields(
     *,
     ceiling_usd: float | None = None,
     ceiling_source: str = "profile",
-    hard_ceiling_usd: float | None = None,
     checkpoint_fractions: tuple[float, ...] | None = None,
     checkpoint_source: str = "default",
 ) -> dict[str, Any]:
@@ -195,7 +207,6 @@ def _call_fields(
         "ceiling_usd": ceiling_usd,
         "ceiling_source": ceiling_source,
         "over_guide": over_guide(payload.get("total_cost_usd"), ceiling_usd),
-        **({"hard_ceiling_usd": hard_ceiling_usd} if hard_ceiling_usd is not None else {}),
         "checkpoint_fractions": list(checkpoint_fractions) if checkpoint_fractions else None,
         "checkpoint_source": checkpoint_source,
         "turns": payload.get("num_turns"),

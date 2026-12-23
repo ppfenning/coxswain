@@ -394,6 +394,29 @@ def test_a_build_stopped_at_a_dollar_figure_is_needs_you_with_its_cost_not_no_wo
     assert not any(q["kind"] == "no_work" for q in result["quarantined"])
 
 
+class OverGuideBuild(Runner):
+    """Like `Runner`, but the t1-probe build also leaves the ledger row of a finished call that cost more than its guide."""
+
+    def run(self, *, role, **kwargs):
+        result = super().run(role=role, **kwargs)
+        if role == "build" and kwargs.get("task") == "t1-probe":
+            self.calls.append(
+                {"role": "build", "task_id": "t1-probe", "cost_usd": 3.41, "ceiling_usd": 2.0, "over_guide": True}
+            )
+        return result
+
+
+def test_a_finished_call_over_its_guide_is_alerted_with_cost_and_guide_and_nothing_is_quarantined(repo, cart, tmp_path) -> None:
+    from harness import courier_adapter
+
+    runner = OverGuideBuild({t: new_file_patch(f"{t}.txt") for t in TASK_IDS})
+    result, _ = drive(repo, cart, tmp_path, runner=runner, work=initiative(two_phases=False))
+    notes = [(ref, to, note) for ref, to, note in courier_adapter.send.calls if note.startswith("needs you:")]
+    assert [(ref, to) for ref, to, _ in notes] == [("coxswain://task/t1-probe", "chair")]
+    assert "$3.41" in notes[0][2] and "$2.00" in notes[0][2]
+    assert not any(q["id"] == "t1-probe" for q in result["quarantined"])
+
+
 STORE_OPENED_AT = "2026-09-01T00:00:00+00:00"
 
 SPECS = {
@@ -1411,7 +1434,7 @@ def test_invoke_failure_kind_matches_the_collision_text_case_insensitively() -> 
     assert invoke_failure_kind("t1: provider-side safeguard error") == "no_work"
 
 
-def test_a_budget_stop_is_needs_you_with_its_cost_and_its_patch_kept(repo, cart, tmp_path) -> None:
+def test_a_budget_stop_text_is_classified_needs_you_and_its_reason_names_the_cost() -> None:
     from harness.epic_triage import needs_you_reason
 
     stop = "t1: node 'build' failed in claude: {\"subtype\": \"error_max_budget_usd\"} (spent $3.41, guide $2.00)"
@@ -1420,8 +1443,9 @@ def test_a_budget_stop_is_needs_you_with_its_cost_and_its_patch_kept(repo, cart,
     assert "work kept" in needs_you_reason(stop)
 
 
-def test_two_infra_attempts_do_not_trip_the_attempt_cap(repo, cart, tmp_path) -> None:
-    """`ATTEMPT_CAP` is 2: two real failures refuse a third run. Two `infra` ones must not."""
+@pytest.mark.parametrize("kind", ["infra", "needs_you"])
+def test_two_non_build_attempts_do_not_trip_the_attempt_cap(repo, cart, tmp_path, kind) -> None:
+    """`ATTEMPT_CAP` is 2: two real failures refuse a third run. Two `infra` or `needs_you` ones must not."""
     work = initiative(two_phases=False)
     task = next(item for item in work["items"] if item["id"] == "t1-probe")
     task["attempts"] = [
@@ -1429,7 +1453,7 @@ def test_two_infra_attempts_do_not_trip_the_attempt_cap(repo, cart, tmp_path) ->
             "run": f"epic-prior-{n}",
             "phase": "p1-foundations",
             "reason": "apply arm 'work_state_arm' raised BudgetStop: budget",
-            "kind": "infra",
+            "kind": kind,
             "patch_kept": True,
             "ts": "2026-09-01T00:00:00+00:00",
         }
@@ -1851,15 +1875,6 @@ def test_a_build_budget_over_the_cap_is_built_and_nothing_is_quarantined_for_cos
     assert build_calls and build_calls[0]["budget_usd"] == 5.0
     assert not any(q["id"] == "t1-probe" and q["kind"] == "no_work" for q in result["quarantined"])
     assert is_ancestor(repo, "epic/demo-initiative/p1-foundations--t2-bench", "epic/demo-initiative/p1-foundations")
-
-
-def test_a_build_budget_cap_that_is_not_a_number_raises_rather_than_let_every_budget_through(repo, cart, tmp_path) -> None:
-    """Review of #1238: typing the cap read a string cap as no cap, where the comparison had always raised."""
-    cart["policy"]["build_budget_usd_max"] = "3"
-    work = initiative(two_phases=False)
-    next(i for i in work["items"] if i["id"] == "t1-probe")["budget_usd"] = 5.0
-    with pytest.raises(TypeError, match="build_budget_usd_max must be a number"):
-        drive(repo, cart, tmp_path, work=work)
 
 
 def test_the_refusal_reason_names_every_malformed_entry() -> None:

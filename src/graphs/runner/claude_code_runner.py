@@ -377,14 +377,9 @@ class ClaudeCodeRunner:
         # a 101-turn build that finished anyway.
         self.budget_usd = {str(k): float(v) for k, v in (self.profile.get("budget_usd") or {}).items()}
         self.role_budget_usd = {str(k): float(v) for k, v in (self.profile.get("role_budget_usd") or {}).items()}
-        # A hard runaway ceiling per role: a failsafe on the session's cumulative spend. The shape
-        # ceiling above stays the size of each slice, so the harness gets a go/no-go checkpoint at every guide's worth
-        # of spend, well before the failsafe; the weekly cap bounds everything else.
+        # A runaway checkpoint per role, never a kill: the lifecycle's `_continue_ok` reads it between turns and
+        # declines to resume a session that has spent it, keeping the work. Nothing here refuses or stops a call.
         self.role_ceiling_usd = {str(k): float(v) for k, v in (self.profile.get("role_ceiling_usd") or {}).items()}
-        # A per-thread ceiling: thread name -> (ceiling, label), set by the harness after
-        # construction, like `node_cap_usd` below. `_hard_ceiling` prefers this over the role's runaway ceiling
-        # when it is tighter, so a single task's own budget can bind before the role-wide failsafe does.
-        self.thread_ceiling_usd: dict[str, tuple[float, str]] = {}
         # The operator's per-node spend cap (docs/design/cost-bounds.md §1), set
         # by the harness after construction, like `runs_dir`/`run_id`. Unset
         # means the shape ceiling above is the only limit, exactly as before.
@@ -827,14 +822,6 @@ class ClaudeCodeRunner:
         lines.append("</workspace>")
         return "\n".join(lines)
 
-    def _hard_ceiling(self, role: str | None, thread: str | None) -> tuple[float | None, str]:
-        """The thread's (ceiling, label) when set and below the role's; else the role's ceiling labelled runaway."""
-        role_ceiling = self.role_ceiling_usd.get(role) if role is not None else None
-        thread_entry = self.thread_ceiling_usd.get(thread) if thread is not None else None
-        if thread_entry is not None and (role_ceiling is None or thread_entry[0] < role_ceiling):
-            return thread_entry
-        return role_ceiling, "runaway"
-
     def _argv(self, *, model: str, tier: str, tools: Sequence[str], schema: Mapping[str, Any], system: str, scratch: Path | None = None, role: str | None = None, session: Sequence[str] = (), budget_usd: float | None = None, spent_usd: float = 0.0, effort: str | None = None, checkpoint_fractions: tuple[float, ...] | None = None, checkpoint_index: int = 0, thread: str | None = None) -> list[str]:
         argv = [
             self.claude_bin,
@@ -851,28 +838,20 @@ class ClaudeCodeRunner:
             json.dumps(dict(schema)),
             *_ISOLATION,
         ]
+        # The guide reaches the model as a prompt sentence and the ledger as `ceiling_usd`; it is never a limit
+        # on the call. A limit is sent only where a checkpoint slice needs one: a caller with checkpoint
+        # fractions wants the guide crossed several times over one session, and each slice ends at the next
+        # absolute multiple of the guide so the harness can decide go or no-go between turns. Every other role
+        # sends no limit and finishes. The operator's node cap still bounds a checkpoint slice.
         ceiling, _ = self._shape_ceiling(role, tier, model, budget_usd)
-        effective, _ = _effective_limit(ceiling, self.node_cap_usd)
-        # Resuming a stopped session may see the ceiling as covering the
-        # whole session's spend rather than this invocation's, so the
-        # fresh slice must cover at least the ceiling either way. Each slice
-        # stops at the guide, a go/no-go checkpoint for the harness; a role's
-        # runaway ceiling caps the session's cumulative spend across slices.
-        # A caller with checkpoint fractions wants the guide crossed several
-        # times over one session, so the sent limit is that absolute multiple
-        # of the guide instead — until the last position is used up, when the
-        # session reverts to the plain slice-at-the-guide behavior above. The
-        # operator's node cap still bounds a checkpoint, as it bounds a slice.
         target = _checkpoint_target(checkpoint_fractions, checkpoint_index, ceiling)
-        if target is not None:
+        if target is not None and thread is not None:
             # --max-budget-usd bounds this one call, not the session, so a
             # checkpoint target already stated as a session total is sent as
             # what is left of it, not the target itself.
             limit, _ = _effective_limit(max(target - spent_usd, 0.0), self.node_cap_usd)
-        else:
-            limit = None if effective is None else spent_usd + effective
-        if limit is not None:
-            argv += ["--max-budget-usd", f"{limit:.4f}"]
+            if limit is not None:
+                argv += ["--max-budget-usd", f"{limit:.4f}"]
         if system:
             argv += ["--system-prompt", system]
         # A builder's scratch is the only repository tree it may touch. Granting
@@ -1077,7 +1056,6 @@ class ClaudeCodeRunner:
                 **_call_fields(
                     role, tier, model, tools, payload, task,
                     ceiling_usd=ceiling_usd, ceiling_source=ceiling_source,
-                    hard_ceiling_usd=self.role_ceiling_usd.get(role),
                     checkpoint_fractions=checkpoint_fractions, checkpoint_source=checkpoint_source,
                 ),
                 "id": call_id, **retry_extra,
@@ -1151,25 +1129,7 @@ class ClaudeCodeRunner:
             if thread:
                 state = self._thread(thread, role)
                 session = ["--session-id", state["session"]] if state["calls"] == 0 else ["--resume", state["session"]]
-                hard, label = self._hard_ceiling(role, thread)
                 spent_so_far = state.get("spent_usd", 0.0)
-                if hard is not None and spent_so_far >= hard:
-                    # The session already spent the binding ceiling: no call is made, and the stop reads like one
-                    # the CLI raised at the ceiling, so the lifecycle quarantines it with its split advice.
-                    reached = (
-                        f"runaway ceiling ${hard:.2f} reached" if label == "runaway"
-                        else f"{label} budget reached (${hard:.2f} = 1.5 x budget): split the task"
-                    )
-                    raise BudgetStop(
-                        role=role,
-                        thread=thread,
-                        session=state["session"],
-                        spent_usd=spent_so_far,
-                        detail=f"node '{role}' not started: the session has spent ${spent_so_far:.2f} "
-                        f"({reached})",
-                        partial_patch=_capture_diff(state["scratch"]) if state.get("scratch") else "",
-                        checkpoint_index=None,
-                    )
                 reached_index = state.get("checkpoint_index", 0)
                 target = _checkpoint_target(
                     resolved_fractions, reached_index, self._shape_ceiling(role, tier, used_model, budget_usd)[0]
@@ -1256,7 +1216,6 @@ class ClaudeCodeRunner:
                         **_call_fields(
                             role, tier, used_model, tools, payload, task,
                             ceiling_usd=banner_ceiling, ceiling_source=banner_source,
-                            hard_ceiling_usd=self.role_ceiling_usd.get(role) if role is not None else None,
                             checkpoint_fractions=resolved_fractions, checkpoint_source=checkpoint_source,
                         ),
                         "id": call_id, **retry_extra, **priced,
@@ -1299,7 +1258,6 @@ class ClaudeCodeRunner:
                         **_call_fields(
                             role, tier, used_model, tools, payload, task,
                             ceiling_usd=shape_ceiling, ceiling_source=ceiling_source,
-                            hard_ceiling_usd=self.role_ceiling_usd.get(role) if role is not None else None,
                             checkpoint_fractions=resolved_fractions, checkpoint_source=checkpoint_source,
                         ),
                         "id": call_id, **retry_extra, **priced,
@@ -1322,9 +1280,9 @@ class ClaudeCodeRunner:
                         # counter, so the next `run(..., thread=same)` targets
                         # the following fraction; past the last one, later
                         # stops fall back to the plain final-ceiling shape. A
-                        # stop at the node cap, or at a role's runaway ceiling
-                        # sitting below the target, crossed no checkpoint —
-                        # cumulative spend never reached `fractions[i]*guide`.
+                        # stop at the node cap sitting below the target crossed
+                        # no checkpoint — cumulative spend never reached
+                        # `fractions[i]*guide`.
                         if target is not None and not cap_stop:
                             stopped_index = state["checkpoint_index"]
                             state["checkpoint_index"] = stopped_index + 1
@@ -1382,7 +1340,6 @@ class ClaudeCodeRunner:
             **_call_fields(
                 role, tier, used_model, tools, payload, task,
                 ceiling_usd=ceiling_usd, ceiling_source=ceiling_source,
-                hard_ceiling_usd=self.role_ceiling_usd.get(role) if role is not None else None,
                 checkpoint_fractions=resolved_fractions, checkpoint_source=checkpoint_source,
             ),
             "id": call_id, **retry_extra,
