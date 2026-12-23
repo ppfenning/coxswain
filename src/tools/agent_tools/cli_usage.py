@@ -6,11 +6,13 @@ import argparse
 import dataclasses
 import datetime
 import json
-import math
+from collections.abc import Mapping
 from pathlib import Path
+from typing import NamedTuple
 
+from agent_tools import chair_cap
 from agent_tools.cli_common import _profile_path, _read_text_or_none
-from agent_tools.cli_lazy import pacing, route, run_store, usage_meter, usage_window
+from agent_tools.cli_lazy import chair_capacity, pacing, route, run_store, usage_meter, usage_window
 
 _USAGE_ASSESS_EXIT = {"go": 0, "go_degraded": 0, "hold": 3, "stop": 4}
 
@@ -28,54 +30,50 @@ def _resolved_gate_level(runs_dir: Path) -> str:
     return level if level in _GATE_LEVELS else "ticket"
 
 
-def _is_number(value: object) -> bool:
-    """A finite int or float; a bool, NaN or Infinity is not one."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+def _or[T](parsed: T | None, default: T) -> T:
+    return default if parsed is None else parsed
 
 
-def _number_or(raw: object, default: float) -> float:
-    return float(raw) if _is_number(raw) else default
+class PacingRead(NamedTuple):
+    """One read of the pacing inputs: the policy, where the weekly stop came from, the layers' ignored values, and the
+    cartridge and file mappings the policy was merged from."""
+
+    policy: pacing.Policy
+    source: str
+    ignored: list[str]
+    declared: dict[str, object]
+    file: dict[str, object]
 
 
-def _weekly_pace_lanes(
-    raw: object, default: tuple[tuple[float, float], ...],
-) -> tuple[tuple[float, float], ...]:
-    """`raw` as pairs if it is a list of two-number lists, so `[]` is `()`: no throttling. Else `default` whole."""
-    ok = isinstance(raw, list) and all(
-        isinstance(pair, list) and len(pair) == 2 and all(_is_number(n) for n in pair) for pair in raw
-    )
-    return tuple((float(a), float(b)) for a, b in raw) if ok else default
+def resolve_pacing(runs_dir: Path, profile: Mapping[str, object] | None) -> PacingRead:
+    """Edge. Reads the team cartridge in `profile` (None: no profile, the file alone) and `<runs_dir>/policy.pacing.json`
+    once, and merges them once, so every surface that narrates the weekly stop sees the same on-disk state. The
+    cartridge and its `extends` chain win key by key; nothing is written. The file's `max_in_flight` is not a `Policy`
+    field: `chair run` reads it as its lane cap after the team cartridge's."""
+    declared = chair_capacity.declared_pacing(profile) if profile is not None else {}
+    file = chair_capacity.pacing_file(runs_dir)
+    merged, source, ignored = chair_cap.merge_pacing(declared, file)
+    return PacingRead(pacing_from(merged), source, ignored, declared, file)
 
 
-def _resolved_pacing_policy(runs_dir: Path) -> pacing.Policy:
-    """The cartridge's resolved `policy.pacing`, read from
-    `<runs_dir>/policy.pacing.json` when a landing step has dropped one there;
-    the unmeasured-and-uncapped `usage_window.DEFAULT_POLICY` when the file is
-    absent, unreadable, or not a mapping — same skip-not-raise contract as
-    `records.ceiling_for`'s own `<run_id>.ceiling.json` handling. A key the
-    file omits falls back to the matching `DEFAULT_POLICY` field, not to a
-    guess. A malformed `weekly_target_fraction` or `weekly_pace_lanes` also
-    falls back; the ladder falls back whole. The file's `max_in_flight` is not a `Policy` field: `chair run`
-    reads it as its lane cap after the team cartridge's (`_chair_max_in_flight`, 3 when absent)."""
+def pacing_from(raw: Mapping[str, object]) -> pacing.Policy:
+    """Pure. The `Policy` a merged pacing mapping gives; a missing or malformed key keeps its `DEFAULT_POLICY` field,
+    a ladder or lane list whole."""
     default = usage_window.DEFAULT_POLICY
-    text = _read_text_or_none(runs_dir / "policy.pacing.json")
-    if text is None:
-        return default
-    try:
-        raw = json.loads(text)
-    except json.JSONDecodeError:
-        return default
-    if not isinstance(raw, dict):
-        return default
+    parse = chair_cap.PARSERS
     return pacing.Policy(
-        pace_thresholds=tuple(raw.get("pace_thresholds", default.pace_thresholds)),
-        tier_ladder=tuple(raw.get("tier_ladder", default.tier_ladder)),
-        effort_ladder=tuple(raw.get("effort_ladder", default.effort_ladder)),
-        min_headroom_usd=float(raw.get("min_headroom_usd", default.min_headroom_usd)),
-        hard_stop_fraction=float(raw.get("hard_stop_fraction", default.hard_stop_fraction)),
-        weekly_hard_stop_fraction=float(raw.get("weekly_hard_stop_fraction", default.weekly_hard_stop_fraction)),
-        weekly_target_fraction=_number_or(raw.get("weekly_target_fraction"), default.weekly_target_fraction),
-        weekly_pace_lanes=_weekly_pace_lanes(raw.get("weekly_pace_lanes"), default.weekly_pace_lanes),
+        pace_thresholds=_or(parse["pace_thresholds"](raw.get("pace_thresholds")), default.pace_thresholds),
+        tier_ladder=_or(parse["tier_ladder"](raw.get("tier_ladder")), default.tier_ladder),
+        effort_ladder=_or(parse["effort_ladder"](raw.get("effort_ladder")), default.effort_ladder),
+        min_headroom_usd=_or(parse["min_headroom_usd"](raw.get("min_headroom_usd")), default.min_headroom_usd),
+        hard_stop_fraction=_or(parse["hard_stop_fraction"](raw.get("hard_stop_fraction")), default.hard_stop_fraction),
+        weekly_hard_stop_fraction=_or(
+            parse["weekly_hard_stop_fraction"](raw.get("weekly_hard_stop_fraction")), default.weekly_hard_stop_fraction,
+        ),
+        weekly_target_fraction=_or(
+            parse["weekly_target_fraction"](raw.get("weekly_target_fraction")), default.weekly_target_fraction,
+        ),
+        weekly_pace_lanes=_or(parse["weekly_pace_lanes"](raw.get("weekly_pace_lanes")), default.weekly_pace_lanes),
     )
 
 
@@ -147,6 +145,7 @@ def _profile_month(runs_dir, profile: dict, now: datetime.datetime, min_elapsed_
 def _usage_assessment(
     runs_dir, window_ceiling_usd: float | None = None, weekly_ceiling_usd: float | None = None,
     weekly_reset: str | None = None, monthly_budget_usd: float | None = None, budget_timezone: str | None = None,
+    profile: Mapping[str, object] | None = None,
 ) -> pacing.Assessment:
     """Computed once via the gatherer and shared by every surface that
     narrates it: `usage assess`, `route context`'s docket line, and `route
@@ -156,7 +155,7 @@ def _usage_assessment(
     reset = usage_window.parse_weekly_reset(weekly_reset)
     meter, source = _chair_meter(usage_meter.read(), now, runs_dir)
     _reconcile_ceilings(meter, source, runs_dir)
-    policy = _resolved_pacing_policy(Path(runs_dir))
+    policy = resolve_pacing(Path(runs_dir), profile).policy
     month = _month_for(runs_dir, now, monthly_budget_usd, budget_timezone, weekly_reset, policy.min_elapsed_fraction)
     if (
         monthly_budget_usd is not None and meter is None
@@ -231,7 +230,7 @@ def _usage_assess(a: argparse.Namespace) -> int:
         profile = {}
     result = _usage_assessment(
         a.runs_dir, profile.get("window_ceiling_usd"), profile.get("weekly_ceiling_usd"), profile.get("weekly_reset"),
-        profile.get("monthly_budget_usd"), profile.get("budget_timezone"),
+        profile.get("monthly_budget_usd"), profile.get("budget_timezone"), profile,
     )
     if a.json:
         d = dataclasses.asdict(result)

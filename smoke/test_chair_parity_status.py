@@ -10,6 +10,8 @@ with a real housekeeping worker running it shows that lease live, held by that w
 from __future__ import annotations
 
 import contextlib
+import json
+import re
 import socket
 import socketserver
 import subprocess
@@ -117,13 +119,117 @@ def test_parity_refuses_the_live_store_under_another_port_or_query_string(sandbo
         forward.server_close()
 
 
+def _declare_cartridge(sandbox, text: str) -> None:
+    """A team cartridge with this body, named by the profile, and no policy.pacing.json."""
+    cartridges = sandbox.home / "cartridges"
+    (cartridges / "smoke").mkdir(parents=True)
+    (cartridges / "smoke" / "cartridge.yaml").write_text(text, encoding="utf-8")
+    profile = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8") + f"cartridges_dir: {cartridges}\n", encoding="utf-8")
+    assert not (sandbox.workspace / "runs" / "policy.pacing.json").exists()
+
+
+def _declare_weekly_stop(sandbox, fraction: float) -> None:
+    _declare_cartridge(sandbox, f"policy:\n  pacing:\n    weekly_hard_stop_fraction: {fraction}\n")
+
+
+def _pacing_file(sandbox, fraction: float):
+    path = sandbox.workspace / "runs" / "policy.pacing.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"weekly_hard_stop_fraction": fraction}), encoding="utf-8")
+    return path
+
+
+def _doctor_pacing(sandbox) -> tuple[int, dict | None]:
+    done = sandbox.cox("setup", "doctor", "--json", timeout=300)
+    return done.returncode, next((r for r in json.loads(done.stdout)["rows"] if r["check"] == "pacing"), None)
+
+
+def test_a_stale_file_disagreeing_with_the_cartridge_loses_warns_and_is_never_rewritten(sandbox):
+    _declare_weekly_stop(sandbox, 0.98)
+    base_code, row = _doctor_pacing(sandbox)
+    assert row is not None and "warn" not in row, row
+    path = _pacing_file(sandbox, 0.93)
+    before = (path.read_bytes(), path.stat().st_mtime_ns)
+    status = sandbox.cox("chair", "status")
+    assert "weekly stop: 98% (cartridge)" in status.stdout.splitlines(), status.stdout
+    code, row = _doctor_pacing(sandbox)
+    assert row is not None and row["warn"] is True and row["ok"] is True, row
+    assert "cartridge 0.98 wins over policy.pacing.json 0.93" in row["detail"], row
+    assert code == base_code
+    other = sandbox.home / "other-runs"
+    other.mkdir()
+    assess = sandbox.cox("usage", "assess", "--runs-dir", str(other), timeout=300)
+    assert "Traceback" not in assess.stdout + assess.stderr, assess.stdout + assess.stderr
+    assert not (other / "policy.pacing.json").exists()
+    assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+def test_a_chair_run_tick_enforces_the_cartridge_weekly_stop_with_no_file(sandbox):
+    """The verdict path of the 2026-12-01 incident: the tick's own limits line carries the cartridge's 98%, not 93%."""
+    _declare_weekly_stop(sandbox, 0.98)
+    done = sandbox.cox("chair", "run", "--once", "--dry-run", timeout=180)
+    out = done.stdout + done.stderr
+    assert done.returncode == 0, out
+    assert re.search(r"weekly \d+%/98%", out), out
+    assert not re.search(r"weekly \d+%/93%", out), out
+    assert not (sandbox.workspace / "runs" / "policy.pacing.json").exists()
+
+
+def test_a_file_alone_holding_the_weekly_stop_is_named_as_the_file_and_warned_about(sandbox):
+    _declare_cartridge(sandbox, "policy:\n  dispatch:\n    max_in_flight: 2\n")
+    base_code, _ = _doctor_pacing(sandbox)
+    path = _pacing_file(sandbox, 0.98)
+    status = sandbox.cox("chair", "status")
+    assert "weekly stop: 98% (file)" in status.stdout.splitlines(), status.stdout
+    code, row = _doctor_pacing(sandbox)
+    assert row is not None and row["warn"] is True and row["ok"] is True, row
+    assert "comes from policy.pacing.json alone" in row["detail"], row
+    assert code == base_code
+    assert json.loads(path.read_text(encoding="utf-8")) == {"weekly_hard_stop_fraction": 0.98}
+
+
+def test_a_cartridge_weekly_stop_that_does_not_parse_is_named_the_default_and_warned_about(sandbox):
+    _declare_cartridge(sandbox, "policy:\n  pacing:\n    weekly_hard_stop_fraction: '98%'\n")
+    base_code, _ = _doctor_pacing(sandbox)
+    status = sandbox.cox("chair", "status")
+    assert "weekly stop: 93% (default, cartridge value '98%' ignored)" in status.stdout.splitlines(), status.stdout
+    code, row = _doctor_pacing(sandbox)
+    assert row is not None and row["warn"] is True and row["ok"] is True, row
+    assert "'98%' in the cartridge is not a fraction in (0, 1], so the verdict enforces 0.93" in row["detail"], row
+    assert code == base_code
+
+
+def test_a_cartridge_weekly_stop_outside_zero_to_one_is_named_the_default_and_warned_about(sandbox):
+    _declare_weekly_stop(sandbox, 98)
+    base_code, _ = _doctor_pacing(sandbox)
+    status = sandbox.cox("chair", "status")
+    assert "weekly stop: 93% (default, cartridge value 98 ignored)" in status.stdout.splitlines(), status.stdout
+    code, row = _doctor_pacing(sandbox)
+    assert row is not None and row["warn"] is True and row["ok"] is True, row
+    assert "98 in the cartridge is not a fraction in (0, 1], so the verdict enforces 0.93" in row["detail"], row
+    assert code == base_code
+
+
+def test_a_cartridge_weekly_stop_that_does_not_parse_leaves_a_valid_file_stop_in_effect(sandbox):
+    _declare_cartridge(sandbox, "policy:\n  pacing:\n    weekly_hard_stop_fraction: '98%'\n")
+    _pacing_file(sandbox, 0.95)
+    status = sandbox.cox("chair", "status")
+    assert "weekly stop: 95% (file, cartridge value '98%' ignored)" in status.stdout.splitlines(), status.stdout
+    _, row = _doctor_pacing(sandbox)
+    assert row is not None and row["warn"] is True, row
+    assert "so the verdict enforces the file's 0.95 and not the default" in row["detail"], row
+
+
 def test_status_names_every_lease_and_says_which_listed_kind_has_no_worker(sandbox):
     _list(sandbox, ", ".join(KINDS))
+    _declare_weekly_stop(sandbox, 0.98)
     none = sandbox.cox("chair", "status")
     assert none.returncode == 1, none.stdout + none.stderr
     assert "chair.queues: housekeeping, watch, quarantine, decompose, launch" in none.stdout
     assert all(f"chair:{kind} (listed): no lease row" in none.stdout for kind in KINDS), none.stdout
     assert "NOT RUNNING: housekeeping, watch, quarantine, decompose, launch" in none.stdout
+    assert "weekly stop: 98% (cartridge)" in none.stdout.splitlines(), none.stdout
 
     argv = [str(sandbox.install.cox), "chair", "worker", "--kind", "housekeeping", "--settle", "0"]
     worker = subprocess.Popen(argv, env=sandbox.env, cwd=sandbox.home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

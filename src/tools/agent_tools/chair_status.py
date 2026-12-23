@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from agent_tools.chair_kinds import LEASE_PREFIX, QUEUE_KINDS
 from harness.worker_identity import beat_age_text, worker_view
 
-__all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines", "worker_lines"]
+__all__ = ["LeaseRow", "Standing", "all_live", "kind_standing", "lease_line", "status_lines", "weekly_stop_line", "worker_lines"]
 
 _RELEASED = datetime(1970, 1, 1, tzinfo=UTC)
 
@@ -85,6 +85,12 @@ def lease_line(name: str, standing: Standing) -> str:
 def all_live(queued: frozenset[str], kinds: Mapping[str, Standing]) -> bool:
     """Pure. Whether every listed kind has a live worker: what `cox chair status` exits 0 on."""
     return all(kinds.get(kind, Standing("absent")).state == "live" for kind in queued)
+
+
+def weekly_stop_line(fraction: float, source: str, ignored: Sequence[str] = ()) -> str:
+    """Pure. The weekly hard stop the verdict enforces and where it comes from: `weekly stop: 98% (cartridge)`.
+    Each value that failed validation is named after the source: `(default, cartridge value '98%' ignored)`."""
+    return f"weekly stop: {fraction:.0%} ({', '.join([source, *ignored])})"
 
 
 def _beat(age_s: int | None) -> str:

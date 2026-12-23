@@ -846,6 +846,27 @@ def _doctor_log_rows(profile: dict | None, *, fix: bool, out) -> list[dict]:
     return log_doctor.check_logs(work_dir, runs_dir)
 
 
+def _doctor_pacing_rows(profile: dict | None) -> list[dict]:
+    """Edge. A warning when the pacing policy in effect is not what the team cartridge declares: `chair_cap.pacing_notes`
+    over the declared mapping, `policy.pacing.json` and the weekly stop the verdict enforces. Nothing without a profile
+    or a cartridge named in it."""
+    from agent_tools import chair_cap, chair_capacity
+    from agent_tools.cli_usage import resolve_pacing
+
+    if profile is None or chair_capacity.cartridge_target(profile) is None:
+        return []
+    runs_dir, _ = _dash_dirs(None, None, profile)
+    read = resolve_pacing(runs_dir, profile)
+    declared = read.declared
+    notes = chair_cap.pacing_notes(declared, read.file, read.policy.weekly_hard_stop_fraction)
+    if notes:
+        return [{"check": "pacing", "ok": True, "warn": True,
+                 "detail": f"the pacing policy in effect is not the cartridge's ({'; '.join(notes)}); declare a readable value in the cartridge, then update or delete policy.pacing.json"}]
+    if declared:
+        return [{"check": "pacing", "ok": True, "detail": "the cartridge's pacing policy is in effect"}]
+    return []
+
+
 def _setup_doctor(a: argparse.Namespace) -> int:
     """Edge. With `--host`, the host's doctor over ssh. Else this machine's, with the units' env file loaded under any
     variable the process lacks, so a hand run in an ssh shell judges what the units would see. `--json` keeps stdout
@@ -883,6 +904,7 @@ def _setup_doctor_here(a: argparse.Namespace) -> int:
         *_doctor_lane_rows(profile),
         *_doctor_smoke_postgres_rows(fix=fix, out=out),
         *_doctor_log_rows(profile, fix=fix, out=out),
+        *_doctor_pacing_rows(profile),
     ]
     rc = doctor.exit_code(rows)
     # Informational: outside rows, so outside rc. Reuses the text the facts already read.
