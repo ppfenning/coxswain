@@ -461,6 +461,7 @@ class Ports:
     log: Callable[[str], None]
     set_aside: Callable[[Claim, machine_refusal.Refusal], None]  # stop advertising the claim's repo; tell the chair once
     timings: phase_pick.Timings = phase_pick.DEFAULT_TIMINGS  # the lease it claims on and the heartbeat and stop it keeps
+    account_open: Callable[[], bool] = lambda: True  # whether the account this worker's lanes spend has room to claim
 
 
 def settle(ports: Ports, leases: Leases, claim: Claim, verdict: phase_pick.Verdict) -> None:
@@ -521,9 +522,12 @@ def reap(ports: Ports, leases: Leases) -> None:
 
 
 def fill(ports: Ports, leases: Leases, caps: Sequence[str]) -> int:
-    """Claim and spawn phases while a lane is free; the claims made. A launch that does not spawn is a retryable nack."""
+    """Claim and spawn phases while a lane is free and the account has room; the claims made. A launch that does not
+    spawn is a retryable nack."""
     made = 0
     while (free := free_lanes(ports.capacity(), len(leases), ports.old_runs())) > 0:
+        if not ports.account_open():  # the account is at its stop: no claim is taken for a lane it would spend
+            break
         started = ports.monotonic()  # the claim's clock starts before the claim, so it stops before the lease lapses
         claim = ports.claim(caps, free)
         if claim is None:

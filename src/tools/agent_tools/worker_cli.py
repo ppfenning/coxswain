@@ -95,6 +95,14 @@ def _workspace(a: argparse.Namespace) -> Path | None:
     return None if profile is None else Path(str(profile["workspace_dir"])).expanduser()
 
 
+def _account(a: argparse.Namespace) -> object:
+    """Edge. The routing profile's `account` key, None when the profile names none."""
+    from agent_tools import cli
+
+    profile: dict[str, object] | None = cli._courier_profile(a)
+    return None if profile is None else profile.get("account")
+
+
 def _version() -> str:
     from agent_tools.version_info import package_version
 
@@ -123,7 +131,7 @@ def _run(a: argparse.Namespace, *, once: bool) -> int:
     # the name from another machine refuses this worker (`worker_identity.takeover`).
     machine = worker_identity.machine_id(ws)
     ports, store = worker_ports.build(ws, name=name, declared=list(a.capability or []), lanes=a.lanes, version=_version(),
-                                      machine_id=machine, lease_s=lease_s)
+                                      machine_id=machine, lease_s=lease_s, account=_account(a))
     if not once:
         print(f"worker: {name} on {ws} (machine {machine}); heartbeat every {ports.timings.heartbeat_s}s, "
               f"lease {lease_s}s", flush=True)

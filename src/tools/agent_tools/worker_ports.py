@@ -21,22 +21,30 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 from agent_tools import (
+    account_standing,
     bounded_run,
     chair,
+    chair_read_record,
+    chair_run,
     epic,
     forge_probe,
     lane_prereqs,
     machine_refusal,
+    pacing_accounts,
     repo_path,
     route,
     run_store,
+    store_cli,
     unit_children,
+    usage_meter,
     worker,
 )
 from agent_tools.chair_read_run_id import next_run_id, taken_names
+from agent_tools.cli_usage import _resolved_pacing_policy
 from harness import courier_adapter, initiative_review, phase_pick, review_loop, store_phases, worker_identity
 from harness.store_dialect import Connection, Json
 from harness.store_phases import Claim
@@ -44,6 +52,7 @@ from harness.store_phases import Claim
 _PROBE_TIMEOUT_S = 20.0  # the lane checks run on the main loop; the heartbeat thread never waits on them
 _JOIN_S = 30.0  # how long a stopping worker waits for its heartbeat thread to finish its pass
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
+METER_EVERY_S = 60.0  # a worker records its account's meter reading at most this often
 _ARCH = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 _OS = {"linux": "linux", "darwin": "macos"}
 
@@ -65,6 +74,31 @@ def doctor_rows() -> list[dict[str, object]]:
     except OSError as exc:
         return [dict(r) for r in lane_prereqs.reply_rows(127, str(exc), remote=False)]
     return [dict(r) for r in lane_prereqs.reply_rows(done.returncode, done.stdout, remote=False)]
+
+
+def own_account(raw: object) -> str:
+    """Pure. The account key this machine's lanes spend: the routing profile's `account`, `claude:default` when it is
+    absent or malformed."""
+    key = pacing_accounts.parse_account_key(raw)
+    return key if isinstance(key, str) else pacing_accounts.DEFAULT_ACCOUNT
+
+
+def account_change(name: str, key: str, was_open: bool, is_open: bool, reason: str) -> str | None:
+    """Pure. The line to log when the account's answer changed from `was_open` to `is_open`; None when it did not."""
+    if was_open and not is_open:
+        return f"worker: {name} stops claiming, its account is at its stop: {reason}"
+    if is_open and not was_open:
+        return f"worker: {name} claims again, account {key} has room: {reason}"
+    return None
+
+
+def _meter_doc(path: Path) -> dict[str, object] | None:
+    """Edge. The raw JSON of this machine's status-line file; None when it is absent or not a JSON object."""
+    try:
+        doc: object = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return {str(k): v for k, v in doc.items()} if isinstance(doc, dict) else None
 
 
 def _checkouts(repos: Sequence[str], home: str) -> list[str]:
@@ -217,11 +251,16 @@ def registered_or_refused(registration: store_phases.Registration, name: str, ma
 
 def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, version: str, machine_id: str,
           lease_s: int = phase_pick.LEASE_S,
-          log: Callable[[str], None] = lambda line: print(line, flush=True)) -> tuple[worker.Ports, Store]:
+          log: Callable[[str], None] = lambda line: print(line, flush=True),
+          account: object = None, meter_path: Path = usage_meter.DEFAULT_PATH,
+          clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+          monotonic: Callable[[], float] = time.monotonic) -> tuple[worker.Ports, Store]:
     """Edge. The ports of a worker named `name`, on the machine `machine_id` (`worker_identity.machine_id`), on the
     workspace `ws`, claiming on a `lease_s` lease (a valid one: `phase_pick.lease_problem`), and the store it holds
     open. Its first pass registers it, and is refused (`worker.NameTaken`) while another machine's live worker has the
-    name; the heartbeat thread beats its row, and once another machine has taken the row the next pass stops."""
+    name; the heartbeat thread beats its row, and once another machine has taken the row the next pass stops.
+    `account` is the routing profile's `account` (`own_account`), whose meter at `meter_path` the worker publishes and
+    whose standing decides whether it claims. `clock` and `monotonic` are the wall and the interval clocks."""
     timings = phase_pick.Timings.of(lease_s)
     runs_dir = ws / "runs"
     launches_dir = ws / "worker-launches"  # each launch's own output, beside the workspace's runs, not among them
@@ -237,6 +276,9 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
     launchers_lock = threading.Lock()  # the main loop polls a launch while the heartbeat thread may stop it
     aside: dict[str, machine_refusal.SetAside] = {}  # repositories this machine refused to launch: the main loop's
     forge: list[forge_probe.State] = [forge_probe.State()]  # the last forge probe, one entry; the main loop's alone
+    account_key = own_account(account)
+    account_was_open = [True]  # what the account last answered; the main loop's alone
+    meter_sent_at: list[float] = []  # the monotonic time of the last meter attempt, one entry once there is one
 
     def caps() -> list[str]:
         if taken:
@@ -328,6 +370,37 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
         """The lanes this worker may claim on: `lanes_here`, and 0 while the forge is unreachable."""
         here = lanes_here()
         return here if here == 0 or forge_open() else 0
+
+    def publish_meter(now: datetime) -> None:
+        """Record this machine's own fresh meter reading as a `meter` action under its account key, the chair's
+        `publish_meter` record path, at most once per `METER_EVERY_S`. Nothing raised here leaves the loop."""
+        tick = monotonic()
+        if meter_sent_at and tick - meter_sent_at[0] < METER_EVERY_S:
+            return
+        meter_sent_at[:] = [tick]  # before the write, so a store that refuses is not retried every pass
+        with contextlib.suppress(Exception):
+            doc = _meter_doc(meter_path)
+            meter = None if doc is None else usage_meter.parse(doc)
+            if doc is None or meter is None or not usage_meter.fresh(meter, now):
+                return
+            line = chair_read_record.action_line(chair_run.meter_action(doc, account_key), 0, now.strftime(_STAMP))
+            store_cli.runner(runs_dir)(chair_read_record.record_action_argv(name, line))
+
+    def account_open() -> bool:
+        """Whether this worker may claim: its account is under its stop, or unmeasured. Publishes the account's meter
+        reading first, and logs once for each change of what it says. A read that fails leaves it open."""
+        now = clock()
+        publish_meter(now)
+        try:
+            verdict = account_standing.standing(runs_dir, account_key, _resolved_pacing_policy(runs_dir), now)
+        except Exception:  # an unreadable store or policy says nothing about the account: claiming stays as it was
+            return account_was_open[0]
+        is_open = not verdict.stopped
+        line = account_change(name, account_key, account_was_open[0], is_open, verdict.reason)
+        account_was_open[0] = is_open
+        if line is not None:
+            log(line)
+        return is_open
 
     def old_runs() -> int:
         claimed = {str(r.get("run_id") or "") for r in store.call(store_phases.live_claims)}
@@ -527,6 +600,7 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
         log=log,
         set_aside=set_aside,
         timings=timings,
+        account_open=account_open,
     )
     return ports, store
 
