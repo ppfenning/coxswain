@@ -8,7 +8,7 @@ import datetime
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from agent_tools import chair_cap
 from agent_tools.cli_common import _profile_path, _read_text_or_none
@@ -30,18 +30,8 @@ def _resolved_gate_level(runs_dir: Path) -> str:
     return level if level in _GATE_LEVELS else "ticket"
 
 
-def _number_or(raw: object, default: float) -> float:
-    return float(raw) if chair_cap.is_number(raw) else default
-
-
-def _weekly_pace_lanes(
-    raw: object, default: tuple[tuple[float, float], ...],
-) -> tuple[tuple[float, float], ...]:
-    """`raw` as pairs if it is a list of two-number lists, so `[]` is `()`: no throttling. Else `default` whole."""
-    ok = isinstance(raw, list) and all(
-        isinstance(pair, list) and len(pair) == 2 and all(chair_cap.is_number(n) for n in pair) for pair in raw
-    )
-    return tuple((float(a), float(b)) for a, b in raw) if ok else default
+def _or[T](parsed: T | None, default: T) -> T:
+    return default if parsed is None else parsed
 
 
 class PacingRead(NamedTuple):
@@ -57,36 +47,28 @@ class PacingRead(NamedTuple):
 
 def resolve_pacing(runs_dir: Path, profile: Mapping[str, object] | None) -> PacingRead:
     """Edge. Reads the team cartridge in `profile` (None: no profile, the file alone) and `<runs_dir>/policy.pacing.json`
-    once, and merges them once, so every surface that narrates the weekly stop sees the same on-disk state."""
+    once, and merges them once, so every surface that narrates the weekly stop sees the same on-disk state. The
+    cartridge and its `extends` chain win key by key; nothing is written. The file's `max_in_flight` is not a `Policy`
+    field: `chair run` reads it as its lane cap after the team cartridge's."""
     declared = chair_capacity.declared_pacing(profile) if profile is not None else {}
     file = chair_capacity.pacing_file(runs_dir)
     merged, source, ignored = chair_cap.merge_pacing(declared, file)
     return PacingRead(pacing_from(merged), source, ignored, declared, file)
 
 
-def _resolved_pacing_policy(runs_dir: Path, profile: Mapping[str, object] | None) -> pacing.Policy:
-    """The cartridge's resolved `policy.pacing`: the team cartridge and its `extends` chain in `profile` win key by key
-    over `<runs_dir>/policy.pacing.json`; nothing is written. A profile naming no cartridge reads the file alone.
-    The unmeasured-and-uncapped `usage_window.DEFAULT_POLICY` stands when neither holds a key, or the file is absent,
-    unreadable or not a mapping, the same skip-not-raise contract as `records.ceiling_for`'s `<run_id>.ceiling.json`.
-    A key omitted or malformed falls back to the matching `DEFAULT_POLICY` field; a malformed ladder falls back whole.
-    The file's `max_in_flight` is not a `Policy` field: `chair run` reads it as its lane cap after the team
-    cartridge's (`chair_max_in_flight`, 3 when absent)."""
-    return resolve_pacing(runs_dir, profile).policy
-
-
-def pacing_from(raw: Mapping[str, Any]) -> pacing.Policy:
-    """Pure. The `Policy` a merged pacing mapping gives; a missing or malformed key keeps its `DEFAULT_POLICY` field."""
+def pacing_from(raw: Mapping[str, object]) -> pacing.Policy:
+    """Pure. The `Policy` a merged pacing mapping gives; a missing or malformed key keeps its `DEFAULT_POLICY` field,
+    a ladder or lane list whole."""
     default = usage_window.DEFAULT_POLICY
     return pacing.Policy(
-        pace_thresholds=tuple(raw.get("pace_thresholds", default.pace_thresholds)),
-        tier_ladder=tuple(raw.get("tier_ladder", default.tier_ladder)),
-        effort_ladder=tuple(raw.get("effort_ladder", default.effort_ladder)),
-        min_headroom_usd=_number_or(raw.get("min_headroom_usd"), default.min_headroom_usd),
-        hard_stop_fraction=_number_or(raw.get("hard_stop_fraction"), default.hard_stop_fraction),
-        weekly_hard_stop_fraction=_number_or(raw.get("weekly_hard_stop_fraction"), default.weekly_hard_stop_fraction),
-        weekly_target_fraction=_number_or(raw.get("weekly_target_fraction"), default.weekly_target_fraction),
-        weekly_pace_lanes=_weekly_pace_lanes(raw.get("weekly_pace_lanes"), default.weekly_pace_lanes),
+        pace_thresholds=_or(chair_cap.parse_numbers(raw.get("pace_thresholds")), default.pace_thresholds),
+        tier_ladder=_or(chair_cap.parse_names(raw.get("tier_ladder")), default.tier_ladder),
+        effort_ladder=_or(chair_cap.parse_names(raw.get("effort_ladder")), default.effort_ladder),
+        min_headroom_usd=_or(chair_cap.parse_cost(raw.get("min_headroom_usd"), text=True), default.min_headroom_usd),
+        hard_stop_fraction=_or(chair_cap.parse_fraction(raw.get("hard_stop_fraction"), text=True), default.hard_stop_fraction),
+        weekly_hard_stop_fraction=_or(chair_cap.parse_fraction(raw.get("weekly_hard_stop_fraction")), default.weekly_hard_stop_fraction),
+        weekly_target_fraction=_or(chair_cap.parse_fraction(raw.get("weekly_target_fraction")), default.weekly_target_fraction),
+        weekly_pace_lanes=_or(chair_cap.parse_lanes(raw.get("weekly_pace_lanes")), default.weekly_pace_lanes),
     )
 
 
@@ -168,7 +150,7 @@ def _usage_assessment(
     reset = usage_window.parse_weekly_reset(weekly_reset)
     meter, source = _chair_meter(usage_meter.read(), now, runs_dir)
     _reconcile_ceilings(meter, source, runs_dir)
-    policy = _resolved_pacing_policy(Path(runs_dir), profile)
+    policy = resolve_pacing(Path(runs_dir), profile).policy
     month = _month_for(runs_dir, now, monthly_budget_usd, budget_timezone, weekly_reset, policy.min_elapsed_fraction)
     if (
         monthly_budget_usd is not None and meter is None

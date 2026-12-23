@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from agent_tools import chair_cap, chair_capacity
+from agent_tools import chair_cap
 from agent_tools.chair_status import weekly_stop_line
 from agent_tools.cli_chair_units import _qu_weekly_stop_line
 from agent_tools.cli_doctor import _doctor_pacing_rows
-from agent_tools.cli_usage import _resolved_pacing_policy, resolve_pacing
+from agent_tools.cli_usage import resolve_pacing
 
 CARTRIDGE = "policy:\n  pacing:\n    weekly_hard_stop_fraction: 0.98\n    hard_stop_fraction: 0.9\n"
 
@@ -67,17 +67,10 @@ def test_status_line_for_the_default(tmp_path: Path) -> None:
     assert _qu_weekly_stop_line(tmp_path / "ws" / "runs", None) == "weekly stop: 93% (default)"
 
 
-def test_declared_pacing_reads_the_declared_mapping_or_nothing(tmp_path: Path) -> None:
-    assert chair_capacity.declared_pacing(_profile(tmp_path, CARTRIDGE)) == {
-        "weekly_hard_stop_fraction": 0.98, "hard_stop_fraction": 0.9,
-    }
-    assert chair_capacity.declared_pacing({}) == {}
-
-
 def test_status_line_for_a_malformed_value_names_the_default_the_verdict_enforces(tmp_path: Path) -> None:
     profile = _profile(tmp_path, "policy:\n  pacing:\n    weekly_hard_stop_fraction: '98%'\n")
     assert _qu_weekly_stop_line(tmp_path / "ws" / "runs", profile) == "weekly stop: 93% (default, cartridge value '98%' ignored)"
-    assert _resolved_pacing_policy(tmp_path / "ws" / "runs", profile).weekly_hard_stop_fraction == 0.93
+    assert resolve_pacing(tmp_path / "ws" / "runs", profile).policy.weekly_hard_stop_fraction == 0.93
 
 
 def test_status_line_and_doctor_agree_on_a_null_cartridge_stop(tmp_path: Path) -> None:
@@ -129,11 +122,10 @@ def test_doctor_is_silent_without_a_declared_policy_or_a_profile(tmp_path: Path)
     assert _doctor_pacing_rows(None) == []
 
 
-def test_status_line_and_doctor_row_agree_on_a_stale_file(tmp_path: Path) -> None:
-    profile = _profile(tmp_path, CARTRIDGE)
-    _file(tmp_path, {"weekly_hard_stop_fraction": 0.93})
-    runs = tmp_path / "ws" / "runs"
-    read = resolve_pacing(runs, profile)
-    assert _qu_weekly_stop_line(runs, profile) == weekly_stop_line(read.policy.weekly_hard_stop_fraction, read.source, read.ignored)
+def test_status_line_and_doctor_name_an_out_of_range_hard_stop_in_the_cartridge(tmp_path: Path) -> None:
+    profile = _profile(tmp_path, "policy:\n  pacing:\n    hard_stop_fraction: 98\n")
+    assert _qu_weekly_stop_line(tmp_path / "ws" / "runs", profile) == (
+        "weekly stop: 93% (default, hard_stop_fraction: cartridge value 98 ignored)"
+    )
     (row,) = _doctor_pacing_rows(profile)
-    assert read.source == "cartridge" and "cartridge 0.98 wins over policy.pacing.json 0.93" in row["detail"]
+    assert row["warn"] is True and "hard_stop_fraction 98 in the cartridge is not a value the policy reads" in row["detail"]

@@ -111,7 +111,7 @@ from agent_tools.cli_route_sync import (
 from agent_tools.cli_runs import _approved_branch_merged, _repo_for, _wrongly_released_merged
 from agent_tools.cli_runs_fetch import _lane_host_candidates, _profile_lane_hosts, _store_held_records
 from agent_tools.cli_stats import _json_or
-from agent_tools.cli_usage import _chair_meter, _profile_month, _reconcile_ceilings, _resolved_pacing_policy
+from agent_tools.cli_usage import _chair_meter, _profile_month, _reconcile_ceilings, resolve_pacing
 from agent_tools.intake_pull_policy import resolve_pull_policy
 from agent_tools.store_dialect import is_postgres
 
@@ -1179,8 +1179,8 @@ def _chair_run_deps(
         weekly=weekly,
         window_source=window_source,
         weekly_source=weekly_source,
-        policy=lambda: _resolved_pacing_policy(runs_dir, profile),
-        month=lambda: _profile_month(runs_dir, profile, now(), _resolved_pacing_policy(runs_dir, profile).min_elapsed_fraction),
+        policy=lambda: resolve_pacing(runs_dir, profile).policy,
+        month=lambda: _profile_month(runs_dir, profile, now(), resolve_pacing(runs_dir, profile).policy.min_elapsed_fraction),
         docket=docket,
         approved=approved,
         phase_tasks=lambda: chair_read_approved.read_phase_tasks(ws, mode, work_files(), store_rows(), landed_ids()),
