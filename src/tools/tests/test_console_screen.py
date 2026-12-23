@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 from agent_tools import console_screen, runs_top
 from agent_tools.draft_list import DraftRow
 from agent_tools.run_store import Lane
+from tests.chair_actions_store import chair_actions_store
 
 _BEAT = "2026-09-28T12:50:33+00:00"
 _NOW = datetime(2026, 9, 28, 12, 52, 33, tzinfo=UTC)
@@ -104,11 +105,13 @@ def test_clock_and_age_returns_placeholder_for_unparseable_timestamp():
     assert console_screen._clock_and_age("not-a-timestamp", _NOW, _EASTERN) == "?"
 
 
-def test_gather_keeps_only_recent_needs_chair(monkeypatch):
+def test_gather_keeps_only_recent_needs_chair(monkeypatch, tmp_path):
     now = "2026-09-28T12:00:00+00:00"
     recent = {"kind": "needs_chair", "ts": "2026-09-28T11:55:00+00:00"}
     stale = {"kind": "needs_chair", "ts": "2026-09-28T00:00:00+00:00"}
     keyless = {"ts": "2026-09-28T11:59:00+00:00"}
+    runs_dir = tmp_path / "runs"
+    chair_actions_store(runs_dir, [recent, stale, keyless])
     host_row = {"name": "host-a", "state": "up", "capacity": 2}
     lane_row = Lane("run-1", "host-a", "2026-09-28T00:00:00+00:00", _BEAT)
     chair_row = {"holder": "sess-1", "state": "live", "minutes_ago": 0}
@@ -120,9 +123,8 @@ def test_gather_keeps_only_recent_needs_chair(monkeypatch):
     monkeypatch.setattr(console_screen.runs_top_screen, "chair_now", lambda runs_dir: chair_row)
     monkeypatch.setattr(console_screen.runs_top_screen, "rows_now", lambda runs_dir: [])
     monkeypatch.setattr(console_screen.run_store, "work_items", lambda runs_dir: [])
-    monkeypatch.setattr(console_screen.chair_read_stale, "read_chair_actions", lambda runs_dir: [recent, stale, keyless])
 
-    result = console_screen.gather(Path("/runs"), Path("/work"), now, "host-b", 3, spend)
+    result = console_screen.gather(runs_dir, Path("/work"), now, "host-b", 3, spend)
 
     assert result == {
         "drafts": ["draft-row"],
@@ -131,8 +133,21 @@ def test_gather_keeps_only_recent_needs_chair(monkeypatch):
                                           attempt=0, turns=0, cost_usd=0.0, phases_landed=0, phases_total=0)],
         "chair": [chair_row],
         "spend": spend,
-        "needs_chair": [recent],
+        "needs_chair": [{**recent, "target": None, "status": None, "action_json": '{"kind": "needs_chair"}'}],
     }
+
+
+def test_gather_over_a_real_store_shows_the_recent_needs_chair_row_and_not_one_older_than_the_window(tmp_path):
+    """`gather` itself, over an empty workspace and a real store: no reader is patched, so its windowed read is the one
+    the console makes on every refresh."""
+    now = "2026-09-28T12:00:00+00:00"
+    runs_dir = chair_actions_store(tmp_path / "runs", [
+        {"kind": "needs_chair", "ts": "2026-09-01T11:59:00+00:00", "target": "old"},
+        {"kind": "needs_chair", "ts": "2026-09-28T11:58:00+00:00", "target": "new"},
+    ])
+    spend = {"five_hour": None, "weekly": None, "hard_stop": 0.93}
+    shown = console_screen.gather(runs_dir, tmp_path, now, "host-b", 3, spend)["needs_chair"]
+    assert [r["target"] for r in shown] == ["new"]
 
 
 def test_needs_chair_rows_collapse_to_the_newest_per_initiative_and_cause():
@@ -148,7 +163,6 @@ def test_gather_reads_drafts_from_the_workspace_work_directory(monkeypatch, tmp_
     monkeypatch.setattr(console_screen.run_store, "live_lanes", lambda runs_dir, now: [])
     monkeypatch.setattr(console_screen.runs_top_screen, "chair_now", lambda runs_dir: None)
     monkeypatch.setattr(console_screen.runs_top_screen, "rows_now", lambda runs_dir: [])
-    monkeypatch.setattr(console_screen.chair_read_stale, "read_chair_actions", lambda runs_dir: [])
     spend = {"five_hour": None, "weekly": None, "hard_stop": 0.93}
     console_screen.gather(tmp_path / "runs", tmp_path, "2026-09-28T12:00:00+00:00", "host-b", 3, spend)
     assert seen == [tmp_path / "work"]
@@ -195,7 +209,6 @@ def test_gather_reads_work_items_once_per_snapshot_window(monkeypatch, tmp_path)
     monkeypatch.setattr(console_screen.run_store, "live_lanes", lambda runs_dir, now: [])
     monkeypatch.setattr(console_screen.runs_top_screen, "chair_now", lambda runs_dir: None)
     monkeypatch.setattr(console_screen.runs_top_screen, "rows_now", lambda runs_dir: [])
-    monkeypatch.setattr(console_screen.chair_read_stale, "read_chair_actions", lambda runs_dir: [])
     monkeypatch.setattr(console_screen.run_store, "work_items", lambda runs_dir: calls.append(runs_dir) or [])
     spend = {"five_hour": None, "weekly": None, "hard_stop": 0.93}
     runs_dir = tmp_path / "runs"

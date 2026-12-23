@@ -60,14 +60,20 @@ def open_idle_stall(
     return (str(newest[1]["signature"]), str(newest[1].get("reason") or "")) if newest is not None else (None, None)
 
 
-def read_idle_open(ws: Path, actions: Sequence[Mapping[str, object]] | None = None) -> tuple[str | None, str | None]:
-    """Edge. Never raises: no store, no table, an unreadable courier file or a database error gives (None, None).
+def read_idle_open(
+    ws: Path, actions: Sequence[Mapping[str, object]] | None = None, *, now: datetime | None = None,
+) -> tuple[str | None, str | None]:
+    """Edge. No store, no table, an unreadable courier file or a database error gives (None, None).
 
-    `actions` is the tick's shared `FactsDeps.actions()` rows. The window keeps an old `needs_chair` row only for the
-    causes in `chair_kept_causes.KEPT_CAUSES`, and the idle-stall causes are among them, so it never drops an open row."""
+    `actions` is the tick's shared `FactsDeps.actions()` rows. Without them the reader reads its own rows under the
+    window that opens before `now`, so it never loads the whole table. A call with neither raises `TypeError`: read
+    as nothing, it would look like an idle store. The window keeps an old `needs_chair` row only for the causes in
+    `chair_kept_causes.KEPT_CAUSES`. The idle-stall causes are among them, so it never drops an open row, and an old
+    row of any other cause is not read."""
+    if actions is None and now is None:
+        raise TypeError("read_idle_open needs the tick's actions or a now to open the actions window before")
     try:
-        # None is the caller that has not been wired to the shared rows yet; it still reads its own.
-        rows = actions if actions is not None else read_chair_actions(ws / "runs")
+        rows = actions if actions is not None else read_chair_actions(ws / "runs", now)
         return open_idle_stall(rows, open_needs_chair_ids(courier.inbox(courier_blob(ws))))
     except Exception:  # a tick must survive any unreadable source
         return (None, None)

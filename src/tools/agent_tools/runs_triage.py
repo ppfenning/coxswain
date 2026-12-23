@@ -12,7 +12,6 @@ from typing import Any, Protocol
 
 from agent_tools import run_store
 from agent_tools.chair_facts import action_doc, land_refusals_from_actions
-from agent_tools.chair_read_stale import read_chair_actions
 
 __all__ = [
     "TAIL_LINES",
@@ -371,11 +370,9 @@ class StoreTriageReader:
     def __init__(
         self,
         runs_dir: Path,
-        actions_reader: Callable[[Path], list[dict]] = read_chair_actions,
         queue_reader: Callable[..., list[dict]] = run_store.read_queue,
     ) -> None:
         self._runs_dir = runs_dir
-        self._actions_reader = actions_reader
         self._queue_reader = queue_reader
         self._initiative: str | None = None
         self.unreadable = False
@@ -440,9 +437,14 @@ class StoreTriageReader:
         ]
 
     def land_refusal(self, phase: str) -> Mapping[str, Any] | None:
+        """The latest land refusal of any age, bounded by kind and by initiative; a quarantine can outlast the window."""
         if self._initiative is None:
             return None
-        return refusal_row(self._actions_reader(self._runs_dir), self._initiative, phase)
+        rows = self._query(
+            "SELECT * FROM chair_actions WHERE kind IN ({p}, {p}) AND target = {p}",
+            (*_LAND_KINDS, self._initiative),
+        )
+        return refusal_row(rows, self._initiative, phase)
 
 
 def main_lookup_argv(repo: Path, ref: str, path: str) -> list[str]:

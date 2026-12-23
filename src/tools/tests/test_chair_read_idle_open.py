@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from agent_tools.chair_read_idle_open import open_idle_stall, read_idle_open
 
 
@@ -30,7 +32,7 @@ def test_a_row_stored_in_action_json_is_read():
 
 
 def test_the_edge_with_no_store_gives_nothing(tmp_path):
-    assert read_idle_open(tmp_path) == (None, None)
+    assert read_idle_open(tmp_path, now=datetime(2026, 12, 15, tzinfo=UTC)) == (None, None)
 
 
 def test_non_needs_chair_frozen_rows_do_not_populate_cached_views():
