@@ -76,13 +76,6 @@ def doctor_rows() -> list[dict[str, object]]:
     return [dict(r) for r in lane_prereqs.reply_rows(done.returncode, done.stdout, remote=False)]
 
 
-def own_account(raw: object) -> str:
-    """Pure. The account key this machine's lanes spend: the routing profile's `account`, `claude:default` when it is
-    absent or malformed."""
-    key = pacing_accounts.parse_account_key(raw)
-    return key if isinstance(key, str) else pacing_accounts.DEFAULT_ACCOUNT
-
-
 def account_change(name: str, key: str, was_open: bool, is_open: bool, reason: str) -> str | None:
     """Pure. The line to log when the account's answer changed from `was_open` to `is_open`; None when it did not."""
     if was_open and not is_open:
@@ -259,7 +252,7 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
     workspace `ws`, claiming on a `lease_s` lease (a valid one: `phase_pick.lease_problem`), and the store it holds
     open. Its first pass registers it, and is refused (`worker.NameTaken`) while another machine's live worker has the
     name; the heartbeat thread beats its row, and once another machine has taken the row the next pass stops.
-    `account` is the routing profile's `account` (`own_account`), whose meter at `meter_path` the worker publishes and
+    `account` is the routing profile's `account` (`pacing_accounts.own_account`), whose meter at `meter_path` the worker publishes and
     whose standing decides whether it claims. `clock` and `monotonic` are the wall and the interval clocks."""
     timings = phase_pick.Timings.of(lease_s)
     runs_dir = ws / "runs"
@@ -276,7 +269,7 @@ def build(ws: Path, *, name: str, declared: Sequence[str], lanes: int | None, ve
     launchers_lock = threading.Lock()  # the main loop polls a launch while the heartbeat thread may stop it
     aside: dict[str, machine_refusal.SetAside] = {}  # repositories this machine refused to launch: the main loop's
     forge: list[forge_probe.State] = [forge_probe.State()]  # the last forge probe, one entry; the main loop's alone
-    account_key = own_account(account)
+    account_key = pacing_accounts.own_account(account)
     account_was_open = [True]  # what the account last answered; the main loop's alone
     meter_sent_at: list[float] = []  # the monotonic time of the last meter attempt, one entry once there is one
 

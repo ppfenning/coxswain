@@ -1,14 +1,9 @@
-import json
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
-
-from test_run_store import chair_actions_table
 
 from agent_tools import cli_chair, lane_hosts, pacing
 from agent_tools.chair_facts import dispatch_facts, gather_facts
 from agent_tools.chair_facts_read import account_entries, fleet_hard_stop
-from agent_tools.chair_plan_fill import host_free_slots
+from agent_tools.chair_plan_fill import host_free_slots, local_account_stopped, plan_fill
 from tests.test_chair_facts import NOW, _deps
 
 STOP = pacing.AccountStop("weekly_percent", 93.0)
@@ -117,17 +112,18 @@ def test_host_accounts_name_each_dispatch_host_and_the_local_machine_uses_the_pr
     assert cli_chair._host_accounts(["host-a"], lane_hosts.LaneHostError("bad"), "host-b", None) == {"host-a": None}
 
 
-def _meter_doc(account: str, weekly_pct: float) -> dict:
-    observed = datetime.now(UTC) - timedelta(minutes=1)
-    weekly = {"used_percentage": weekly_pct, "resets_at": int((observed + timedelta(days=3)).timestamp())}
-    return {"account": account, "five_hour": None, "seven_day": weekly, "observed_at": observed.isoformat()}
+def test_dispatch_facts_carry_the_local_account_from_the_empty_name_and_none_without_it():
+    docket = {"max_in_flight": 3, "busy_lanes": 0}
+    assert dispatch_facts(docket, ["host-a"], {}, accounts={"": "claude:a"}).get("local_account") == "claude:a"
+    assert "local_account" not in dispatch_facts(docket, ["host-a"], {}, accounts={"": None})
+    assert "local_account" not in dispatch_facts(docket, ["host-a"], {})
 
 
-def test_account_standings_read_the_newest_meter_row_per_account_from_the_store(tmp_path: Path):
-    doc = _meter_doc("claude:a", 95.0)
-    chair_actions_table(tmp_path, {"kind": "meter", "ts": doc["observed_at"], "action_json": json.dumps(doc)})
-    policy = pacing.Policy((), ("deep",), ("high",), 0.0)
-    standings = cli_chair._account_standings(tmp_path, ("claude:a", "claude:b"), policy, datetime.now(UTC))
-    assert standings["claude:a"].stopped
-    assert not standings["claude:b"].stopped
-    assert standings["claude:b"].figure is None
+def test_a_stopped_local_account_launches_nothing_locally_while_the_other_hosts_account_has_room():
+    entries = account_entries({"claude:a": A_STOPPED, "claude:b": B_ROOM})
+    facts = {**_facts(entries, {"host-a": "claude:b"}), "initiatives": [], "intake": [], "work_store_ready": True}
+    facts["dispatch"] = {**facts["dispatch"], "local_account": "claude:a"}
+    assert local_account_stopped(facts) is True
+    assert local_account_stopped({**facts, "dispatch": {**facts["dispatch"], "local_account": "claude:b"}}) is False
+    assert local_account_stopped({**facts, "dispatch": {k: v for k, v in facts["dispatch"].items() if k != "local_account"}}) is False
+    assert plan_fill(facts, 2) == []

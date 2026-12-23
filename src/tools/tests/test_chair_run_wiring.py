@@ -248,6 +248,7 @@ def test_the_dispatch_facts_offer_the_lane_hosts_named_in_the_profile_file(tmp_p
     deps = cli._chair_run_deps(tmp_path / "runs", {}, "chair", 1, "h", False, print, profile, "files")
     assert deps.facts_deps.dispatch({"max_in_flight": 3}) == {  # type: ignore[misc]
         "max_in_flight": 3, "live_runs": 0, "hosts": [{"name": "host-a", "live_runs": 0, "capabilities": []}],
+        "local_account": "claude:default",
     }
 
 
@@ -317,6 +318,7 @@ def test_the_dispatch_facts_name_only_the_active_table_hosts_when_the_table_has_
     assert deps.facts_deps.dispatch({"max_in_flight": 3}) == {  # type: ignore[misc]
         "max_in_flight": 3, "live_runs": 0,
         "hosts": [{"name": "host-a", "live_runs": 0, "capacity": 8, "capabilities": []}],
+        "local_account": "claude:default",
     }
 
 
@@ -384,7 +386,9 @@ def test_a_live_pidfile_run_with_no_store_lane_still_counts_as_a_local_lane(tmp_
     (runs / "r1.pid").write_text("123", encoding="utf-8")
     monkeypatch.setattr("agent_tools.epic.run_live", lambda *args, **kwargs: True)
     deps = cli._chair_run_deps(runs, {}, "chair", 1, "h", False, print, tmp_path / "profile.yaml", "files")
-    assert deps.facts_deps.dispatch({"max_in_flight": 3}) == {"max_in_flight": 3, "live_runs": 1, "hosts": []}  # type: ignore[misc]
+    assert deps.facts_deps.dispatch({"max_in_flight": 3}) == {  # type: ignore[misc]
+        "max_in_flight": 3, "live_runs": 1, "hosts": [], "local_account": "claude:default",
+    }
 
 
 def test_lanes_on_an_unlisted_host_and_live_pidfiles_all_count_as_local() -> None:

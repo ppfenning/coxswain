@@ -755,7 +755,8 @@ def dispatch_facts(
     `local` names the machine running this loop: an entry in `lane_hosts` equal to it is never added to the
     returned `hosts`, since the loop's own machine is never a remote lane-host candidate for itself.
     `local_lanes` is carried only when it is not "any", and `lane_prereqs` only when the gate is off, so the default
-    facts stay as they were. A host `accounts` maps to a key carries it; a host mapped to None carries none."""
+    facts stay as they were. A host `accounts` maps to a key carries it; a host mapped to None carries none.
+    The key under the empty name is the local machine's own account, carried as `local_account`."""
     caps = capacity or {}
     account_of = accounts or {}
     weights = weight or {}
@@ -780,6 +781,8 @@ def dispatch_facts(
         facts["local_lanes"] = local_lanes
     if not lane_prereqs:
         facts["lane_prereqs"] = False
+    if (local_key := account_of.get("")) is not None:
+        facts["local_account"] = local_key
     return facts
 
 

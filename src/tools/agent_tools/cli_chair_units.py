@@ -276,10 +276,12 @@ def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     one does not, 2 when the store or the profile cannot be read."""
     from datetime import UTC, datetime
 
+    from agent_tools import account_standing, pacing_accounts
     from agent_tools import chair_status as status
     from agent_tools.chair import LEASE_NAME
     from agent_tools.chair_kinds import LEASE_PREFIX
     from agent_tools.cli_runs import _leader_runs_dir_or_refuse
+    from agent_tools.cli_usage import _resolved_pacing_policy
 
     _profile, runs_dir, refuse_rc = _leader_runs_dir_or_refuse(a)
     if refuse_rc is not None or runs_dir is None:
@@ -298,7 +300,9 @@ def chair_status(a: argparse.Namespace, run: Runner = _qu_run) -> int:
     kind_rows = [r for r in rows if r.name != LEASE_NAME]
     workers, worker_now, worker_problem = _qu_worker_rows(runs_dir)
     units = _qu_unit_states(sys.platform, Path.home(), run)
-    print("\n".join(status.status_lines(queued, chair_row, kind_rows, now, units, workers, worker_now, worker_problem)))
+    lines = status.status_lines(queued, chair_row, kind_rows, now, units, workers, worker_now, worker_problem)
+    accounts = account_standing.published_standings(runs_dir, _resolved_pacing_policy(runs_dir), now)
+    print("\n".join([*lines, *pacing_accounts.standing_lines(accounts)]))
     by_kind = {r.name.removeprefix(LEASE_PREFIX): status.kind_standing(r, now) for r in kind_rows}
     return 0 if status.all_live(queued, by_kind) else 1
 

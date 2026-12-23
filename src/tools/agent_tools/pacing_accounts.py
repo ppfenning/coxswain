@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from agent_tools.lane_hosts import LaneHost
+    from agent_tools.pacing import AccountVerdict
 
-__all__ = ["DEFAULT_ACCOUNT", "AccountRefusal", "accounts_by_host", "host_account", "parse_account_key"]
+__all__ = [
+    "DEFAULT_ACCOUNT", "AccountRefusal", "accounts_by_host", "host_account", "own_account", "parse_account_key",
+    "standing_lines",
+]
 
 DEFAULT_ACCOUNT = "claude:default"
 
@@ -31,6 +35,24 @@ def parse_account_key(text: object) -> str | AccountRefusal:
     return AccountRefusal(
         f"account {text!r} must be provider:label in lowercase letters, digits, dash or underscore; no secret belongs in a label"
     )
+
+
+def own_account(raw: object) -> str:
+    """The key a machine's own lanes spend, from its profile's raw `account`: the parsed key, else `claude:default`.
+    The worker reads its own profile with this. The chair reads the local machine through `host_account`, which falls
+    back to the same default; a remote host the chair's profile does not name stays None, because the chair cannot see
+    that host's own profile."""
+    key = parse_account_key(raw)
+    return key if isinstance(key, str) else DEFAULT_ACCOUNT
+
+
+def standing_lines(verdicts: Mapping[str, AccountVerdict]) -> list[str]:
+    """One line per account, sorted by key: its figure and its stop in the account's own unit, and whether it is stopped."""
+    return [
+        f"account {key}: figure {'unmeasured' if v.figure is None else f'{v.figure.used:g}'}, "
+        f"stop {v.stop.stop:g} {v.stop.unit}, {'STOPPED' if v.stopped else 'open'}"
+        for key, v in sorted(verdicts.items())
+    ]
 
 
 def host_account(host_name: str, profile_hosts: Sequence[LaneHost], local_name: str, local_account: str | None) -> str | None:

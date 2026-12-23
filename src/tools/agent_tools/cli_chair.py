@@ -707,13 +707,6 @@ def _accounts_in_use(by_host: Mapping[str, str | None], local_account_key: str |
     return tuple(sorted({key for key in (*by_host.values(), local_account_key) if key is not None}))
 
 
-def _account_standings(
-    runs_dir: Path, keys: Sequence[str], policy: pacing.Policy, now: datetime.datetime,
-) -> dict[str, pacing.AccountVerdict]:
-    """Edge. Each key's standing from the newest meter row that account published to the store."""
-    return {key: account_standing.standing(runs_dir, key, policy, now) for key in keys}
-
-
 def _chair_run_deps(
     runs_dir: Path, profile: dict, session: str, pid: int, host: str, dry_run: bool, echo: Callable[[str], None],
     profile_path: Path, mode: str, worker_epoch: Callable[[], int] | None = None,
@@ -1016,6 +1009,9 @@ def _chair_run_deps(
             echo(f"chair run: could not register this host in the table: store_cli exit {register_code}: {register_output.strip()}")
 
     safe_local_account = None if refused else local_account
+    local_key = pacing_accounts.host_account(
+        host, () if isinstance(parsed_hosts, lane_hosts.LaneHostError) else parsed_hosts, host, safe_local_account
+    )
 
     def dispatch_names() -> tuple[list[dict], list[str]]:
         host_rows = stamped("hosts", ("hosts",), lambda: run_store.hosts(runs_dir))  # a drain moves the stamp: no restart needed
@@ -1025,8 +1021,8 @@ def _chair_run_deps(
 
     def account_standings(now_: datetime.datetime) -> dict[str, pacing.AccountVerdict]:
         by_host = _host_accounts(dispatch_names()[1], parsed_hosts, host, safe_local_account)
-        local_key = pacing_accounts.host_account(host, () if isinstance(parsed_hosts, lane_hosts.LaneHostError) else parsed_hosts, host, safe_local_account)
-        return _account_standings(runs_dir, _accounts_in_use(by_host, local_key), _resolved_pacing_policy(runs_dir), now_)
+        policy = _resolved_pacing_policy(runs_dir)
+        return {key: account_standing.standing(runs_dir, key, policy, now_) for key in _accounts_in_use(by_host, local_key)}
 
     def dispatch(row: dict) -> chair_facts.DispatchFacts:
         stamp = now_text()
@@ -1043,7 +1039,7 @@ def _chair_run_deps(
             row, host_names, _dispatch_counts(lanes, host, host_names, pidfile_live), host_cmd.row_capacities(host_rows),
             weight=host_cmd.row_weights(host_rows), capabilities=host_cmd.row_capabilities(host_rows), local=host,
             local_lanes=effective, lane_prereqs=lane_gate,
-            accounts=_host_accounts(host_names, parsed_hosts, host, safe_local_account),
+            accounts={**_host_accounts(host_names, parsed_hosts, host, safe_local_account), "": local_key},
         )
 
     weekly_reset = usage_window.parse_weekly_reset(profile.get("weekly_reset"))

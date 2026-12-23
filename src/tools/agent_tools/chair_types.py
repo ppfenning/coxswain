@@ -148,6 +148,7 @@ class DispatchFacts(TypedDict):
     hosts: list[HostLanes]
     local_lanes: NotRequired[str]
     lane_prereqs: NotRequired[bool]
+    local_account: NotRequired[str]  # the account key this machine's own lanes spend; absent when none was resolved
 
 
 class ApprovedTask(TypedDict):

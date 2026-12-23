@@ -17,10 +17,12 @@ import os
 import signal
 import socket
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from agent_tools import cartridge_snapshot, worker, worker_ports
+from agent_tools import account_standing, cartridge_snapshot, pacing_accounts, worker, worker_ports
+from agent_tools.cli_usage import _resolved_pacing_policy
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
 from harness.worker_identity import worker_view
 
@@ -167,7 +169,9 @@ def cmd_status(a: argparse.Namespace) -> int:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
         print(json.dumps({"now": now, "phases": shown, "workers": [worker_view(w, now) for w in workers]}, indent=2, default=str))
     else:
-        print("\n".join(status_lines(phases, workers, now)))
+        policy = _resolved_pacing_policy(ws / "runs")
+        accounts = account_standing.published_standings(ws / "runs", policy, datetime.fromisoformat(now.replace("Z", "+00:00")))
+        print("\n".join([*status_lines(phases, workers, now), *pacing_accounts.standing_lines(accounts)]))
     return 0
 
 

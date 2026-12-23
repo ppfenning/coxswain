@@ -4,17 +4,30 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from agent_tools import run_store, worker_ports
+from agent_tools import pacing, pacing_accounts, run_store, worker_ports
 
 NOW = datetime(2026, 12, 22, 10, 0, tzinfo=UTC)
 ACCOUNT = "claude:work"
 
 
 def test_the_account_is_the_profile_s_key_and_the_default_when_it_is_absent_or_malformed():
-    assert worker_ports.own_account(None) == "claude:default"
-    assert worker_ports.own_account("Not An Account") == "claude:default"
-    assert worker_ports.own_account(7) == "claude:default"
-    assert worker_ports.own_account(ACCOUNT) == ACCOUNT
+    assert pacing_accounts.own_account(None) == "claude:default"
+    assert pacing_accounts.own_account("Not An Account") == "claude:default"
+    assert pacing_accounts.own_account(7) == "claude:default"
+    assert pacing_accounts.own_account(ACCOUNT) == ACCOUNT
+
+
+def test_the_status_lines_show_each_account_s_figure_and_stop_sorted_by_key():
+    stop = pacing.AccountStop("weekly_percent", 93.0)
+    seen = datetime(2026, 12, 22, 9, 0, tzinfo=UTC)
+    verdicts = {
+        "claude:b": pacing.AccountVerdict(False, None, stop, "unmeasured"),
+        "claude:a": pacing.AccountVerdict(True, pacing.AccountFigure("claude:a", "weekly_percent", 95.0, seen), stop, "at"),
+    }
+    assert pacing_accounts.standing_lines(verdicts) == [
+        "account claude:a: figure 95, stop 93 weekly_percent, STOPPED",
+        "account claude:b: figure unmeasured, stop 93 weekly_percent, open",
+    ]
 
 
 def test_a_change_of_the_account_s_answer_is_one_line_and_no_change_is_none():
