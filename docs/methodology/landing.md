@@ -140,6 +140,25 @@ until a run can take the parent forward. A branch lease another worker holds is 
 the branch as it is and the next run takes the parent forward. A stacked initiative whose lower layer has landed takes
 forward that layer's own parent, since the lower branch is deleted; the lander moves the record itself at land time.
 
+The rectify task's build runs the whole unit suite of every package the branch's own work touches, plus the branch's new
+tests. The branch's work is the diff from the merge base with the parent, so a parent that has moved on adds no package.
+The lane does this only for a rectify build. A parent that merges cleanly files no task, so nothing in the lane runs
+the merged tree's suites.
+
+#### Merging the parent by hand
+
+Git merging both sides cleanly proves nothing about a semantic conflict. A branch whose new tests built `epic.Ctx(...)`
+directly merged cleanly with a parent that had made `environ` a required argument, and only the suite showed it. Before
+pushing a by-hand merge of `origin/<parent>` into an initiative branch, run the suites on the merged tree:
+
+```bash
+git diff --name-only "$(git merge-base origin/<parent> HEAD)" HEAD
+```
+
+Run the unit suite of each package that list names, in full, from that package's directory with the command in
+`.agent-checks`. Run every test file the branch added, whichever package it sits in. Push when they pass. Running only
+the test for the file that conflicted is the gap this closes.
+
 ### What the words mean
 
 | Word | Meaning |

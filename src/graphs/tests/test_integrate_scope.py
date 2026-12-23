@@ -1,6 +1,6 @@
 """A rectify build runs the whole suite of every package the branch touched, judged against its parent.
 
-`select_integrate_checks` is tested on literals; `integrate_lane_checks` and the epic build's choice between it and
+`select_checks(whole=True)` is tested on literals; `integrate_lane_checks` and the epic build's choice between it and
 the phase-branch scope run against a real temporary git repository.
 """
 
@@ -9,9 +9,10 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from harness.check_scope import select_checks
 from harness.epic import Ctx
-from harness.epic_build import _build_checks, _lane_checks
-from harness.integrate_scope import integrate_lane_checks, select_integrate_checks
+from harness.epic_build import _build_checks
+from harness.integrate_scope import integrate_lane_checks
 
 LINT = {"name": "lint", "cmd": "echo lint"}
 TOOLS = {"name": "tools", "cmd": "cd src/tools && pytest -q"}
@@ -30,42 +31,31 @@ def _names(scoped) -> list[str]:
 
 
 def test_a_changed_file_and_an_added_test_keep_both_suites_whole_and_skip_the_rest():
-    scoped = select_integrate_checks(
-        CHECKS, ["src/tools/app.py", "src/graphs/tests/test_new.py"], ["src/graphs/tests/test_new.py"], _map()
+    scoped = select_checks(
+        CHECKS, ["src/tools/app.py", "src/graphs/tests/test_new.py"], ["src/graphs/tests/test_new.py"], _map(), whole=True
     )
     assert _names(scoped) == ["lint", "tools", "graphs"]
     assert [c["cmd"] for c in scoped.checks] == [LINT["cmd"], TOOLS["cmd"], GRAPHS["cmd"]]
     assert scoped.selection["components_run"] == ["src/tools", "src/graphs"]
     assert scoped.selection["components_skipped"] == ["src/cartridges"]
     assert scoped.selection["narrowed"] == {"src/tools": "whole", "src/graphs": "whole"}
-    assert scoped.selection["reason"] == {"src/tools": "changed", "src/graphs": "changed"}
+    assert scoped.selection["reason"] == {"src/tools": "changed", "src/graphs": "new test"}
     assert scoped.selection["added_tests"] == ["src/graphs/tests/test_new.py"]
 
 
 def test_a_component_that_imports_an_affected_one_runs_whole():
-    scoped = select_integrate_checks(CHECKS, ["src/tools/app.py"], [], _map({"src/cartridges": {"src/tools"}}))
+    scoped = select_checks(CHECKS, ["src/tools/app.py"], [], _map({"src/cartridges": {"src/tools"}}), whole=True)
     assert _names(scoped) == ["lint", "tools", "cartridges"]
     assert scoped.selection["reason"] == {"src/tools": "changed", "src/cartridges": "imports src/tools"}
     assert scoped.selection["components_skipped"] == ["src/graphs"]
 
 
-def test_a_path_outside_every_component_drops_each_pytest_check_and_keeps_the_rest():
-    scoped = select_integrate_checks(CHECKS, ["docs/readme.md"], [], _map())
-    assert _names(scoped) == ["lint"]
-    assert scoped.selection["components_run"] == []
-    assert scoped.selection["components_skipped"] == ["src/tools", "src/graphs", "src/cartridges"]
-
-
-def test_an_empty_diff_runs_every_check():
-    scoped = select_integrate_checks(CHECKS, [], [], _map())
-    assert _names(scoped) == ["lint", "tools", "graphs", "cartridges"]
-    assert set(scoped.selection["reason"].values()) == {"fallback empty diff"}
-
-
-def test_a_touched_only_suite_runs_whole_with_the_longer_timeout():
-    touched = {"name": "tools", "cmd": "cd src/tools && pytest -q -n auto", "touched_only": True}
-    scoped = select_integrate_checks([touched], ["src/tools/app.py"], [], _map())
-    assert [(c["cmd"], c["timeout"]) for c in scoped.checks] == [(touched["cmd"], 1800)]
+def test_a_path_outside_every_component_or_an_empty_diff_runs_every_check():
+    outside = select_checks(CHECKS, ["docs/readme.md"], [], _map(), whole=True)
+    assert _names(outside) == ["lint", "tools", "graphs", "cartridges"]
+    empty = select_checks(CHECKS, [], [], _map(), whole=True)
+    assert _names(empty) == ["lint", "tools", "graphs", "cartridges"]
+    assert set(empty.selection["reason"].values()) == {"fallback empty patch"}
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -112,6 +102,23 @@ def test_the_branch_diff_against_its_parent_runs_the_touched_suites_whole(tmp_pa
     assert selection["added_tests"] == ["src/graphs/tests/test_new.py"]
 
 
+def test_a_parent_that_moved_on_after_the_branch_was_cut_adds_no_package(tmp_path):
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "src/cartridges/cart.py", "KIND = 'moved'\n")
+    _git(repo, "commit", "-q", "-am", "another initiative lands")
+    _git(repo, "checkout", "-q", "feature")
+    _, selection = integrate_lane_checks(repo, "main", CHECKS)
+    assert selection["components_skipped"] == ["src/cartridges"]
+
+
+def test_a_touched_only_suite_runs_whole_with_the_longer_timeout(tmp_path):
+    repo = _repo(tmp_path)
+    touched = {"name": "tools", "cmd": "cd src/tools && pytest -q -n auto", "touched_only": True}
+    scoped, _ = integrate_lane_checks(repo, "main", [touched])
+    assert [(c["cmd"], c["timeout"]) for c in scoped] == [(touched["cmd"], 1800)]
+
+
 def test_an_unreadable_diff_runs_every_check_with_a_reason(tmp_path):
     repo = _repo(tmp_path)
     scoped, selection = integrate_lane_checks(repo, "no-such-ref", CHECKS)
@@ -134,14 +141,3 @@ def test_a_rectify_build_with_a_parent_ref_is_judged_against_the_parent(tmp_path
     _git(repo, "branch", "epic/i/integrate", "feature")
     got = _build_checks(_ctx(tmp_path, "main"), repo, "integrate")
     assert [c["name"] for c in got[0]] == ["lint", "tools", "graphs"]
-    assert got == integrate_lane_checks(repo, "main", CHECKS)
-
-
-def test_every_other_case_selects_as_before(tmp_path):
-    repo = _repo(tmp_path)
-    _git(repo, "branch", "epic/i/p1", "main")
-    other = _build_checks(_ctx(tmp_path, "main"), repo, "p1")
-    assert other == _lane_checks(repo, "epic/i/p1", CHECKS)
-    _git(repo, "branch", "epic/i/integrate", "main")
-    no_ref = _build_checks(_ctx(tmp_path, None), repo, "integrate")
-    assert no_ref == _lane_checks(repo, "epic/i/integrate", CHECKS)

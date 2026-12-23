@@ -415,14 +415,13 @@ def _file_integrate(
     return ident, ""
 
 
-def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
-    """Edge. Take the parent forward before any phase; why every phase but `integrate` waits this run, else None."""
+def bring_forward(ctx: Ctx, items: list[EpicItem]) -> tuple[str | None, str | None]:
+    """Edge. Take the parent forward before any phase: (why every phase but `integrate` waits this run, else None;
+    the ref the parent was taken from, which a rectify build is judged against, None when nothing was taken)."""
     forward = _take_parent_forward(ctx)
     if forward is None:
-        return None
+        return None, None
     parent, parent_ref, merged = forward
-    # Bends A3: the caller replaces `parent_behind` from this return value on the same Ctx, so the ref is set in place.
-    object.__setattr__(ctx, "parent_ref", parent_ref)
     integrate, unfiled = _file_integrate(ctx, items, parent, parent_ref, merged.paths) if merged.status == "conflict" else (None, "")
     reason = behind_parent(
         merged.status, merged.detail, merged.paths, parent=parent, branch=str(ctx.initiative_branch), integrate=integrate, unfiled=unfiled,
@@ -431,7 +430,7 @@ def bring_forward(ctx: Ctx, items: list[EpicItem]) -> str | None:
         print(f"  {reason}")
     elif merged.status == "busy":
         print(f"  {parent} not taken forward this run: {merged.detail}; the next run takes it forward")
-    return reason
+    return reason, parent_ref
 
 
 def _merge_checks(ctx: Ctx, phase: str) -> landing_git.Checks | None:

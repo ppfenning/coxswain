@@ -212,7 +212,8 @@ def run_epic(
             # Before any phase: the initiative branch is cut from its parent and recorded, so every phase forks from it.
             ctx = replace(ctx, initiative_branch=start_initiative(ctx, initiative))
             # Then the branch takes its parent forward, so no phase builds on an old base (H4.2).
-            ctx = replace(ctx, parent_behind=bring_forward(ctx, items))
+            behind, parent_ref = bring_forward(ctx, items)
+            ctx = replace(ctx, parent_behind=behind, parent_ref=parent_ref)
 
         parents = phase_parents(items)
         named = None if only_phases is None else frozenset(only_phases)

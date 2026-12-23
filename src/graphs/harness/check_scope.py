@@ -102,18 +102,22 @@ def _plan(
     sources: Sequence[str],
     tests: Sequence[str],
     import_map: Mapping[str, Any],
+    whole: bool = False,
 ) -> Plan | None:
     """(reason, narrowed files or None for whole) for a component, None to skip it.
 
-    A component importing an affected one runs whole, even when it also changed itself.
+    A component importing an affected one runs whole, even when it also changed itself. With `whole` no component is
+    narrowed: one that changed or gained a test runs whole.
     """
     if affected_imports:
         return (f"imports {affected_imports[0]}", None)
+    if changed and whole:
+        return ("changed", None)
     if changed:
         files, why = _narrow(component, sources, tests, import_map)
         return (why if files is not None else f"fallback {why}", files)
     if tests:
-        return ("new test", sorted(_relative(t, component) for t in tests))
+        return ("new test", None if whole else sorted(_relative(t, component) for t in tests))
     return None
 
 
@@ -194,15 +198,20 @@ def select_checks(
     changed_paths: Sequence[str],
     added_tests: Collection[str],
     import_map: Mapping[str, Any],
+    *,
+    whole: bool = False,
 ) -> ScopedChecks:
     """Scope `checks` to what the patch can affect; `import_map` holds components, test_reach and unresolved.
 
     A `TOUCHED_ONLY` check of a component runs on `touched_tests` alone, or is dropped when there are none; its
-    selection is under `touched` (component to files) and `touched_skipped`. Order is the checks' own."""
+    selection is under `touched` (component to files) and `touched_skipped`. Order is the checks' own.
+
+    With `whole` a kept component is never narrowed to files and `TOUCHED_ONLY` is ignored: the check is kept or
+    dropped as a unit, as every other check is."""
     owner = {i: comp for i, c in enumerate(checks)
              if c.get(TOUCHED_ONLY) and (comp := pytest_component(str(c.get("cmd", ""))))}
-    if not owner:
-        return _select(checks, changed_paths, added_tests, import_map)
+    if whole or not owner:
+        return _select(checks, changed_paths, added_tests, import_map, whole=whole)
     plain_checks = [c for i, c in enumerate(checks) if i not in owner]
     scoped = _select(plain_checks, changed_paths, added_tests, import_map)
     files = {i: touched_tests(comp, changed_paths, added_tests, import_map) for i, comp in owner.items()}
@@ -229,6 +238,7 @@ def _select(
     changed_paths: Sequence[str],
     added_tests: Collection[str],
     import_map: Mapping[str, Any],
+    whole: bool = False,
 ) -> ScopedChecks:
     """The scoping of every check not `TOUCHED_ONLY`: narrowed, whole, or skipped, per component."""
     owners = [(pytest_component(c.get("cmd", "")), c) for c in checks]
@@ -243,7 +253,7 @@ def _select(
     seeds = {k: "changed" for k in all_components if any(_under(p, k) and p not in set(added) for p in changed_paths)}
     reasons = _affected(components, seeds)
     imports = {k: sorted((set(components.get(k, ())) - {k}) & set(reasons)) for k in known}
-    plans = {k: _plan(k, k in seeds, imports[k], sources[k], tests_of[k], import_map) for k in known}
+    plans = {k: _plan(k, k in seeds, imports[k], sources[k], tests_of[k], import_map, whole) for k in known}
     if not changed_paths:
         return _full(checks, known, "empty patch", added, import_map)
     if not any(plans.values()):
