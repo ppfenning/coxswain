@@ -5,13 +5,15 @@ assistant message of the `--mode json` stream, and a reply that fails the schema
 validation errors appended, then refused. The schema check is the one the API runners use (`runner.schema_answer`).
 
 Only read-only roles run here. A role whose profile grants a write tool is refused before any call: write seats
-arrive in a later phase. Each call records the tokens and dollars its stream reports, and `trace_dir`, when set,
-gets one trace file per call. The stream is read line by line while the child runs. After each `message_end` the
-cost so far, plus the cost of earlier calls in the same `run`, is checked against `budget_usd`: past it, the child is
-killed and the node fails. A `threading.Timer` kills the child at `timeout`. A kill reaches the direct child only; a
-process another tool spawned under it is not killed, and no later phase is named to build that.
+arrive in a later phase. Each call records the tokens and dollars its stream reports, priced from the profile's
+`prices` when omp reports tokens and no cost, and whether it stands. `trace_dir`, when set, gets one trace file per
+`run`, a line per event as it arrives. The stream is read line by line while the child runs. After each `message_end`
+the cost so far, plus the cost of earlier calls in the same `run`, is checked against `budget_usd`: past it, the child
+is terminated, then killed after a grace period, and the node fails. A `threading.Timer` does the same at `timeout`.
+A stop reaches the direct child only; a process another tool spawned under it is not stopped, and no later phase is
+named to build that.
 
-The pure core (argv, stream parsing, usage, budget check, trace lines, answer shaping) is separate from the one edge,
+The pure core (argv, stream parsing, usage, bound check, trace lines, answer shaping) is separate from the one edge,
 `OmpRunner.run`.
 """
 
@@ -21,6 +23,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -38,15 +41,22 @@ from runner.anthropic_runner import (
 )
 from runner.antigravity_runner import MAX_PROMPT_BYTES, WRITE_TOOLS, agy_prompt, prompt_fits
 from runner.decision_log import RouterDecision, to_row
+from runner.pricing import price_call
 from runner.protocol import NodeResult, RunnerError
 from runner.schema_answer import retry_prompt, schema_instruction, shape_answer
 from runner.tier_resolution import CLASSES, TIERS, Hints, resolve, to_class, to_tier
 
 __all__ = [
+    "KILL_GRACE_S",
+    "OmpResult",
     "OmpRunner",
+    "bound_breach",
+    "breach_message",
     "omp_argv",
     "omp_final_text",
+    "omp_result_line",
     "omp_tools",
+    "omp_trace_line",
     "omp_trace_lines",
     "omp_usage",
     "over_budget",
@@ -60,6 +70,8 @@ PROVIDER = "omp"
 OMP_TOOLS = {"Read": "read", "Grep": "grep", "Glob": "glob"}
 # Each of these keeps omp from loading anything of the user's or the repo's beyond the read tools.
 ISOLATION_FLAGS = ("--no-session", "--no-skills", "--no-rules", "--no-context-files", "--no-extensions")
+# Seconds a child gets between `terminate` and `kill` once a bound is passed.
+KILL_GRACE_S = 5.0
 
 
 # ── pure core ────────────────────────────────────────────────────────────────
@@ -137,11 +149,32 @@ def omp_final_text(stdout: str) -> str | None:
     return texts[-1] if texts else None
 
 
-def omp_usage(stdout: str) -> dict[str, float | int]:
+def _tokens(usage: Mapping[str, Any], *keys: str) -> int:
+    """The first of `keys` that holds a number in `usage`, as an int; 0 when none does."""
+    return next((int(usage[k]) for k in keys if isinstance(usage.get(k), (int, float))), 0)
+
+
+def _message_cost(usage: Mapping[str, Any], prices: Mapping[str, Any], model: str) -> float:
+    """The `cost.total` omp reported for one message, else the profile's price for its tokens, else 0.0."""
+    cost = usage.get("cost")
+    reported = float(cost.get("total") or 0.0) if isinstance(cost, Mapping) else 0.0
+    if reported:
+        return reported
+    priced = price_call(
+        dict(prices), model, _tokens(usage, "input"), _tokens(usage, "output"),
+        _tokens(usage, "cacheWrite"), _tokens(usage, "cacheRead"),
+    )
+    return priced or 0.0
+
+
+def omp_usage(stdout: str, prices: Mapping[str, Any] | None = None, model: str = "") -> dict[str, float | int]:
     """Pure. Tokens and dollars summed over the assistant `message_end` events in the NDJSON stream.
 
+    A message that reports tokens and no cost is priced from `prices[model]`, the profile's `prices`; an unpriced
+    model adds 0.0. Thinking tokens are counted and not priced again: providers bill them inside `output`.
     unknown: omp's field names are read as pi-ai's: `message.usage` holds `input`, `output`, `cacheRead`,
-    `cacheWrite` and `cost.total`. A closing event that repeats the conversation is not counted twice.
+    `cacheWrite` and `cost.total`, and the thinking count is `reasoning`, else `thinking`. A closing event that
+    repeats the conversation is not counted twice.
     """
     usages = [
         message["usage"]
@@ -151,25 +184,57 @@ def omp_usage(stdout: str) -> dict[str, float | int]:
         if isinstance(message, Mapping) and message.get("role") == "assistant" and isinstance(message.get("usage"), Mapping)
     ]
 
-    def total(key: str) -> int:
-        return sum(int(u.get(key) or 0) for u in usages)
+    def total(*keys: str) -> int:
+        return sum(_tokens(u, *keys) for u in usages)
 
-    cost = sum(float(u["cost"].get("total") or 0.0) for u in usages if isinstance(u.get("cost"), Mapping))
     return {
         "input_tokens": total("input"),
         "output_tokens": total("output"),
         "cache_read_tokens": total("cacheRead"),
         "cache_write_tokens": total("cacheWrite"),
-        "cost_usd": cost,
+        "thinking_tokens": total("reasoning", "thinking"),
+        "cost_usd": sum(_message_cost(u, prices or {}, model) for u in usages),
     }
+
+
+def bound_breach(
+    usage: Mapping[str, Any],
+    elapsed_s: float,
+    *,
+    timeout: float | None,
+    budget_usd: float | None,
+    spent: float = 0.0,
+) -> dict[str, Any] | None:
+    """Pure. None while within bounds, else the bound passed, its limit and the totals reached. Never raises.
+
+    `spent` is the cost of earlier calls in the same run and counts toward `budget_usd`. When both bounds are past,
+    the budget is the one reported.
+    """
+    reached = {**usage, "cost_usd": spent + float(usage.get("cost_usd") or 0.0)}
+    if budget_usd is not None and reached["cost_usd"] > budget_usd:
+        return {"bound": "budget_usd", "limit": budget_usd, "elapsed_s": elapsed_s, "usage": reached}
+    if timeout is not None and elapsed_s >= timeout:
+        return {"bound": "timeout", "limit": timeout, "elapsed_s": elapsed_s, "usage": reached}
+    return None
+
+
+def breach_message(role: str, breach: Mapping[str, Any]) -> str:
+    """Pure. The error text for a `bound_breach`: the bound, its limit and the totals reached."""
+    usage = breach["usage"]
+    cost = float(usage.get("cost_usd") or 0.0)
+    totals = (
+        f"input {usage.get('input_tokens', 0)}, output {usage.get('output_tokens', 0)}, "
+        f"cache read {usage.get('cache_read_tokens', 0)}, thinking {usage.get('thinking_tokens', 0)} tokens, ${cost:.4f}"
+    )
+    if breach["bound"] == "budget_usd":
+        return f"node '{role}' cost ${cost:.4f}, over its budget of ${breach['limit']:.4f} (bound budget_usd; reached {totals})"
+    return f"node '{role}' did not finish within {breach['limit']:g}s (bound timeout; reached {totals})"
 
 
 def over_budget(stream: str, spent: float, budget_usd: float | None) -> float | None:
     """Pure. The total cost, `spent` plus what `stream` reports, when it passes `budget_usd`; else None."""
-    if budget_usd is None:
-        return None
-    total = spent + float(omp_usage(stream)["cost_usd"])
-    return total if total > budget_usd else None
+    breach = bound_breach(omp_usage(stream), 0.0, timeout=None, budget_usd=budget_usd, spent=spent)
+    return None if breach is None else float(breach["usage"]["cost_usd"])
 
 
 def _role(event: Mapping[str, Any]) -> str:
@@ -177,18 +242,27 @@ def _role(event: Mapping[str, Any]) -> str:
     return str(message.get("role") or "") if isinstance(message, Mapping) else ""
 
 
+def omp_trace_line(event: Mapping[str, Any]) -> str | None:
+    """Pure. One short JSON line naming `event`'s type and, for a message, its role; None for an empty event."""
+    if not event:
+        return None
+    return json.dumps({"type": str(event.get("type") or "event"), "subtype": _role(event)})
+
+
+def omp_result_line(usage: Mapping[str, Any], ok: bool) -> str:
+    """Pure. The closing `type: result` line a trace reader totals from."""
+    return json.dumps(
+        {
+            "type": "result", "subtype": "success" if ok else "error", "is_error": not ok,
+            "total_cost_usd": usage.get("cost_usd", 0.0), "usage": dict(usage),
+        }
+    )
+
+
 def omp_trace_lines(stdout: str, usage: Mapping[str, Any], ok: bool) -> list[str]:
-    """Pure. One short JSON line per event in the stream, then the `type: result` line a trace reader totals from."""
-    events = [
-        json.dumps({"type": str(event.get("type") or "event"), "subtype": _role(event)})
-        for event in map(_event, stdout.splitlines())
-        if event
-    ]
-    result = {
-        "type": "result", "subtype": "success" if ok else "error", "is_error": not ok,
-        "total_cost_usd": usage.get("cost_usd", 0.0), "usage": dict(usage),
-    }
-    return [*events, json.dumps(result)]
+    """Pure. One trace line per event in the stream, then the result line."""
+    events = [line for event in map(_event, stdout.splitlines()) if (line := omp_trace_line(event)) is not None]
+    return [*events, omp_result_line(usage, ok)]
 
 
 def shape_object(text: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
@@ -202,6 +276,24 @@ def shape_object(text: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] |
 
 
 # ── edge ─────────────────────────────────────────────────────────────────────
+
+
+class OmpResult(NodeResult):
+    """A NodeResult that carries the totals its call reached. Attributes, so they never reach structured output."""
+
+    usage: Mapping[str, Any] | None = None
+    cost_usd: float = 0.0
+
+
+def _stop(proc: subprocess.Popen[str], grace: float) -> None:
+    """Terminate `proc`, then kill it when it is still running after `grace` seconds. A no-op once it has exited."""
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        proc.kill()
 
 
 class OmpRunner:
@@ -219,6 +311,7 @@ class OmpRunner:
         repo_dir: Path | str | None = None,
         timeout: int = 1800,
         trace_dir: Path | str | None = None,
+        kill_grace: float = KILL_GRACE_S,
     ) -> None:
         self.profile = dict(profile)
         self.role_skills = dict(role_skills or {})
@@ -244,6 +337,8 @@ class OmpRunner:
         self.cwd = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
         self.repo_dir: Path | None = Path(repo_dir).expanduser().resolve() if repo_dir else None
         self.timeout = timeout
+        self.kill_grace = kill_grace
+        self.prices: dict[str, Any] = dict(self.profile.get("prices") or {})
         self.trace_dir: Path | None = Path(trace_dir).expanduser() if trace_dir else None
         self.calls: list[dict[str, Any]] = []
         self._traces: dict[str, int] = {}
@@ -267,16 +362,20 @@ class OmpRunner:
             self._traces[role] = n
         return self.trace_dir / f"{role}-{n}.jsonl"
 
-    def _finish(self, call: Mapping[str, Any], stdouts: Sequence[str], ok: bool) -> dict[str, Any]:
-        """`call` with the usage the streams report, and the trace file's path when `trace_dir` is set."""
-        stream = "\n".join(stdouts)
-        usage = omp_usage(stream)
-        finished: dict[str, Any] = {**call, "usage": usage, "cost_usd": usage["cost_usd"]}
-        if self.trace_dir is not None and stdouts:
-            path = self._trace_path(str(call["role"]))
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("\n".join(omp_trace_lines(stream, usage, ok)) + "\n", encoding="utf-8")
-            finished["trace"] = str(path)
+    def _finish(
+        self, call: Mapping[str, Any], stdouts: Sequence[str], ok: bool, trace: Path | None
+    ) -> dict[str, Any]:
+        """`call` with the usage the streams report, whether it stands, and the trace file once a child has run.
+
+        `_ask` has written an event line per line read; this closes the file with its result line.
+        """
+        usage = omp_usage("\n".join(stdouts), self.prices, str(call["model"]))
+        finished: dict[str, Any] = {**call, "usage": usage, "cost_usd": usage["cost_usd"], "standing": ok}
+        if trace is not None and stdouts:
+            trace.parent.mkdir(parents=True, exist_ok=True)
+            with trace.open("a", encoding="utf-8") as out:
+                out.write(omp_result_line(usage, ok) + "\n")
+            finished["trace"] = str(trace)
         return finished
 
     def _record(self, call: Mapping[str, Any], decision: Mapping[str, Any] | None) -> None:
@@ -292,11 +391,15 @@ class OmpRunner:
         budget_usd: float | None,
         spent: float,
         sink: list[str],
+        *,
+        model: str,
+        trace: Path | None,
     ) -> str:
         """One subprocess: its final assistant text, or a RunnerError saying why there is none.
 
-        The stream is read as it arrives. The child is killed when the cost so far plus `spent` passes `budget_usd`,
-        or when `timeout` runs out. Whatever stream was read, whole or cut short, is appended to `sink`.
+        The stream is read as it arrives, and each event's trace line is appended to `trace` when it is set. The child
+        is terminated, then killed after `kill_grace`, when the cost so far plus `spent` passes `budget_usd` or when
+        `timeout` runs out. Whatever stream was read, whole or cut short, is appended to `sink`.
         """
         if not prompt_fits(prompt, MAX_PROMPT_BYTES):
             raise RunnerError(f"node '{role}': prompt is over {MAX_PROMPT_BYTES} bytes, more than one argv string holds")
@@ -307,13 +410,14 @@ class OmpRunner:
             )
         except FileNotFoundError as exc:
             raise RunnerError(f"'{self.command}' not found; is oh-my-pi installed and on PATH?") from exc
+        started = time.monotonic()
         lines: list[str] = []
         errors: list[str] = []
         timed_out = threading.Event()
 
         def expire() -> None:
             timed_out.set()
-            proc.kill()
+            _stop(proc, self.kill_grace)
 
         timer = threading.Timer(self.timeout, expire)
         timer.daemon = True
@@ -321,29 +425,47 @@ class OmpRunner:
         drain = threading.Thread(target=lambda: errors.append(proc.stderr.read() if proc.stderr else ""), daemon=True)
         timer.start()
         drain.start()
+        trace_out = None
         try:
+            if trace is not None:
+                trace.parent.mkdir(parents=True, exist_ok=True)
+                trace_out = trace.open("a", encoding="utf-8")
             for line in proc.stdout or ():
                 lines.append(line)
-                if _event(line).get("type") != "message_end":
+                event = _event(line)
+                if trace_out is not None and (traced := omp_trace_line(event)) is not None:
+                    trace_out.write(traced + "\n")
+                    trace_out.flush()
+                if event.get("type") != "message_end":
                     continue
-                cost = over_budget("".join(lines), spent, budget_usd)
-                if cost is not None and budget_usd is not None:
-                    raise RunnerError(f"node '{role}' cost ${cost:.4f}, over its budget of ${budget_usd:.4f}")
+                breach = bound_breach(
+                    omp_usage("".join(lines), self.prices, model), time.monotonic() - started,
+                    timeout=None, budget_usd=budget_usd, spent=spent,
+                )
+                if breach is not None:
+                    raise RunnerError(breach_message(role, breach))
             proc.wait()
         finally:
             timer.cancel()
-            if proc.poll() is None:
-                proc.kill()
+            _stop(proc, self.kill_grace)
             proc.wait()
             drain.join()
+            if trace_out is not None:
+                trace_out.close()
             if proc.stdout:
                 proc.stdout.close()
             if proc.stderr:
                 proc.stderr.close()
             sink.append("".join(lines))
-        if timed_out.is_set():
-            raise RunnerError(f"node '{role}' did not finish within {self.timeout}s")
         stream = "".join(lines)
+        if timed_out.is_set():
+            # The Timer fired at `timeout`, so the elapsed time is at least that; the clock here may read a hair under.
+            timeout_breach = bound_breach(
+                omp_usage(stream, self.prices, model), max(time.monotonic() - started, float(self.timeout)),
+                timeout=self.timeout, budget_usd=None, spent=spent,
+            )
+            if timeout_breach is not None:
+                raise RunnerError(breach_message(role, timeout_breach))
         text = omp_final_text(stream)
         if proc.returncode != 0 or text is None:
             said = str("".join(errors) or stream)[-800:]
@@ -397,10 +519,12 @@ class OmpRunner:
         if wait_if_paused is not None:
             wait_if_paused()
         stdouts: list[str] = []
+        # One trace file per `run`: a retry appends to it.
+        trace = self._trace_path(role) if self.trace_dir is not None else None
 
         def ask(text: str) -> str:
-            spent = float(omp_usage("\n".join(stdouts))["cost_usd"])
-            return self._ask(role, text, argv_of, workdir, budget_usd, spent, stdouts)
+            spent = float(omp_usage("\n".join(stdouts), self.prices, model)["cost_usd"])
+            return self._ask(role, text, argv_of, workdir, budget_usd, spent, stdouts, model=model, trace=trace)
 
         try:
             first = ask(asked)
@@ -409,12 +533,15 @@ class OmpRunner:
                 second = ask(retry_prompt(asked, first, errors))
                 data, errors = shape_object(second, schema)
         except RunnerError:
-            self._record(self._finish(call, stdouts, False), None)
+            self._record(self._finish(call, stdouts, False, trace), None)
             raise
         if data is None:
-            self._record(self._finish(call, stdouts, False), None)
+            self._record(self._finish(call, stdouts, False, trace), None)
             raise RunnerError(f"node '{role}' returned no answer that fits the schema after one retry: {'; '.join(errors)}")
-        self._record(self._finish(call, stdouts, True), to_row(decision))
-        answer = NodeResult(data)
+        finished = self._finish(call, stdouts, True, trace)
+        self._record(finished, to_row(decision))
+        answer = OmpResult(data)
         answer.decision = decision
+        answer.usage = finished["usage"]
+        answer.cost_usd = float(finished["cost_usd"])
         return answer

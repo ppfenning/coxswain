@@ -88,10 +88,12 @@ def test_a_stream_sums_tokens_and_cost_over_its_assistant_messages_only():
         ]
     )
     assert omp_usage(stdout) == {
-        "input_tokens": 110, "output_tokens": 22, "cache_read_tokens": 5, "cache_write_tokens": 1, "cost_usd": 0.75,
+        "input_tokens": 110, "output_tokens": 22, "cache_read_tokens": 5, "cache_write_tokens": 1,
+        "thinking_tokens": 0, "cost_usd": 0.75,
     }
     assert omp_usage("") == {
-        "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0,
+        "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0,
+        "thinking_tokens": 0, "cost_usd": 0,
     }
 
 
@@ -240,7 +242,8 @@ def test_a_valid_first_answer_is_returned_after_one_call(tmp_path):
     assert [c["role"] for c in runner.calls] == ["review_adversary"]
     assert runner.calls[0]["provider"] == "omp"
     assert runner.calls[0]["usage"] == {
-        "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.25,
+        "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 0, "cache_write_tokens": 0,
+        "thinking_tokens": 0, "cost_usd": 0.25,
     }
     assert "trace" not in runner.calls[0]
 
