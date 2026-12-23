@@ -60,15 +60,20 @@ def pacing_from(raw: Mapping[str, object]) -> pacing.Policy:
     """Pure. The `Policy` a merged pacing mapping gives; a missing or malformed key keeps its `DEFAULT_POLICY` field,
     a ladder or lane list whole."""
     default = usage_window.DEFAULT_POLICY
+    parse = chair_cap.PARSERS
     return pacing.Policy(
-        pace_thresholds=_or(chair_cap.parse_numbers(raw.get("pace_thresholds")), default.pace_thresholds),
-        tier_ladder=_or(chair_cap.parse_names(raw.get("tier_ladder")), default.tier_ladder),
-        effort_ladder=_or(chair_cap.parse_names(raw.get("effort_ladder")), default.effort_ladder),
-        min_headroom_usd=_or(chair_cap.parse_cost(raw.get("min_headroom_usd"), text=True), default.min_headroom_usd),
-        hard_stop_fraction=_or(chair_cap.parse_fraction(raw.get("hard_stop_fraction"), text=True), default.hard_stop_fraction),
-        weekly_hard_stop_fraction=_or(chair_cap.parse_fraction(raw.get("weekly_hard_stop_fraction")), default.weekly_hard_stop_fraction),
-        weekly_target_fraction=_or(chair_cap.parse_fraction(raw.get("weekly_target_fraction")), default.weekly_target_fraction),
-        weekly_pace_lanes=_or(chair_cap.parse_lanes(raw.get("weekly_pace_lanes")), default.weekly_pace_lanes),
+        pace_thresholds=_or(parse["pace_thresholds"](raw.get("pace_thresholds")), default.pace_thresholds),
+        tier_ladder=_or(parse["tier_ladder"](raw.get("tier_ladder")), default.tier_ladder),
+        effort_ladder=_or(parse["effort_ladder"](raw.get("effort_ladder")), default.effort_ladder),
+        min_headroom_usd=_or(parse["min_headroom_usd"](raw.get("min_headroom_usd")), default.min_headroom_usd),
+        hard_stop_fraction=_or(parse["hard_stop_fraction"](raw.get("hard_stop_fraction")), default.hard_stop_fraction),
+        weekly_hard_stop_fraction=_or(
+            parse["weekly_hard_stop_fraction"](raw.get("weekly_hard_stop_fraction")), default.weekly_hard_stop_fraction,
+        ),
+        weekly_target_fraction=_or(
+            parse["weekly_target_fraction"](raw.get("weekly_target_fraction")), default.weekly_target_fraction,
+        ),
+        weekly_pace_lanes=_or(parse["weekly_pace_lanes"](raw.get("weekly_pace_lanes")), default.weekly_pace_lanes),
     )
 
 

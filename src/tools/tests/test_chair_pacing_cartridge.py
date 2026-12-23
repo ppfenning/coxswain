@@ -47,8 +47,8 @@ def test_merge_pacing_team_beats_parent_and_cartridge_beats_file() -> None:
 
 
 def test_valid_weekly_stop_is_a_finite_number_in_zero_exclusive_to_one() -> None:
-    assert all(chair_cap.valid_weekly_stop(v) for v in (0.98, 1, 1.0, 0.01))
-    assert not any(chair_cap.valid_weekly_stop(v) for v in (98, 0, -1, 1.01, "98%", True, None, float("nan"), float("inf")))
+    assert all(chair_cap.valid_pacing_value("weekly_hard_stop_fraction", v) for v in (0.98, 1, 1.0, 0.01))
+    assert not any(chair_cap.valid_pacing_value("weekly_hard_stop_fraction", v) for v in (98, 0, -1, 1.01, "98%", True, None, float("nan"), float("inf")))
 
 
 def test_merge_pacing_names_a_value_that_fails_validation_and_never_lets_it_shadow_a_valid_one() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 import yaml
 
@@ -119,7 +120,7 @@ def parse_lanes(value: object) -> tuple[tuple[float, float], ...] | None:
     return None if pairs is None or None in pairs else tuple(p for p in pairs if p is not None)
 
 
-_PARSERS: dict[str, Callable[[object], object]] = {
+PARSERS: dict[str, Callable[[object], Any]] = {
     "weekly_hard_stop_fraction": parse_fraction,
     "weekly_target_fraction": parse_fraction,
     "hard_stop_fraction": lambda v: parse_fraction(v, text=True),
@@ -133,17 +134,15 @@ _PARSERS: dict[str, Callable[[object], object]] = {
 
 def valid_pacing_value(key: str, value: object) -> bool:
     """False when `key` is a pacing key `Policy` reads and `value` is not one it can use; any other key is valid."""
-    return key not in _PARSERS or _PARSERS[key](value) is not None
-
-
-def valid_weekly_stop(value: object) -> bool:
-    """A finite number, not a bool, with 0 < value <= 1: a fraction of the weekly window."""
-    return parse_fraction(value) is not None
+    return key not in PARSERS or PARSERS[key](value) is not None
 
 
 def _same(key: str, declared: object, in_effect: object) -> bool:
     if key == WEEKLY_STOP_KEY:
-        return valid_weekly_stop(declared) and valid_weekly_stop(in_effect) and as_number(declared) == as_number(in_effect)
+        return (
+            valid_pacing_value(key, declared) and valid_pacing_value(key, in_effect)
+            and as_number(declared) == as_number(in_effect)
+        )
     return declared == in_effect
 
 
@@ -179,9 +178,9 @@ def pacing_notes(declared: Mapping[str, object], file: Mapping[str, object], enf
     `valid_pacing_value` refuses."""
     bad = {k for k, v in declared.items() if not valid_pacing_value(k, v)}
     unread = WEEKLY_STOP_KEY in bad
-    bad_file = WEEKLY_STOP_KEY in file and not valid_weekly_stop(file[WEEKLY_STOP_KEY])
+    bad_file = WEEKLY_STOP_KEY in file and not valid_pacing_value(WEEKLY_STOP_KEY, file[WEEKLY_STOP_KEY])
     instead = (
-        f"the file's {file[WEEKLY_STOP_KEY]!r} and not the default" if valid_weekly_stop(file.get(WEEKLY_STOP_KEY))
+        f"the file's {file[WEEKLY_STOP_KEY]!r} and not the default" if valid_pacing_value(WEEKLY_STOP_KEY, file.get(WEEKLY_STOP_KEY))
         else repr(enforced)
     )
     unread_note = [
