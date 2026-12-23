@@ -52,7 +52,7 @@ def test_usage_folds_the_four_token_counts_and_the_reported_cost():
     )
     assert omp_usage(stream) == {
         "input_tokens": 110, "output_tokens": 22, "cache_read_tokens": 5, "cache_write_tokens": 0,
-        "thinking_tokens": 10, "cost_usd": 0.75,
+        "thinking_tokens": 10, "cost_usd": 0.75, "unpriced": 0,
     }
 
 

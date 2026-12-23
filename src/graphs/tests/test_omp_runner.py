@@ -19,7 +19,6 @@ from runner.omp_runner import (
     omp_trace_line,
     omp_usage,
     shape_object,
-    unpriced_message,
     unpriced_message_error,
     write_refusal,
 )
@@ -90,11 +89,11 @@ def test_a_stream_sums_tokens_and_cost_over_its_assistant_messages_only():
     )
     assert omp_usage(stdout) == {
         "input_tokens": 110, "output_tokens": 22, "cache_read_tokens": 5, "cache_write_tokens": 1,
-        "thinking_tokens": 0, "cost_usd": 0.75,
+        "thinking_tokens": 0, "cost_usd": 0.75, "unpriced": 0,
     }
     assert omp_usage("") == {
         "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0,
-        "thinking_tokens": 0, "cost_usd": 0,
+        "thinking_tokens": 0, "cost_usd": 0, "unpriced": 0,
     }
 
 
@@ -223,7 +222,7 @@ def test_a_valid_first_answer_is_returned_after_one_call(tmp_path):
     assert runner.calls[0]["provider"] == "omp"
     assert runner.calls[0]["usage"] == {
         "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 0, "cache_write_tokens": 0,
-        "thinking_tokens": 0, "cost_usd": 0.25,
+        "thinking_tokens": 0, "cost_usd": 0.25, "unpriced": 0,
     }
     assert "trace" not in runner.calls[0]
 
@@ -287,21 +286,21 @@ def _end(usage: dict) -> str:
 @pytest.mark.parametrize(
     ("usage", "prices", "expected"),
     [
-        ({"input": 10, "output": 5}, {}, True),
-        ({"input": 10, "output": 5, "cost": {"total": 0.0}}, {"m-other": {"input": 1, "output": 1}}, True),
-        ({"input": 10, "output": 5}, {"m-x": {"input": 1, "output": 1}}, False),
-        ({"input": 10, "output": 5, "cost": {"total": 0.25}}, {}, False),
-        ({"input": 0, "output": 0}, {}, False),
+        ({"input": 10, "output": 5}, {}, 1),
+        ({"input": 10, "output": 5, "cost": {"total": 0.0}}, {"m-other": {"input": 1, "output": 1}}, 1),
+        ({"input": 10, "output": 5}, {"m-x": {"input": 1, "output": 1}}, 0),
+        ({"input": 10, "output": 5, "cost": {"total": 0.25}}, {}, 0),
+        ({"input": 0, "output": 0}, {}, 0),
     ],
 )
 def test_a_message_with_tokens_and_no_cost_and_no_price_is_unpriced(usage, prices, expected):
-    assert unpriced_message(_end(usage), prices, "m-x") is expected
+    assert omp_usage(_end(usage), prices, "m-x")["unpriced"] == expected
 
 
 def test_a_user_message_or_an_empty_stream_is_never_unpriced():
     user = json.dumps({"type": "message_end", "message": {"role": "user", "usage": {"input": 9}}})
-    assert unpriced_message(user, {}, "m-x") is False
-    assert unpriced_message("", {}, "m-x") is False
+    assert omp_usage(user, {}, "m-x")["unpriced"] == 0
+    assert omp_usage("", {}, "m-x")["unpriced"] == 0
 
 
 def test_the_unpriced_error_names_the_node_the_model_and_the_budget():

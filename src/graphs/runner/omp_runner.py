@@ -151,22 +151,28 @@ def _tokens(usage: Mapping[str, Any], *keys: str) -> int:
     return next((int(usage[k]) for k in keys if isinstance(usage.get(k), (int, float))), 0)
 
 
-def _message_cost(usage: Mapping[str, Any], prices: Mapping[str, Any], model: str) -> float:
-    """The `cost.total` omp reported for one message, else the profile's price for its tokens, else 0.0."""
+def _message_cost(usage: Mapping[str, Any], prices: Mapping[str, Any], model: str) -> float | None:
+    """The `cost.total` omp reported for one message, else the profile's price for its tokens.
+
+    Returns None when `price_call` cannot price a message with nonzero tokens; a zero-token message returns 0.0.
+    """
     if reported := _reported_cost(usage):
         return reported
     priced = price_call(
         dict(prices), model, _tokens(usage, "input"), _tokens(usage, "output"),
         _tokens(usage, "cacheWrite"), _tokens(usage, "cacheRead"),
     )
-    return priced or 0.0
+    if priced is not None:
+        return priced
+    return None if _used_tokens(usage) else 0.0
 
 
 def omp_usage(stdout: str, prices: Mapping[str, Any] | None = None, model: str = "") -> dict[str, float | int]:
     """Pure. Tokens and dollars summed over the assistant `message_end` events in the NDJSON stream.
 
     A message that reports tokens and no cost is priced from `prices[model]`, the profile's `prices`; an unpriced
-    model adds 0.0. Thinking tokens are counted and not priced again: providers bill them inside `output`.
+    message adds 0.0 and is counted in `unpriced`. Thinking tokens are counted and not priced again: providers bill
+    them inside `output`.
     unknown: omp's field names are read as pi-ai's: `message.usage` holds `input`, `output`, `cacheRead`,
     `cacheWrite` and `cost.total`, and the thinking count is `reasoning`, else `thinking`. A closing event that
     repeats the conversation is not counted twice.
@@ -182,28 +188,16 @@ def omp_usage(stdout: str, prices: Mapping[str, Any] | None = None, model: str =
     def total(*keys: str) -> int:
         return sum(_tokens(u, *keys) for u in usages)
 
+    costs = [_message_cost(u, prices or {}, model) for u in usages]
     return {
         "input_tokens": total("input"),
         "output_tokens": total("output"),
         "cache_read_tokens": total("cacheRead"),
         "cache_write_tokens": total("cacheWrite"),
         "thinking_tokens": total("reasoning", "thinking"),
-        "cost_usd": sum(_message_cost(u, prices or {}, model) for u in usages),
+        "cost_usd": sum(c for c in costs if c is not None),
+        "unpriced": sum(1 for c in costs if c is None),
     }
-
-
-def unpriced_message(stdout: str, prices: Mapping[str, Any], model: str) -> bool:
-    """Pure. True when an assistant message used tokens, reported no cost and `model` has no entry in `prices`.
-
-    Such a message adds 0.0 to `omp_usage`, so a budget could never trip on it.
-    """
-    return model not in prices and any(
-        not _reported_cost(message["usage"]) and _used_tokens(message["usage"])
-        for event in map(_event, stdout.splitlines())
-        if event.get("type") == "message_end"
-        for message in [event.get("message")]
-        if isinstance(message, Mapping) and message.get("role") == "assistant" and isinstance(message.get("usage"), Mapping)
-    )
 
 
 def _reported_cost(usage: Mapping[str, Any]) -> float:
@@ -445,13 +439,14 @@ class OmpRunner:
                     trace_out.flush()
                 if event.get("type") != "message_end":
                     continue
+                usage = omp_usage("".join(lines), self.prices, model)
                 breach = bound_breach(
-                    omp_usage("".join(lines), self.prices, model), time.monotonic() - started,
+                    usage, time.monotonic() - started,
                     timeout=None, budget_usd=budget_usd, spent=spent,
                 )
                 if breach is not None:
                     raise RunnerError(breach_message(role, breach))
-                if budget_usd is not None and unpriced_message("".join(lines), self.prices, model):
+                if budget_usd is not None and usage["unpriced"]:
                     raise RunnerError(unpriced_message_error(role, model, budget_usd))
             proc.wait()
         finally:
