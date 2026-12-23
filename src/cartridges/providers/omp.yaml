@@ -15,9 +15,17 @@
 # omp's `read`, `grep` and `glob`.
 #
 # Route review roles here from a host's own provider profile (the one the
-# harness is given), as antigravity.yaml describes:
+# harness is given), as antigravity.yaml describes. Only the roles named there
+# run here, every other role stays on its own runner. A relative path is read
+# beside the host's profile:
 #   role_providers:
-#     review_charter: <checkout>/src/cartridges/providers/omp.yaml
+#     review_phase:     <checkout>/src/cartridges/providers/omp.yaml
+#     review_charter:   <checkout>/src/cartridges/providers/omp.yaml
+#     review_adversary: <checkout>/src/cartridges/providers/omp.yaml
+#     validate_phase:   <checkout>/src/cartridges/providers/omp.yaml
+#     validate_chunk:   <checkout>/src/cartridges/providers/omp.yaml
+# The initiative review runs the phase review graph under the review_phase role.
+# The model ids below are placeholders: set the ids your omp login serves.
 #
 # Changing anything here resets autonomy streaks (see base policy): a track
 # record earned on one runner is not a track record on another.
@@ -25,7 +33,7 @@ profile: omp
 description: Headless oh-my-pi (`omp -p --mode json`); per-role read-only tool grants
 runner: omp
 command: omp               # the binary; must be on PATH and logged in
-# omp_profile: work        # optional: run under this named omp profile (`--profile work`)
+# omp_profile: work        # optional: the omp `--profile` name, e.g. work or personal (`--profile personal`)
 
 # Catalog ids, passed to `--model`. unknown: whether omp resolves a bare id such
 # as claude-sonnet-5-5 against the logged-in provider; if it wants a prefix
@@ -43,14 +51,15 @@ classes:
   judge:    [claude-opus-5-5]
   frontier: [claude-opus-5-5]
 
-# What the runner really has. omp has no json-schema flag: the schema rides in
-# the prompt and the reply is checked and retried once. There is no session
-# resume. unknown: max_context, which omp does not report.
+# What the runner really has. omp has no json-schema flag: structured_output
+# holds by prompt contract (the schema rides in the prompt) and validation (the
+# reply is checked and retried once). The `--mode json` stream is read line by
+# line. There is no session resume. unknown: max_context, which omp does not report.
 capabilities:
   structured_output: true
   tool_use: true
   resume: false
-  streaming: false
+  streaming: true
   max_context: null
 
 # Effort per tier, as `omp --thinking` takes it.
