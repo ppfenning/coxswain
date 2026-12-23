@@ -7,7 +7,7 @@ from pathlib import Path
 
 from agent_tools import pacing, run_store, usage_meter
 
-__all__ = ["standing"]
+__all__ = ["published_standings", "standing"]
 
 
 def standing(runs_dir: Path, key: str, policy: pacing.Policy, now: datetime) -> pacing.AccountVerdict:
@@ -20,3 +20,9 @@ def standing(runs_dir: Path, key: str, policy: pacing.Policy, now: datetime) -> 
         return pacing.AccountVerdict(False, None, stop, f"{key}: no meter reading; unmeasured, not stopped")
     figure = pacing.AccountFigure(key, "weekly_percent", meter.seven_day.used_percentage, meter.observed_at)
     return pacing.judge_account(figure, stop, now)
+
+
+def published_standings(runs_dir: Path, policy: pacing.Policy, now: datetime) -> dict[str, pacing.AccountVerdict]:
+    """Each account that has published a meter row to the store, with its standing; what `cox chair status` and
+    `cox worker status` show."""
+    return {key: standing(runs_dir, key, policy, now) for key in run_store.newest_meter_per_account(Path(runs_dir))}

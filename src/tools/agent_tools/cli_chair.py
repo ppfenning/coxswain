@@ -19,7 +19,7 @@ from collections.abc import Callable, Collection, Hashable, Iterable, Mapping, S
 from pathlib import Path
 from typing import Any
 
-from agent_tools import pacing_accounts
+from agent_tools import account_standing, pacing_accounts
 from agent_tools.cli_board import _chair_export_hook
 from agent_tools.cli_common import _initiative_texts, _read_text_or_none, _stored_work_items, workspace_git_on
 from agent_tools.cli_land import _check_capacity, _read_epics
@@ -694,6 +694,19 @@ def _meter_accounts(
     return () if account is None else (account,)
 
 
+def _host_accounts(
+    host_names: Sequence[str], parsed_hosts: object, local: str, local_account: str | None,
+) -> dict[str, str | None]:
+    """Pure. `{host name: account key}` for each dispatch host; a remote host the profile does not name is None."""
+    hosts = () if isinstance(parsed_hosts, lane_hosts.LaneHostError) else parsed_hosts
+    return pacing_accounts.accounts_by_host(host_names, hosts, local, local_account)
+
+
+def _accounts_in_use(by_host: Mapping[str, str | None], local_account_key: str | None) -> tuple[str, ...]:
+    """Pure. The distinct account keys the chair machine and its dispatch hosts spend, sorted; a host with none adds none."""
+    return tuple(sorted({key for key in (*by_host.values(), local_account_key) if key is not None}))
+
+
 def _chair_run_deps(
     runs_dir: Path, profile: dict, session: str, pid: int, host: str, dry_run: bool, echo: Callable[[str], None],
     profile_path: Path, mode: str, worker_epoch: Callable[[], int] | None = None,
@@ -973,6 +986,8 @@ def _chair_run_deps(
     parsed_hosts = _profile_lane_hosts(profile_text)
     if isinstance(parsed_hosts, lane_hosts.LaneHostError):
         echo(f"chair run: lane_hosts ignored: {parsed_hosts.message}")
+    local_account = profile.get("account")
+    refused = local_account is not None and isinstance(pacing_accounts.parse_account_key(local_account), pacing_accounts.AccountRefusal)
     startup_rows = run_store.hosts(runs_dir)
     startup_hosts = _lane_host_candidates(profile_text, startup_rows)
     unreachable = [] if isinstance(startup_hosts, lane_hosts.LaneHostError) else host_cmd.dispatchable(startup_hosts)[1]
@@ -993,14 +1008,27 @@ def _chair_run_deps(
             # loop falls back to the cartridge cap exactly as it does when the table carries no local row.
             echo(f"chair run: could not register this host in the table: store_cli exit {register_code}: {register_output.strip()}")
 
+    safe_local_account = None if refused else local_account
+    local_key = pacing_accounts.host_account(
+        host, () if isinstance(parsed_hosts, lane_hosts.LaneHostError) else parsed_hosts, host, safe_local_account
+    )
+
+    def dispatch_names() -> tuple[list[dict], list[str]]:
+        host_rows = stamped("hosts", ("hosts",), lambda: run_store.hosts(runs_dir))  # a drain moves the stamp: no restart needed
+        candidates = _lane_host_candidates(profile_text, host_rows, host)
+        # a host with no workspace_dir is refused by `route launch --on`, so the loop must not plan launches onto it
+        return host_rows, [] if isinstance(candidates, lane_hosts.LaneHostError) else host_cmd.dispatchable(candidates)[0]
+
+    def account_standings(now_: datetime.datetime) -> dict[str, pacing.AccountVerdict]:
+        by_host = _host_accounts(dispatch_names()[1], parsed_hosts, host, safe_local_account)
+        policy = _resolved_pacing_policy(runs_dir)
+        return {key: account_standing.standing(runs_dir, key, policy, now_) for key in _accounts_in_use(by_host, local_key)}
+
     def dispatch(row: dict) -> chair_facts.DispatchFacts:
         stamp = now_text()
         pidfile_live, pidfiled = chair_read_docket.local_runs(runs_dir, stamp)
         lanes = run_store.remote_lanes(run_store.live_lanes(runs_dir, stamp), pidfiled)
-        host_rows = stamped("hosts", ("hosts",), lambda: run_store.hosts(runs_dir))  # a drain moves the stamp: no restart needed
-        candidates = _lane_host_candidates(profile_text, host_rows, host)
-        # a host with no workspace_dir is refused by `route launch --on`, so the loop must not plan launches onto it
-        host_names = [] if isinstance(candidates, lane_hosts.LaneHostError) else host_cmd.dispatchable(candidates)[0]
+        host_rows, host_names = dispatch_names()
         configured = chair_capacity.chair_local_lanes(profile)
         lane_gate = chair_capacity.chair_lane_prereqs(profile)
         effective = chair_orchestrate.effective_local_lanes(configured, host_names)  # no usable host: build locally this tick
@@ -1011,6 +1039,7 @@ def _chair_run_deps(
             row, host_names, _dispatch_counts(lanes, host, host_names, pidfile_live), host_cmd.row_capacities(host_rows),
             weight=host_cmd.row_weights(host_rows), capabilities=host_cmd.row_capabilities(host_rows), local=host,
             local_lanes=effective, lane_prereqs=lane_gate,
+            accounts={**_host_accounts(host_names, parsed_hosts, host, safe_local_account), "": local_key},
         )
 
     weekly_reset = usage_window.parse_weekly_reset(profile.get("weekly_reset"))
@@ -1132,6 +1161,7 @@ def _chair_run_deps(
         window_source=window_source,
         weekly_source=weekly_source,
         policy=lambda: _resolved_pacing_policy(runs_dir),
+        account_standing=account_standings,
         month=lambda: _profile_month(runs_dir, profile, now(), _resolved_pacing_policy(runs_dir).min_elapsed_fraction),
         docket=docket,
         approved=approved,
@@ -1335,8 +1365,6 @@ def _chair_run_deps(
 
     chat = None if dry_run or not ws.is_dir() else _chat_deps(ws)
 
-    local_account = profile.get("account")
-    refused = local_account is not None and isinstance(pacing_accounts.parse_account_key(local_account), pacing_accounts.AccountRefusal)
     accounts = _meter_accounts(parsed_hosts, host, None if refused else local_account)
 
     return chair_run.RunDeps(

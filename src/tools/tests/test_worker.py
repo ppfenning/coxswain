@@ -709,3 +709,49 @@ def test_the_lane_s_lost_mark_is_read_once_by_the_worker(tmp_path):
     assert worker_ports._take_lost(path) == ("no earlier check read its lease", False)
     path.write_text("an older lane's plain mark\n", encoding="utf-8")  # says nothing of a check: counted
     assert worker_ports._take_lost(path) == ("an older lane's plain mark", False)
+
+
+# The fill loop against plain fake ports: the account gate is a port, so no seam of the code's own is replaced.
+
+def _fill_ports(claims: list[str], capacity: int, **extra) -> worker.Ports:
+    """Ports whose `claim` hands out one fresh phase each time and records it; the lane it spawns never ends."""
+    def claim(_caps, _free):
+        claims.append(f"p{len(claims) + 1}")
+        return _claim(claims[-1])
+
+    def unused(*_a):
+        raise AssertionError("not reached by a claim pass")
+
+    return worker.Ports(
+        name="w", capabilities=lambda: [], capacity=lambda: capacity, old_runs=lambda: 0, claim=claim, set_run=unused,
+        finish=unused, release=unused, lane_facts=unused, lane_mark=unused,
+        launch=lambda c, _record: worker.Started(f"run-{c.phase}", 1), launched=unused, alive=unused, stop=unused,
+        heartbeats=unused, unregister=unused, monotonic=lambda: 0.0, sleep=unused, log=lambda _line: None,
+        set_aside=unused, **extra,
+    )
+
+
+def test_a_worker_whose_account_is_closed_makes_no_claim():
+    claims: list[str] = []
+    ports = _fill_ports(claims, 3, account_open=lambda: False)
+    assert worker.fill(ports, worker.Leases(), []) == 0
+    assert claims == []
+
+
+def test_a_worker_whose_account_is_open_claims_up_to_its_free_lanes():
+    claims: list[str] = []
+    ports = _fill_ports(claims, 2, account_open=lambda: True)
+    assert worker.fill(ports, worker.Leases(), []) == 2
+    assert claims == ["p1", "p2"]
+
+
+def test_a_worker_with_no_account_port_set_claims_as_before():
+    claims: list[str] = []
+    assert worker.fill(_fill_ports(claims, 1), worker.Leases(), []) == 1
+    assert claims == ["p1"]
+
+
+def test_an_account_that_closes_after_one_claim_stops_the_pass_there():
+    claims: list[str] = []
+    ports = _fill_ports(claims, 3, account_open=lambda: not claims)
+    assert worker.fill(ports, worker.Leases(), []) == 1

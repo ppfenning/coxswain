@@ -17,10 +17,12 @@ import os
 import signal
 import socket
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
-from agent_tools import cartridge_snapshot, worker, worker_ports
+from agent_tools import account_standing, cartridge_snapshot, pacing_accounts, worker, worker_ports
+from agent_tools.cli_usage import _resolved_pacing_policy
 from harness import phase_pick, phase_reopen, repo_cache, store_phases, worker_identity, worktree
 from harness.worker_identity import worker_view
 
@@ -95,6 +97,14 @@ def _workspace(a: argparse.Namespace) -> Path | None:
     return None if profile is None else Path(str(profile["workspace_dir"])).expanduser()
 
 
+def _account(a: argparse.Namespace) -> object:
+    """Edge. The routing profile's `account` key, None when the profile names none."""
+    from agent_tools import cli
+
+    profile: dict[str, object] | None = cli._courier_profile(a)
+    return None if profile is None else profile.get("account")
+
+
 def _version() -> str:
     from agent_tools.version_info import package_version
 
@@ -123,7 +133,7 @@ def _run(a: argparse.Namespace, *, once: bool) -> int:
     # the name from another machine refuses this worker (`worker_identity.takeover`).
     machine = worker_identity.machine_id(ws)
     ports, store = worker_ports.build(ws, name=name, declared=list(a.capability or []), lanes=a.lanes, version=_version(),
-                                      machine_id=machine, lease_s=lease_s)
+                                      machine_id=machine, lease_s=lease_s, account=_account(a))
     if not once:
         print(f"worker: {name} on {ws} (machine {machine}); heartbeat every {ports.timings.heartbeat_s}s, "
               f"lease {lease_s}s", flush=True)
@@ -159,7 +169,9 @@ def cmd_status(a: argparse.Namespace) -> int:
         shown = [{**row, "claim": claim_of(row, now)} for row in phases]
         print(json.dumps({"now": now, "phases": shown, "workers": [worker_view(w, now) for w in workers]}, indent=2, default=str))
     else:
-        print("\n".join(status_lines(phases, workers, now)))
+        policy = _resolved_pacing_policy(ws / "runs")
+        accounts = account_standing.published_standings(ws / "runs", policy, datetime.fromisoformat(now.replace("Z", "+00:00")))
+        print("\n".join([*status_lines(phases, workers, now), *pacing_accounts.standing_lines(accounts)]))
     return 0
 
 

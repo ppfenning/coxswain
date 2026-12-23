@@ -92,6 +92,16 @@ class HoldRecord(TypedDict):
     cause: str
 
 
+class AccountFact(TypedDict):
+    """One provider account's standing: its unit, its newest figure (None when unmeasured), its stop and whether it is stopped."""
+
+    key: str
+    unit: str
+    figure: float | None
+    stop: float
+    stopped: bool
+
+
 class LimitsFacts(TypedDict):
     """Filled in by the edge from a pacing.assess result; nothing here is computed. launch_cap is the verdict tier ceiling."""
 
@@ -109,6 +119,7 @@ class LimitsFacts(TypedDict):
     weekly_pace: NotRequired[str]  # the weekly verdict word: full, reduced, hold or not_judged
     month_fraction: NotRequired[float | None]  # month spend over the monthly budget; absent when the profile has no monthly budget
     month_verdict: NotRequired[str]  # the month's budget.MonthBudget verdict; absent when the profile has no monthly budget
+    accounts: NotRequired[list[AccountFact]]  # one entry per provider account in use; absent when none was read
     tier_ceiling: NotRequired[str]  # the go_degraded verdict's tier ceiling, copied onto each launch; absent for every other verdict
     effort_ceiling: NotRequired[str]  # the go_degraded verdict's effort ceiling, copied onto each launch; absent for every other verdict
 
@@ -116,6 +127,7 @@ class LimitsFacts(TypedDict):
 class HostLanes(TypedDict):
     name: str
     live_runs: int
+    account: NotRequired[str | None]  # the provider account key this host spends; absent when no accounts were resolved
     capacity: NotRequired[int]
     weight: NotRequired[int]  # a host's share of new placements; absent means the host's capacity
     capabilities: NotRequired[list[str]]  # what the host can run, for example ["go"]; absent means none
@@ -136,6 +148,7 @@ class DispatchFacts(TypedDict):
     hosts: list[HostLanes]
     local_lanes: NotRequired[str]
     lane_prereqs: NotRequired[bool]
+    local_account: NotRequired[str]  # the account key this machine's own lanes spend; absent when none was resolved
 
 
 class ApprovedTask(TypedDict):

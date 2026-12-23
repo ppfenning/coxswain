@@ -376,14 +376,25 @@ def _scaled_lanes(capacity: int, lane_fraction: float) -> int:
     return 0 if lane_fraction <= 0 else max(1, int(capacity * lane_fraction))
 
 
+def _stopped_accounts(facts: Facts) -> set[str]:
+    return {a["key"] for a in facts.get("limits", {}).get("accounts", []) if a["stopped"]}
+
+
+def local_account_stopped(facts: Facts) -> bool:
+    """True when the chair machine's own account is at its stop, so its local lanes have no room."""
+    return facts["dispatch"].get("local_account") in _stopped_accounts(facts)
+
+
 def host_free_slots(facts: Facts) -> list[HostSlot]:
-    """One slot per dispatch host; a login-blocked, overloaded or lane-prerequisite-failing host has no free lane."""
+    """One slot per dispatch host; a login-blocked, overloaded, lane-prerequisite-failing or stopped-account host has no free lane."""
     dispatch = facts["dispatch"]
     rows = facts.get("login_hosts", [])
+    stopped_accounts = _stopped_accounts(facts)
     blocked = (
         chair_login_watch.login_blocked(rows)
         | host_load.overloaded(rows, facts.get("host_load_ceiling")).keys()
         | lane_prereqs.gated(lane_prereqs.lane_blocked(rows), dispatch.get("lane_prereqs", True)).keys()
+        | {h["name"] for h in dispatch["hosts"] if h.get("account") in stopped_accounts}
     )
     fraction = facts.get("limits", {}).get("lane_fraction", 1.0)
     return [
@@ -448,11 +459,12 @@ def plan_fill(
     host_free = host_free_slots(facts)
     if consumed_host_lanes:
         host_free = less_consumed(host_free, consumed_host_lanes)
-    if free_lanes <= 0 and not any(free for *_, free, _ in host_free):
+    local_free = 0 if local_account_stopped(facts) else free_lanes
+    if local_free <= 0 and not any(free for *_, free, _ in host_free):
         return []
-    local_lanes = max(0, free_lanes)
+    local_lanes = max(0, local_free)
     reserved = facts["dispatch"].get("local_lanes") == "decompose"
-    epic_lanes = 0 if reserved else free_lanes
+    epic_lanes = 0 if reserved else local_free
 
     def epics_on(hosts: Sequence[HostSlot], budget: int | None) -> list[Action]:
         if schedule is None:
