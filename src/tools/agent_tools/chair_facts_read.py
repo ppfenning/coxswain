@@ -24,6 +24,7 @@ from agent_tools.chair_schedule_durations import END_KEY, MIX_KEY, SIZE_KEY, STA
 from agent_tools.chair_types import (
     EASTERN,
     QUARANTINED_CAUSE,
+    AccountFact,
     ApprovedTask,
     AwaitingFetch,
     DispatchFacts,
@@ -263,6 +264,7 @@ class FactsDeps:
     weekly_source: Callable[[], str] = lambda: "est"  # "meter" when `weekly` built from a fresh meter entry this tick
     runs_dir: Callable[[], str] = lambda: ""  # the runs directory `limits_facts` reads chair.hold.json from; absent means no hold is ever read
     month: Callable[[], MonthBudget | None] = lambda: None  # this month's budget standing; None means the profile has no monthly budget
+    account_standing: Callable[[datetime], Mapping[str, pacing.AccountVerdict]] = lambda now: {}  # account key to its standing; absent means no accounts read
     review_prs: Callable[[], list[ReviewPr]] = lambda: []  # forge_review_prs bound to the profile's forge; absent means []
     pid_probe: Callable[[], Mapping[str, PidProbeFact]] = lambda: {}  # initiative to its remote pid probe; absent means {}
     tickets: Callable[[], Sequence[Row]] | None = None  # `read_ticket_items` rows; absent means no surfaces and no running initiatives
@@ -419,10 +421,33 @@ def fleet_lanes(dispatch: DispatchFacts) -> int:
     return own + sum(int(h.get("capacity", own)) for h in dispatch.get("hosts", []))
 
 
+def account_entries(standings: Mapping[str, pacing.AccountVerdict]) -> list[AccountFact]:
+    """One entry per account key, sorted by key. An unmeasured account has no figure and is not stopped."""
+    return [
+        {
+            "key": key,
+            "unit": verdict.stop.unit,
+            "figure": verdict.figure.used if verdict.figure is not None else None,
+            "stop": verdict.stop.stop,
+            "stopped": verdict.stopped,
+        }
+        for key, verdict in sorted(standings.items())
+    ]
+
+
+def fleet_hard_stop(accounts: Sequence[AccountFact], weekly_stop: bool, month_stop: bool) -> bool:
+    """With two or more accounts in use the fleet is stopped only when every account is, so one account at its stop
+    does not halt a host whose own account has room. With fewer, `weekly_stop` keeps its meaning. A month budget
+    at its limit stops the fleet either way."""
+    if len(accounts) < 2:
+        return weekly_stop or month_stop
+    return all(a["stopped"] for a in accounts) or month_stop
+
+
 def limits_facts(
     assessment: pacing.Assessment, policy: pacing.Policy, weekly: pacing.Window | None, max_in_flight: int,
     window_source: str = "est", weekly_source: str = "est", runs_dir: str = "", now: datetime | None = None,
-    month: MonthBudget | None = None,
+    month: MonthBudget | None = None, accounts: Sequence[AccountFact] = (),
 ) -> LimitsFacts:
     """`launch_cap` is the smaller of the 5-hour and weekly verdicts: none on a 5-hour `hold` or `stop`, otherwise
     `max_in_flight` (the fleet's lanes, `fleet_lanes`, at the edge) scaled by the weekly lane fraction. The weekly verdict never raises the cap.
@@ -433,14 +458,17 @@ def limits_facts(
     itself. An empty `runs_dir` (the default) never touches the filesystem and reads as no hold.
 
     `hard_stop` is also true when `month`'s fraction reaches the weekly hard-stop fraction. With a `month`, the facts
-    carry `month_fraction` and `month_verdict`; with none, those keys are absent and the facts are as before."""
+    carry `month_fraction` and `month_verdict`; with none, those keys are absent and the facts are as before.
+
+    `accounts` are the standings of the accounts in use; with two or more, `hard_stop` is `fleet_hard_stop`'s. With none
+    the facts carry no `accounts` key and are as before."""
     fraction = weekly_fraction(weekly)
     month_fraction = month.fraction if month is not None else None
     month_stopped = month_fraction is not None and month_fraction >= policy.weekly_hard_stop_fraction
     pace = pacing.weekly_pace(weekly, policy, now) if now is not None else None
     lane_fraction = pace.lane_fraction if pace is not None else 1.0
     facts: LimitsFacts = {
-        "hard_stop": fraction >= policy.weekly_hard_stop_fraction or month_stopped,
+        "hard_stop": fleet_hard_stop(accounts, fraction >= policy.weekly_hard_stop_fraction, month_stopped),
         "weekly_fraction": fraction,
         "hard_stop_fraction": policy.weekly_hard_stop_fraction,
         "launch_cap": scaled_cap(max_in_flight, lane_fraction) if assessment.verdict in LAUNCHING_VERDICTS else 0,
@@ -456,6 +484,8 @@ def limits_facts(
     if month is not None:
         facts["month_fraction"] = month_fraction
         facts["month_verdict"] = month.verdict
+    if accounts:
+        facts["accounts"] = list(accounts)
     if assessment.verdict == "go_degraded":
         facts["tier_ceiling"] = assessment.tier_ceiling
         facts["effort_ceiling"] = assessment.effort_ceiling

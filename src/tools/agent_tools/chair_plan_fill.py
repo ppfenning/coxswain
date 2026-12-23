@@ -377,13 +377,15 @@ def _scaled_lanes(capacity: int, lane_fraction: float) -> int:
 
 
 def host_free_slots(facts: Facts) -> list[HostSlot]:
-    """One slot per dispatch host; a login-blocked, overloaded or lane-prerequisite-failing host has no free lane."""
+    """One slot per dispatch host; a login-blocked, overloaded, lane-prerequisite-failing or stopped-account host has no free lane."""
     dispatch = facts["dispatch"]
     rows = facts.get("login_hosts", [])
+    stopped_accounts = {a["key"] for a in facts.get("limits", {}).get("accounts", []) if a["stopped"]}
     blocked = (
         chair_login_watch.login_blocked(rows)
         | host_load.overloaded(rows, facts.get("host_load_ceiling")).keys()
         | lane_prereqs.gated(lane_prereqs.lane_blocked(rows), dispatch.get("lane_prereqs", True)).keys()
+        | {h["name"] for h in dispatch["hosts"] if h.get("account") in stopped_accounts}
     )
     fraction = facts.get("limits", {}).get("lane_fraction", 1.0)
     return [

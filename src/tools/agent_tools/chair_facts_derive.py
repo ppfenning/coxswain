@@ -26,6 +26,7 @@ from agent_tools.chair_facts_read import (
     LAUNCH_KINDS,
     FactsDeps,
     Row,
+    account_entries,
     action_doc,
     awaiting_fetch,
     extra_value,
@@ -746,6 +747,7 @@ def dispatch_facts(
     local: str = "",
     local_lanes: str = "any",
     lane_prereqs: bool = True,
+    accounts: Mapping[str, str | None] | None = None,
 ) -> DispatchFacts:
     """live_by_host maps a host name to its live lanes; the local machine is under the empty name. A host in `capacity`
     carries its own cap. `weight` and `capabilities` come from the same hosts table row; a name missing from
@@ -753,8 +755,9 @@ def dispatch_facts(
     `local` names the machine running this loop: an entry in `lane_hosts` equal to it is never added to the
     returned `hosts`, since the loop's own machine is never a remote lane-host candidate for itself.
     `local_lanes` is carried only when it is not "any", and `lane_prereqs` only when the gate is off, so the default
-    facts stay as they were."""
+    facts stay as they were. A host `accounts` maps to a key carries it; a host mapped to None carries none."""
     caps = capacity or {}
+    account_of = accounts or {}
     weights = weight or {}
     abilities = capabilities or {}
     def lanes_of(name: str) -> HostLanes:
@@ -764,6 +767,8 @@ def dispatch_facts(
         if name in weights:
             lanes["weight"] = weights[name]
         lanes["capabilities"] = list(abilities.get(name, []))
+        if account_of.get(name) is not None:
+            lanes["account"] = account_of[name]
         return lanes
 
     facts: DispatchFacts = {
@@ -1265,7 +1270,7 @@ def gather_facts(
         "lease": lease_facts(deps.lease(), deps.session, deps.pid, deps.host),
         "limits": limits_facts(
             assessment, policy, weekly, fleet_lanes(dispatch), deps.window_source(), deps.weekly_source(),
-            deps.runs_dir(), now=now, month=month,
+            deps.runs_dir(), now=now, month=month, accounts=account_entries(deps.account_standing(now)),
         ),
         "dispatch": dispatch,
         "approved": approved,
