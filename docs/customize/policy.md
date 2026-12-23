@@ -66,3 +66,56 @@ The hard stops are not cartridge keys. The chair reads
 `hard_stop_fraction` (default 0.99) and `weekly_hard_stop_fraction`
 (default 0.93) from `<runs>/policy.pacing.json` in the workspace. See
 [Autonomous chair](autonomous-chair.md#limits).
+
+### Per-account pacing
+
+Pacing is per provider account. Two lane machines that spend different
+accounts do not share a stop. The `accounts` map in the same
+`<runs>/policy.pacing.json` gives each account its own.
+
+Each key names one account as `provider:label`. Both halves are lowercase
+letters, digits, dash or underscore, for example `claude:work`. The label
+is a name for you to recognise, never a secret. A key in any other shape is
+skipped.
+
+Each value is an object with a `unit`, a `stop` and, for the quota units, a
+`window_hours`. The `stop` must be above zero. There are three units:
+
+- `weekly_percent`: `stop` is a percent of the account's weekly limit, such
+  as 90. It takes no `window_hours`.
+- `requests_per_window`: `stop` is a count of requests in a window of
+  `window_hours` hours.
+- `tokens_per_window`: `stop` is a count of tokens in a window of
+  `window_hours` hours.
+
+A quota unit with no positive `window_hours` is skipped, like any entry
+that is malformed.
+
+```json
+{
+  "weekly_hard_stop_fraction": 0.93,
+  "accounts": {
+    "claude:work": {"unit": "weekly_percent", "stop": 90},
+    "claude:spare": {"unit": "requests_per_window", "stop": 400, "window_hours": 5}
+  }
+}
+```
+
+An account with no entry falls back to the weekly hard stop. It is judged
+as a `weekly_percent` stop at `weekly_hard_stop_fraction` times 100, which
+is 93 by default. The host that names no account spends `claude:default`,
+and that key falls back the same way unless you give it an entry.
+
+An account is stopped once its figure reaches its stop, in that account's
+own unit. A stop applies to that account only. Lanes on other accounts keep
+launching and claiming. An account with no meter reading is unmeasured and
+not stopped. A reading older than 15 minutes is not judged either, and the
+reason says so.
+
+The meter a worker publishes carries the weekly percent, so today only a
+`weekly_percent` stop is judged against it. A quota-unit stop is read and
+kept, but an account holding one is reported as not judged until a figure
+in that unit exists. `cox chair status` and `cox worker status` print one
+line per account with its figure, its stop in its own unit, and whether it
+is open or stopped. To name the account a lane host spends, see
+[Several machines](several-machines.md#name-the-account-a-lane-host-spends).

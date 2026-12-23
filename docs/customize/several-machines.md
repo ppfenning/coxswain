@@ -94,6 +94,47 @@ cox setup doctor --host box2
 
 The doctor runs there over your own ssh config. The profile holds no keys.
 
+## Name the account a lane host spends
+
+Pacing is per provider account, so the chair needs to know which account each
+lane machine spends. Name it as `provider:label`, for example `claude:work`.
+The label is a name, never a secret. Set it in two places in the routing
+profile.
+
+On the chair, add `account` to a `lane_hosts` entry. That is how the chair
+learns which account a remote host spends. On each lane machine, set the
+top-level `account` key in that machine's own routing profile. That is how
+the worker learns which account to meter and to hold at its stop.
+
+A host that names none spends `claude:default`. The chair cannot see a
+remote host's own profile, so a remote host its `lane_hosts` does not name
+stays unknown to the chair. It is never guessed to be the default.
+
+```yaml
+# routing profile on the chair
+account: claude:work
+lane_hosts:
+  - {name: host-a, ssh: host-a, workspace_dir: /srv/workspace, account: claude:work}
+  - {name: host-b, ssh: host-b, workspace_dir: /srv/workspace, account: claude:spare}
+```
+
+```yaml
+# routing profile on host-b
+account: claude:spare
+```
+
+Here the chair and host-a spend `claude:work`, and host-b spends
+`claude:spare`. Each account then has its own stop in the `accounts` map of
+the pacing policy file.
+
+Each worker publishes its own account's meter to the shared store. The chair
+reads the newest meter per account from there. When an account reaches its
+stop, the chair stops placing lanes on the hosts that spend it, and the
+worker on such a host stops claiming. Hosts on other accounts keep claiming.
+The worker logs the change when its account stops and again when it has room.
+For the key format, the units and the fallback, see
+[Policy](policy.md#per-account-pacing).
+
 ## Add a host to the shared table
 
 Add the host to the hosts table in the shared store so placement can fill
