@@ -420,6 +420,26 @@ def test_usage_assess_with_no_account_reads_the_default_accounts_row_only(capsys
     assert "weekly 23%" in out and "41%" not in out
 
 
+def test_usage_assess_exits_four_for_the_account_over_its_own_stop_and_zero_for_the_other(capsys, tmp_path):
+    _store_meter(tmp_path, _account_doc("claude:a", 55.0), _account_doc("claude:b", 65.0))
+    policy = {"accounts": {
+        "claude:a": {"unit": "weekly_percent", "stop": 60},
+        "claude:b": {"unit": "weekly_percent", "stop": 60},
+    }}
+    (tmp_path / "policy.pacing.json").write_text(json.dumps(policy))
+    argv = ["usage", "assess", "--runs-dir", str(tmp_path), "--profile", str(tmp_path / "no-profile.yaml")]
+    assert cli.main([*argv, "--account", "claude:b"]) == 4
+    assert "claude:b: weekly_percent 65 of stop 60; stopped" in capsys.readouterr().out
+    assert cli.main([*argv, "--account", "claude:a"]) == 0
+    assert "under the stop" in capsys.readouterr().out
+
+
+def test_usage_assess_with_no_account_prints_no_account_line(capsys, tmp_path):
+    _store_meter(tmp_path, {k: v for k, v in _account_doc("claude:default", 95.0).items() if k != "account"})
+    cli.main(["usage", "assess", "--runs-dir", str(tmp_path), "--profile", str(tmp_path / "no-profile.yaml")])
+    assert "of stop" not in capsys.readouterr().out
+
+
 def test_usage_assess_refuses_a_malformed_account(capsys, tmp_path):
     code = cli.main(["usage", "assess", "--runs-dir", str(tmp_path), "--account", "Claude B"])
     assert code == 2

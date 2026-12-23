@@ -418,34 +418,46 @@ CREATE TABLE chair_actions AS SELECT * FROM (VALUES
   ('2026-09-21T10:00:00Z', 3, 'me@box1:1', 'land', 'i/a', 'landed', '', '{}'),
   ('2026-09-21T10:00:00Z', 3, 'me@box1:1', 'land', 'i/b', 'failed', 'merge', '{}')
 ) AS t(ts, epoch, holder, kind, target, status, reason, action_json);
-CREATE TABLE node_calls AS SELECT * FROM (VALUES
-  ('2026-09-14T11:00:00Z', 2.0),
-  ('2026-09-15T11:00:00Z', 3.0),
-  ('2026-09-21T11:00:00Z', 1.0)
-) AS t(ts, cost_usd);
 """
 
 
-def _fleet_rows(name):
-    """The dataset's rows over FLEET_STORE, with each placeholder read as a plain table."""
+def _fleet_node_calls(monday):
+    """node_calls rows in the two most recent weeks, so the dataset's 12-week window keeps them on any date."""
+    last = monday - datetime.timedelta(days=7)
+    return (
+        "CREATE TABLE node_calls AS SELECT * FROM (VALUES "
+        f"('{last}T11:00:00Z', 2.0), ('{last + datetime.timedelta(days=1)}T11:00:00Z', 3.0), ('{monday}T11:00:00Z', 1.0)"
+        ") AS t(ts, cost_usd);"
+    )
+
+
+def _this_monday():
+    today = datetime.datetime.now(datetime.UTC).date()
+    return today - datetime.timedelta(days=today.weekday())
+
+
+def _fleet_rows(name, monday):
+    """The dataset's rows over FLEET_STORE and node_calls dated from `monday`, with each placeholder read as a plain table."""
     duckdb = pytest.importorskip("duckdb")
     con = duckdb.connect()
     con.execute(FLEET_STORE)
+    con.execute(_fleet_node_calls(monday))
     (sql,) = [d["sql"] for d in SPECS["datasets"] if d["name"] == name]
     return con.execute(bootstrap.STORE_FORM.sub(lambda m: m[1], sql)).fetchall()
 
 
 def test_the_fleet_sql_runs_over_literal_rows_in_duckdb():
-    assert _fleet_rows("fleet_host_state") == [
+    monday = _this_monday()
+    assert _fleet_rows("fleet_host_state", monday) == [
         ("box1", "active", 8, datetime.datetime.fromisoformat("2026-09-21T09:00:00"), True, datetime.datetime.fromisoformat("2026-09-21T09:00:00")),
         ("box2", "quarantined", 4, datetime.datetime.fromisoformat("2026-09-19T08:00:00"), False, datetime.datetime.fromisoformat("2026-09-19T08:00:00")),
     ]
-    assert all(r[3].tzinfo is None for r in _fleet_rows("fleet_host_state"))
-    assert [(r[0], r[1]) for r in _fleet_rows("fleet_needs_chair_by_cause")] == [("conflict", 1)]
-    weekly = _fleet_rows("fleet_weekly_spend")
+    assert all(r[3].tzinfo is None for r in _fleet_rows("fleet_host_state", monday))
+    assert [(r[0], r[1]) for r in _fleet_rows("fleet_needs_chair_by_cause", monday)] == [("conflict", 1)]
+    weekly = _fleet_rows("fleet_weekly_spend", monday)
     assert [round(r[1], 2) for r in weekly] == [5.0, 1.0]
-    assert weekly[0][0] == datetime.datetime.fromisoformat("2026-09-14T00:00:00")
-    assert weekly[1][0] == datetime.datetime.fromisoformat("2026-09-21T00:00:00")
+    assert weekly[0][0] == datetime.datetime.combine(monday - datetime.timedelta(days=7), datetime.time())
+    assert weekly[1][0] == datetime.datetime.combine(monday, datetime.time())
     assert not [d for d in SPECS["datasets"] if d["name"] == "fleet_drafts_waiting_approval"]
 
 
