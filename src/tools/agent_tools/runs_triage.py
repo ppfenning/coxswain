@@ -440,6 +440,7 @@ class StoreTriageReader:
         ]
 
     def land_refusal(self, phase: str) -> Mapping[str, Any] | None:
+        """The latest refusal inside the chair actions window; an older one is not read."""
         if self._initiative is None:
             return None
         return refusal_row(read_chair_actions(self._runs_dir, self._now), self._initiative, phase)
