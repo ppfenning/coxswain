@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Literal, get_args
 
 from agent_tools.budget import MonthBudget
 
@@ -92,7 +92,7 @@ class Policy:
 
 
 AccountUnit = Literal["weekly_percent", "requests_per_window", "tokens_per_window"]
-ACCOUNT_UNITS: tuple[str, ...] = ("weekly_percent", "requests_per_window", "tokens_per_window")
+ACCOUNT_UNITS: tuple[str, ...] = get_args(AccountUnit)
 ACCOUNT_FIGURE_MAX_AGE = timedelta(minutes=15)
 
 
