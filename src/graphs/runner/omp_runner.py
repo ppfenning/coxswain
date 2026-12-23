@@ -5,9 +5,12 @@ assistant message of the `--mode json` stream, and a reply that fails the schema
 validation errors appended, then refused. The schema check is the one the API runners use (`runner.schema_answer`).
 
 Only read-only roles run here. A role whose profile grants a write tool is refused before any call: write seats
-arrive in a later phase. Usage, cost, trace lines, streaming and kill on timeout are not built yet.
+arrive in a later phase. Each call records the tokens and dollars its stream reports, and `trace_dir`, when set,
+gets one trace file per call. The budget is checked after each subprocess exits, so a call that overspends is
+refused after the money is gone, not killed mid-run. The timeout kills the child. Streaming and a mid-run kill on
+budget are not built: they need the stream read while the child runs.
 
-The pure core (argv, environment, stream parsing, answer shaping) is separate from the one edge, `OmpRunner.run`.
+The pure core (argv, stream parsing, usage, trace lines, answer shaping) is separate from the one edge, `OmpRunner.run`.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from runner.anthropic_runner import (
     DEFAULT_TIER,
@@ -37,10 +40,16 @@ from runner.protocol import NodeResult, RunnerError
 from runner.schema_answer import retry_prompt, schema_instruction, shape_answer
 from runner.tier_resolution import CLASSES, TIERS, Hints, resolve, to_class, to_tier
 
-if TYPE_CHECKING:
-    from harness.store_write import Store
-
-__all__ = ["OmpRunner", "omp_argv", "omp_env", "omp_final_text", "omp_tools", "shape_object", "write_refusal"]
+__all__ = [
+    "OmpRunner",
+    "omp_argv",
+    "omp_final_text",
+    "omp_tools",
+    "omp_trace_lines",
+    "omp_usage",
+    "shape_object",
+    "write_refusal",
+]
 
 PROVIDER = "omp"
 
@@ -79,11 +88,6 @@ def omp_argv(
         *(["--tools", ",".join(omp_tools(tools))] if omp_tools(tools) else []),
         *ISOLATION_FLAGS,
     ]
-
-
-def omp_env(environ: Mapping[str, str]) -> dict[str, str]:
-    """Pure. The child's environment: a copy of `environ`, so the caller's mapping is never the child's."""
-    return dict(environ)
 
 
 def write_refusal(role: str, tools: Sequence[str]) -> str | None:
@@ -130,6 +134,47 @@ def omp_final_text(stdout: str) -> str | None:
     return texts[-1] if texts else None
 
 
+def omp_usage(stdout: str) -> dict[str, float | int]:
+    """Pure. Tokens and dollars summed over the assistant `message_end` events in the NDJSON stream.
+
+    unknown: omp's field names are read as pi-ai's: `message.usage` holds `input`, `output`, `cacheRead`,
+    `cacheWrite` and `cost.total`. A closing event that repeats the conversation is not counted twice.
+    """
+    usages = [
+        message["usage"]
+        for event in map(_event, stdout.splitlines())
+        if event.get("type") == "message_end"
+        for message in [event.get("message")]
+        if isinstance(message, Mapping) and message.get("role") == "assistant" and isinstance(message.get("usage"), Mapping)
+    ]
+
+    def total(key: str) -> int:
+        return sum(int(u.get(key) or 0) for u in usages)
+
+    cost = sum(float(u["cost"].get("total") or 0.0) for u in usages if isinstance(u.get("cost"), Mapping))
+    return {
+        "input_tokens": total("input"),
+        "output_tokens": total("output"),
+        "cache_read_tokens": total("cacheRead"),
+        "cache_write_tokens": total("cacheWrite"),
+        "cost_usd": cost,
+    }
+
+
+def omp_trace_lines(stdout: str, usage: Mapping[str, Any], ok: bool) -> list[str]:
+    """Pure. One short JSON line per event in the stream, then the `type: result` line a trace reader totals from."""
+    events = [
+        json.dumps({"type": str(event.get("type") or "event"), "subtype": str((event.get("message") or {}).get("role") or "")})
+        for event in map(_event, stdout.splitlines())
+        if event
+    ]
+    result = {
+        "type": "result", "subtype": "success" if ok else "error", "is_error": not ok,
+        "total_cost_usd": usage.get("cost_usd", 0.0), "usage": dict(usage),
+    }
+    return [*events, json.dumps(result)]
+
+
 def shape_object(text: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
     """Pure. The JSON object in `text` and no errors, or None and why it fails `schema`."""
     found, errors = shape_answer(text, dict(schema))
@@ -158,8 +203,6 @@ class OmpRunner:
         repo_dir: Path | str | None = None,
         timeout: int = 1800,
         trace_dir: Path | str | None = None,
-        store: Store | None = None,
-        run_id: str | None = None,
     ) -> None:
         self.profile = dict(profile)
         self.role_skills = dict(role_skills or {})
@@ -180,15 +223,14 @@ class OmpRunner:
         self.tools = {str(role): [str(t) for t in (names or [])] for role, names in raw_tools.items()}
         self.effort = {str(k): str(v) for k, v in (self.profile.get("effort") or {}).items()}
         self.command = str(self.profile.get("command") or "omp")
-        self.omp_profile = str(self.profile["profile"]) if self.profile.get("profile") else None
+        # `profile` is the provider's identity in every shipped yaml; the omp profile to run under is its own key.
+        self.omp_profile = str(self.profile["omp_profile"]) if self.profile.get("omp_profile") else None
         self.cwd = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
         self.repo_dir: Path | None = Path(repo_dir).expanduser().resolve() if repo_dir else None
         self.timeout = timeout
-        # Accepted so the factory builds every runner alike; nothing is traced or stored until the next phase.
         self.trace_dir: Path | None = Path(trace_dir).expanduser() if trace_dir else None
-        self.store = store
-        self.run_id = run_id
         self.calls: list[dict[str, Any]] = []
+        self._traces: dict[str, int] = {}
         self._lock = threading.Lock()
 
     def _model_for(self, tier: str, chosen_class: str | None) -> str:
@@ -202,17 +244,36 @@ class OmpRunner:
         body = self.role_skills.get(role)
         return agy_prompt(AnthropicRunner._read_context([body, *context] if body else list(context)), prompt)
 
+    def _trace_path(self, role: str) -> Path:
+        assert self.trace_dir is not None
+        with self._lock:
+            n = self._traces.get(role, 0) + 1
+            self._traces[role] = n
+        return self.trace_dir / f"{role}-{n}.jsonl"
+
+    def _finish(self, call: Mapping[str, Any], stdouts: Sequence[str], ok: bool) -> dict[str, Any]:
+        """`call` with the usage the streams report, and the trace file's path when `trace_dir` is set."""
+        stream = "\n".join(stdouts)
+        usage = omp_usage(stream)
+        finished: dict[str, Any] = {**call, "usage": usage, "cost_usd": usage["cost_usd"]}
+        if self.trace_dir is not None and stdouts:
+            path = self._trace_path(str(call["role"]))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(omp_trace_lines(stream, usage, ok)) + "\n", encoding="utf-8")
+            finished["trace"] = str(path)
+        return finished
+
     def _record(self, call: Mapping[str, Any], decision: Mapping[str, Any] | None) -> None:
         with self._lock:
             self.calls.append({**call, "decision": decision} if decision is not None else dict(call))
 
-    def _ask(self, role: str, prompt: str, argv_of: Callable[[str], list[str]], workdir: Path) -> str:
-        """One subprocess: its final assistant text, or a RunnerError saying why there is none."""
+    def _ask(self, role: str, prompt: str, argv_of: Callable[[str], list[str]], workdir: Path) -> tuple[str, str]:
+        """One subprocess: its final assistant text and its whole stream, or a RunnerError saying why there is none."""
         if not prompt_fits(prompt, MAX_PROMPT_BYTES):
             raise RunnerError(f"node '{role}': prompt is over {MAX_PROMPT_BYTES} bytes, more than one argv string holds")
         try:
             proc = subprocess.run(
-                argv_of(prompt), capture_output=True, text=True, cwd=workdir, env=omp_env(os.environ),
+                argv_of(prompt), capture_output=True, text=True, cwd=workdir, env=dict(os.environ),
                 timeout=self.timeout, check=False,
             )
         except FileNotFoundError as exc:
@@ -223,7 +284,7 @@ class OmpRunner:
         if proc.returncode != 0 or text is None:
             said = str(proc.stderr or proc.stdout or "")[-800:]
             raise RunnerError(f"node '{role}' failed in omp (exit {proc.returncode}): {said}")
-        return text
+        return text, proc.stdout or ""
 
     def run(
         self,
@@ -240,7 +301,8 @@ class OmpRunner:
         router_decision: RouterDecision | None = None,
         wait_if_paused: Callable[[], None] | None = None,
     ) -> NodeResult:
-        # `thread` is ignored: omp sessions are not resumed (`--no-session`). `budget_usd` is recorded, never sent.
+        # `thread` is ignored: omp sessions are not resumed (`--no-session`). `budget_usd` is never sent to omp; the
+        # summed cost is checked against it after each call exits.
         tools = self.tools.get(role, [])
         refusal = write_refusal(role, tools)
         if refusal:
@@ -270,19 +332,29 @@ class OmpRunner:
         }
         if wait_if_paused is not None:
             wait_if_paused()
+        stdouts: list[str] = []
+
+        def ask(text: str) -> str:
+            reply, stream = self._ask(role, text, argv_of, workdir)
+            stdouts.append(stream)
+            cost = float(omp_usage("\n".join(stdouts))["cost_usd"])
+            if budget_usd is not None and cost > budget_usd:
+                raise RunnerError(f"node '{role}' cost ${cost:.4f}, over its budget of ${budget_usd:.4f}")
+            return reply
+
         try:
-            first = self._ask(role, asked, argv_of, workdir)
+            first = ask(asked)
             data, errors = shape_object(first, schema)
             if data is None:
-                second = self._ask(role, retry_prompt(asked, first, errors), argv_of, workdir)
+                second = ask(retry_prompt(asked, first, errors))
                 data, errors = shape_object(second, schema)
         except RunnerError:
-            self._record(call, None)
+            self._record(self._finish(call, stdouts, False), None)
             raise
         if data is None:
-            self._record(call, None)
+            self._record(self._finish(call, stdouts, False), None)
             raise RunnerError(f"node '{role}' returned no answer that fits the schema after one retry: {'; '.join(errors)}")
-        self._record(call, to_row(decision))
+        self._record(self._finish(call, stdouts, True), to_row(decision))
         answer = NodeResult(data)
         answer.decision = decision
         return answer

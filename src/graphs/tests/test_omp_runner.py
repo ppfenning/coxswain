@@ -9,22 +9,25 @@ from pathlib import Path
 
 import pytest
 
-from harness.runners import _runner_factory, build_runner
+from harness.runners import build_runner
 from runner.omp_runner import (
     OmpRunner,
     omp_argv,
-    omp_env,
     omp_final_text,
     omp_tools,
+    omp_trace_lines,
+    omp_usage,
     shape_object,
     write_refusal,
 )
 from runner.protocol import RunnerError
 
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+SHIPPED = Path(__file__).resolve().parents[2] / "cartridges" / "providers" / "omp.yaml"
 
 PROFILE = {
-    "profile": "work",
+    "profile": "omp",
+    "omp_profile": "work",
     "runner": "omp",
     "command": "omp",
     "tiers": {"cheap": "m-cheap", "standard": "m-standard", "deep": "m-deep"},
@@ -58,23 +61,45 @@ def test_the_argv_of_a_review_role_holds_every_flag_and_none_of_the_write_tools(
     assert not {"write", "edit", "bash"} & set(argv)
 
 
-def test_the_argv_leaves_out_the_profile_flag_when_the_profile_sets_none():
-    argv = omp_argv("omp", "p", model="m", thinking="low", cwd="/w", tools=["Read"])
+@pytest.mark.parametrize(
+    ("tools", "tools_flag"),
+    [(["Read"], ["--tools", "read"]), ([], []), (["Bash", "Write"], [])],
+)
+def test_with_no_profile_there_is_no_profile_flag_and_only_read_tools_are_granted(tools, tools_flag):
+    argv = omp_argv("omp", "p", model="m", thinking="low", cwd="/w", tools=tools)
     assert "--profile" not in argv
-    assert argv[argv.index("--tools") + 1] == "read"
+    assert argv[argv.index("--no-tools") + 1 :][: len(tools_flag)] == tools_flag
+    assert ("--tools" in argv) == bool(tools_flag)
 
 
-def test_a_role_with_no_read_tool_gets_no_tools_flag_at_all():
-    argv = omp_argv("omp", "p", model="m", thinking="low", cwd="/w", tools=[])
-    assert "--no-tools" in argv
-    assert "--tools" not in argv
+def test_a_stream_sums_tokens_and_cost_over_its_assistant_messages_only():
+    def end(role: str, usage: dict) -> str:
+        return json.dumps({"type": "message_end", "message": {"role": role, "content": "x", "usage": usage}})
+
+    stdout = "\n".join(
+        [
+            end("assistant", {"input": 100, "output": 20, "cacheRead": 5, "cacheWrite": 1, "cost": {"total": 0.25}}),
+            "not json",
+            end("user", {"input": 999, "cost": {"total": 9.0}}),
+            end("assistant", {"input": 10, "output": 2, "cost": {"total": 0.5}}),
+            json.dumps({"type": "agent_end", "messages": [{"role": "assistant", "usage": {"input": 7777}}]}),
+        ]
+    )
+    assert omp_usage(stdout) == {
+        "input_tokens": 110, "output_tokens": 22, "cache_read_tokens": 5, "cache_write_tokens": 1, "cost_usd": 0.75,
+    }
+    assert omp_usage("") == {
+        "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0,
+    }
 
 
-def test_the_child_environment_is_a_copy_of_the_one_passed_in():
-    source = {"PATH": "/bin", "HOME": "/h"}
-    env = omp_env(source)
-    assert env == source
-    assert env is not source
+def test_trace_lines_name_each_event_then_end_on_the_result_line():
+    stdout = '{"type": "session"}\nnot json\n' + _message("hi")
+    lines = [json.loads(line) for line in omp_trace_lines(stdout, {"cost_usd": 0.5}, True)]
+    assert lines[:2] == [{"type": "session", "subtype": ""}, {"type": "message_end", "subtype": "assistant"}]
+    assert lines[-1] == {
+        "type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.5, "usage": {"cost_usd": 0.5},
+    }
 
 
 def test_the_final_assistant_text_is_the_last_one_in_the_stream():
@@ -142,12 +167,20 @@ def test_a_profile_naming_the_omp_runner_builds_it_through_the_dispatch_table(tm
     assert isinstance(runner, OmpRunner)
     assert runner.repo_dir == (tmp_path / "r").resolve()
     assert runner.omp_profile == "work"
-    assert _runner_factory("omp").__name__ == "_omp"
 
 
-def _stub_omp(directory: Path, replies: list[str]) -> Path:
-    """A real executable named like omp: each call writes its argv to `seen-N` and prints the next reply as NDJSON."""
-    (directory / "replies.json").write_text(json.dumps(replies), encoding="utf-8")
+def test_the_shipped_template_builds_a_runner_that_passes_no_profile_flag_and_grants_only_read_tools(tmp_path):
+    runner = build_runner(scripted=None, provider_profile=SHIPPED, workdir=tmp_path, repo=tmp_path)
+    assert isinstance(runner, OmpRunner)
+    assert runner.omp_profile is None
+    assert runner.tools["review_charter"] == ["Read", "Grep", "Glob"]
+    assert write_refusal("review_charter", runner.tools["review_charter"]) is None
+
+
+def _stub_omp(directory: Path, replies: list[str], cost: float = 0.25) -> Path:
+    """A real executable named like omp: each call writes its argv to `seen-N` and prints the next reply as NDJSON,
+    with a usage of 10 tokens in, 5 out and `cost` dollars."""
+    (directory / "replies.json").write_text(json.dumps({"replies": replies, "cost": cost}), encoding="utf-8")
     script = directory / "omp-stub"
     script.write_text(
         f"#!{sys.executable}\n"
@@ -155,9 +188,12 @@ def _stub_omp(directory: Path, replies: list[str]) -> Path:
         "here = pathlib.Path(__file__).parent\n"
         "n = len(list(here.glob('seen-*')))\n"
         "(here / f'seen-{n}').write_text(json.dumps(sys.argv))\n"
-        "replies = json.loads((here / 'replies.json').read_text())\n"
+        "config = json.loads((here / 'replies.json').read_text())\n"
+        "replies = config['replies']\n"
         "text = replies[min(n, len(replies) - 1)]\n"
-        "print(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]}}))\n",
+        "usage = {'input': 10, 'output': 5, 'cost': {'total': config['cost']}}\n"
+        "print(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'usage': usage, "
+        "'content': [{'type': 'text', 'text': text}]}}))\n",
         encoding="utf-8",
     )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
@@ -181,6 +217,41 @@ def test_a_valid_first_answer_is_returned_after_one_call(tmp_path):
     assert '"ok"' in argv[2]
     assert [c["role"] for c in runner.calls] == ["review_adversary"]
     assert runner.calls[0]["provider"] == "omp"
+    assert runner.calls[0]["usage"] == {
+        "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.25,
+    }
+    assert "trace" not in runner.calls[0]
+
+
+def test_a_trace_dir_gets_one_file_per_call_ending_on_its_result_line(tmp_path):
+    stub = _stub_omp(tmp_path, ['{"ok": true}'])
+    traces = tmp_path / "traces"
+    runner = OmpRunner({**PROFILE, "command": str(stub)}, cwd=tmp_path, repo_dir=tmp_path, trace_dir=traces)
+    runner.run(role="review_adversary", schema=SCHEMA, prompt="review")
+    runner.run(role="review_adversary", schema=SCHEMA, prompt="review again")
+    assert sorted(p.name for p in traces.iterdir()) == ["review_adversary-1.jsonl", "review_adversary-2.jsonl"]
+    last = json.loads((traces / "review_adversary-1.jsonl").read_text().splitlines()[-1])
+    assert (last["type"], last["subtype"], last["total_cost_usd"]) == ("result", "success", 0.25)
+    assert runner.calls[0]["trace"] == str(traces / "review_adversary-1.jsonl")
+
+
+def test_a_call_whose_cost_passes_the_budget_fails_the_node_and_keeps_its_usage(tmp_path):
+    stub = _stub_omp(tmp_path, ['{"ok": true}'], cost=0.75)
+    runner = OmpRunner({**PROFILE, "command": str(stub)}, cwd=tmp_path, repo_dir=tmp_path)
+    with pytest.raises(RunnerError, match=r"cost \$0\.7500, over its budget of \$0\.5000"):
+        runner.run(role="review_adversary", schema=SCHEMA, prompt="review", budget_usd=0.5)
+    assert len(_seen(tmp_path)) == 1
+    assert runner.calls[0]["usage"]["cost_usd"] == 0.75
+    assert runner.calls[0].get("decision") is None
+
+
+def test_the_cost_of_a_retry_counts_toward_the_same_budget(tmp_path):
+    stub = _stub_omp(tmp_path, ['{"ok": "yes"}', '{"ok": true}'], cost=0.25)
+    runner = OmpRunner({**PROFILE, "command": str(stub)}, cwd=tmp_path, repo_dir=tmp_path)
+    with pytest.raises(RunnerError, match="over its budget"):
+        runner.run(role="review_adversary", schema=SCHEMA, prompt="review", budget_usd=0.4)
+    assert len(_seen(tmp_path)) == 2
+    assert runner.calls[0]["usage"]["cost_usd"] == 0.5
 
 
 def test_an_answer_that_fails_the_schema_is_retried_once_with_the_error_appended(tmp_path):

@@ -1,0 +1,75 @@
+# Provider profile — headless oh-my-pi (`omp -p --mode json`) as the runner.
+#
+# Every node is one `omp -p` session with `--no-session --no-skills --no-rules
+# --no-context-files --no-extensions` and `--no-tools --tools <read tools>`, so
+# nothing of the user's or the repo's loads beyond the tools listed below.
+#
+# `profile` below is this provider's identity, as in every other file here. It
+# is not an omp profile. To run under a named omp profile (separate auth,
+# settings and cache), set `omp_profile`; the runner then passes
+# `--profile <name>`. Leave it unset to use omp's default profile.
+#
+# Only the five review roles are listed, with read tools only: the runner
+# refuses any role granted a write tool until the sandbox phase. Tool names
+# stay the claude-code vocabulary; the runner maps Read, Grep and Glob to
+# omp's `read`, `grep` and `glob`.
+#
+# Route review roles here from a host's own provider profile (the one the
+# harness is given), as antigravity.yaml describes:
+#   role_providers:
+#     review_charter: <checkout>/src/cartridges/providers/omp.yaml
+#
+# Changing anything here resets autonomy streaks (see base policy): a track
+# record earned on one runner is not a track record on another.
+profile: omp
+description: Headless oh-my-pi (`omp -p --mode json`); per-role read-only tool grants
+runner: omp
+command: omp               # the binary; must be on PATH and logged in
+# omp_profile: work        # optional: run under this named omp profile (`--profile work`)
+
+# Catalog ids, passed to `--model`. unknown: whether omp resolves a bare id such
+# as claude-sonnet-5-5 against the logged-in provider; if it wants a prefix
+# (`anthropic/claude-sonnet-5-5`), set it in your own copy. A LiteLLM or other
+# multi-provider id belongs there too.
+tiers:
+  cheap:     claude-haiku-4-5           # bulk classification, enumeration
+  standard:  claude-sonnet-5-5          # most nodes
+  deep:      claude-opus-5-5            # verification, adversarial review, arbitration
+
+# Capability classes -> ordered catalog ids, first entry preferred.
+classes:
+  extract:  [claude-haiku-4-5]
+  reason:   [claude-sonnet-5-5]
+  judge:    [claude-opus-5-5]
+  frontier: [claude-opus-5-5]
+
+# What the runner really has. omp has no json-schema flag: the schema rides in
+# the prompt and the reply is checked and retried once. There is no session
+# resume. unknown: max_context, which omp does not report.
+capabilities:
+  structured_output: true
+  tool_use: true
+  resume: false
+  streaming: false
+  max_context: null
+
+# Effort per tier, as `omp --thinking` takes it.
+effort:
+  cheap:     low
+  standard:  medium
+  deep:      high
+
+defaults:
+  review_charter:   reason
+  review_adversary: reason
+  review_phase:     reason
+  validate_chunk:   reason
+  validate_phase:   judge
+
+tools:
+  # Read the world, change nothing.
+  review_charter:   [Read, Grep, Glob]
+  review_phase:     [Read, Grep, Glob]
+  review_adversary: [Read, Grep, Glob]
+  validate_phase:   [Read, Grep, Glob]
+  validate_chunk:   [Read, Grep, Glob]
