@@ -16,9 +16,8 @@ from runner.omp_runner import (
     omp_argv,
     omp_final_text,
     omp_tools,
-    omp_trace_lines,
+    omp_trace_line,
     omp_usage,
-    over_budget,
     shape_object,
     write_refusal,
 )
@@ -97,29 +96,8 @@ def test_a_stream_sums_tokens_and_cost_over_its_assistant_messages_only():
     }
 
 
-def test_trace_lines_name_each_event_then_end_on_the_result_line():
-    stdout = '{"type": "session"}\nnot json\n' + _message("hi")
-    lines = [json.loads(line) for line in omp_trace_lines(stdout, {"cost_usd": 0.5}, True)]
-    assert lines[:2] == [{"type": "session", "subtype": ""}, {"type": "message_end", "subtype": "assistant"}]
-    assert lines[-1] == {
-        "type": "result", "subtype": "success", "is_error": False, "total_cost_usd": 0.5, "usage": {"cost_usd": 0.5},
-    }
-
-
 def test_a_non_mapping_message_in_an_event_still_gets_a_trace_line():
-    lines = [json.loads(line) for line in omp_trace_lines('{"type": "x", "message": "oops"}', {}, False)]
-    assert lines[0] == {"type": "x", "subtype": ""}
-
-
-def test_a_stream_is_over_budget_only_when_spent_plus_its_cost_passes_it():
-    def end(cost: float) -> str:
-        usage = {"input": 1, "output": 1, "cost": {"total": cost}}
-        return json.dumps({"type": "message_end", "message": {"role": "assistant", "usage": usage}})
-
-    assert over_budget(end(0.75), 0.0, 0.5) == 0.75
-    assert over_budget(end(0.25), 0.0, 0.5) is None
-    assert over_budget(end(0.25), 0.5, 0.5) == 0.75
-    assert over_budget(end(9.0), 0.0, None) is None
+    assert json.loads(omp_trace_line({"type": "x", "message": "oops"}) or "") == {"type": "x", "subtype": ""}
 
 
 def test_the_final_assistant_text_is_the_last_one_in_the_stream():

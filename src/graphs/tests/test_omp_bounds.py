@@ -12,13 +12,11 @@ from pathlib import Path
 import pytest
 
 from runner.omp_runner import (
-    OmpResult,
     OmpRunner,
     bound_breach,
     breach_message,
     omp_result_line,
     omp_trace_line,
-    omp_trace_lines,
     omp_usage,
 )
 from runner.protocol import RunnerError
@@ -102,8 +100,6 @@ def test_an_event_becomes_one_trace_line_and_an_empty_one_becomes_none():
     assert json.loads(omp_result_line({"cost_usd": 0.5}, False)) == {
         "type": "result", "subtype": "error", "is_error": True, "total_cost_usd": 0.5, "usage": {"cost_usd": 0.5},
     }
-    lines = omp_trace_lines('{"type": "session"}\nnot json', {}, True)
-    assert [json.loads(line)["type"] for line in lines] == ["session", "result"]
 
 
 # ── edge, against a real child ───────────────────────────────────────────────
@@ -192,17 +188,15 @@ def test_cost_the_profile_prices_counts_toward_the_budget(tmp_path):
     assert _gone(tmp_path)
 
 
-def test_a_standing_call_carries_its_totals_on_the_call_and_the_result(tmp_path):
+def test_a_standing_call_carries_its_totals_on_the_call(tmp_path):
     usage = {"input": 2_000_000, "output": 500_000, "cacheRead": 1_000_000, "reasoning": 7}
     child = _child(tmp_path, [_end(usage)], sleep=0)
     traces = tmp_path / "traces"
     runner = OmpRunner({**PRICED, "command": str(child)}, cwd=tmp_path, repo_dir=tmp_path, trace_dir=traces)
     answer = runner.run(role="review_adversary", schema=SCHEMA, prompt="review", budget_usd=20.0)
-    assert isinstance(answer, OmpResult)
     assert dict(answer) == {"ok": True}
-    assert answer.cost_usd == pytest.approx(13.8)
-    assert answer.usage is not None and answer.usage["thinking_tokens"] == 7
     (call,) = runner.calls
     assert call["standing"] is True
-    assert call["usage"] == answer.usage
+    assert call["usage"]["thinking_tokens"] == 7
+    assert call["cost_usd"] == pytest.approx(13.8)
     assert _trace_types(Path(call["trace"])) == ["message_end", "result"]

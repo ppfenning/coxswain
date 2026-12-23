@@ -48,7 +48,6 @@ from runner.tier_resolution import CLASSES, TIERS, Hints, resolve, to_class, to_
 
 __all__ = [
     "KILL_GRACE_S",
-    "OmpResult",
     "OmpRunner",
     "bound_breach",
     "breach_message",
@@ -57,9 +56,7 @@ __all__ = [
     "omp_result_line",
     "omp_tools",
     "omp_trace_line",
-    "omp_trace_lines",
     "omp_usage",
-    "over_budget",
     "shape_object",
     "write_refusal",
 ]
@@ -231,12 +228,6 @@ def breach_message(role: str, breach: Mapping[str, Any]) -> str:
     return f"node '{role}' did not finish within {breach['limit']:g}s (bound timeout; reached {totals})"
 
 
-def over_budget(stream: str, spent: float, budget_usd: float | None) -> float | None:
-    """Pure. The total cost, `spent` plus what `stream` reports, when it passes `budget_usd`; else None."""
-    breach = bound_breach(omp_usage(stream), 0.0, timeout=None, budget_usd=budget_usd, spent=spent)
-    return None if breach is None else float(breach["usage"]["cost_usd"])
-
-
 def _role(event: Mapping[str, Any]) -> str:
     message = event.get("message")
     return str(message.get("role") or "") if isinstance(message, Mapping) else ""
@@ -259,12 +250,6 @@ def omp_result_line(usage: Mapping[str, Any], ok: bool) -> str:
     )
 
 
-def omp_trace_lines(stdout: str, usage: Mapping[str, Any], ok: bool) -> list[str]:
-    """Pure. One trace line per event in the stream, then the result line."""
-    events = [line for event in map(_event, stdout.splitlines()) if (line := omp_trace_line(event)) is not None]
-    return [*events, omp_result_line(usage, ok)]
-
-
 def shape_object(text: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
     """Pure. The JSON object in `text` and no errors, or None and why it fails `schema`."""
     found, errors = shape_answer(text, dict(schema))
@@ -276,13 +261,6 @@ def shape_object(text: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] |
 
 
 # ── edge ─────────────────────────────────────────────────────────────────────
-
-
-class OmpResult(NodeResult):
-    """A NodeResult that carries the totals its call reached. Attributes, so they never reach structured output."""
-
-    usage: Mapping[str, Any] | None = None
-    cost_usd: float = 0.0
 
 
 def _stop(proc: subprocess.Popen[str], grace: float) -> None:
@@ -459,9 +437,8 @@ class OmpRunner:
             sink.append("".join(lines))
         stream = "".join(lines)
         if timed_out.is_set():
-            # The Timer fired at `timeout`, so the elapsed time is at least that; the clock here may read a hair under.
             timeout_breach = bound_breach(
-                omp_usage(stream, self.prices, model), max(time.monotonic() - started, float(self.timeout)),
+                omp_usage(stream, self.prices, model), time.monotonic() - started,
                 timeout=self.timeout, budget_usd=None, spent=spent,
             )
             if timeout_breach is not None:
@@ -540,8 +517,6 @@ class OmpRunner:
             raise RunnerError(f"node '{role}' returned no answer that fits the schema after one retry: {'; '.join(errors)}")
         finished = self._finish(call, stdouts, True, trace)
         self._record(finished, to_row(decision))
-        answer = OmpResult(data)
+        answer = NodeResult(data)
         answer.decision = decision
-        answer.usage = finished["usage"]
-        answer.cost_usd = float(finished["cost_usd"])
         return answer
