@@ -41,7 +41,7 @@ def test_console_once_passes_the_local_hostname_lane_cap_and_spend_to_gather(mon
 def test_console_spend_matches_the_computation_chair_run_deps_uses(tmp_path) -> None:
     """`cli._console_spend` must never drift from what `_chair_run_deps`'s own `facts_deps.window`/`.weekly`/
     `.policy` lambdas compute (agent_tools/cli.py): the same three calls, on the same `runs_dir`/`profile`/`now`.
-    No stub replaces `usage_window.gather`, `usage_window.gather_weekly` or `_resolved_pacing_policy` here; a
+    No stub replaces `usage_window.gather`, `usage_window.gather_weekly` or `resolve_pacing` here; a
     ccusage-cache file (the real mechanism `usage_window._write_ccusage_cache` writes) stands in for a reachable
     `npx ccusage`, so the run-record fallback path is exercised with real `*.usage.json` data."""
     runs_dir = tmp_path / "runs"
@@ -67,7 +67,7 @@ def test_console_spend_matches_the_computation_chair_run_deps_uses(tmp_path) -> 
         store_spend=lambda since: run_store.cost_since(runs_dir, since),
         reset=usage_window.parse_weekly_reset(profile["weekly_reset"]),
     )
-    policy = cli._resolved_pacing_policy(runs_dir, {})
+    policy = cli.resolve_pacing(runs_dir, {}).policy
 
     assert result == {
         "five_hour": window.spent_usd / window.ceiling_usd,

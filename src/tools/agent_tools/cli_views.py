@@ -32,13 +32,13 @@ from agent_tools.cli_lazy import (
 from agent_tools.cli_route import _route_context
 from agent_tools.cli_route_sync import _chair_max_in_flight, _initiative_token
 from agent_tools.cli_runs import _resolved_run_id
-from agent_tools.cli_usage import _resolved_pacing_policy
+from agent_tools.cli_usage import resolve_pacing
 
 
 def _console_spend(runs_dir: Path, profile: dict, now: datetime.datetime) -> dict:
     """Edge. The 5-hour and weekly spend fractions and the weekly hard-stop fraction, built from the same three
     sources `_chair_run_deps`'s `facts_deps` builds (`usage_window.gather`, `usage_window.gather_weekly` with the
-    store's own spend, and `_resolved_pacing_policy`), so the console's header never drifts from what the chair
+    store's own spend, and `resolve_pacing`), so the console's header never drifts from what the chair
     loop itself is pacing against. A fraction is None when its ceiling is absent or not positive."""
     weekly_reset = usage_window.parse_weekly_reset(profile.get("weekly_reset"))
     window = usage_window.gather(runs_dir, now, ceiling_usd=profile.get("window_ceiling_usd"))
@@ -47,7 +47,7 @@ def _console_spend(runs_dir: Path, profile: dict, now: datetime.datetime) -> dic
         store_spend=lambda since: run_store.cost_since(runs_dir, since),
         reset=weekly_reset,
     )
-    policy = _resolved_pacing_policy(runs_dir, profile)
+    policy = resolve_pacing(runs_dir, profile).policy
 
     def fraction(spent: float, ceiling: float | None) -> float | None:
         return None if not ceiling or ceiling <= 0 else spent / ceiling
