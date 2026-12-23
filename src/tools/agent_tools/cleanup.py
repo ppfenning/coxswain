@@ -21,8 +21,19 @@ from typing import Any
 from agent_tools import bounded_run, epic
 from agent_tools.chair_facts_read import run_initiative
 
-__all__ = ["apply_cleanup", "git_branches", "git_worktrees", "live_owner", "owned_branches", "plan_cleanup", "recorded_phase_branch",
-           "recorded_phase_branches", "recorded_ticket_branches", "run_records"]
+__all__ = [
+    "apply_cleanup",
+    "git_branches",
+    "git_worktrees",
+    "live_owner",
+    "owned_branches",
+    "plan_cleanup",
+    "recorded_branches",
+    "recorded_phase_branch",
+    "recorded_phase_branches",
+    "recorded_ticket_branches",
+    "run_records",
+]
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -82,6 +93,12 @@ def recorded_ticket_branches(records: Sequence[Mapping[str, Any]], phase_branche
     """Pure: ticket branch to task for each task record naming a `draft`, never a branch in `phase_branches`."""
     return {d: str(r.get("task")) for r in records
             if isinstance(d := r.get("draft"), str) and d and d not in phase_branches and r.get("task")}
+
+
+def recorded_branches(manifests: Sequence[Mapping[str, Any]], records: Sequence[Mapping[str, Any]]) -> tuple[frozenset[str], dict[str, str]]:
+    """Pure: the phase-branch set the manifests recorded and the ticket-branch-to-task dict the records recorded."""
+    phase_branches = recorded_phase_branches(manifests)
+    return phase_branches, recorded_ticket_branches(records, phase_branches)
 
 
 def run_records(tasks_dir: Path) -> list[dict[str, Any]]:

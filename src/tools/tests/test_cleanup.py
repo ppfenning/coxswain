@@ -371,6 +371,10 @@ def test_recorded_ticket_branches_pair_each_draft_with_its_task_and_skip_phase_b
     assert cleanup.recorded_ticket_branches(records, {"feat/x-p1"}) == {"fix/x-p1-t1": "t1"}
 
 
+def test_recorded_branches_return_the_phase_branch_set_and_the_ticket_branch_to_task_dict():
+    assert cleanup.recorded_branches(TEMPLATED_MANIFESTS, TEMPLATED_RECORDS) == (frozenset({"feat/x-p1"}), {"fix/x-p1-t1": "t1"})
+
+
 def test_a_recorded_ticket_branch_is_the_runs_whatever_its_text_and_a_record_without_one_still_owns_the_epic_target():
     branches = ["feat/x-p1", "fix/x-p1-t1", "fix/x-p1-other", "epic/x/p1--t2"]
     records = [*TEMPLATED_RECORDS, {"phase": "p1", "task": "t2"}]
