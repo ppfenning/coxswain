@@ -153,9 +153,7 @@ def _tokens(usage: Mapping[str, Any], *keys: str) -> int:
 
 def _message_cost(usage: Mapping[str, Any], prices: Mapping[str, Any], model: str) -> float:
     """The `cost.total` omp reported for one message, else the profile's price for its tokens, else 0.0."""
-    cost = usage.get("cost")
-    reported = float(cost.get("total") or 0.0) if isinstance(cost, Mapping) else 0.0
-    if reported:
+    if reported := _reported_cost(usage):
         return reported
     priced = price_call(
         dict(prices), model, _tokens(usage, "input"), _tokens(usage, "output"),
@@ -194,6 +192,29 @@ def omp_usage(stdout: str, prices: Mapping[str, Any] | None = None, model: str =
     }
 
 
+def unpriced_message(stdout: str, prices: Mapping[str, Any], model: str) -> bool:
+    """Pure. True when an assistant message used tokens, reported no cost and `model` has no entry in `prices`.
+
+    Such a message adds 0.0 to `omp_usage`, so a budget could never trip on it.
+    """
+    return model not in prices and any(
+        not _reported_cost(message["usage"]) and _used_tokens(message["usage"])
+        for event in map(_event, stdout.splitlines())
+        if event.get("type") == "message_end"
+        for message in [event.get("message")]
+        if isinstance(message, Mapping) and message.get("role") == "assistant" and isinstance(message.get("usage"), Mapping)
+    )
+
+
+def _reported_cost(usage: Mapping[str, Any]) -> float:
+    cost = usage.get("cost")
+    return float(cost.get("total") or 0.0) if isinstance(cost, Mapping) else 0.0
+
+
+def _used_tokens(usage: Mapping[str, Any]) -> int:
+    return sum(_tokens(usage, key) for key in ("input", "output", "cacheRead", "cacheWrite"))
+
+
 def bound_breach(
     usage: Mapping[str, Any],
     elapsed_s: float,
@@ -226,6 +247,14 @@ def breach_message(role: str, breach: Mapping[str, Any]) -> str:
     if breach["bound"] == "budget_usd":
         return f"node '{role}' cost ${cost:.4f}, over its budget of ${breach['limit']:.4f} (bound budget_usd; reached {totals})"
     return f"node '{role}' did not finish within {breach['limit']:g}s (bound timeout; reached {totals})"
+
+
+def unpriced_message_error(role: str, model: str, budget_usd: float) -> str:
+    """Pure. The error text when a budgeted call reports no cost and the profile has no price for its model."""
+    return (
+        f"node '{role}' has a ${budget_usd:.4f} budget but model '{model}' reported no cost and has no price in the "
+        "provider profile, so omp could not hold it to the budget"
+    )
 
 
 def _role(event: Mapping[str, Any]) -> str:
@@ -422,6 +451,8 @@ class OmpRunner:
                 )
                 if breach is not None:
                     raise RunnerError(breach_message(role, breach))
+                if budget_usd is not None and unpriced_message("".join(lines), self.prices, model):
+                    raise RunnerError(unpriced_message_error(role, model, budget_usd))
             proc.wait()
         finally:
             timer.cancel()

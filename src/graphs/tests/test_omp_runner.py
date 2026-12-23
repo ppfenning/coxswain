@@ -19,6 +19,8 @@ from runner.omp_runner import (
     omp_trace_line,
     omp_usage,
     shape_object,
+    unpriced_message,
+    unpriced_message_error,
     write_refusal,
 )
 from runner.protocol import RunnerError
@@ -276,6 +278,52 @@ def test_the_cost_of_a_retry_counts_toward_the_same_budget(tmp_path):
         runner.run(role="review_adversary", schema=SCHEMA, prompt="review", budget_usd=0.4)
     assert len(_seen(tmp_path)) == 2
     assert runner.calls[0]["usage"]["cost_usd"] == 0.5
+
+
+def _end(usage: dict) -> str:
+    return json.dumps({"type": "message_end", "message": {"role": "assistant", "content": "x", "usage": usage}})
+
+
+@pytest.mark.parametrize(
+    ("usage", "prices", "expected"),
+    [
+        ({"input": 10, "output": 5}, {}, True),
+        ({"input": 10, "output": 5, "cost": {"total": 0.0}}, {"m-other": {"input": 1, "output": 1}}, True),
+        ({"input": 10, "output": 5}, {"m-x": {"input": 1, "output": 1}}, False),
+        ({"input": 10, "output": 5, "cost": {"total": 0.25}}, {}, False),
+        ({"input": 0, "output": 0}, {}, False),
+    ],
+)
+def test_a_message_with_tokens_and_no_cost_and_no_price_is_unpriced(usage, prices, expected):
+    assert unpriced_message(_end(usage), prices, "m-x") is expected
+
+
+def test_a_user_message_or_an_empty_stream_is_never_unpriced():
+    user = json.dumps({"type": "message_end", "message": {"role": "user", "usage": {"input": 9}}})
+    assert unpriced_message(user, {}, "m-x") is False
+    assert unpriced_message("", {}, "m-x") is False
+
+
+def test_the_unpriced_error_names_the_node_the_model_and_the_budget():
+    text = unpriced_message_error("review_adversary", "m-x", 0.5)
+    assert text.startswith("node 'review_adversary' has a $0.5000 budget but model 'm-x' reported no cost")
+
+
+def test_a_budgeted_call_whose_model_reports_no_cost_and_has_no_price_is_refused_and_killed(tmp_path):
+    stub = _stub_omp(tmp_path, ['{"ok": true}'], cost=0.0, delay=30.0)
+    runner = OmpRunner({**PROFILE, "command": str(stub)}, cwd=tmp_path, repo_dir=tmp_path, timeout=60)
+    started = time.monotonic()
+    with pytest.raises(RunnerError, match="has no price"):
+        runner.run(role="review_adversary", schema=SCHEMA, prompt="review", budget_usd=0.5)
+    assert time.monotonic() - started < 15
+    assert not (tmp_path / "finished").exists()
+    assert [c["role"] for c in runner.calls] == ["review_adversary"]
+
+
+def test_a_call_with_no_budget_runs_on_when_its_model_reports_no_cost_and_has_no_price(tmp_path):
+    stub = _stub_omp(tmp_path, ['{"ok": true}'], cost=0.0)
+    runner = OmpRunner({**PROFILE, "command": str(stub)}, cwd=tmp_path, repo_dir=tmp_path)
+    assert dict(runner.run(role="review_adversary", schema=SCHEMA, prompt="review")) == {"ok": True}
 
 
 def test_an_answer_that_fails_the_schema_is_retried_once_with_the_error_appended(tmp_path):
