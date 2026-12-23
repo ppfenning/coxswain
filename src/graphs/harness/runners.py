@@ -208,6 +208,24 @@ def _antigravity(
     )
 
 
+def _omp(
+    profile: Mapping[str, Any],
+    *,
+    role_skills: Mapping[str, str] | None,
+    workdir: str | Path | None,
+    repo: str | Path | None,
+) -> Any:
+    from runner.omp_runner import OmpRunner
+
+    return OmpRunner(
+        profile,
+        role_skills=role_skills or {},
+        cwd=workdir,
+        repo_dir=repo,
+        trace_dir=os.environ.get("AGENT_GRAPHS_TRACE_DIR") or None,
+    )
+
+
 def _scripted(
     profile: Mapping[str, Any],
     *,
@@ -228,6 +246,7 @@ _RUNNERS: dict[str, _RunnerFactory] = {
     "anthropic": _anthropic,
     "openai-compatible": _openai_compatible,
     "antigravity_cli_runner": _antigravity,
+    "omp": _omp,
     "scripted": _scripted,
 }
 

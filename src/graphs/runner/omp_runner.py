@@ -1,0 +1,288 @@
+"""Runs read-only nodes as headless oh-my-pi sessions (`omp -p`), one subprocess per node.
+
+omp has no json-schema flag. The prompt carries the schema as text, the answer is the JSON object in the final
+assistant message of the `--mode json` stream, and a reply that fails the schema is asked for once more with the
+validation errors appended, then refused. The schema check is the one the API runners use (`runner.schema_answer`).
+
+Only read-only roles run here. A role whose profile grants a write tool is refused before any call: write seats
+arrive in a later phase. Usage, cost, trace lines, streaming and kill on timeout are not built yet.
+
+The pure core (argv, environment, stream parsing, answer shaping) is separate from the one edge, `OmpRunner.run`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import threading
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from runner.anthropic_runner import (
+    DEFAULT_TIER,
+    AnthropicRunner,
+    _as_caller,
+    _class_model,
+    _classes_map,
+    _decision,
+    _router_mode,
+    _tier_map,
+)
+from runner.antigravity_runner import MAX_PROMPT_BYTES, WRITE_TOOLS, agy_prompt, prompt_fits
+from runner.decision_log import RouterDecision, to_row
+from runner.protocol import NodeResult, RunnerError
+from runner.schema_answer import retry_prompt, schema_instruction, shape_answer
+from runner.tier_resolution import CLASSES, TIERS, Hints, resolve, to_class, to_tier
+
+if TYPE_CHECKING:
+    from harness.store_write import Store
+
+__all__ = ["OmpRunner", "omp_argv", "omp_env", "omp_final_text", "omp_tools", "shape_object", "write_refusal"]
+
+PROVIDER = "omp"
+
+# The profile's tool vocabulary is Claude Code's; omp's names are lowercase. A name not here is not passed on.
+OMP_TOOLS = {"Read": "read", "Grep": "grep", "Glob": "glob"}
+# Each of these keeps omp from loading anything of the user's or the repo's beyond the read tools.
+ISOLATION_FLAGS = ("--no-session", "--no-skills", "--no-rules", "--no-context-files", "--no-extensions")
+
+
+# ── pure core ────────────────────────────────────────────────────────────────
+
+
+def omp_tools(tools: Sequence[str]) -> list[str]:
+    """Pure. The omp names of the read tools in `tools`, in order, each once. Any other name is dropped."""
+    return list(dict.fromkeys(OMP_TOOLS[t] for t in tools if t in OMP_TOOLS))
+
+
+def omp_argv(
+    command: str,
+    prompt: str,
+    *,
+    model: str,
+    thinking: str,
+    cwd: str,
+    tools: Sequence[str],
+    profile: str | None = None,
+) -> list[str]:
+    """Pure. One read-only `omp -p` call: json stream, the profile when named, no tool but the read ones, no session."""
+    return [
+        command, "-p", prompt, "--mode", "json",
+        *(["--profile", profile] if profile else []),
+        "--model", model,
+        "--thinking", thinking,
+        "--cwd", cwd,
+        "--no-tools",
+        *(["--tools", ",".join(omp_tools(tools))] if omp_tools(tools) else []),
+        *ISOLATION_FLAGS,
+    ]
+
+
+def omp_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """Pure. The child's environment: a copy of `environ`, so the caller's mapping is never the child's."""
+    return dict(environ)
+
+
+def write_refusal(role: str, tools: Sequence[str]) -> str | None:
+    """Pure. Why `role` may not run here, or None: a granted write tool needs a sandbox a later phase builds."""
+    writes = sorted(set(tools) & WRITE_TOOLS)
+    if not writes:
+        return None
+    return (
+        f"node '{role}' is granted write tools ({', '.join(writes)}) and the omp runner runs read-only roles only: "
+        "write seats arrive in a later phase"
+    )
+
+
+def _assistant_text(message: object) -> str | None:
+    """The text of an assistant message whose content is a string or a list of text blocks, else None."""
+    if not isinstance(message, Mapping) or message.get("role") != "assistant":
+        return None
+    content = message.get("content")
+    blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
+    text = "".join(b["text"] for b in blocks if isinstance(b, Mapping) and b.get("type") == "text" and isinstance(b.get("text"), str))
+    return text or None
+
+
+def _event(line: str) -> Mapping[str, Any]:
+    try:
+        parsed = json.loads(line)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, Mapping) else {}
+
+
+def omp_final_text(stdout: str) -> str | None:
+    """Pure. The text of the last assistant message in the NDJSON stream, else None. Blank and bad lines are skipped.
+
+    A message is an event's `message` or one of an event's `messages`, so a closing event that repeats the
+    whole conversation still ends on the final answer.
+    """
+    texts = [
+        text
+        for event in map(_event, stdout.splitlines())
+        for message in [event.get("message"), *(event["messages"] if isinstance(event.get("messages"), list) else [])]
+        if (text := _assistant_text(message)) is not None
+    ]
+    return texts[-1] if texts else None
+
+
+def shape_object(text: str, schema: Mapping[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+    """Pure. The JSON object in `text` and no errors, or None and why it fails `schema`."""
+    found, errors = shape_answer(text, dict(schema))
+    if errors:
+        return None, errors
+    if isinstance(found, dict):
+        return found, []
+    return None, ["$: the reply is not a JSON object"]
+
+
+# ── edge ─────────────────────────────────────────────────────────────────────
+
+
+class OmpRunner:
+    """Runs read-only nodes as headless `omp -p` sessions."""
+
+    provider = PROVIDER
+    max_prompt_bytes = MAX_PROMPT_BYTES
+
+    def __init__(
+        self,
+        profile: Mapping[str, Any],
+        *,
+        role_skills: Mapping[str, str] | None = None,
+        cwd: Path | str | None = None,
+        repo_dir: Path | str | None = None,
+        timeout: int = 1800,
+        trace_dir: Path | str | None = None,
+        store: Store | None = None,
+        run_id: str | None = None,
+    ) -> None:
+        self.profile = dict(profile)
+        self.role_skills = dict(role_skills or {})
+        self.capabilities = dict(self.profile.get("capabilities") or {})
+        self.tiers = dict(self.profile.get("tiers") or {})
+        if not self.tiers:
+            raise RunnerError("provider profile declares no tiers")
+        self.classes = _classes_map(self.profile)
+        self.tier_overrides = _tier_map(self.profile, "tier_overrides")
+        self.profile_defaults = _tier_map(self.profile, "defaults")
+        self.floor = str(self.profile.get("floor") or TIERS[0])
+        if to_class(self.floor) is None:
+            raise RunnerError(f"provider profile 'floor' must be one of {', '.join(TIERS)} or {', '.join(CLASSES)}")
+        self.router_mode = _router_mode(self.profile)
+        raw_tools = self.profile.get("tools") or {}
+        if not isinstance(raw_tools, Mapping):
+            raise RunnerError("provider profile 'tools' must map role -> list of tool names")
+        self.tools = {str(role): [str(t) for t in (names or [])] for role, names in raw_tools.items()}
+        self.effort = {str(k): str(v) for k, v in (self.profile.get("effort") or {}).items()}
+        self.command = str(self.profile.get("command") or "omp")
+        self.omp_profile = str(self.profile["profile"]) if self.profile.get("profile") else None
+        self.cwd = Path(cwd).expanduser().resolve() if cwd else Path.cwd()
+        self.repo_dir: Path | None = Path(repo_dir).expanduser().resolve() if repo_dir else None
+        self.timeout = timeout
+        # Accepted so the factory builds every runner alike; nothing is traced or stored until the next phase.
+        self.trace_dir: Path | None = Path(trace_dir).expanduser() if trace_dir else None
+        self.store = store
+        self.run_id = run_id
+        self.calls: list[dict[str, Any]] = []
+        self._lock = threading.Lock()
+
+    def _model_for(self, tier: str, chosen_class: str | None) -> str:
+        model = _class_model(self.classes, chosen_class) or self.tiers.get(tier)
+        if not model:
+            raise RunnerError(f"provider profile has no model for tier '{tier}'; it declares: {', '.join(sorted(self.tiers))}")
+        return str(model[0]) if isinstance(model, list) else str(model)
+
+    def full_prompt(self, role: str, prompt: str, context: Sequence[str] = ()) -> str:
+        """The prompt `run` would send for `role`: its skill body and context packs, read here, then `prompt`."""
+        body = self.role_skills.get(role)
+        return agy_prompt(AnthropicRunner._read_context([body, *context] if body else list(context)), prompt)
+
+    def _record(self, call: Mapping[str, Any], decision: Mapping[str, Any] | None) -> None:
+        with self._lock:
+            self.calls.append({**call, "decision": decision} if decision is not None else dict(call))
+
+    def _ask(self, role: str, prompt: str, argv_of: Callable[[str], list[str]], workdir: Path) -> str:
+        """One subprocess: its final assistant text, or a RunnerError saying why there is none."""
+        if not prompt_fits(prompt, MAX_PROMPT_BYTES):
+            raise RunnerError(f"node '{role}': prompt is over {MAX_PROMPT_BYTES} bytes, more than one argv string holds")
+        try:
+            proc = subprocess.run(
+                argv_of(prompt), capture_output=True, text=True, cwd=workdir, env=omp_env(os.environ),
+                timeout=self.timeout, check=False,
+            )
+        except FileNotFoundError as exc:
+            raise RunnerError(f"'{self.command}' not found; is oh-my-pi installed and on PATH?") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RunnerError(f"node '{role}' did not finish within {self.timeout}s") from exc
+        text = omp_final_text(proc.stdout or "")
+        if proc.returncode != 0 or text is None:
+            said = str(proc.stderr or proc.stdout or "")[-800:]
+            raise RunnerError(f"node '{role}' failed in omp (exit {proc.returncode}): {said}")
+        return text
+
+    def run(
+        self,
+        *,
+        role: str,
+        tier: str | None = None,
+        hints: Hints | None = None,
+        schema: Mapping[str, Any],
+        prompt: str,
+        context: Sequence[str] = (),
+        thread: str | None = None,
+        budget_usd: float | None = None,
+        task: str | None = None,
+        router_decision: RouterDecision | None = None,
+        wait_if_paused: Callable[[], None] | None = None,
+    ) -> NodeResult:
+        # `thread` is ignored: omp sessions are not resumed (`--no-session`). `budget_usd` is recorded, never sent.
+        tools = self.tools.get(role, [])
+        refusal = write_refusal(role, tools)
+        if refusal:
+            raise RunnerError(refusal)
+        requested_tier = tier or DEFAULT_TIER
+        if to_class(requested_tier) is None:
+            raise RunnerError(f"node '{role}' asked for tier '{requested_tier}'; the tiers are {', '.join(TIERS)} or a class")
+        resolution = _as_caller(resolve(role, hints, self.tier_overrides, self.profile_defaults, requested_tier, self.floor))
+        model = self._model_for(resolution.tier, resolution.chosen_class)
+        thinking = self.effort.get(resolution.chosen_class or "") or self.effort.get(to_tier(resolution.tier), "high")
+        workdir = self.repo_dir or self.cwd
+        asked = f"{self.full_prompt(role, prompt, context)}\n\n{schema_instruction(dict(schema))}"
+
+        def argv_of(text: str) -> list[str]:
+            return omp_argv(
+                self.command, text, model=model, thinking=thinking, cwd=str(workdir), tools=tools, profile=self.omp_profile
+            )
+
+        decision = _decision(
+            role=role, requested_tier=requested_tier, resolution=resolution, model_id=model, effort=thinking,
+            budget_usd=budget_usd, task=task,
+            router_decision=router_decision if self.router_mode in ("shadow", "on") else None,
+        )
+        call: dict[str, Any] = {
+            "id": str(uuid.uuid4()), "role": role, "provider": PROVIDER, "task_id": task,
+            "tier": resolution.tier, "model": model, "tools": list(tools),
+        }
+        if wait_if_paused is not None:
+            wait_if_paused()
+        try:
+            first = self._ask(role, asked, argv_of, workdir)
+            data, errors = shape_object(first, schema)
+            if data is None:
+                second = self._ask(role, retry_prompt(asked, first, errors), argv_of, workdir)
+                data, errors = shape_object(second, schema)
+        except RunnerError:
+            self._record(call, None)
+            raise
+        if data is None:
+            self._record(call, None)
+            raise RunnerError(f"node '{role}' returned no answer that fits the schema after one retry: {'; '.join(errors)}")
+        self._record(call, to_row(decision))
+        answer = NodeResult(data)
+        answer.decision = decision
+        return answer
