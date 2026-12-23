@@ -8,12 +8,30 @@ The account names are placeholders.
 Two real `cox worker once` processes then share the store, each under a routing profile naming one of the accounts.
 The worker on the stopped account says it stops claiming and leaves the queued phase unclaimed; the worker on the open
 account claims it and runs it to approval.
+
+The chair's own plan, built over the real store and a profile with two lane hosts, gives free slots only to the lane
+host on the open account. The host names are placeholders.
 """
 
 from dataclasses import replace
 
 from smoke.test_account_meter import _publish, _write_pacing
 from smoke.test_worker_claims import INITIATIVE, Worker, _queued, _row
+
+PLAN = """import datetime, json, os, socket
+from pathlib import Path
+from agent_tools import chair_plan_fill, chair_report, cli, route
+
+profile_path = Path.home() / ".config" / "agent-tools" / "profile.yaml"
+profile = route.parse_profile(profile_path.read_text())
+runs_dir = Path(profile["workspace_dir"]) / "runs"
+deps = cli._chair_run_deps(runs_dir, profile, "smoke", os.getpid(), socket.gethostname(), True, lambda line: None,
+                           profile_path, "store")
+now = datetime.datetime.now(datetime.UTC)
+facts = deps.gather(deps.facts_deps, now)
+slots = {{name: free for name, _weight, _caps, free, _assigned in chair_plan_fill.host_free_slots(facts)}}
+print(json.dumps({{"free": slots, "line": chair_report.format_status(facts, [], [], now)}}))
+"""
 
 
 def _account_lines(out: str) -> dict[str, str]:
@@ -24,6 +42,26 @@ def _two_accounts(sandbox) -> None:
     _write_pacing(sandbox)
     _publish(sandbox, "claude:a", 12.0)
     _publish(sandbox, "claude:b", 91.0)
+
+
+def _lane_hosts(sandbox) -> None:
+    """`host-a` on the stopped `claude:b` and `host-b` on the open `claude:a`, as table rows and in the profile."""
+    blocks = ""
+    for name, account in (("host-a", "claude:b"), ("host-b", "claude:a")):
+        added = sandbox.cox("host", "add", name, "--ssh", f"{name}.invalid", "--capacity", "2")
+        assert added.returncode == 0, added.stdout + added.stderr
+        blocks += f"  - name: {name}\n    ssh: {name}.invalid\n    workspace_dir: {sandbox.workspace}\n    account: {account}\n"
+    path = sandbox.home / ".config" / "agent-tools" / "profile.yaml"
+    path.write_text(path.read_text(encoding="utf-8") + f"lane_hosts:\n{blocks}", encoding="utf-8")
+
+
+def test_the_chair_plan_gives_lanes_only_to_the_host_on_the_open_account_and_the_line_names_both_accounts(sandbox):
+    _two_accounts(sandbox)
+    _lane_hosts(sandbox)
+    planned = sandbox.python_json(PLAN.format())
+    assert planned["free"]["host-a"] == 0, planned
+    assert planned["free"]["host-b"] > 0, planned
+    assert "claude:a 12% of 60%, claude:b 91% of 60% STOPPED" in planned["line"], planned["line"]
 
 
 def test_chair_status_shows_each_accounts_figure_and_stop_and_names_the_stopped_one(sandbox):

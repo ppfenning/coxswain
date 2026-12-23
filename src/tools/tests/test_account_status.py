@@ -1,8 +1,7 @@
-"""Each account's figure and stop on the chair status line and on the worker status account lines, from literal facts."""
+"""Each account's figure and stop on the chair status line, from literal facts."""
 
 from datetime import UTC, datetime
 
-from agent_tools import pacing, pacing_accounts
 from agent_tools.chair_report import format_status
 
 NOW = datetime(2026, 12, 23, 18, 5, tzinfo=UTC)  # 13:05 EST
@@ -44,17 +43,3 @@ def test_a_single_default_account_or_none_keeps_the_weekly_fragment() -> None:
     assert WEEKLY in format_status(FACTS, [], [], NOW)
     assert WEEKLY in _line([default])
     assert WEEKLY in _line([])
-
-
-def test_the_worker_status_account_lines_show_a_stopped_and_an_open_account() -> None:
-    seen = datetime(2026, 12, 23, 18, 0, tzinfo=UTC)
-    percent = pacing.AccountStop("weekly_percent", 60.0)
-    requests = pacing.AccountStop("requests_per_window", 500.0, 5.0)
-    verdicts = {
-        "claude:work": pacing.AccountVerdict(True, pacing.AccountFigure("claude:work", "weekly_percent", 91.0, seen), percent, "at"),
-        "gemini:main": pacing.AccountVerdict(False, pacing.AccountFigure("gemini:main", "requests_per_window", 480.0, seen), requests, "under"),
-    }
-    assert pacing_accounts.standing_lines(verdicts) == [
-        "account claude:work: figure 91, stop 60 weekly_percent, STOPPED",
-        "account gemini:main: figure 480, stop 500 requests_per_window, open",
-    ]
