@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from agent_tools import run_store
-from agent_tools.chair_read_stale import read_chair_actions
 from agent_tools.runs_triage import (
     Attempt,
     GitMainReader,
@@ -27,7 +26,7 @@ from agent_tools.runs_triage import (
 )
 from tests.chair_actions_store import chair_actions_store
 
-NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)  # the clock a triage reader opens its chair actions window before
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)  # stamps the chair actions rows the store tests write
 OLD = (NOW - timedelta(days=30)).isoformat()
 RECENT = (NOW - timedelta(hours=1)).isoformat()
 
@@ -337,7 +336,7 @@ def sqlite_store(monkeypatch, tmp_path):
 
 def sqlite_reader(runs_dir):
     item = {"task_id": "t-7", "initiative": "init-a", "phase": "p1", "state": "quarantined", "surfaces": '["a.py"]'}
-    return StoreTriageReader(runs_dir, NOW, queue_reader=lambda *_a: [item])
+    return StoreTriageReader(runs_dir, queue_reader=lambda *_a: [item])
 
 
 def test_store_reader_runs_its_sql_against_sqlite(sqlite_store):
@@ -367,14 +366,14 @@ def test_run_reads_a_sqlite_store_end_to_end(sqlite_store):
 
 def test_unreadable_store_is_named_in_the_unknown_task_message(monkeypatch, tmp_path):
     monkeypatch.setattr(run_store, "open_store", lambda _runs_dir: None)
-    reader = StoreTriageReader(tmp_path, NOW, queue_reader=lambda *_a: [])
+    reader = StoreTriageReader(tmp_path, queue_reader=lambda *_a: [])
     code, out = run("t-7", False, store=reader, git=StubGit([]))
     assert code == 1 and "\n" not in out
     assert out.startswith("unknown task id: t-7") and "could not be read" in out
 
 
 def test_land_refusal_needs_a_task_record_first():
-    reader = StoreTriageReader(Path("."), NOW, queue_reader=lambda *_a: [])
+    reader = StoreTriageReader(Path("."), queue_reader=lambda *_a: [])
     assert reader.land_refusal("p1") is None
 
 
@@ -402,7 +401,7 @@ def land_store_row(ts, initiative, phase, reason):
 def _queued_reader(runs_dir):
     item = {"kind": "task", "task_id": "t-7", "initiative": "init-a", "phase": "p1", "state": "quarantined",
             "surfaces": ["a.py"]}
-    reader = StoreTriageReader(runs_dir, NOW, queue_reader=lambda *_a: [item])
+    reader = StoreTriageReader(runs_dir, queue_reader=lambda *_a: [item])
     assert reader.task_record("t-7")["surfaces"] == ["a.py"]
     return reader
 
@@ -411,15 +410,15 @@ def test_store_reader_land_refusal_reads_a_refusal_inside_the_actions_window_fro
     runs_dir = chair_actions_store(tmp_path / "runs", [
         land_store_row(OLD, "init-a", "p1", "refused long ago"),
         land_store_row(RECENT, "init-a", "p1", "main moved"),
+        land_store_row(NOW.isoformat(), "init-b", "p1", "other initiative"),
     ])
     assert _queued_reader(runs_dir).land_refusal("p1")["reason"] == "main moved"
 
 
-def test_store_reader_land_refusal_reads_no_refusal_older_than_the_actions_window(tmp_path):
-    """Read whole, this store's one row would be the refusal: only the window keeps it out."""
+def test_store_reader_land_refusal_reads_a_refusal_older_than_the_actions_window(tmp_path):
+    """A quarantine can stand longer than the window, so a 30-day-old refusal is still the one triage reports."""
     runs_dir = chair_actions_store(tmp_path / "runs", [land_store_row(OLD, "init-a", "p1", "refused long ago")])
-    assert _queued_reader(runs_dir).land_refusal("p1") is None
-    assert refusal_row(read_chair_actions(runs_dir), "init-a", "p1")["reason"] == "refused long ago"
+    assert _queued_reader(runs_dir).land_refusal("p1")["reason"] == "refused long ago"
 
 
 def test_git_reader_builds_a_read_only_main_lookup():

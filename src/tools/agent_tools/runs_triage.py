@@ -12,7 +12,6 @@ from typing import Any, Protocol
 
 from agent_tools import run_store
 from agent_tools.chair_facts import action_doc, land_refusals_from_actions
-from agent_tools.chair_read_stale import read_chair_actions
 
 __all__ = [
     "TAIL_LINES",
@@ -371,11 +370,9 @@ class StoreTriageReader:
     def __init__(
         self,
         runs_dir: Path,
-        now: datetime,
         queue_reader: Callable[..., list[dict]] = run_store.read_queue,
     ) -> None:
         self._runs_dir = runs_dir
-        self._now = now  # the chair actions window opens before it, so the whole table never loads
         self._queue_reader = queue_reader
         self._initiative: str | None = None
         self.unreadable = False
@@ -440,10 +437,14 @@ class StoreTriageReader:
         ]
 
     def land_refusal(self, phase: str) -> Mapping[str, Any] | None:
-        """The latest refusal inside the chair actions window; an older one is not read."""
+        """The latest land refusal of any age, bounded by kind and by initiative; a quarantine can outlast the window."""
         if self._initiative is None:
             return None
-        return refusal_row(read_chair_actions(self._runs_dir, self._now), self._initiative, phase)
+        rows = self._query(
+            "SELECT * FROM chair_actions WHERE kind IN ({p}, {p}) AND target = {p}",
+            (*_LAND_KINDS, self._initiative),
+        )
+        return refusal_row(rows, self._initiative, phase)
 
 
 def main_lookup_argv(repo: Path, ref: str, path: str) -> list[str]:
@@ -480,13 +481,12 @@ def run(
     git: GitReader | None = None,
     runs_dir: Path | None = None,
     repo: Path | None = None,
-    now: datetime | None = None,
 ) -> tuple[int, str]:
     """Edge. (exit code, output): 0 and the rendered triage, or 1 and a one-line message for an unknown task id.
 
     Readers default to the run store under `runs_dir` and the repository at `repo`; each defaults to the current directory."""
     here = Path.cwd()
-    reader = store or StoreTriageReader(runs_dir or here, now or datetime.now(UTC))
+    reader = store or StoreTriageReader(runs_dir or here)
     result = triage_task(task_id, reader, git or GitMainReader(repo or here))
     if isinstance(result, TriageError):
         hint = (
