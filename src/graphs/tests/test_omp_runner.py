@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import stat
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from runner.omp_runner import (
     omp_tools,
     omp_trace_lines,
     omp_usage,
+    over_budget,
     shape_object,
     write_refusal,
 )
@@ -102,6 +104,22 @@ def test_trace_lines_name_each_event_then_end_on_the_result_line():
     }
 
 
+def test_a_non_mapping_message_in_an_event_still_gets_a_trace_line():
+    lines = [json.loads(line) for line in omp_trace_lines('{"type": "x", "message": "oops"}', {}, False)]
+    assert lines[0] == {"type": "x", "subtype": ""}
+
+
+def test_a_stream_is_over_budget_only_when_spent_plus_its_cost_passes_it():
+    def end(cost: float) -> str:
+        usage = {"input": 1, "output": 1, "cost": {"total": cost}}
+        return json.dumps({"type": "message_end", "message": {"role": "assistant", "usage": usage}})
+
+    assert over_budget(end(0.75), 0.0, 0.5) == 0.75
+    assert over_budget(end(0.25), 0.0, 0.5) is None
+    assert over_budget(end(0.25), 0.5, 0.5) == 0.75
+    assert over_budget(end(9.0), 0.0, None) is None
+
+
 def test_the_final_assistant_text_is_the_last_one_in_the_stream():
     stdout = "\n".join(
         [
@@ -177,14 +195,16 @@ def test_the_shipped_template_builds_a_runner_that_passes_no_profile_flag_and_gr
     assert write_refusal("review_charter", runner.tools["review_charter"]) is None
 
 
-def _stub_omp(directory: Path, replies: list[str], cost: float = 0.25) -> Path:
+def _stub_omp(directory: Path, replies: list[str], cost: float = 0.25, delay: float = 0.0) -> Path:
     """A real executable named like omp: each call writes its argv to `seen-N` and prints the next reply as NDJSON,
-    with a usage of 10 tokens in, 5 out and `cost` dollars."""
-    (directory / "replies.json").write_text(json.dumps({"replies": replies, "cost": cost}), encoding="utf-8")
+    with a usage of 10 tokens in, 5 out and `cost` dollars. It then sleeps `delay` seconds and writes `finished`."""
+    (directory / "replies.json").write_text(
+        json.dumps({"replies": replies, "cost": cost, "delay": delay}), encoding="utf-8"
+    )
     script = directory / "omp-stub"
     script.write_text(
         f"#!{sys.executable}\n"
-        "import json, pathlib, sys\n"
+        "import json, pathlib, sys, time\n"
         "here = pathlib.Path(__file__).parent\n"
         "n = len(list(here.glob('seen-*')))\n"
         "(here / f'seen-{n}').write_text(json.dumps(sys.argv))\n"
@@ -193,7 +213,9 @@ def _stub_omp(directory: Path, replies: list[str], cost: float = 0.25) -> Path:
         "text = replies[min(n, len(replies) - 1)]\n"
         "usage = {'input': 10, 'output': 5, 'cost': {'total': config['cost']}}\n"
         "print(json.dumps({'type': 'message_end', 'message': {'role': 'assistant', 'usage': usage, "
-        "'content': [{'type': 'text', 'text': text}]}}))\n",
+        "'content': [{'type': 'text', 'text': text}]}}), flush=True)\n"
+        "time.sleep(config['delay'])\n"
+        "(here / 'finished').write_text('done')\n",
         encoding="utf-8",
     )
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
@@ -243,6 +265,27 @@ def test_a_call_whose_cost_passes_the_budget_fails_the_node_and_keeps_its_usage(
     assert len(_seen(tmp_path)) == 1
     assert runner.calls[0]["usage"]["cost_usd"] == 0.75
     assert runner.calls[0].get("decision") is None
+
+
+def test_a_call_that_passes_its_budget_while_running_is_killed_before_it_finishes(tmp_path):
+    stub = _stub_omp(tmp_path, ['{"ok": true}'], cost=0.75, delay=30.0)
+    runner = OmpRunner({**PROFILE, "command": str(stub)}, cwd=tmp_path, repo_dir=tmp_path, timeout=60)
+    started = time.monotonic()
+    with pytest.raises(RunnerError, match=r"cost \$0\.7500, over its budget of \$0\.5000"):
+        runner.run(role="review_adversary", schema=SCHEMA, prompt="review", budget_usd=0.5)
+    assert time.monotonic() - started < 15
+    assert not (tmp_path / "finished").exists()
+    assert runner.calls[0]["usage"]["cost_usd"] == 0.75
+
+
+def test_a_call_that_outlasts_the_timeout_is_killed_and_reported(tmp_path):
+    stub = _stub_omp(tmp_path, ['{"ok": true}'], delay=30.0)
+    runner = OmpRunner({**PROFILE, "command": str(stub)}, cwd=tmp_path, repo_dir=tmp_path, timeout=1)
+    started = time.monotonic()
+    with pytest.raises(RunnerError, match="did not finish within 1s"):
+        runner.run(role="review_adversary", schema=SCHEMA, prompt="review")
+    assert time.monotonic() - started < 15
+    assert not (tmp_path / "finished").exists()
 
 
 def test_the_cost_of_a_retry_counts_toward_the_same_budget(tmp_path):

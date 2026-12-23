@@ -6,11 +6,13 @@ validation errors appended, then refused. The schema check is the one the API ru
 
 Only read-only roles run here. A role whose profile grants a write tool is refused before any call: write seats
 arrive in a later phase. Each call records the tokens and dollars its stream reports, and `trace_dir`, when set,
-gets one trace file per call. The budget is checked after each subprocess exits, so a call that overspends is
-refused after the money is gone, not killed mid-run. The timeout kills the child. Streaming and a mid-run kill on
-budget are not built: they need the stream read while the child runs.
+gets one trace file per call. The stream is read line by line while the child runs. After each `message_end` the
+cost so far, plus the cost of earlier calls in the same `run`, is checked against `budget_usd`: past it, the child is
+killed and the node fails. A `threading.Timer` kills the child at `timeout`. A kill reaches the direct child only; a
+process another tool spawned under it is not killed, and no later phase is named to build that.
 
-The pure core (argv, stream parsing, usage, trace lines, answer shaping) is separate from the one edge, `OmpRunner.run`.
+The pure core (argv, stream parsing, usage, budget check, trace lines, answer shaping) is separate from the one edge,
+`OmpRunner.run`.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ __all__ = [
     "omp_tools",
     "omp_trace_lines",
     "omp_usage",
+    "over_budget",
     "shape_object",
     "write_refusal",
 ]
@@ -161,10 +164,23 @@ def omp_usage(stdout: str) -> dict[str, float | int]:
     }
 
 
+def over_budget(stream: str, spent: float, budget_usd: float | None) -> float | None:
+    """Pure. The total cost, `spent` plus what `stream` reports, when it passes `budget_usd`; else None."""
+    if budget_usd is None:
+        return None
+    total = spent + float(omp_usage(stream)["cost_usd"])
+    return total if total > budget_usd else None
+
+
+def _role(event: Mapping[str, Any]) -> str:
+    message = event.get("message")
+    return str(message.get("role") or "") if isinstance(message, Mapping) else ""
+
+
 def omp_trace_lines(stdout: str, usage: Mapping[str, Any], ok: bool) -> list[str]:
     """Pure. One short JSON line per event in the stream, then the `type: result` line a trace reader totals from."""
     events = [
-        json.dumps({"type": str(event.get("type") or "event"), "subtype": str((event.get("message") or {}).get("role") or "")})
+        json.dumps({"type": str(event.get("type") or "event"), "subtype": _role(event)})
         for event in map(_event, stdout.splitlines())
         if event
     ]
@@ -267,24 +283,72 @@ class OmpRunner:
         with self._lock:
             self.calls.append({**call, "decision": decision} if decision is not None else dict(call))
 
-    def _ask(self, role: str, prompt: str, argv_of: Callable[[str], list[str]], workdir: Path) -> tuple[str, str]:
-        """One subprocess: its final assistant text and its whole stream, or a RunnerError saying why there is none."""
+    def _ask(
+        self,
+        role: str,
+        prompt: str,
+        argv_of: Callable[[str], list[str]],
+        workdir: Path,
+        budget_usd: float | None,
+        spent: float,
+        sink: list[str],
+    ) -> str:
+        """One subprocess: its final assistant text, or a RunnerError saying why there is none.
+
+        The stream is read as it arrives. The child is killed when the cost so far plus `spent` passes `budget_usd`,
+        or when `timeout` runs out. Whatever stream was read, whole or cut short, is appended to `sink`.
+        """
         if not prompt_fits(prompt, MAX_PROMPT_BYTES):
             raise RunnerError(f"node '{role}': prompt is over {MAX_PROMPT_BYTES} bytes, more than one argv string holds")
         try:
-            proc = subprocess.run(
-                argv_of(prompt), capture_output=True, text=True, cwd=workdir, env=dict(os.environ),
-                timeout=self.timeout, check=False,
+            proc = subprocess.Popen(
+                argv_of(prompt), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=workdir,
+                env=dict(os.environ),
             )
         except FileNotFoundError as exc:
             raise RunnerError(f"'{self.command}' not found; is oh-my-pi installed and on PATH?") from exc
-        except subprocess.TimeoutExpired as exc:
-            raise RunnerError(f"node '{role}' did not finish within {self.timeout}s") from exc
-        text = omp_final_text(proc.stdout or "")
+        lines: list[str] = []
+        errors: list[str] = []
+        timed_out = threading.Event()
+
+        def expire() -> None:
+            timed_out.set()
+            proc.kill()
+
+        timer = threading.Timer(self.timeout, expire)
+        timer.daemon = True
+        # stderr is drained on its own thread so a child that fills the pipe is not left blocked.
+        drain = threading.Thread(target=lambda: errors.append(proc.stderr.read() if proc.stderr else ""), daemon=True)
+        timer.start()
+        drain.start()
+        try:
+            for line in proc.stdout or ():
+                lines.append(line)
+                if _event(line).get("type") != "message_end":
+                    continue
+                cost = over_budget("".join(lines), spent, budget_usd)
+                if cost is not None and budget_usd is not None:
+                    raise RunnerError(f"node '{role}' cost ${cost:.4f}, over its budget of ${budget_usd:.4f}")
+            proc.wait()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
+            drain.join()
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
+            sink.append("".join(lines))
+        if timed_out.is_set():
+            raise RunnerError(f"node '{role}' did not finish within {self.timeout}s")
+        stream = "".join(lines)
+        text = omp_final_text(stream)
         if proc.returncode != 0 or text is None:
-            said = str(proc.stderr or proc.stdout or "")[-800:]
+            said = str("".join(errors) or stream)[-800:]
             raise RunnerError(f"node '{role}' failed in omp (exit {proc.returncode}): {said}")
-        return text, proc.stdout or ""
+        return text
 
     def run(
         self,
@@ -301,8 +365,8 @@ class OmpRunner:
         router_decision: RouterDecision | None = None,
         wait_if_paused: Callable[[], None] | None = None,
     ) -> NodeResult:
-        # `thread` is ignored: omp sessions are not resumed (`--no-session`). `budget_usd` is never sent to omp; the
-        # summed cost is checked against it after each call exits.
+        # `thread` is ignored: omp sessions are not resumed (`--no-session`). `budget_usd` is never sent to omp; `_ask`
+        # checks the summed cost against it after each `message_end` and kills the child past it.
         tools = self.tools.get(role, [])
         refusal = write_refusal(role, tools)
         if refusal:
@@ -335,12 +399,8 @@ class OmpRunner:
         stdouts: list[str] = []
 
         def ask(text: str) -> str:
-            reply, stream = self._ask(role, text, argv_of, workdir)
-            stdouts.append(stream)
-            cost = float(omp_usage("\n".join(stdouts))["cost_usd"])
-            if budget_usd is not None and cost > budget_usd:
-                raise RunnerError(f"node '{role}' cost ${cost:.4f}, over its budget of ${budget_usd:.4f}")
-            return reply
+            spent = float(omp_usage("\n".join(stdouts))["cost_usd"])
+            return self._ask(role, text, argv_of, workdir, budget_usd, spent, stdouts)
 
         try:
             first = ask(asked)
