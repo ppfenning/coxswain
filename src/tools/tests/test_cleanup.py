@@ -345,3 +345,91 @@ def test_live_owner_is_none_without_a_readable_pidfile(tmp_path):
     assert cleanup.live_owner(tmp_path, "x-5") is None
     (tmp_path / "x-5.pid").write_text("not-a-pid")
     assert cleanup.live_owner(tmp_path, "x-5") is None
+
+
+# A templated run: phase branch `feat/x-p1`, ticket branch `fix/x-p1-t1`; neither has `epic/` or `--`.
+TEMPLATED_RECORDS = [{"phase": "p1", "task": "t1", "draft": "fix/x-p1-t1", "landed": True}]
+TEMPLATED_MANIFESTS = [{"phase": "p1", "branch": "feat/x-p1"}]
+
+
+def test_recorded_phase_branches_are_the_manifests_branch_keys():
+    manifests = [{"phase": "p1", "branch": "feat/x-p1"}, {"phase": "p2"}, {"phase": "p3", "branch": ""}, {"phase": "p4", "branch": 7}]
+    assert cleanup.recorded_phase_branches(manifests) == frozenset({"feat/x-p1"})
+    assert cleanup.recorded_phase_branches([]) == frozenset()
+
+
+def test_the_recorded_phase_branch_of_a_phase_is_its_manifests_or_none():
+    manifests = [{"phase": "p1", "branch": "feat/x-p1"}, {"phase": "p2"}]
+    assert cleanup.recorded_phase_branch(manifests, "p1") == "feat/x-p1"
+    assert cleanup.recorded_phase_branch(manifests, "p2") is None
+    assert cleanup.recorded_phase_branch(manifests, "p9") is None
+
+
+def test_recorded_ticket_branches_pair_each_draft_with_its_task_and_skip_phase_branches():
+    records = [*TEMPLATED_RECORDS, {"phase": "p1", "task": "t2", "draft": None}, {"phase": "p1", "task": "t3", "draft": "feat/x-p1"}]
+    assert cleanup.recorded_ticket_branches(records) == {"fix/x-p1-t1": "t1", "feat/x-p1": "t3"}
+    assert cleanup.recorded_ticket_branches(records, {"feat/x-p1"}) == {"fix/x-p1-t1": "t1"}
+
+
+def test_a_recorded_ticket_branch_is_the_runs_whatever_its_text_and_a_record_without_one_still_owns_the_epic_target():
+    branches = ["feat/x-p1", "fix/x-p1-t1", "fix/x-p1-other", "epic/x/p1--t2"]
+    records = [*TEMPLATED_RECORDS, {"phase": "p1", "task": "t2"}]
+    assert cleanup.owned_branches("x-5", records, branches, {"fix/x-p1-t1"}) == ["fix/x-p1-t1", "epic/x/p1--t2"]
+    assert cleanup.owned_branches("x-5", records, branches) == ["epic/x/p1--t2"]
+
+
+def test_plan_keeps_the_recorded_phase_branch_and_dooms_the_recorded_ticket_branch():
+    plan = cleanup.plan_cleanup(
+        run_id="x-5", records=TEMPLATED_RECORDS, worktrees=[], worktree_root="wt", branches=["main", "feat/x-p1", "fix/x-p1-t1"],
+        phase_branches={"feat/x-p1"}, ticket_branches={"fix/x-p1-t1"})
+    assert plan["branches"] == ["fix/x-p1-t1"]
+    assert plan["kept_phase_branches"] == ["feat/x-p1"]
+
+
+def test_a_plan_with_no_recorded_names_keeps_the_epic_text_rule():
+    plan = cleanup.plan_cleanup(run_id="x-5", records=RECORDS, worktrees=[], worktree_root="wt",
+                                branches=["epic/x/seams", "epic/x/seams--task", "feat/x-p1"])
+    assert plan["branches"] == ["epic/x/seams--task"]
+    assert plan["kept_phase_branches"] == ["epic/x/seams"]
+
+
+def test_the_task_of_a_ticket_branch_is_its_recorded_pairing_before_any_text():
+    assert cleanup._task_of("fix/x-p1-t1", {"fix/x-p1-t1": "t1"}) == "t1"
+    assert cleanup._task_of("fix/x-p1-t1", {}) is None
+    assert cleanup._task_of("epic/x/p1--t1", {"epic/x/p1--t1": "other"}) == "other"
+    assert cleanup._task_of("epic/x/p1--t1") == "t1"
+    assert cleanup._task_of("agents/x-5/t1", {"fix/x-p1-t1": "t1"}) == "t1"
+
+
+@pytest.fixture
+def repo_templated(tmp_path):
+    root = tmp_path / "r"; root.mkdir()
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+    sp.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    (root / "f").write_text("x"); sp.run(["git", "-C", str(root), "add", "-A"], check=True, env=env)
+    sp.run(["git", "-C", str(root), "commit", "-qm", "init"], check=True, env=env)
+    sp.run(["git", "-C", str(root), "branch", "feat/x-p1"], check=True)
+    sp.run(["git", "-C", str(root), "branch", "fix/x-p1-t1"], check=True)
+    return root
+
+
+def _clean_templated(root, tmp_path, **apply_kw):
+    phase_branches = cleanup.recorded_phase_branches(TEMPLATED_MANIFESTS)
+    ticket_tasks = cleanup.recorded_ticket_branches(TEMPLATED_RECORDS, phase_branches)
+    plan = cleanup.plan_cleanup(run_id="x-5", records=TEMPLATED_RECORDS, worktrees=cleanup.git_worktrees(root),
+                                branches=cleanup.git_branches(root), worktree_root=str(tmp_path / "wt"),
+                                phase_branches=phase_branches, ticket_branches=frozenset(ticket_tasks))
+    return cleanup.apply_cleanup(root, plan, dry_run=False, ticket_tasks=ticket_tasks, **apply_kw)
+
+
+def test_cleanup_keeps_the_templated_phase_branch_and_deletes_the_ticket_branch_once_its_task_landed(repo_templated, tmp_path):
+    lines = _clean_templated(repo_templated, tmp_path, landed=["t1"])
+    assert "deleted branch fix/x-p1-t1" in lines and "kept phase branch feat/x-p1" in lines
+    branches = cleanup.git_branches(repo_templated)
+    assert "fix/x-p1-t1" not in branches and "feat/x-p1" in branches
+
+
+def test_cleanup_keeps_the_templated_ticket_branch_while_its_task_is_unsettled(repo_templated, tmp_path):
+    lines = _clean_templated(repo_templated, tmp_path)
+    assert "kept draft branch fix/x-p1-t1: unlanded" in lines
+    assert {"fix/x-p1-t1", "feat/x-p1"} <= set(cleanup.git_branches(repo_templated))

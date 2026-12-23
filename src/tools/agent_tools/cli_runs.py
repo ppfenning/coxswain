@@ -259,9 +259,12 @@ def _runs_stranded(a: argparse.Namespace) -> int:
         print(f"stranded: {reason}")
         return 2
     task_records, items = _stranded_inputs(runs_dir)
+    phase_branches = cleanup.recorded_phase_branches([m for ms in run_store.all_phase_manifests(runs_dir).values() for m in ms])
+    ticket_branches = frozenset(cleanup.recorded_ticket_branches(task_records, phase_branches))
     rows = runs_stranded.stranded(task_records, items, os.path.isdir,
                                    lambda repo, branch: _branch_exists(Path(repo), branch), base_branch.base_name,
-                                   land_manual.is_manual, chair_read_stranded.phase_branch_has_commits)
+                                   land_manual.is_manual, chair_read_stranded.phase_branch_has_commits,
+                                   phase_branches=phase_branches, ticket_branches=ticket_branches)
     missing = runs_stranded.missing_repos(task_records, items, os.path.isdir)
 
     def report_missing() -> None:
@@ -773,9 +776,13 @@ def _runs_clean(a: argparse.Namespace) -> int:
     landed = {str(r["task"]) for r in records if r.get("landed")}
     dropped = {str(r["task"]) for r in records if r.get("status") == "dropped"}
     reasons = {str(r["task"]): r.get("reason", "unlanded") for r in records}
+    phase_branches = cleanup.recorded_phase_branches(run_store.phase_manifests(runs_dir, a.run_id))
+    ticket_tasks = cleanup.recorded_ticket_branches(records, phase_branches)
     p = cleanup.plan_cleanup(run_id=a.run_id, worktrees=cleanup.git_worktrees(repo), branches=cleanup.git_branches(repo), worktree_root=a.worktree_root,
-                             records=records, live=cleanup.live_owner(runs_dir, a.run_id))
-    for line in cleanup.apply_cleanup(repo, p, dry_run=not a.apply, landed=landed, dropped=dropped, reasons=reasons, force=a.force):
+                             records=records, live=cleanup.live_owner(runs_dir, a.run_id),
+                             phase_branches=phase_branches, ticket_branches=frozenset(ticket_tasks))
+    for line in cleanup.apply_cleanup(repo, p, dry_run=not a.apply, landed=landed, dropped=dropped, reasons=reasons, force=a.force,
+                                      ticket_tasks=ticket_tasks):
         print(line)
     if not a.apply:
         print("(dry run — pass --apply to do it)")
@@ -811,7 +818,8 @@ def _runs_recover(a: argparse.Namespace) -> int:
         print(f"recover: {record['reason']}")
         return 2
     phase = record["phase"]
-    phase_branch = f"epic/{initiative}/{phase}"
+    phase_branch = (cleanup.recorded_phase_branch(run_store.phase_manifests(runs_dir, a.run_id), phase)
+                    or f"epic/{initiative}/{phase}")
     if not _branch_exists(repo, phase_branch):
         print(f"recover: phase branch {phase_branch} does not exist in {repo}")
         return 2

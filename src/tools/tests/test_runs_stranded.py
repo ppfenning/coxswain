@@ -362,3 +362,38 @@ def test_an_item_in_another_repo_is_not_matched():
 
 def test_a_line_without_the_approved_prefix_yields_no_row():
     assert runs_stranded.stranded_from_log("r1", ["t1 — something"], [_item("ready")], "/repo/acme") == []
+
+
+def test_a_recorded_templated_phase_branch_the_predicate_reports_present_is_carried():
+    record = _record(branch="feat/x-p1")
+    rows = runs_stranded.stranded([record], [_item("ready")], branch_exists=lambda repo, branch: True, phase_branches={"feat/x-p1"})
+    assert rows == []
+
+
+def test_a_recorded_templated_phase_branch_reported_gone_is_still_listed():
+    record = _record(branch="feat/x-p1")
+    rows = runs_stranded.stranded([record], [_item("ready")], branch_exists=lambda repo, branch: False, phase_branches={"feat/x-p1"})
+    assert len(rows) == 1
+
+
+def test_a_templated_branch_no_record_named_is_not_carried_by_its_text():
+    record = _record(branch="feat/x-p1")
+    rows = runs_stranded.stranded([record], [_item("ready")], branch_exists=lambda repo, branch: True)
+    assert len(rows) == 1
+
+
+def test_a_recorded_ticket_branch_is_task_scoped_even_when_it_looks_like_a_phase_branch():
+    record = _record(branch="epic/acme/p1")
+    rows = runs_stranded.stranded([record], [_item("ready")], branch_exists=lambda repo, branch: True, ticket_branches={"epic/acme/p1"})
+    assert len(rows) == 1
+    record = _record(branch="fix/x-p1-t1")
+    rows = runs_stranded.stranded([record], [_item("ready")], branch_exists=lambda repo, branch: True,
+                                  phase_branches={"feat/x-p1"}, ticket_branches={"fix/x-p1-t1"})
+    assert len(rows) == 1
+
+
+def test_records_with_no_recorded_names_keep_the_epic_text_rule():
+    carried, scoped = _record(branch="epic/acme/p1"), _record(branch="epic/acme/p1--t1")
+    assert runs_stranded.stranded([carried], [_item("ready")], branch_exists=lambda repo, branch: True, phase_branches=frozenset(),
+                                  ticket_branches=frozenset()) == []
+    assert len(runs_stranded.stranded([scoped], [_item("ready")], branch_exists=lambda repo, branch: True)) == 1

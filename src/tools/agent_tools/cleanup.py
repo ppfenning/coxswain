@@ -14,14 +14,15 @@ and `--force` has nothing of another initiative's to widen to.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from agent_tools import bounded_run, epic
 from agent_tools.chair_facts_read import run_initiative
 
-__all__ = ["apply_cleanup", "git_branches", "git_worktrees", "live_owner", "owned_branches", "plan_cleanup", "run_records"]
+__all__ = ["apply_cleanup", "git_branches", "git_worktrees", "live_owner", "owned_branches", "plan_cleanup", "recorded_phase_branch",
+           "recorded_phase_branches", "recorded_ticket_branches", "run_records"]
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -49,14 +50,32 @@ def live_owner(runs_dir: Path | str, run_id: str) -> dict[str, Any] | None:
     return {"pid": int(text), "state": state} if state in ("running", "fenced") else None
 
 
-def _task_of(branch: str) -> str | None:
-    """The task name behind a doomed branch: third segment of `agents/<run>/<task>`,
-    or the text after the last `--` of `epic/<init>/<phase>--<task>`."""
+def _task_of(branch: str, ticket_tasks: Mapping[str, str] | None = None) -> str | None:
+    """The task name behind a doomed branch: the recorded pairing in `ticket_tasks` first, then the third segment of
+    `agents/<run>/<task>`, then the text after the last `--` of `epic/<init>/<phase>--<task>` for records naming nothing."""
+    if ticket_tasks and branch in ticket_tasks:
+        return ticket_tasks[branch]
     if branch.startswith("agents/") and branch.count("/") >= 2:
         return branch.split("/", 2)[2]
     if branch.startswith("epic/") and "--" in branch:
         return branch.rsplit("--", 1)[1]
     return None
+
+
+def recorded_phase_branches(manifests: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    """Pure: the `branch` each phase manifest of a run recorded; a manifest with none names nothing."""
+    return frozenset(b for m in manifests if isinstance(b := m.get("branch"), str) and b)
+
+
+def recorded_phase_branch(manifests: Sequence[Mapping[str, Any]], phase: str) -> str | None:
+    """Pure: the `branch` the manifest of `phase` recorded, or None when no manifest of that phase names one."""
+    return next((b for m in manifests if m.get("phase") == phase and isinstance(b := m.get("branch"), str) and b), None)
+
+
+def recorded_ticket_branches(records: Sequence[Mapping[str, Any]], phase_branches: Collection[str] = ()) -> dict[str, str]:
+    """Pure: ticket branch to task for each task record naming a `draft`, never a branch in `phase_branches`."""
+    return {d: str(r.get("task")) for r in records
+            if isinstance(d := r.get("draft"), str) and d and d not in phase_branches and r.get("task")}
 
 
 def run_records(tasks_dir: Path) -> list[dict[str, Any]]:
@@ -76,14 +95,16 @@ def _initiative_of(run_id: str, record: Mapping[str, Any]) -> str:
     return named if isinstance(named, str) and named else run_initiative(run_id)
 
 
-def owned_branches(run_id: str, records: Sequence[Mapping[str, Any]], branches: Sequence[str]) -> list[str]:
+def owned_branches(run_id: str, records: Sequence[Mapping[str, Any]], branches: Sequence[str],
+                   ticket_branches: Collection[str] = ()) -> list[str]:
     """Pure: the branches in `branches` the run `run_id` owns, in their order. Its scratch namespace
     `agents/<run_id>/...`, and for each of its task records the private merge target the record names in `draft`,
     and `epic/<initiative>/<phase>--<task>` with the record's initiative, else the run id's. Nothing else: a branch
-    of another initiative, or one no record of this run names, is never the run's."""
+    of another initiative, or one no record of this run names, is never the run's. `ticket_branches` are the draft
+    names the records recorded (`recorded_ticket_branches`), whatever their text, and are the run's too."""
     if not run_id:
         return []
-    named: set[str] = set()
+    named: set[str] = set(ticket_branches)
     for r in records:
         draft, phase, task = r.get("draft"), r.get("phase"), r.get("task")
         if isinstance(draft, str) and draft.startswith("epic/") and "--" in draft:
@@ -94,27 +115,32 @@ def owned_branches(run_id: str, records: Sequence[Mapping[str, Any]], branches: 
 
 
 def plan_cleanup(*, run_id: str, worktrees: Sequence[str], branches: Sequence[str], worktree_root: str,
-                 records: Sequence[Mapping[str, Any]], live: dict[str, Any] | None = None) -> dict[str, Any]:
+                 records: Sequence[Mapping[str, Any]], live: dict[str, Any] | None = None,
+                 phase_branches: Collection[str] = (), ticket_branches: Collection[str] = ()) -> dict[str, Any]:
     """Pure: what a run left behind, from its id and its task `records`: `owned_branches`, and nothing else.
-    The phase branches of the run's initiative are listed as kept, explicitly.
+    The recorded `phase_branches` are listed as kept, explicitly, and so is a bare `epic/<initiative>/...` branch no
+    record named as a ticket branch, for a run that recorded no names.
     A `live` owner (pid and state) empties the plan and adds a `skipped` line."""
     if live is not None:
         skipped = f"skipped run {run_id}: pid {live['pid']} is {live['state']}"
         return {"run_id": run_id, "worktrees": [], "branches": [], "kept_phase_branches": [], "root": None, "skipped": skipped}
     root = str(Path(worktree_root).expanduser()) + "/" + run_id
     doomed_worktrees = [w for w in worktrees if w.startswith(root + "/") or w == root]
-    doomed_branches = owned_branches(run_id, records, branches)
+    doomed_branches = owned_branches(run_id, records, branches, ticket_branches)
     initiatives = {_initiative_of(run_id, r) for r in records} | {run_initiative(run_id)}
-    kept = [b for b in branches if "--" not in b and any(b.startswith(f"epic/{i}/") for i in initiatives)]
+    kept = [b for b in branches if b in phase_branches
+            or (b not in ticket_branches and "--" not in b and any(b.startswith(f"epic/{i}/") for i in initiatives))]
     return {"run_id": run_id, "worktrees": doomed_worktrees, "branches": doomed_branches, "kept_phase_branches": kept, "root": root}
 
 
 def apply_cleanup(repo: Path | str, plan: dict[str, Any], *, dry_run: bool = True, landed: Sequence[str] = (),
-                   dropped: Sequence[str] = (), reasons: dict[str, str] | None = None, force: bool = False) -> list[str]:
+                   dropped: Sequence[str] = (), reasons: dict[str, str] | None = None, force: bool = False,
+                   ticket_tasks: Mapping[str, str] | None = None) -> list[str]:
     """The edge. Returns what was (or would be) done, one line each. A branch
     whose task is neither `landed` nor `dropped` is a draft and is kept,
     printed with its stop reason, unless `force`. The draft is the agents branch;
     a recorded task's `epic/...--<task>` is a private merge target and goes.
+    `ticket_tasks` pairs a recorded ticket branch with its task, so its settled state is the task's.
     `force` reaches only the plan's branches, which are the run's own (`owned_branches`)."""
     if plan.get("skipped"):
         return [plan["skipped"]]
@@ -128,7 +154,7 @@ def apply_cleanup(repo: Path | str, plan: dict[str, Any], *, dry_run: bool = Tru
     if not dry_run:
         bounded_run.completed(["git", "-C", str(repo), "worktree", "prune"], capture_output=True)
     for b in plan["branches"]:
-        task = _task_of(b)
+        task = _task_of(b, ticket_tasks)
         settled = task in landed or task in dropped
         private_target = b.startswith("epic/") and task in reasons
         if not settled and not force and not private_target:

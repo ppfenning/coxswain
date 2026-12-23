@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from agent_tools import land_manual
@@ -114,14 +114,17 @@ def _missing(record: dict, repo_exists: Callable[[str], bool]) -> bool:
     return bool(repo) and not repo_exists(repo)
 
 
-def _carried(record: dict, item: dict | None, branch_exists: Callable[[str, str], bool]) -> bool:
-    """True when the record's `branch` is a bare phase branch `epic/<init>/<phase>`
-    that `branch_exists` reports present in the resolved repo. `epic/...--<task>`
-    is task-scoped, as in `cleanup.plan_cleanup`, so it is never carried."""
+def _carried(record: dict, item: dict | None, branch_exists: Callable[[str, str], bool],
+             phase_branches: Collection[str] = (), ticket_branches: Collection[str] = ()) -> bool:
+    """True when the record's `branch` is a phase branch that `branch_exists` reports present in the resolved repo.
+    A branch in `phase_branches` is one; a branch in `ticket_branches` is task-scoped and never carried; any other
+    is one by the old text rule, `epic/<init>/<phase>` with no `--`, as in `cleanup.plan_cleanup`."""
     branch = record.get("branch")
     repo = record.get("repo") or (item.get("repo") if item else None)
-    return (bool(branch) and bool(repo) and branch.startswith("epic/") and "--" not in branch
-            and branch_exists(repo, branch))
+    if not branch or not repo or branch in ticket_branches:
+        return False
+    named = branch in phase_branches or (branch.startswith("epic/") and "--" not in branch)
+    return named and branch_exists(repo, branch)
 
 
 def missing_from_phase_branch(item: Mapping[str, Any], on_phase_branch: Callable[[Mapping[str, Any]], bool]) -> bool:
@@ -153,7 +156,8 @@ def stranded(records: Sequence[Mapping[str, Any]], items: list[dict[str, Any]],
              branch_exists: Callable[[str, str], bool] | None = None,
              base_of: Callable[[str], str] | None = None,
              manual_of: Callable[[str], bool] | None = None,
-             on_phase_branch: Callable[[Mapping[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
+             on_phase_branch: Callable[[Mapping[str, Any]], bool] | None = None,
+             phase_branches: Collection[str] = (), ticket_branches: Collection[str] = ()) -> list[dict[str, Any]]:
     """Rows for approved, unlanded records whose matching item is `ready`
     or `approved`. `items` are expected to carry a resolved `repo` (the edge
     reads it from the initiative's own frontmatter, since a work item's
@@ -170,11 +174,13 @@ def stranded(records: Sequence[Mapping[str, Any]], items: list[dict[str, Any]],
     as before. `base_of` is injected too: it names a repo's integration branch for the remedy's `--base`.
     `manual_of` is injected too: a `land: manual` repo's remedy is `land_manual.REMEDY`, not a `cox runs land` line.
     `on_phase_branch` is injected too: an approved item it reports absent from its phase branch gets a re-ground row,
-    unless an approved, unlanded record already names its task; `None` adds none."""
+    unless an approved, unlanded record already names its task; `None` adds none.
+    `phase_branches` and `ticket_branches` are the names the runs recorded: the first are carried phase branches
+    whatever their text, the second are task-scoped; a branch in neither keeps the `epic/...` text rule."""
     pairs = _live_pairs(records, items)
     rows = [_row(record, item, base_of, manual_of) for record, item in pairs
             if (repo_exists is None or not _missing(record, repo_exists))
-            and (branch_exists is None or not _carried(record, item, branch_exists))]
+            and (branch_exists is None or not _carried(record, item, branch_exists, phase_branches, ticket_branches))]
     if on_phase_branch is None:
         return rows
     reported = {record.get("task") for record, _ in pairs}
