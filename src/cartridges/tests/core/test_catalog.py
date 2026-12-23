@@ -226,4 +226,5 @@ def test_the_profile_glob_found_the_profiles_it_is_meant_to_check():
         "anthropic-default.yaml",
         "antigravity.yaml",
         "claude-code.yaml",
+        "omp.yaml",
     ]
