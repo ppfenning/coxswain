@@ -134,3 +134,16 @@ def test_the_shipped_profile_routes_no_role_and_antigravity_still_grants_every_r
     assert "role_providers" not in PROFILE
     assert "host_providers" not in PROFILE
     assert set(ANTIGRAVITY["tools"]) >= REVIEW_ROLES
+
+
+OMP = yaml.safe_load((Path(__file__).resolve().parent.parent / "providers" / "omp.yaml").read_text())
+
+
+def test_the_shipped_omp_profile_runs_on_omp_and_grants_every_review_role_read_tools_only() -> None:
+    assert OMP["runner"] == "omp" and OMP["command"] == "omp"
+    assert set(OMP["tiers"]) == {"cheap", "standard", "deep"}
+    assert set(OMP["effort"]) == set(OMP["tiers"])
+    assert OMP["capabilities"]["structured_output"] is True and OMP["capabilities"]["resume"] is False
+    assert set(OMP["tools"]) == REVIEW_ROLES
+    assert all(grant == ["Read", "Grep", "Glob"] for grant in OMP["tools"].values())
+    assert "role_providers" not in OMP and "system_one" not in OMP

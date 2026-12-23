@@ -28,11 +28,28 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 with open(here / "omp.calls.jsonl", "a", encoding="utf-8") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
+valued = {{"--mode", "--model", "--thinking", "--cwd", "--tools", "--profile"}}
+bare = {{"--no-tools", "--no-session", "--no-skills", "--no-rules", "--no-context-files", "--no-extensions"}}
+argv = sys.argv[1:]
+if len(argv) < 2 or argv[0] != "-p":
+    sys.exit("omp: expected -p PROMPT first: " + json.dumps(argv))
+rest, seen, i = argv[2:], [], 0
+while i < len(rest):
+    flag = rest[i]
+    if flag not in valued and flag not in bare:
+        print("omp: unknown flag " + flag, file=sys.stderr)
+        sys.exit(2)
+    seen.append(flag)
+    i += 2 if flag in valued else 1
+if len(set(seen)) != len(seen) or not {{"--mode", "--model", "--tools", "--no-tools"}} <= set(seen):
+    print("omp: expected each flag once with the json, model and read-tool flags: " + json.dumps(seen), file=sys.stderr)
+    sys.exit(2)
 answer = (here / "omp.answer.json").read_text(encoding="utf-8")
 usage = {{"input": 100, "output": 20, "cost": {{"total": 0.01}}}}
 print(json.dumps({{"type": "session", "id": "s-1"}}))
 print(json.dumps({{"type": "message_end", "message": {{"role": "assistant", "usage": usage,
                   "content": [{{"type": "text", "text": answer}}]}}}}))
+print(json.dumps({{"type": "agent_end"}}))
 """
 
 
