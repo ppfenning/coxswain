@@ -20,6 +20,7 @@ from agent_tools.chair_types import (
     DEADLOCK_CAUSE,
     EASTERN,
     HELD_FILE_CAUSE,
+    AccountFact,
     Action,
     AwaitingFetch,
     DispatchFacts,
@@ -31,6 +32,7 @@ from agent_tools.chair_types import (
     action_text,
 )
 from agent_tools.notify import Notification
+from agent_tools.pacing_accounts import DEFAULT_ACCOUNT
 from agent_tools.queue_export import is_ahead_of_store
 
 __all__ = [
@@ -292,6 +294,30 @@ def _weekly(limits: LimitsFacts) -> str:
     return base if window_start_day is None else f"{base} since {window_start_day}"
 
 
+def _account_fragment(account: AccountFact) -> str:
+    """`<key> <figure> of <stop>` in the account's own unit, then ` STOPPED` when it is at its stop; an unmeasured figure reads `unmeasured`."""
+    figure, stop = account["figure"], f"{account['stop']:g}"
+    if account["unit"] == "weekly_percent":
+        text = f"{account['key']} {'unmeasured' if figure is None else f'{figure:g}%'} of {stop}%"
+    else:
+        noun = "requests" if account["unit"] == "requests_per_window" else "tokens"
+        text = f"{account['key']} {'unmeasured' if figure is None else f'{figure:g}'} of {stop} {noun}"
+    return f"{text} STOPPED" if account["stopped"] else text
+
+
+def _accounts(limits: LimitsFacts) -> str:
+    """One fragment per account, comma-separated; empty when the facts name none or only the default account, so the weekly fragment stands."""
+    accounts = limits.get("accounts", [])
+    if not accounts or [a["key"] for a in accounts] == [DEFAULT_ACCOUNT]:
+        return ""
+    return ", ".join(_account_fragment(a) for a in accounts)
+
+
+def _limits_text(limits: LimitsFacts) -> str:
+    """`<five-hour> <weekly>`, the weekly fragment replaced by the accounts' when the facts carry more than the default account."""
+    return f"{_five_hour(limits)} {_accounts(limits) or _weekly(limits)}"
+
+
 def housekeeping_fragment(last_housekeeping_at: str | None, now: datetime) -> str:
     """`housekeeping <age>`, minutes under an hour, hours under 48, else days; `never` when unset, unparseable or naive."""
     try:
@@ -374,7 +400,7 @@ def format_status(
         lanes_text(dispatch),
         f"lands {lands_this_tick(results)}",
         *([f"drafts {drafts}"] if drafts > 0 else []),
-        f"limits {_five_hour(limits)} {_weekly(limits)}{stop}",
+        f"limits {_limits_text(limits)}{stop}",
         *([stall] if stall else []),
         *([freeze] if freeze else []),
         mode_of(actions, results),
