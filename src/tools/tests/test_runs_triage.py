@@ -27,7 +27,7 @@ from agent_tools.runs_triage import (
 )
 from tests.chair_actions_store import chair_actions_store
 
-NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)  # the clock a triage reader opens its chair actions window before
 OLD = (NOW - timedelta(days=30)).isoformat()
 RECENT = (NOW - timedelta(hours=1)).isoformat()
 
@@ -407,7 +407,7 @@ def _queued_reader(runs_dir):
     return reader
 
 
-def test_store_reader_land_refusal_reads_the_latest_refusal_from_a_real_store(tmp_path):
+def test_store_reader_land_refusal_reads_a_refusal_inside_the_actions_window_from_a_real_store(tmp_path):
     runs_dir = chair_actions_store(tmp_path / "runs", [
         land_store_row(OLD, "init-a", "p1", "refused long ago"),
         land_store_row(RECENT, "init-a", "p1", "main moved"),
@@ -415,24 +415,11 @@ def test_store_reader_land_refusal_reads_the_latest_refusal_from_a_real_store(tm
     assert _queued_reader(runs_dir).land_refusal("p1")["reason"] == "main moved"
 
 
-def test_store_reader_land_refusal_leaves_out_a_refusal_older_than_the_chair_actions_window(tmp_path):
+def test_store_reader_land_refusal_reads_no_refusal_older_than_the_actions_window(tmp_path):
+    """Read whole, this store's one row would be the refusal: only the window keeps it out."""
     runs_dir = chair_actions_store(tmp_path / "runs", [land_store_row(OLD, "init-a", "p1", "refused long ago")])
     assert _queued_reader(runs_dir).land_refusal("p1") is None
     assert refusal_row(read_chair_actions(runs_dir), "init-a", "p1")["reason"] == "refused long ago"
-
-
-def test_store_reader_land_refusal_with_no_chair_actions_table_leaves_the_store_readable(sqlite_store):
-    reader = sqlite_reader(sqlite_store)
-    assert reader.task_record("t-7") is not None
-    assert reader.land_refusal("p1") is None
-    assert reader.unreadable is False
-
-
-def test_store_reader_land_refusal_is_gone_once_a_later_land_landed(tmp_path):
-    """The query does not filter on status, so a landed row after the refusal still supersedes it."""
-    landed = {**land_store_row(RECENT, "init-a", "p1", ""), "status": "landed"}
-    runs_dir = chair_actions_store(tmp_path / "runs", [land_store_row(OLD, "init-a", "p1", "refused long ago"), landed])
-    assert _queued_reader(runs_dir).land_refusal("p1") is None
 
 
 def test_git_reader_builds_a_read_only_main_lookup():

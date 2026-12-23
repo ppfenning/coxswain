@@ -375,7 +375,7 @@ class StoreTriageReader:
         queue_reader: Callable[..., list[dict]] = run_store.read_queue,
     ) -> None:
         self._runs_dir = runs_dir
-        self._now = now
+        self._now = now  # the chair actions window opens before it, so the whole table never loads
         self._queue_reader = queue_reader
         self._initiative: str | None = None
         self.unreadable = False
