@@ -429,7 +429,20 @@ def test_cleanup_keeps_the_templated_phase_branch_and_deletes_the_ticket_branch_
     assert "fix/x-p1-t1" not in branches and "feat/x-p1" in branches
 
 
-def test_cleanup_keeps_the_templated_ticket_branch_while_its_task_is_unsettled(repo_templated, tmp_path):
+def test_cleanup_deletes_the_recorded_templated_ticket_branch_as_a_private_target_while_its_task_is_unsettled(repo_templated, tmp_path):
+    lines = _clean_templated(repo_templated, tmp_path, reasons={"t1": "unlanded"})
+    assert "deleted branch fix/x-p1-t1" in lines
+    branches = cleanup.git_branches(repo_templated)
+    assert "fix/x-p1-t1" not in branches and "feat/x-p1" in branches
+
+
+def test_cleanup_keeps_a_templated_ticket_branch_whose_task_has_no_record(repo_templated, tmp_path):
     lines = _clean_templated(repo_templated, tmp_path)
     assert "kept draft branch fix/x-p1-t1: unlanded" in lines
     assert {"fix/x-p1-t1", "feat/x-p1"} <= set(cleanup.git_branches(repo_templated))
+
+
+def test_cleanup_keeps_an_agents_draft_even_when_its_task_has_a_record(tmp_path):
+    plan = {"worktrees": [], "branches": ["agents/x-5/t1"], "kept_phase_branches": [], "root": str(tmp_path / "none")}
+    lines = cleanup.apply_cleanup(tmp_path, plan, dry_run=True, reasons={"t1": "unlanded"})
+    assert lines == ["kept draft branch agents/x-5/t1: unlanded"]

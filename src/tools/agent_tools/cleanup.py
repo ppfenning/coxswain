@@ -62,14 +62,20 @@ def _task_of(branch: str, ticket_tasks: Mapping[str, str] | None = None) -> str 
     return None
 
 
+def _manifest_branch(manifest: Mapping[str, Any]) -> str | None:
+    """Pure: the manifest's `branch` when it is a non-empty string, else None."""
+    b = manifest.get("branch")
+    return b if isinstance(b, str) and b else None
+
+
 def recorded_phase_branches(manifests: Sequence[Mapping[str, Any]]) -> frozenset[str]:
     """Pure: the `branch` each phase manifest of a run recorded; a manifest with none names nothing."""
-    return frozenset(b for m in manifests if isinstance(b := m.get("branch"), str) and b)
+    return frozenset(b for m in manifests if (b := _manifest_branch(m)))
 
 
 def recorded_phase_branch(manifests: Sequence[Mapping[str, Any]], phase: str) -> str | None:
     """Pure: the `branch` the manifest of `phase` recorded, or None when no manifest of that phase names one."""
-    return next((b for m in manifests if m.get("phase") == phase and isinstance(b := m.get("branch"), str) and b), None)
+    return next((b for m in manifests if m.get("phase") == phase and (b := _manifest_branch(m))), None)
 
 
 def recorded_ticket_branches(records: Sequence[Mapping[str, Any]], phase_branches: Collection[str] = ()) -> dict[str, str]:
@@ -139,7 +145,7 @@ def apply_cleanup(repo: Path | str, plan: dict[str, Any], *, dry_run: bool = Tru
     """The edge. Returns what was (or would be) done, one line each. A branch
     whose task is neither `landed` nor `dropped` is a draft and is kept,
     printed with its stop reason, unless `force`. The draft is the agents branch;
-    a recorded task's `epic/...--<task>` is a private merge target and goes.
+    a recorded task's `epic/...--<task>`, or its recorded ticket branch, is a private merge target and goes.
     `ticket_tasks` pairs a recorded ticket branch with its task, so its settled state is the task's.
     `force` reaches only the plan's branches, which are the run's own (`owned_branches`)."""
     if plan.get("skipped"):
@@ -156,7 +162,7 @@ def apply_cleanup(repo: Path | str, plan: dict[str, Any], *, dry_run: bool = Tru
     for b in plan["branches"]:
         task = _task_of(b, ticket_tasks)
         settled = task in landed or task in dropped
-        private_target = b.startswith("epic/") and task in reasons
+        private_target = (b.startswith("epic/") or b in (ticket_tasks or {})) and task in reasons
         if not settled and not force and not private_target:
             lines.append(f"kept draft branch {b}: {reasons.get(task, 'unlanded')}")
             continue
