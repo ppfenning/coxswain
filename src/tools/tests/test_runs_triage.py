@@ -410,6 +410,7 @@ def test_store_reader_land_refusal_reads_a_refusal_inside_the_actions_window_fro
     runs_dir = chair_actions_store(tmp_path / "runs", [
         land_store_row(OLD, "init-a", "p1", "refused long ago"),
         land_store_row(RECENT, "init-a", "p1", "main moved"),
+        land_store_row(NOW.isoformat(), "init-b", "p1", "other initiative"),
     ])
     assert _queued_reader(runs_dir).land_refusal("p1")["reason"] == "main moved"
 

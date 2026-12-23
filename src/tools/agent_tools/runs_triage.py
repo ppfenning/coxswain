@@ -437,10 +437,13 @@ class StoreTriageReader:
         ]
 
     def land_refusal(self, phase: str) -> Mapping[str, Any] | None:
-        """The latest land refusal of any age. The query is bounded by kind, so the whole table never loads."""
+        """The latest land refusal of any age, bounded by kind and by initiative; a quarantine can outlast the window."""
         if self._initiative is None:
             return None
-        rows = self._query("SELECT * FROM chair_actions WHERE kind IN ({p}, {p})", _LAND_KINDS)
+        rows = self._query(
+            "SELECT * FROM chair_actions WHERE kind IN ({p}, {p}) AND target = {p}",
+            (*_LAND_KINDS, self._initiative),
+        )
         return refusal_row(rows, self._initiative, phase)
 
 
