@@ -87,3 +87,46 @@ def test_a_conflicted_initiatives_integrate_task_builds_on_the_integrate_branch(
     built = sandbox.git(repo.origin, "log", "--format=%(trailers:key=Cox-Task,valueonly,separator=)",
                         f"{INIT}..{INTEGRATE_BRANCH}")
     assert built.split() == [task], (built, row, said)
+
+
+SUITES = [{"name": "lint", "cmd": "true"}, {"name": "tools", "cmd": "cd src/tools && pytest -q"},
+          {"name": "graphs", "cmd": "cd src/graphs && pytest -q"}, {"name": "cartridges", "cmd": "cd src/cartridges && pytest -q"}]
+
+
+def _selected_by_a_rectify_build(sandbox, repo) -> dict:
+    """The installed harness's check selection for an `integrate` build in `repo`, judged against the parent ref the
+    lander takes (`lander.parent_ref_of`): the checks it runs and what it skipped."""
+    return sandbox.python_json(
+        "import json; from pathlib import Path; from agent_tools import lander; from harness.epic import Ctx; "
+        "from harness.epic_build import _build_checks; "
+        f"repo = Path({str(repo.path)!r}); suites = {SUITES!r}; "
+        "ctx = Ctx(repo=repo, cartridge={'landing_areas': {'checks': suites}}, runner=object(), specs={}, run_id='r1', "
+        "date='2026-12-22', max_parallel=1, ledger_path=repo / 'ledger', provider_profile='p', runs_dir=repo / 'runs', "
+        f"worktree_root=repo / 'wt', assume=None, fix_attempts=None, initiative_id={INITIATIVE!r}, default_ref='main', "
+        "environ={}, parent_ref=lander.parent_ref_of(repo, 'main')); "
+        "checks, selection = _build_checks(ctx, repo, 'integrate'); "
+        "print(json.dumps({'names': [c['name'] for c in checks], 'skipped': selection['components_skipped'], "
+        "'narrowed': selection['narrowed'], 'ref': ctx.parent_ref}))")
+
+
+def test_a_rectify_build_runs_the_touched_packages_suites_whole_against_the_parent(sandbox, repo):
+    def commit(message: str, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            path = repo.path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        sandbox.git(repo.path, "add", "-A")
+        sandbox.git(repo.path, "commit", "--quiet", "-m", message)
+
+    commit("packages", {"src/tools/app.py": "NAME = 'app'\n", "src/graphs/gcore.py": "VALUE = 1\n",
+                        "src/cartridges/cart.py": "KIND = 'c'\n"})
+    sandbox.git(repo.path, "push", "--quiet", "origin", "main")
+    sandbox.git(repo.path, "checkout", "--quiet", "-b", INTEGRATE_BRANCH)
+    commit("the initiative's own work", {"src/tools/app.py": "NAME = 'tools'\n", "src/graphs/tests/test_new.py": "X = 1\n"})
+    sandbox.git(repo.path, "checkout", "--quiet", "main")
+    commit("another initiative lands", {"src/cartridges/cart.py": "KIND = 'moved'\n"})  # the parent is ahead
+    sandbox.git(repo.path, "push", "--quiet", "origin", "main")
+    sandbox.git(repo.path, "checkout", "--quiet", INTEGRATE_BRANCH)
+    picked = _selected_by_a_rectify_build(sandbox, repo)
+    assert picked == {"names": ["lint", "tools", "graphs"], "skipped": ["src/cartridges"], "ref": "origin/main",
+                      "narrowed": {"src/tools": "whole", "src/graphs": "whole"}}, picked

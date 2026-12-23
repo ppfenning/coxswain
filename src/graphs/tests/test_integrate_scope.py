@@ -7,12 +7,17 @@ the phase-branch scope run against a real temporary git repository.
 from __future__ import annotations
 
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 from harness.check_scope import select_checks
 from harness.epic import Ctx
-from harness.epic_build import _build_checks
+from harness.epic_branches import bring_forward
+from harness.epic_build import _build_checks, _lane_checks
 from harness.integrate_scope import integrate_lane_checks
+from harness.landing_ops import start_record
+from harness.store_migrate import open_store
+from harness.store_write import Store
 
 LINT = {"name": "lint", "cmd": "echo lint"}
 TOOLS = {"name": "tools", "cmd": "cd src/tools && pytest -q"}
@@ -127,17 +132,42 @@ def test_an_unreadable_diff_runs_every_check_with_a_reason(tmp_path):
     assert all(r.startswith("fallback diff unreadable") for r in selection["reason"].values())
 
 
-def _ctx(tmp_path: Path, parent_ref: str | None) -> Ctx:
+def _ctx(tmp_path: Path) -> Ctx:
     return Ctx(
         repo=tmp_path, cartridge={"landing_areas": {"checks": CHECKS}}, runner=object(), specs={}, run_id="r1",
         date="2026-12-22", max_parallel=1, ledger_path=tmp_path / "ledger", provider_profile="p",
         runs_dir=tmp_path / "runs", worktree_root=tmp_path / "wt", assume=None, fix_attempts=None,
-        initiative_id="i", default_ref="main", environ={}, parent_ref=parent_ref,
+        initiative_id="i", default_ref="main", environ={},
     )
 
 
-def test_a_rectify_build_with_a_parent_ref_is_judged_against_the_parent(tmp_path):
-    repo = _repo(tmp_path)
-    _git(repo, "branch", "epic/i/integrate", "feature")
-    got = _build_checks(_ctx(tmp_path, "main"), repo, "integrate")
+def test_a_rectify_build_is_judged_against_the_ref_bring_forward_took_the_parent_from(tmp_path):
+    repo = _repo(tmp_path)  # `feature` is the initiative branch: it holds the tools edit and the new graphs test
+    store = Store(open_store("sqlite:///:memory:", "2026-12-22T00:00:00+00:00"))
+    record, why = start_record(
+        store.conn, repo, initiative="i", branch="feature", parent="main", parent_ref="main", now="2026-12-22T09:00:00Z"
+    )
+    assert record is not None, why
+    _git(repo, "checkout", "-q", "main")
+    _write(repo, "src/cartridges/cart.py", "KIND = 'moved'\n")
+    _git(repo, "commit", "-q", "-am", "another initiative lands")
+    assert _git(repo, "rev-list", "feature..main").strip(), "the parent is ahead of the initiative branch"
+
+    ctx = replace(_ctx(tmp_path), repo=repo, store=store, initiative_branch="feature")
+    behind, parent_ref = bring_forward(ctx, [])
+    assert (behind, parent_ref) == (None, "main")
+    assert _git(repo, "rev-list", "main..feature").strip(), "the parent was merged into the initiative branch"
+
+    ctx = replace(ctx, parent_behind=behind, parent_ref=parent_ref)  # what `run_epic` does with the pair
+    _git(repo, "checkout", "-q", "-b", "epic/i/integrate", "feature")
+    got = _build_checks(ctx, repo, "integrate")
+    assert got == integrate_lane_checks(repo, parent_ref, CHECKS)
     assert [c["name"] for c in got[0]] == ["lint", "tools", "graphs"]
+    assert got[1]["components_skipped"] == ["src/cartridges"]
+
+
+def test_no_parent_ref_judges_the_build_against_its_phase_branch(tmp_path):
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "epic/i/integrate", "feature")
+    ctx = replace(_ctx(tmp_path), repo=repo)
+    assert _build_checks(ctx, repo, "integrate") == _lane_checks(repo, "epic/i/integrate", CHECKS)
